@@ -617,26 +617,46 @@ impl<S: Scalar> Multibody<S> {
     ///
     /// If a slice length differs from [`len`](Self::len).
     pub fn potential_energy(&self, q: &[S]) -> S {
-        let (_, moment) = self.mass_moment(q, SpatialInertia::ZERO);
-        -self.gravity.dot(&moment)
+        self.potential_energy_with_base(q, Se3::IDENTITY, SpatialInertia::ZERO)
     }
 
-    /// Total mass and first moment `Σ (R_i h_i + m_i p_i)` in the base frame.
-    fn mass_moment(&self, q: &[S], base: SpatialInertia<S>) -> (S, Vec3<S>) {
+    /// `Uᵢ = −mᵢ g·p − mᵢ g_B·pᵢ − g_B·(Rᵢ hᵢ)` for each link and the base.
+    fn potential_energy_with_base(
+        &self,
+        q: &[S],
+        world_from_base: Se3<S>,
+        base: SpatialInertia<S>,
+    ) -> S {
         self.check(&[q.len()]);
+        let rotation = world_from_base.rotation().to_matrix();
+        let offset = world_from_base.translation();
+        let gravity = rotation.transpose() * self.gravity;
+        let potential = |position: Vec3<S>, mass: S, moment: Vec3<S>| {
+            // Project separately so large lateral offsets cannot erase a local displacement.
+            let energy = -projected_moment(self.gravity, offset, mass)
+                - projected_moment(gravity, position, mass)
+                - gravity.dot(&moment);
+            if energy.is_finite() {
+                return energy;
+            }
+            // Opposing projections may overflow individually but cancel within this body.
+            let world_moment = rotation * (moment + position * mass) + offset * mass;
+            -self.gravity.dot(&world_moment)
+        };
+        let mut energy = potential(Vec3::zeros(), base.mass(), base.first_moment());
         let mut base_from_link = vec![Placement::IDENTITY; self.len()];
-        let mut mass = base.mass();
-        let mut moment = base.first_moment();
         for (i, body) in self.bodies.iter().enumerate() {
             let placement = self.place(i, q[i]);
             let pose =
                 Placement::base_from_link(body.parent.map(|p| &base_from_link[p]), &placement);
             base_from_link[i] = pose;
-            mass += body.inertia.mass();
-            moment += pose.rotation * body.inertia.first_moment()
-                + pose.translation * body.inertia.mass();
+            energy += potential(
+                pose.translation,
+                body.inertia.mass(),
+                pose.rotation * body.inertia.first_moment(),
+            );
         }
-        (mass, moment)
+        energy
     }
 
     /// `T_{λ,i}(q_i) = M_{λ,i} exp(A_i q_i)`.
@@ -681,6 +701,19 @@ impl<S: Scalar> Workspace<S> {
         let x = self.placements[i].twist_to_child_matrix();
         (x.transpose() * condensed * x, self.placements[i].wrench_to_parent(&bias))
     }
+}
+
+/// `m (g·p)` avoids forming moments perpendicular to gravity.
+fn projected_moment<S: Scalar>(gravity: Vec3<S>, position: Vec3<S>, mass: S) -> S {
+    let projection = gravity.dot(&position);
+    if projection.abs() < S::MIN_POSITIVE && mass > S::ONE {
+        // Scale a tiny projection before it underflows, if the force fits.
+        let force = gravity * mass;
+        if force.iter().all(|g| g.is_finite()) {
+            return force.dot(&position);
+        }
+    }
+    mass * projection
 }
 
 /// Two six-term products set the roundoff scale for an articulated inertia projection.

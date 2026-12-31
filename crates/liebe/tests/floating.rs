@@ -185,6 +185,85 @@ fn inverse_dynamics_matches_lagranges_equations_in_a_right_chart() {
 }
 
 #[test]
+fn potential_energy_keeps_a_small_link_displacement() {
+    let mut tree = Tree::<f32>::new();
+    let x = Vec3::unit(0);
+    let offset = Se3::from_translation(Vector([32768.0, 32768.0, 0.0]));
+    let _far = tree.add(None, Screw::prismatic(x), offset).unwrap();
+    let _near = tree.add(None, Screw::prismatic(x), Se3::IDENTITY).unwrap();
+    let point = SpatialInertia::point(1.0, Vec3::zeros());
+    let model = Multibody::new(&tree, &[point; 2], x - Vec3::unit(1));
+    // The offset lies in an equipotential plane. One millimetre is below half an ulp there.
+    let q = [0.0, 0.001];
+    assert_eq!(model.potential_energy(&q), -q[1]);
+    let robot = FloatingBase::new(model, point);
+    assert_eq!(robot.potential_energy((Transform::new(offset), &q)), -q[1]);
+}
+
+#[test]
+fn potential_energy_ignores_overflow_perpendicular_to_gravity() {
+    let mut tree = Tree::<f64>::new();
+    let x = Vec3::unit(0);
+    let offset = Se3::from_translation(Vector([2.0, 1.0, 0.0]));
+    for _ in 0..2 {
+        let _link = tree.add(None, Screw::prismatic(x), offset).unwrap();
+    }
+    let point = SpatialInertia::point(5e307, Vec3::zeros());
+    let model = Multibody::new(&tree, &[point; 2], -Vec3::unit(1));
+    // The combined x moment exceeds f64::MAX. Doubling the y moment is exact.
+    let q = [0.0; 2];
+    assert_eq!(model.potential_energy(&q), 1e308);
+    let robot = FloatingBase::new(model, point);
+    let pose = Transform::new(Se3::from_translation(x * 4.0));
+    assert_eq!(robot.potential_energy((pose, &q)), 1e308);
+}
+
+#[test]
+fn potential_energy_keeps_a_small_local_center_of_mass() {
+    let offset = Se3::from_translation(Vector([32768.0, 32768.0, 0.0]));
+    let mut tree = Tree::<f32>::new();
+    let x = Vec3::unit(0);
+    let _link = tree.add(None, Screw::prismatic(x), offset).unwrap();
+    let point = SpatialInertia::point(1.0, x * 0.001);
+    let model = Multibody::new(&tree, &[point], x - Vec3::unit(1));
+    assert_eq!(model.potential_energy(&[0.0]), -0.001);
+    let robot = FloatingBase::new(model, point);
+    assert_eq!(robot.potential_energy((Transform::new(offset), &[0.0])), -0.002);
+}
+
+#[test]
+fn potential_energy_survives_overflow_and_underflow_of_the_unit_mass_projection() {
+    let x = Vec3::unit(0);
+    // All powers of two. The unweighted product is 2¹²⁰⁰ or 2⁻¹²⁰⁰, while m g = 1.
+    for sign in [1, -1] {
+        let mut tree = Tree::<f64>::new();
+        let distance = 2.0_f64.powi(sign * 500);
+        let offset = Se3::from_translation(x * distance);
+        let _link = tree.add(None, Screw::prismatic(x), offset).unwrap();
+        let point = SpatialInertia::point(2.0_f64.powi(-sign * 700), Vec3::zeros());
+        let model = Multibody::new(&tree, &[point], x * 2.0_f64.powi(sign * 700));
+        assert_eq!(model.potential_energy(&[0.0]), -distance);
+        let robot = FloatingBase::new(model, point);
+        assert_eq!(robot.potential_energy((Transform::new(offset), &[0.0])), -3.0 * distance);
+    }
+}
+
+#[test]
+fn potential_energy_is_zero_at_the_origin_even_when_both_projections_overflow() {
+    let mut tree = Tree::<f64>::new();
+    let x = Vec3::unit(0);
+    let displacement = x * 2.0_f64.powi(500);
+    let offset = Se3::from_translation(displacement);
+    let _link = tree.add(None, Screw::prismatic(x), offset).unwrap();
+    let point = SpatialInertia::point(1.0, -displacement);
+    let gravity = x * 2.0_f64.powi(700);
+    let model = Multibody::new(&tree, &[point], gravity);
+    assert_eq!(model.potential_energy(&[0.0]), 0.0);
+    let robot = FloatingBase::new(Multibody::new(&Tree::new(), &[], gravity), point);
+    assert_eq!(robot.potential_energy((Transform::new(offset), &[])), 0.0);
+}
+
+#[test]
 fn external_wrenches_project_onto_joint_and_base_coordinates() {
     let robot = model(GRAVITY);
     let tree = tree();

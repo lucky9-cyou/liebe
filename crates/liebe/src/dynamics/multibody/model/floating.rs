@@ -454,7 +454,7 @@ impl<S: Scalar> FloatingBase<S> {
             + self.model.link_energy(q, qd, as_link(velocity), &mut twists)
     }
 
-    /// Gravitational potential energy `−g · Σ m_i c_i` relative to the world origin.
+    /// Gravitational potential energy `−Σ m_i g · c_i` relative to the world origin.
     ///
     /// # Panics
     ///
@@ -463,10 +463,7 @@ impl<S: Scalar> FloatingBase<S> {
         &self,
         (world_from_base, q): (Transform<World, Base, Se3<S>>, &[S]),
     ) -> S {
-        let (mass, moment) = self.model.mass_moment(q, self.inertia);
-        let pose = world_from_base.get();
-        let world_moment = pose.rotation() * moment + pose.translation() * mass;
-        -self.model.gravity().dot(&world_moment)
+        self.model.potential_energy_with_base(q, *world_from_base.get(), self.inertia)
     }
 
     /// `[Rᵀ g; 0]` for the world gravity `g`.
