@@ -3,6 +3,7 @@
 mod common;
 pub mod reference;
 
+use common::assert_close;
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{Mat3, Matrix};
 use nalgebra as na;
@@ -51,7 +52,7 @@ proptest! {
     #[test]
     fn rot6d_matches_gram_schmidt((a1, a2) in columns()) {
         let ours = Rot6D::new(vec(&a1), vec(&a2)).to_matrix();
-        assert_close(flat(&ours), flat(&mat(&gram_schmidt(a1, a2))), ulps(64.0));
+        assert_close!(ours, mat(&gram_schmidt(a1, a2)), ulps(64.0));
     }
 
     /// `Rot9D` agrees with the nalgebra-SVD closest rotation. The projection amplifies
@@ -59,13 +60,13 @@ proptest! {
     #[test]
     fn rot9d_matches_closest_rotation(m in projectable()) {
         let ours = Rot9D(m).to_matrix();
-        assert_close(flat(&ours), flat(&mat(&closest_rotation(&na_mat(&m)))), ulps(256.0));
+        assert_close!(ours, mat(&closest_rotation(&na_mat(&m))), ulps(256.0));
     }
 
     /// `Rot6D::from_matrix` followed by `to_matrix` is the identity on rotations.
     #[test]
     fn rot6d_roundtrips_rotations(q in quaternion()) {
-        let r = mat(unit_quaternion(q).to_rotation_matrix().matrix());
-        assert_close(flat(&Rot6D::from_matrix(&r).to_matrix()), flat(&r), ulps(8.0));
+        let r = mat(na_quaternion(q).to_rotation_matrix().matrix());
+        assert_close!(Rot6D::from_matrix(&r).to_matrix(), r, ulps(8.0));
     }
 }

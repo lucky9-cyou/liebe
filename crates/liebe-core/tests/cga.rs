@@ -563,7 +563,7 @@ fn localization_keeps_precision_far_from_the_origin() {
 }
 
 #[test]
-fn f32_smoke() {
+fn f32_sphere_intersection_and_similarity_match_cartesian_geometry() {
     let a = cga::Sphere::new(Vec3::new(0.0_f32, 0.0, 0.0), 2.0);
     let b = cga::Sphere::new(Vec3::new(2.0_f32, 0.0, 0.0), 2.0);
     let c = cga::Sphere::new(Vec3::new(1.0_f32, 1.0, 0.0), 1.5);

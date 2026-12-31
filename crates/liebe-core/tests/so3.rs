@@ -184,7 +184,7 @@ fn from_axis_angle_rotates_x_into_y() {
 }
 
 #[test]
-fn f32_smoke() {
+fn f32_log_jacobian_and_matrix_roundtrips_preserve_rotations() {
     for omega in
         [Vec3::new(0.3f32, -0.2, 0.9), Vec3::new(1e-4, 0.0, -2e-4), Vec3::new(0.0, 3.1, 0.0)]
     {

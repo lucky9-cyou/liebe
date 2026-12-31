@@ -6,6 +6,7 @@
 mod common;
 pub mod reference;
 
+use common::assert_close;
 use liebe_core::{Mat3, Matrix, Vector};
 use proptest::prelude::*;
 use reference::*;
@@ -32,7 +33,7 @@ fn matrix() -> impl Strategy<Value = Mat3<f64>> {
 }
 
 fn rotation(q: [f64; 4]) -> Mat3<f64> {
-    mat(unit_quaternion(q).to_rotation_matrix().matrix())
+    mat(na_quaternion(q).to_rotation_matrix().matrix())
 }
 
 proptest! {
@@ -40,21 +41,21 @@ proptest! {
 
     /// Singular values agree with nalgebra's, relative to `σ₁`.
     #[test]
-    fn singular_values_match(m in matrix()) {
+    fn singular_values_match_nalgebra_relative_to_the_largest(m in matrix()) {
         let ours = m.svd().sigma;
         let mut reference: [f64; 3] = na_mat(&m).singular_values().into();
         reference.sort_by(|a, b| b.total_cmp(a));
         let sigma1 = Vector([reference[0], f64::MIN_POSITIVE]).max_abs();
-        assert_close(ours.0.map(|s| s / sigma1), reference.map(|s| s / sigma1), ulps(32.0));
+        assert_close!(ours.map(|s| s / sigma1), Vector(reference).map(|s| s / sigma1), ulps(32.0));
     }
 
     /// `U diag(σ) Vᵀ` reconstructs `M` to working precision relative to `σ₁`.
     #[test]
-    fn decomposition_reconstructs(m in matrix()) {
+    fn decomposition_reconstructs_the_input_matrix(m in matrix()) {
         let svd = m.svd();
         let rebuilt = svd.u * Matrix::diagonal(&svd.sigma) * svd.v.transpose();
         let sigma1 = Vector([svd.sigma[0], f64::MIN_POSITIVE]).max_abs();
-        assert_close(flat(&((rebuilt - m) * (1.0 / sigma1))), [0.0; 9], ulps(32.0));
+        assert_close!((rebuilt - m) * (1.0 / sigma1), Mat3::zeros(), ulps(32.0));
     }
 
     /// `U` and `V` are orthogonal, also for rank-deficient and zero matrices.
@@ -62,13 +63,13 @@ proptest! {
     fn factors_are_orthogonal(m in matrix()) {
         let svd = m.svd();
         for f in [svd.u, svd.v] {
-            assert_close(flat(&(f.transpose() * f)), flat(&Mat3::identity()), ulps(32.0));
+            assert_close!(f.transpose() * f, Mat3::identity(), ulps(32.0));
         }
     }
 
     /// Singular values are sorted and non-negative.
     #[test]
-    fn singular_values_are_sorted(m in matrix()) {
+    fn singular_values_are_nonnegative_and_descending(m in matrix()) {
         let [a, b, c] = m.svd().sigma.0;
         prop_assert!(a >= b && b >= c && c >= 0.0, "σ = {:?}", [a, b, c]);
     }

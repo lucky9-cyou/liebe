@@ -260,7 +260,7 @@ fn half_turn_screw_roundtrips() {
 }
 
 #[test]
-fn f32_roundtrips() {
+fn f32_log_and_inverse_jacobian_undo_exp_and_its_differential() {
     for theta in [0.0f32, 1e-3, 0.3, 0.5, 2.0, 3.1] {
         let xi = Vector([0.3, -0.7, 1.1, theta * 0.6, -theta * 0.8, 0.0]);
         let back = Se3::exp(xi).log();

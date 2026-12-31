@@ -131,7 +131,7 @@ fn disconnected_error_lists_destination_before_source() {
 }
 
 #[test]
-fn names_parents_and_updates() {
+fn tree_indices_resolve_names_parents_and_updated_poses() {
     let mut s = scene([Se2::IDENTITY; 4]);
     assert_eq!(s.arm.index(), 2);
     assert_eq!(s.tree.find("arm"), Some(s.arm));

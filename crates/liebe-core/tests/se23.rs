@@ -9,9 +9,9 @@ use liebe_core::numeric::central_difference;
 use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Se3, Se23, So3, Vector};
 use proptest::prelude::*;
 
-type Tangent = Vector<f64, 9>;
+type Xi = Vector<f64, 9>;
 
-fn tangent(angles: impl Strategy<Value = f64>) -> impl Strategy<Value = Tangent> {
+fn tangent(angles: impl Strategy<Value = f64>) -> impl Strategy<Value = Xi> {
     (any_vector::<6>(3.0), rotation_vector(angles))
         .prop_map(|(columns, omega)| Vector::concat(columns, omega))
 }
@@ -22,7 +22,7 @@ fn any_pose() -> impl Strategy<Value = Se23<f64>> {
 }
 
 /// `ξ^ = [[[ω]×, v, p], [0, 0, 0], [0, 0, 0]]`.
-fn hat(xi: Tangent) -> Matrix<f64, 5, 5> {
+fn hat(xi: Xi) -> Matrix<f64, 5, 5> {
     let [vx, vy, vz, px, py, pz, x, y, z] = xi.0;
     Matrix([[0.0, -z, y, vx, px], [z, 0.0, -x, vy, py], [-y, x, 0.0, vz, pz], [0.0; 5], [0.0; 5]])
 }
@@ -171,8 +171,8 @@ proptest! {
 
 #[test]
 fn identity_has_zero_log() {
-    assert_eq!(Se23::<f64>::IDENTITY.log(), Tangent::zeros());
-    assert_eq!(Se23::exp(Tangent::zeros()), Se23::IDENTITY);
+    assert_eq!(Se23::<f64>::IDENTITY.log(), Xi::zeros());
+    assert_eq!(Se23::exp(Xi::zeros()), Se23::IDENTITY);
 }
 
 #[test]

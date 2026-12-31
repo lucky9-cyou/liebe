@@ -6,7 +6,7 @@
 mod common;
 pub mod reference;
 
-use common::sim3_tangent;
+use common::{assert_close, sim3_tangent};
 use liebe_core::linalg::max_abs;
 use liebe_core::{LieGroup, Sim3, So3, Vector};
 use nalgebra as na;
@@ -23,7 +23,7 @@ fn similarity() -> impl Strategy<Value = Sim3<f64>> {
 fn na_similarity(g: &Sim3<f64>) -> na::Similarity3<f64> {
     na::Similarity3::from_parts(
         na::Translation3::from(na_vec(g.translation())),
-        unit_quaternion(g.rotation().quaternion()),
+        na_quaternion(g.rotation().quaternion()),
         g.scale(),
     )
 }
@@ -44,7 +44,7 @@ fn tangent() -> impl Strategy<Value = Vector<f64, 7>> {
     let sigma =
         prop_oneof![Just(0.0), -1e-12..1e-12f64, -1e-3..1e-3f64, -5.0..5.0f64, -14.0..14.0f64];
     let v = (unit_axis(), (-3.0..=3.0f64).prop_map(|e| 10f64.powf(e))).prop_map(|(a, r)| a * r);
-    (v, rotation_vector(), sigma).prop_map(|(v, omega, sigma)| sim3_tangent(v, omega, sigma))
+    (v, stress_rotation_vector(), sigma).prop_map(|(v, omega, sigma)| sim3_tangent(v, omega, sigma))
 }
 
 proptest! {
@@ -52,7 +52,7 @@ proptest! {
 
     /// `p ↦ sRp + t` agrees with nalgebra's `transform_point`.
     #[test]
-    fn action_matches(g in similarity(), p in wide_vector()) {
+    fn point_action_matches_nalgebra_similarity(g in similarity(), p in wide_vector()) {
         let reference = na_similarity(&g).transform_point(&na::Point3::from(na_vec(p)));
         let magnitude = g.scale() * p.norm() + g.translation().norm();
         assert_relative(g * p, vec(&reference.coords), magnitude, ulps(16.0));
@@ -60,7 +60,7 @@ proptest! {
 
     /// Composition agrees with nalgebra in rotation, translation and scale.
     #[test]
-    fn composition_matches(a in similarity(), b in similarity()) {
+    fn composition_matches_nalgebra_similarity(a in similarity(), b in similarity()) {
         let (ours, reference) = (a * b, na_similarity(&a) * na_similarity(&b));
         assert_same_rotation(ours.rotation().quaternion(), wxyz(&reference.isometry.rotation), ulps(8.0));
         let magnitude = a.scale() * b.translation().norm() + a.translation().norm();
@@ -70,7 +70,7 @@ proptest! {
 
     /// The inverse agrees with nalgebra's.
     #[test]
-    fn inverse_matches(g in similarity()) {
+    fn inverse_matches_nalgebra_similarity(g in similarity()) {
         let (ours, reference) = (g.inverse(), na_similarity(&g).inverse());
         assert_same_rotation(ours.rotation().quaternion(), wxyz(&reference.isometry.rotation), ulps(8.0));
         let magnitude = g.translation().norm() / g.scale();
@@ -90,7 +90,12 @@ proptest! {
     /// f32 `exp` stays within a few f32 ulps of the f64 result, including across the
     /// unit-disc switch `|σ + iθ| = 1` of the `W(σ, θ)` coefficients.
     #[test]
-    fn exp_f32_tracks_f64(axis in unit_axis(), radius in 0.9..1.1f64, angle in 0.0..core::f64::consts::TAU, v in unit_axis()) {
+    fn f32_exp_tracks_f64_at_the_unit_disc_boundary(
+        axis in unit_axis(),
+        radius in 0.9..1.1f64,
+        angle in 0.0..core::f64::consts::TAU,
+        v in unit_axis(),
+    ) {
         let (sigma, theta) = (radius * angle.cos(), (radius * angle.sin()).abs());
         let zeta = Vector(sim3_tangent(v, axis * theta, sigma).0.map(|x| x as f32));
         let ours = Sim3::<f32>::exp(zeta);
@@ -115,9 +120,9 @@ proptest! {
         let back = Sim3::new(So3::from_matrix(&rotation), t, s).log();
         let tol = ulps(16.0) * (1.0 + zeta[6].abs() + theta);
         let v_norm = zeta.segment::<3>(0).norm();
-        let v_error = [0, 1, 2].map(|i| (back[i] - zeta[i]) / v_norm);
-        assert_close(v_error, [0.0; 3], tol);
-        assert_close(back.segment::<4>(3).0, zeta.segment(3).0, tol);
+        let v_error = (back - zeta).segment::<3>(0).map(|x| x / v_norm);
+        assert_close!(v_error, Vector::zeros(), tol);
+        assert_close!(back.segment::<4>(3), zeta.segment::<4>(3), tol);
     }
 }
 
@@ -130,7 +135,7 @@ fn check_exponential(zeta: Vector<f64, 7>) {
     let norm = 1.0 + zeta[6].abs() + zeta.segment::<3>(3).norm();
     let tol = ulps(16.0) * norm;
     let scale = max_abs([1.0, s]);
-    assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * scale);
+    assert_close!(g.rotation().to_matrix() * s, s_r, tol * scale);
     let v_norm = zeta.segment::<3>(0).norm();
     assert_relative(g.translation(), t, v_norm * scale, tol);
 }

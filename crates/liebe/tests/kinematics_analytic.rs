@@ -357,7 +357,7 @@ fn f32_solutions_reproduce_the_pose() {
 /// `cargo test --release -p liebe --test kinematics_analytic -- --ignored --nocapture`
 #[test]
 #[ignore = "timing report"]
-fn analytic_ik_report() {
+fn analytic_ik_measures_pose_recovery_and_compares_runtime_with_dls() {
     use std::time::Instant;
 
     fn report(name: &str, chain: &Chain<f64, 6>, solve: impl Fn(&Se3<f64>) -> usize) {

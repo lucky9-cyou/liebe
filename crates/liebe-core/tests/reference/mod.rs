@@ -6,25 +6,18 @@ use liebe_core::{Mat3, Matrix, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
 
-use crate::common::stress_angle;
 pub use crate::common::unit_axis;
+use crate::common::{assert_close, stress_angle};
 
 /// `k` units in the last place at magnitude 1, the unit every tolerance here is stated in.
 pub const fn ulps(k: f64) -> f64 {
     k * f64::EPSILON
 }
 
-/// Asserts `|a − b|∞ ≤ tol`, printing both sides on failure.
-#[track_caller]
-pub fn assert_close<const N: usize>(a: [f64; N], b: [f64; N], tol: f64) {
-    let err = (Vector(a) - Vector(b)).max_abs();
-    assert!(err <= tol, "|a − b|∞ = {err:e} > {tol:e}\n  a = {a:?}\n  b = {b:?}");
-}
-
 /// Asserts `|a − b| ≤ tol · scale` component-wise.
 #[track_caller]
 pub fn assert_relative(a: Vec3<f64>, b: Vec3<f64>, scale: f64, tol: f64) {
-    assert_close((a - b).0.map(|x| x / scale), [0.0; 3], tol);
+    assert_close!((a - b).map(|x| x / scale), Vec3::zeros(), tol);
 }
 
 /// Asserts that two quaternions `[w, x, y, z]` are the same rotation: equal up to `q ≡ −q`.
@@ -32,7 +25,7 @@ pub fn assert_relative(a: Vec3<f64>, b: Vec3<f64>, scale: f64, tol: f64) {
 pub fn assert_same_rotation(a: [f64; 4], b: [f64; 4], tol: f64) {
     let dot: f64 = (0..4).map(|i| a[i] * b[i]).sum();
     let b = if dot < 0.0 { b.map(|x| -x) } else { b };
-    assert_close(a, b, tol);
+    assert_close!(Vector(a), Vector(b), tol);
 }
 
 // ---- liebe ↔ nalgebra ----------------------------------------------------------------------
@@ -43,7 +36,7 @@ pub fn wxyz(q: &na::UnitQuaternion<f64>) -> [f64; 4] {
 }
 
 /// nalgebra unit quaternion from liebe `[w, x, y, z]`.
-pub fn unit_quaternion([w, x, y, z]: [f64; 4]) -> na::UnitQuaternion<f64> {
+pub fn na_quaternion([w, x, y, z]: [f64; 4]) -> na::UnitQuaternion<f64> {
     na::UnitQuaternion::new_normalize(na::Quaternion::new(w, x, y, z))
 }
 
@@ -65,11 +58,6 @@ pub fn na_mat(m: &Mat3<f64>) -> na::Matrix3<f64> {
 /// liebe matrix from a nalgebra matrix.
 pub fn mat(m: &na::Matrix3<f64>) -> Mat3<f64> {
     Matrix::from_fn(|i, j| m[(i, j)])
-}
-
-/// Flattens a 3 × 3 matrix row by row, for [`assert_close`].
-pub fn flat(m: &Mat3<f64>) -> [f64; 9] {
-    core::array::from_fn(|k| m[k / 3][k % 3])
 }
 
 /// `[ω]×` as a nalgebra matrix.
@@ -94,7 +82,7 @@ pub fn left_jacobian_series(omega: &na::Vector3<f64>) -> na::Matrix3<f64> {
 // ---- Strategies ----------------------------------------------------------------------------
 
 /// A rotation vector `θ · axis` with `θ` from [`stress_angle`].
-pub fn rotation_vector() -> impl Strategy<Value = Vec3<f64>> {
+pub fn stress_rotation_vector() -> impl Strategy<Value = Vec3<f64>> {
     crate::common::rotation_vector(stress_angle())
 }
 

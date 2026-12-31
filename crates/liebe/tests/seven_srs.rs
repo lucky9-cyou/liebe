@@ -154,7 +154,7 @@ fn undefined_swivels_and_unreachable_targets_give_no_solutions() {
 }
 
 #[test]
-fn every_axis_is_checked() {
+fn constructor_rejects_nonrevolute_and_misaligned_axes() {
     let arm = arm7();
     let screws = *arm.screws();
     let z = Vec3::unit(2);

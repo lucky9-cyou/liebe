@@ -4,6 +4,7 @@
 mod common;
 pub mod reference;
 
+use common::assert_close;
 use liebe_core::linalg::max_abs;
 use liebe_core::{Bivector, Motor, Point, So3, Vec3, Vector};
 use nalgebra as na;
@@ -13,14 +14,13 @@ use reference::*;
 /// A unit motor and the same rigid motion in nalgebra.
 fn rigid_motion() -> impl Strategy<Value = (Motor<f64>, na::Isometry3<f64>)> {
     (quaternion(), wide_vector()).prop_map(|(q, t)| {
-        let iso = na::Isometry3::from_parts(na::Translation3::from(na_vec(t)), unit_quaternion(q));
+        let iso = na::Isometry3::from_parts(na::Translation3::from(na_vec(t)), na_quaternion(q));
         (Motor::new(So3::from_quaternion(q), t), iso)
     })
 }
 
-/// `motor * p` on a Euclidean point, back in Cartesian coordinates.
-fn act(m: &Motor<f64>, p: Vec3<f64>) -> Vec3<f64> {
-    (*m * Point::new(p[0], p[1], p[2])).xyz()
+const fn point(Vector([x, y, z]): Vec3<f64>) -> Point<f64> {
+    Point::new(x, y, z)
 }
 
 /// `[[[ω]×, v], [0, 0]]`, the 4 × 4 matrix of `ξ = [v; ω]` in `se(3)`.
@@ -35,7 +35,7 @@ fn algebra_matrix(xi: &Vector<f64, 6>) -> na::Matrix4<f64> {
 fn twist() -> impl Strategy<Value = Vector<f64, 6>> {
     let v = (unit_axis(), (-3.0..=3.0f64).prop_map(|e| 10f64.powf(e))).prop_map(|(a, r)| a * r);
     let v = prop_oneof![Just(Vector([0.0; 3])), v];
-    (v, rotation_vector()).prop_map(|(v, w)| Vector::concat(v, w))
+    (v, stress_rotation_vector()).prop_map(|(v, w)| Vector::concat(v, w))
 }
 
 proptest! {
@@ -46,7 +46,7 @@ proptest! {
     fn action_matches_isometry((m, iso) in rigid_motion(), p in wide_vector()) {
         let reference = vec(&iso.transform_point(&na::Point3::from(na_vec(p))).coords);
         let magnitude = p.norm() + iso.translation.vector.norm();
-        assert_relative(act(&m, p), reference, magnitude, ulps(32.0));
+        assert_relative((m * point(p)).xyz(), reference, magnitude, ulps(32.0));
     }
 
     /// Motor composition agrees with isometry composition, as an action on points.
@@ -54,7 +54,7 @@ proptest! {
     fn composition_matches_isometry((a, ia) in rigid_motion(), (b, ib) in rigid_motion(), p in wide_vector()) {
         let reference = vec(&(ia * ib).transform_point(&na::Point3::from(na_vec(p))).coords);
         let magnitude = p.norm() + ib.translation.vector.norm() + ia.translation.vector.norm();
-        assert_relative(act(&(a * b), p), reference, magnitude, ulps(64.0));
+        assert_relative((a * b * point(p)).xyz(), reference, magnitude, ulps(64.0));
     }
 
     /// `quaternion()` and `translation()` recover the isometry's parts.
@@ -73,7 +73,7 @@ proptest! {
         let t = reference.fixed_view::<3, 1>(0, 3).into_owned();
         let expected = vec(&(r * na_vec(p) + t));
         let magnitude = p.norm() + max_abs([1.0, xi.segment::<3>(0).norm()]);
-        assert_relative(act(&Motor::exp(Bivector::from_twist(xi)), p), expected, magnitude, ulps(64.0));
+        assert_relative((Motor::exp(Bivector::from_twist(xi)) * point(p)).xyz(), expected, magnitude, ulps(64.0));
     }
 
     /// `log` inverts the independent Padé exponential (off the half turn, where `log` is
@@ -88,6 +88,6 @@ proptest! {
         let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
         let back = Motor::new(So3::from_quaternion(q), t).log().twist();
         let scale = max_abs([1.0, xi.segment::<3>(0).norm()]);
-        assert_close(back.0.map(|x| x / scale), xi.0.map(|x| x / scale), ulps(32.0));
+        assert_close!(back.map(|x| x / scale), xi.map(|x| x / scale), ulps(32.0));
     }
 }

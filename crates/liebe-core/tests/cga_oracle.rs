@@ -98,31 +98,31 @@ fn check_geometry<S: OracleScalar>() {
 }
 
 #[test]
-fn products_outer_products_joins_and_duals() {
+fn f64_products_joins_and_duals_match_the_lean_oracle() {
     check_products::<f64>();
 }
 
 #[test]
-fn products_outer_products_joins_and_duals_in_f32() {
+fn f32_products_joins_and_duals_match_the_lean_oracle() {
     check_products::<f32>();
 }
 
 #[test]
-fn sandwiches_of_general_even_elements() {
+fn f64_even_versor_sandwiches_match_the_lean_oracle() {
     check_sandwiches::<f64>();
 }
 
 #[test]
-fn sandwiches_of_general_even_elements_in_f32() {
+fn f32_even_versor_sandwiches_match_the_lean_oracle() {
     check_sandwiches::<f32>();
 }
 
 #[test]
-fn translators_rotors_dilators_and_similarities() {
+fn f64_similarities_and_point_distances_match_the_lean_oracle() {
     check_geometry::<f64>();
 }
 
 #[test]
-fn translators_rotors_dilators_and_similarities_in_f32() {
+fn f32_similarities_and_point_distances_match_the_lean_oracle() {
     check_geometry::<f32>();
 }
