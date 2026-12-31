@@ -5,7 +5,10 @@ import LiebeProofs.LieSim3
 ## `Rot6D`
 Gram–Schmidt `b₁ = a₁/‖a₁‖`, `u₂ = a₂ − (b₁·a₂) b₁`, `b₂ = u₂/‖u₂‖`, `b₃ = b₁ × b₂`.
 Norms enter as witnesses `n` with `n² ‖x‖² = 1`, so nondegeneracy is a hypothesis and every
-step is a ring identity.
+step is a ring identity. `rot6d_derivative` lifts the two witnesses along any direction
+with `ε² = 0`. `rot6d_vjp` proves that the Rust pullback is adjoint to this first-order map.
+The oracle uses positive inverse norms. Floating-point guards and fallback directions are
+outside these identities.
 
 ## `Rot9D`
 `M = U Σ Vᵀ`, `d = sign det(UVᵀ)`, `R = U diag(1, 1, d) Vᵀ`, so `M = R S` with
@@ -28,6 +31,11 @@ namespace Liebe.Rot
 open Liebe.Lie
 
 variable {α : Type} [Lean.Grind.CommRing α]
+
+/-- Frobenius inner product `⟨A, B⟩ = Σ Aᵢⱼ Bᵢⱼ`. -/
+def M3.inner (a b : M3 α) : α :=
+  a.a₁₁ * b.a₁₁ + a.a₁₂ * b.a₁₂ + a.a₁₃ * b.a₁₃ + a.a₂₁ * b.a₂₁ + a.a₂₂ * b.a₂₂ +
+  a.a₂₃ * b.a₂₃ + a.a₃₁ * b.a₃₁ + a.a₃₂ * b.a₃₂ + a.a₃₃ * b.a₃₃
 
 /-! ## `Rot6D` -/
 
@@ -86,6 +94,133 @@ theorem rot6d_orthonormal (a₁ a₂ : V3 α) (n₁ n₂ : α) (h₁ : n₁ * n�
   refine ⟨e₁, e₂, e₃, e₁₂, o₁, o₂, ?_⟩
   exact e₃
 
+/-! ### First-order Gram–Schmidt -/
+
+/-- In exact arithmetic the second projection used by Rust leaves the residual unchanged.
+This also applies to the perturbed unit vector in `rot6d_derivative`. -/
+theorem residual_twice (b a : V3 α) (hb : dot b b = 1) :
+    residual b (residual b a) = residual b a := by
+  have along : dot b (residual b a) = dot b a - dot b b * dot b a := by
+    simp only [residual, dot, V3.sub, V3.smul]; grind
+  rw [hb] at along
+  rw [residual, along]
+  lin_ring
+
+/-- `db = n(I − bbᵀ) dx` for `b = nx`, `n = 1/‖x‖`. -/
+def normalizedDerivative (b : V3 α) (n : α) (dx : V3 α) : V3 α :=
+  (residual b dx).smul n
+
+/-- Lifting `x` to `x + ε dx` lifts the inverse norm to `n − ε n²(b · dx)`.
+The lifted witness still normalizes the perturbed vector. -/
+theorem normalization_derivative (x dx : V3 α) (n ε : α) (h : n * n * dot x x = 1)
+    (hε : ε * ε = 0) :
+    let b := x.smul n
+    let x' := x.add (dx.smul ε)
+    let n' := n - ε * (n * n * dot b dx)
+    n' * n' * dot x' x' = 1 ∧ x'.smul n' = b.add ((normalizedDerivative b n dx).smul ε) := by
+  intro b x' n'
+  have unit : dot b b = 1 := by
+    simp only [b, dot, V3.smul] at h ⊢; grind
+  have tangent : dot b (normalizedDerivative b n dx) = 0 := by
+    have : dot b (normalizedDerivative b n dx) = n * (dot b dx - dot b b * dot b dx) := by
+      simp only [normalizedDerivative, residual, dot, V3.smul, V3.sub]; grind
+    rw [this, unit]; grind
+  have lift : x'.smul n' = b.add ((normalizedDerivative b n dx).smul ε) := by
+    simp only [x', n', b, normalizedDerivative, residual]; lin_ring
+  refine ⟨?_, lift⟩
+  have norm : n' * n' * dot x' x' = dot (x'.smul n') (x'.smul n') := by
+    simp only [dot, V3.smul]; grind
+  have expand (v dv : V3 α) :
+      dot (v.add (dv.smul ε)) (v.add (dv.smul ε)) = dot v v + 2 * ε * dot v dv := by
+    simp only [dot, V3.add, V3.smul]; grind
+  rw [norm, lift, expand, unit, tangent]; grind
+
+/-- `du = da − db (b · a) − b (db · a + b · da)` for `u = (I − bbᵀ) a`. -/
+def residualDerivative (b a db da : V3 α) : V3 α :=
+  (da.sub (db.smul (dot b a))).sub (b.smul (dot db a + dot b da))
+
+private theorem perturb_residual (b a db da : V3 α) (ε : α) (hε : ε * ε = 0) :
+    residual (b.add (db.smul ε)) (a.add (da.smul ε)) =
+      (residual b a).add ((residualDerivative b a db da).smul ε) := by
+  simp only [residual, residualDerivative, dot]; lin_ring
+
+/-- `dR = [db₁, db₂, db₁ × b₂ + b₁ × db₂]` for the input direction `[da₁; da₂]`. -/
+def gramSchmidtDerivative (a₁ a₂ : V3 α) (n₁ n₂ : α) (da₁ da₂ : V3 α) : Frame α :=
+  let f := gramSchmidt a₁ a₂ n₁ n₂
+  let db₁ := normalizedDerivative f.b₁ n₁ da₁
+  let du₂ := residualDerivative f.b₁ a₂ db₁ da₂
+  let db₂ := normalizedDerivative f.b₂ n₂ du₂
+  ⟨db₁, db₂, (db₁.cross f.b₂).add (f.b₁.cross db₂)⟩
+
+/-- Over the dual numbers (`ε² = 0`), the two inverse norms lift to witnesses for the
+perturbed input and `gramSchmidt` gives `R + ε dR`. Both norms must be invertible. -/
+theorem rot6d_derivative (a₁ a₂ : V3 α) (n₁ n₂ : α) (da₁ da₂ : V3 α) (ε : α)
+    (h₁ : n₁ * n₁ * dot a₁ a₁ = 1)
+    (h₂ : n₂ * n₂ * dot (residual (a₁.smul n₁) a₂) (residual (a₁.smul n₁) a₂) = 1)
+    (hε : ε * ε = 0) :
+    let f := gramSchmidt a₁ a₂ n₁ n₂
+    let df := gramSchmidtDerivative a₁ a₂ n₁ n₂ da₁ da₂
+    let a₁' := a₁.add (da₁.smul ε)
+    let a₂' := a₂.add (da₂.smul ε)
+    let du₂ := residualDerivative f.b₁ a₂ df.b₁ da₂
+    let n₁' := n₁ - ε * (n₁ * n₁ * dot f.b₁ da₁)
+    let n₂' := n₂ - ε * (n₂ * n₂ * dot f.b₂ du₂)
+    let u₂' := residual (a₁'.smul n₁') a₂'
+    n₁' * n₁' * dot a₁' a₁' = 1 ∧ n₂' * n₂' * dot u₂' u₂' = 1 ∧
+    (gramSchmidt a₁' a₂' n₁' n₂').matrix = f.matrix.add (df.matrix.smul ε) := by
+  intro f df a₁' a₂' du₂ n₁' n₂' u₂'
+  let u₂ := residual f.b₁ a₂
+  have ⟨unit₁, lift₁⟩ := normalization_derivative a₁ da₁ n₁ ε h₁ hε
+  have ⟨unit₂, lift₂⟩ := normalization_derivative u₂ du₂ n₂ ε h₂ hε
+  have liftU : u₂' = u₂.add (du₂.smul ε) := by
+    unfold u₂'
+    erw [lift₁]
+    exact perturb_residual f.b₁ a₂ df.b₁ da₂ ε hε
+  refine ⟨unit₁, ?_, ?_⟩
+  · rw [liftU]
+    exact unit₂
+  · unfold u₂' at liftU
+    dsimp only [gramSchmidt]
+    erw [liftU, lift₁, lift₂]
+    simp only [u₂, du₂, Frame.matrix, f, df, gramSchmidtDerivative, gramSchmidt]
+    lin_ring
+
+/-! ### The `Rot6D` pullback -/
+
+/-- `[∂L/∂a₁; ∂L/∂a₂]` for the upstream columns `G = [g₁, g₂, g₃]`. -/
+def gramSchmidtGradient (a₁ a₂ : V3 α) (n₁ n₂ : α) (g : Frame α) : V3 α × V3 α :=
+  let f := gramSchmidt a₁ a₂ n₁ n₂
+  let gb₂ := g.b₂.add (g.b₃.cross f.b₁)
+  let gu₂ := normalizedDerivative f.b₂ n₂ gb₂
+  let along := dot f.b₁ gu₂
+  let ga₂ := gu₂.sub (f.b₁.smul along)
+  let gb₁ := ((g.b₁.add (f.b₂.cross g.b₃)).sub (a₂.smul along)).sub (gu₂.smul (dot f.b₁ a₂))
+  (normalizedDerivative f.b₁ n₁ gb₁, ga₂)
+
+private theorem cross_pullback (g : Frame α) (b₁ b₂ db₁ db₂ : V3 α) :
+    M3.inner g.matrix (Frame.matrix ⟨db₁, db₂, (db₁.cross b₂).add (b₁.cross db₂)⟩) =
+      dot (g.b₁.add (b₂.cross g.b₃)) db₁ + dot (g.b₂.add (g.b₃.cross b₁)) db₂ := by
+  simp only [Frame.matrix, M3.inner, dot, V3.cross, V3.add]; grind
+
+private theorem normalized_self_adjoint (b : V3 α) (n : α) (g dx : V3 α) :
+    dot g (normalizedDerivative b n dx) = dot (normalizedDerivative b n g) dx := by
+  simp only [normalizedDerivative, residual, dot, V3.smul, V3.sub]; grind
+
+private theorem residual_pullback (b a db da gb gu : V3 α) :
+    dot gb db + dot gu (residualDerivative b a db da) =
+      dot ((gb.sub (a.smul (dot b gu))).sub (gu.smul (dot b a))) db + dot (residual b gu) da := by
+  simp only [residualDerivative, residual, dot, V3.smul, V3.sub]; grind
+
+/-- `⟨G, dR⟩ = ga₁ · da₁ + ga₂ · da₂` in every input direction. This adjoint identity
+is polynomial. The two norm witnesses in `rot6d_derivative` make `dR` the derivative. -/
+theorem rot6d_vjp (a₁ a₂ : V3 α) (n₁ n₂ : α) (g : Frame α) (da₁ da₂ : V3 α) :
+    let df := gramSchmidtDerivative a₁ a₂ n₁ n₂ da₁ da₂
+    let ga := gramSchmidtGradient a₁ a₂ n₁ n₂ g
+    M3.inner g.matrix df.matrix = dot ga.1 da₁ + dot ga.2 da₂ := by
+  dsimp only [gramSchmidtDerivative, gramSchmidtGradient]
+  rw [cross_pullback, normalized_self_adjoint _ n₂, residual_pullback, normalized_self_adjoint]
+  rfl
+
 /-! ## `Rot9D` -/
 
 namespace M3
@@ -102,11 +237,6 @@ def diag (s₁ s₂ s₃ : α) : M3 α := ⟨s₁, 0, 0, 0, s₂, 0, 0, 0, s₃�
 
 /-- The skew matrix with upper triangle `(x₁₂, x₁₃, x₂₃)`. -/
 def skewOf (x₁₂ x₁₃ x₂₃ : α) : M3 α := ⟨0, x₁₂, x₁₃, -x₁₂, 0, x₂₃, -x₁₃, -x₂₃, 0⟩
-
-/-- Frobenius inner product `⟨A, B⟩ = Σ Aᵢⱼ Bᵢⱼ`. -/
-def inner (a b : M3 α) : α :=
-  a.a₁₁ * b.a₁₁ + a.a₁₂ * b.a₁₂ + a.a₁₃ * b.a₁₃ + a.a₂₁ * b.a₂₁ + a.a₂₂ * b.a₂₂ +
-  a.a₂₃ * b.a₂₃ + a.a₃₁ * b.a₃₁ + a.a₃₂ * b.a₃₂ + a.a₃₃ * b.a₃₃
 
 /-- The componentwise solution `Xᵢⱼ = Cᵢⱼ wᵢⱼ` of `Σ̃X + XΣ̃ = C` for skew `C`. -/
 def solve (c : M3 α) (w₁₂ w₁₃ w₂₃ : α) : M3 α :=

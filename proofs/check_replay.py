@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 # These fields describe rounding and truncation. They are not kernel results.
-METADATA = {"bound", "condition", "condition_r", "truncation"}
+METADATA = {"bound", "condition", "condition_r", "condition_sq", "truncation"}
 
 
 def expected_fields(directory):

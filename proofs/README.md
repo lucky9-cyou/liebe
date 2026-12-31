@@ -63,7 +63,13 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   neutral leading/trailing factors that make the curve `C²` across knots.
 - `SplineJacobian.lean`: the four §5.2 control-point Jacobians under right perturbation.
 - `So3Jacobian.lean`: `J_l(ω) J_l⁻¹(ω) = I` from the half-angle relations of the coefficients.
-- `Rot.lean`: `Rot6D` is orthonormal with `det = 1`; the `Rot9D` Sylvester solution, the
+- `Rot.lean` verifies orthonormality and positive orientation for `Rot6D`.
+  With inverse norms for both nonzero columns after projection, it verifies
+  the directional derivative over dual numbers and the VJP adjoint identity.
+  The oracle takes six directional derivatives to check the Rust pullback.
+  Its tolerance is `8 + 8‖a₂‖/‖u₂‖` ulp, where u₂ is the orthogonal residual.
+  The degenerate fallback is outside the theorem.
+- The same file verifies the `Rot9D` Sylvester solution, the
   first-order polar decomposition `dM = dR S + R dS`, and the exact VJP
   `⟨G, dR⟩ = ⟨R V Ω Vᵀ, dM⟩`.
 - `Series.lean`: the small-angle Taylor coefficients in `series.rs` and §3.4, recomputed from

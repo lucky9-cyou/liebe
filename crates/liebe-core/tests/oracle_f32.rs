@@ -306,6 +306,17 @@ fn exponentials_and_half_turns_match_the_oracle_in_f32() {
 
 // ---- Learning representations -------------------------------------------------------------------
 
+/// The same projection error budget as `rot6d_vjp_matches_the_oracle`, in f32 ulps.
+#[test]
+fn rot6d_vjp_matches_the_oracle_in_f32() {
+    for_each_case("rot6d", |c| {
+        let rot = Rot6D::new(vec3(c.input_f32("a1")), vec3(c.input_f32("a2")));
+        let kappa = c.output_scalar("condition_sq").sqrt();
+        let gradient = rot.vjp(&mat3(c.input_f32("grad")));
+        c.check_f32("gradient", gradient.0, 8.0 + 8.0 * kappa);
+    });
+}
+
 #[test]
 fn rotation_representations_match_the_oracle_in_f32() {
     for_each_case("rot6d", |c| {

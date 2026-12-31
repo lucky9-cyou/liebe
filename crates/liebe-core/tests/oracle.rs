@@ -210,6 +210,19 @@ fn rot6d_matches_the_oracle() {
     });
 }
 
+/// Projecting `a₂` incurs error on the scale of `‖a₂‖`. Normalizing that residual
+/// amplifies it by `κ = ‖a₂‖ / ‖u₂‖`. Budget 8 ulp per normalization, with the second
+/// weighted by `κ` to cover its contribution to both gradient blocks.
+#[test]
+fn rot6d_vjp_matches_the_oracle() {
+    for_each_case("rot6d", |c| {
+        let rot = Rot6D::new(vec3(c.input("a1")), vec3(c.input("a2")));
+        let kappa = c.output_scalar("condition_sq").sqrt();
+        let gradient = rot.vjp(&mat3(c.input("grad")));
+        c.check("gradient", gradient.0, 8.0 + 8.0 * kappa);
+    });
+}
+
 /// `M = R V Σ̃ Vᵀ` is exact in Lean but rounded on the way into `f64`, so the projection sees a
 /// relative perturbation `‖δM‖/σ₁ ≲ ε`. First-order perturbation of the polar factor amplifies
 /// it by `κ = σ₁ / min(σ̃ᵢ + σ̃ⱼ)` in `R` and by `κ²` in the VJP, whose Sylvester solve divides by

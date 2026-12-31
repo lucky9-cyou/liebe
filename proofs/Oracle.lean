@@ -396,7 +396,9 @@ def orthogonalPairs : List (List Rat × List Rat) :=
   [([2, 3, 6], [3, -6, 2]), ([2, 3, 6], [6, 2, -3]), ([1, 4, 8], [4, 7, -4]),
    ([2, 6, 9], [6, 7, -6]), ([4, 4, 7], [1, -8, 4]), ([3, 4, 12], [4, -3, 0])]
 
-/-- `Rot6D` Gram–Schmidt (`Rot.gramSchmidt`) on inputs with rational norms. -/
+/-- `Rot6D` Gram–Schmidt and `⟨G, dR⟩` along all six input basis directions.
+The fixture evaluates the forward derivative independently of the reverse pass.
+The squared ratio `‖a₂‖²/‖u₂‖²` is rational even when `‖a₂‖` is irrational. -/
 def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
   let (a, p) ← choose orthogonalPairs
   let flip ← signed 1
@@ -409,12 +411,23 @@ def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
   let u₂ := Rot.residual (a₁.smul n₁) a₂
   let n₂ := 1 / (ratSqrt? (Rot.dot u₂ u₂)).get!
   let f := Rot.gramSchmidt a₁ a₂ n₁ n₂
+  -- Seed G separately to keep the original 24 input pairs unchanged.
+  let columns := ((dyadics 9).run i).1
+  let g : Rot.Frame Rat := ⟨v3Of columns, v3Of (columns.drop 3), v3Of (columns.drop 6)⟩
+  let gradient := (List.range 6).map fun k =>
+    let e := basisVector 6 k
+    let df := Rot.gramSchmidtDerivative a₁ a₂ n₁ n₂ (v3Of e) (v3Of (e.drop 3))
+    Rot.M3.inner g.matrix df.matrix
+  let (ga₁, ga₂) := Rot.gramSchmidtGradient a₁ a₂ n₁ n₂ g
   return {
     name := s!"rot6d/{i}"
-    inputs := [("a1", a), ("a2", v3List a₂)]
-    outputs := [("matrix", m3List f.matrix)]
+    inputs := [("a1", a), ("a2", v3List a₂), ("grad", m3List g.matrix)]
+    outputs := [("matrix", m3List f.matrix), ("gradient", gradient),
+      ("condition_sq", [n₂ * n₂ * Rot.dot a₂ a₂])]
     checks := [("hypothesis h₁", n₁ * n₁ * Rot.dot a₁ a₁ == 1),
-      ("hypothesis h₂", n₂ * n₂ * Rot.dot u₂ u₂ == 1), ("det = 1", f.det == 1)] }
+      ("hypothesis h₂", n₂ * n₂ * Rot.dot u₂ u₂ == 1), ("det = 1", f.det == 1),
+      ("positive inverse norms", n₁ > 0 && n₂ > 0),
+      ("forward and reverse derivatives", gradient == v3List ga₁ ++ v3List ga₂)] }
 
 /-- `Rot9D`: `M = R V Σ̃ Vᵀ` with exact rotations, the projection `R` and the gradient
 `Rot.gradient` for a dyadic upstream gradient `G`. -/
@@ -999,7 +1012,7 @@ def categories : List (String × String × List Case) :=
    ("adjoint", "SE(3) and Sim(3) adjoint matrices, row-major, tangent order [v; ω; σ]",
       run adjoint 8),
    ("spline_basis", "Cumulative cubic basis B̃₁..₃ and its u-derivatives", splineBasis),
-   ("rot6d", "Rot6D Gram–Schmidt on inputs with rational norms", run rot6d 9),
+   ("rot6d", "Rot6D Gram–Schmidt and exact VJP on inputs with rational norms", run rot6d 9),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
    ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series),
    ("series_full", "True values of the cancelling coefficients in both series.rs branches",
