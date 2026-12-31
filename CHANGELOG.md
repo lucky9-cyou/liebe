@@ -88,6 +88,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- A tiny damped LM step no longer suffices for convergence when a stiff residual masks motion along an equality constraint.
 - Rot6D and Rot9D preserve orientation at subnormal and near-maximum input scales. The gradient cap keeps its original units.
 - `Mat3` solves and inverses retain representable subnormal components across extreme row scales and strong cancellation.
 - `Vector::normalized` and screw constructors preserve finite directions whose squared norms overflow or underflow.

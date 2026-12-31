@@ -18,6 +18,10 @@ use crate::linear::{DenseLdlt, LinearSolver, NormalMatrix};
 use crate::problem::Problem;
 
 /// Stopping criteria and initial damping.
+///
+/// If the model gradient `‖Hδ − b‖∞` exceeds the gradient tolerance, the
+/// step and relative cost tests must also hold for the undamped model.
+/// This check can add a numerical factorization without taking a step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct LmOptions<S> {
@@ -243,16 +247,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
 
             trial.retract_all(&problem.values, &delta, layout.columns());
             let trial_cost = problem.evaluate(&trial, &mut trial_residuals, multipliers, mu);
-            // L(0) − L(δ) = bᵀδ − ½δᵀHδ = ½ δᵀ(b + λDδ), using (H + λD)δ = b.
-            let predicted = S::HALF
-                * delta
-                    .iter()
-                    .zip(&b)
-                    .zip(&damping)
-                    .fold(S::ZERO, |acc, ((&x, &bi), &di)| acc + x * (bi + di * x));
+            let predicted = predicted_decrease(&delta, &b, &damping);
             let gain = (cost - trial_cost) / predicted;
-
-            if predicted > S::ZERO && gain > S::ZERO {
+            let cost_limit = o.cost_tolerance * cost;
+            let accepted = predicted > S::ZERO && gain > S::ZERO;
+            let stop = if accepted {
                 core::mem::swap(&mut problem.values, &mut trial);
                 core::mem::swap(&mut residuals, &mut trial_residuals);
                 let decrease = cost - trial_cost;
@@ -264,14 +263,45 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 let floor = S::ONE / S::lit(3.0);
                 lambda *= if shrink < floor { floor } else { shrink };
                 nu = S::TWO;
-                // Only an accepted step can show convergence: after rejections λ alone
-                // shrinks δ, so a tiny rejected step says nothing about the minimum.
-                if feasibility.is_none() && norm(&delta) <= o.step_tolerance {
-                    break LmTermination::StepTolerance;
-                }
-                if feasible(&residuals) || decrease <= o.cost_tolerance * (cost + decrease) {
+                if feasible(&residuals) {
                     break LmTermination::CostTolerance;
                 }
+                if feasibility.is_none() && norm(&delta) <= o.step_tolerance {
+                    Some(LmTermination::StepTolerance)
+                } else if decrease <= cost_limit {
+                    Some(LmTermination::CostTolerance)
+                } else {
+                    None
+                }
+            } else if made_progress && nu == S::TWO && predicted.abs() <= cost_limit {
+                // At the rounding limit the very first rejection can follow
+                // progress in a previous subproblem. Later rejections raise λ.
+                Some(LmTermination::CostTolerance)
+            } else {
+                None
+            };
+
+            if let Some(reason) = stop {
+                // A stiff constraint inflates D even along a shallow tangent direction.
+                // If the model gradient Hδ − b = −λDδ remains large, check the
+                // undamped model before trusting a tiny step or cost decrease.
+                let shift = max_abs(delta.iter().zip(&damping).map(|(&x, &d)| d * x));
+                if shift <= o.gradient_tolerance {
+                    break reason;
+                }
+                damping.fill(S::ZERO);
+                if self.solver.solve(&h, &damping, &b, &mut delta).is_ok() {
+                    let small = if reason == LmTermination::StepTolerance {
+                        norm(&delta) <= o.step_tolerance
+                    } else {
+                        predicted_decrease(&delta, &b, &damping).abs() <= cost_limit
+                    };
+                    if small {
+                        break reason;
+                    }
+                }
+            }
+            if accepted {
                 problem.linearize(
                     &problem.values,
                     &residuals,
@@ -282,19 +312,23 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                     &mut b,
                 );
             } else {
-                // At the minimum, round-off rejects every step. A first rejection after an
-                // accepted step (ν not yet raised) whose model predicts no meaningful decrease
-                // is that case. Later rejections don't count: once λ has grown, a small
-                // prediction only reflects the damping.
-                if made_progress && nu == S::TWO && predicted.abs() <= o.cost_tolerance * cost {
-                    break LmTermination::CostTolerance;
-                }
                 (lambda, nu) = raise(lambda, nu);
             }
         };
 
         LmSummary { initial_cost, final_cost: cost, iterations, successful_steps, termination }
     }
+}
+
+/// `L(0) − L(δ) = ½ δᵀ(b + λDδ)` from `(H + λD)δ = b`.
+#[inline]
+fn predicted_decrease<S: Scalar>(delta: &[S], b: &[S], damping: &[S]) -> S {
+    S::HALF
+        * delta
+            .iter()
+            .zip(b)
+            .zip(damping)
+            .fold(S::ZERO, |acc, ((&x, &bi), &di)| acc + x * (bi + di * x))
 }
 
 #[inline]

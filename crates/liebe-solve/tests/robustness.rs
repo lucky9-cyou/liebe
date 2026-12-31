@@ -444,3 +444,19 @@ fn positive_scalar_log_ratios_are_finite_between_extreme_values() {
     assert_eq!(large.boxminus(&small), Vector([delta]));
     assert_eq!(small.boxminus(&large), Vector([-delta]));
 }
+
+/// Heavy damping can reduce both the step and the cost change before the
+/// gradient of a scalar quadratic has changed by even one part in 10¹².
+#[test]
+fn a_tiny_accepted_step_under_heavy_damping_does_not_imply_convergence() {
+    let mut solver = LevenbergMarquardt::default();
+    solver.options.initial_lambda = 1e13;
+    // Exercise the relative cost test in isolation, then the step test.
+    for threshold in [0.0, solver.options.step_tolerance] {
+        let (mut problem, x) = offset_problem(0.0_f64, 1.0);
+        solver.options.step_tolerance = threshold;
+        let summary = solver.solve(&mut problem);
+        assert!(summary.converged(), "{summary:?}");
+        assert!((problem[x][0] - 1.0).abs() <= solver.options.gradient_tolerance, "{summary:?}");
+    }
+}

@@ -20,7 +20,9 @@ class LmOptions(NamedTuple):
 
     A tolerance of ``None`` selects the Rust solver's default for the working
     precision. Gradient and step tolerances are absolute. Cost tolerance
-    measures the relative decrease after an accepted step.
+    measures the relative decrease after an accepted step. If the model
+    gradient still exceeds its tolerance, the solver checks the step or
+    cost criterion again with damping removed.
     """
 
     max_iterations: int = 100
