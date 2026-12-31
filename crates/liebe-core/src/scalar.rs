@@ -182,6 +182,22 @@ macro_rules! impl_scalar {
                 $t::is_nan(self)
             }
 
+            /// Compiled once, never inlined: whether LLVM fuses `sin` and `cos` into one
+            /// `sincos` call depends on the call site, and glibc's `sincos` differs from
+            /// separate `sin`/`cos` by up to 1 ulp. A single body keeps every caller (scalar,
+            /// batch, bindings, rayon or serial) bit-identical.
+            #[inline(never)]
+            fn sin_cos(self) -> (Self, Self) {
+                #[cfg(feature = "std")]
+                {
+                    <$t>::sin_cos(self)
+                }
+                #[cfg(not(feature = "std"))]
+                {
+                    sin_cos_libm(self)
+                }
+            }
+
             #[cfg(target_feature = "fma")]
             #[inline(always)]
             fn mul_add(self, a: Self, b: Self) -> Self {
@@ -198,7 +214,6 @@ macro_rules! paste_libm {
             sqrt => sqrt() -> Self;
             sin => sin() -> Self;
             cos => cos() -> Self;
-            sin_cos => sincos() -> (Self, Self);
             tan => tan() -> Self;
             atan2 => atan2(x) -> Self;
             exp => exp() -> Self;
@@ -214,7 +229,6 @@ macro_rules! paste_libm {
             sqrt => sqrtf() -> Self;
             sin => sinf() -> Self;
             cos => cosf() -> Self;
-            sin_cos => sincosf() -> (Self, Self);
             tan => tanf() -> Self;
             atan2 => atan2f(x) -> Self;
             exp => expf() -> Self;
@@ -229,3 +243,30 @@ macro_rules! paste_libm {
 
 impl_scalar!(f32 { low: 1e-2, high: 5e-1, study: 1e-5 }, f32);
 impl_scalar!(f64 { low: 1e-4, high: 1e-1, study: 1e-11 }, f64);
+
+#[cfg(not(feature = "std"))]
+#[inline(always)]
+fn sin_cos_libm<T: LibmSinCos>(x: T) -> (T, T) {
+    x.libm_sin_cos()
+}
+
+#[cfg(not(feature = "std"))]
+trait LibmSinCos: Sized {
+    fn libm_sin_cos(self) -> (Self, Self);
+}
+
+#[cfg(not(feature = "std"))]
+impl LibmSinCos for f64 {
+    #[inline(always)]
+    fn libm_sin_cos(self) -> (Self, Self) {
+        libm::sincos(self)
+    }
+}
+
+#[cfg(not(feature = "std"))]
+impl LibmSinCos for f32 {
+    #[inline(always)]
+    fn libm_sin_cos(self) -> (Self, Self) {
+        libm::sincosf(self)
+    }
+}
