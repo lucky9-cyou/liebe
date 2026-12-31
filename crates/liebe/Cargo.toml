@@ -10,6 +10,7 @@ publish.workspace = true
 [features]
 default = ["std"]
 std = ["liebe-core/std", "liebe-frames/std"]
+libm = ["liebe-core/libm", "liebe-frames/libm"]
 
 [dependencies]
 liebe-core.workspace = true
