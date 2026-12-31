@@ -1,129 +1,160 @@
 # liebe
 
-*Lie + Liebe.* A Rust library for 3D spatial computing that stays exact where rotation
-code usually breaks: at 0°, at 180°, at tiny and huge scales, and at the frame boundaries
-between your sensors. It puts plane-based projective geometric algebra `R(3,0,1)`, the Lie
-groups `SO(3)`, `SE(3)` and `Sim(3)` with closed-form Jacobians, compile-time coordinate
-frames, and continuous-time Lie-group splines behind one consistent set of conventions —
-`no_std`, allocation-free on the hot paths, and cross-checked against Lean 4 proofs.
+**3D geometry and robotics in Rust.** Carry a coordinate frame from a [plane intersection](crates/liebe/examples/pga_geometry.rs) through a [trajectory](crates/liebe/src/spline) to a [robot controller](crates/liebe/src/kinematics/differential), with Lie group formulas checked in [Lean 4](proofs).
 
-Status: pre-alpha (milestone M1). APIs will change.
+[![CI](https://github.com/lucky9-cyou/liebe/actions/workflows/ci.yml/badge.svg)](https://github.com/lucky9-cyou/liebe/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-117864)](LICENSE)
+[![Rust nightly 2026-12-30](https://img.shields.io/badge/Rust-nightly--2026--12--30-9c4221)](rust-toolchain.toml)
+[![no_std core](https://img.shields.io/badge/no__std-core-244d77)](crates/liebe-core)
 
-## Features
+[Guide](docs/guide.md) · [Examples](crates/liebe/examples) · [Benchmarks](docs/benchmarks.md) · [Python](bindings/liebe-py) · [Changes since v0.1.0](CHANGELOG.md#unreleased)
 
-| Area | What | Status |
-| :--- | :--- | :---: |
-| Geometry | Planes, lines, points, meet `^`, join `&`, duality, reflections | ✅ |
-| Rigid motion | `Motor`: composition, sandwich on every object, exp/log, Study normalization | ✅ |
-| Conformal geometry | `cga::` (feature `cga`): spheres, circles, point pairs, inversion, similarity versors, PGA/`Sim3` bridges | ✅ |
-| Rotations | `So3` on unit quaternions: exp/log through π, `J_l`, `J_r` and inverses | ✅ |
-| Similarity | `Sim3`: exp/log for `s ∈ [1e-6, 1e6]`, adjoint, ⊞/⊟, `J_l`/`J_r` and inverses | ✅ |
-| Rigid groups | `Se3` on top of `Motor`, with Barfoot's `Q` Jacobians and `ad` | ✅ |
-| Learning | `Rot6D`, `Rot9D` (own 3×3 Jacobi SVD) with analytic VJPs | ✅ |
-| Frames | `Transform<Dst, Src>`, `In<F, X>`, runtime `FrameTree` | ✅ |
-| Trajectories | Cumulative cubic B-splines: pose, body velocity/acceleration, control-point Jacobians | ✅ |
-| Optimization | Manifold Levenberg–Marquardt, Huber/Cauchy, `S²`, inverse depth | ✅ |
-| Fitting & sparse | Spline fitting from async sensors and IMUs, block-sparse LDLᵀ, `faer` backend | ✅ |
-| Kinematics | PoE chains and trees, space/body Jacobians, damped IK | ✅ |
-| Inverse kinematics | Closed-form Paden–Kahan for UR and spherical-wrist arms; IK as manifold least squares with limits | ✅ |
-| Batches | SoA kernels for rotations and motors, optional nightly `portable_simd` | ✅ |
-| Python | Batched NumPy kernels, PyTorch autograd (`gradcheck`-verified) | ✅ |
-| Proofs | Lean 4 checks of the algebra, group laws, spline and VJP formulas, replayed by Rust through a golden-fixture oracle | ✅ |
+## Move a tool to a plane
 
-## A taste
-
-```rust
-use liebe::frames::{In, Transform, frames};
-use liebe::spline::{Knots, So3Spline};
-use liebe::{LieGroup, Plane, So3, Vec3};
-
-frames!(World, Camera);
-
-// Two planes meet in a line; the line meets a third plane in a point.
-let (x1, y2, z0) = (Plane::new(1.0, 0.0, 0.0, -1.0), Plane::new(0.0, 1.0, 0.0, -2.0), Plane::new(0.0, 0.0, 1.0, 0.0));
-let corner = z0 ^ (x1 ^ y2); // (1, 2, 0)
-
-// Transforms only compose when their frames chain; the wrong order does not compile.
-let world_from_camera: Transform<World, Camera, So3<f64>> = Transform::new(So3::exp(Vec3::new(0.0, 0.0, 1.0)));
-let p_camera = In::<Camera, _>::new(Vec3::new(1.0, 0.0, 0.0));
-let p_world: In<World, Vec3<f64>> = world_from_camera * p_camera;
-
-// A C² trajectory with analytic body velocity, exactly on the group.
-let spin = (0..8).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * k as f64))).collect();
-let velocity = So3Spline::new(Knots::new(0.0, 0.1, 8), spin).sample(0.25).velocity; // [0, 0, 2]
-```
-
-More in [`crates/liebe/examples`](crates/liebe/examples):
+With [rustup](https://rustup.rs/) installed, the checkout selects the pinned nightly. Start with the [camera example](crates/liebe/examples/frames.rs).
 
 ```bash
-cargo run -p liebe --example rotations      # exp/log through 180°, Jacobians, Rot6D/Rot9D
-cargo run -p liebe --example pga_geometry   # meet, join, reflections, motors on every object
-cargo run -p liebe --example frames         # a typed camera rig and a runtime frame tree
-cargo run -p liebe --example spline         # an SO(3) spline sampled by 10/30/60 Hz sensors
-cargo run -p liebe --example similarity     # Sim(3) alignment of a wrongly scaled trajectory
+git clone git@github.com:lucky9-cyou/liebe.git
+cd liebe
+cargo run -p liebe --example frames
 ```
 
-## Crates
+A vertical slide carries a tool. Four control poses define a cubic trajectory.
+At **0.5 s**, inverse kinematics should put the tool tip on the plane **z = 0.3 m**.
 
-A crate boundary marks a change of environment or of dependencies; everything else is a
-module.
+```rust
+use liebe::{Plane, Point, Se3, Vec3, Vector};
+use liebe::frames::{In, frames};
+use liebe::kinematics::{Chain, IkOptions, Screw};
+use liebe::spline::{CubicSpline, Knots};
 
-| Crate | Needs | Contents |
-| :--- | :--- | :--- |
-| [`liebe-core`](crates/liebe-core) | `no_std`, no allocator, no dependencies | `Scalar`, `Vector`/`Matrix`, PGA, `So3`/`Se3`/`Sim3`, `series`, `rot`, `frames` (`FrameTree` with `alloc`), `batch` (`alloc`, `simd`), `cga` (`cga`) |
-| [`liebe`](crates/liebe) | `no_std` + `alloc` | everything in `liebe-core` at the root, plus `spline` and `kinematics` (incl. `analytic`) |
-| [`liebe-solve`](crates/liebe-solve) | `std`, optional `faer` | `Manifold`, `Problem`, `Factor`, `Loss`, `LevenbergMarquardt`, sparse solvers, `fit`, `ik` |
-| [`bindings/liebe-py`](bindings/liebe-py) | Python ≥ 3.10 | PyO3 extension and the `liebe` Python package |
-| [`proofs`](proofs) | Lean 4 | formula checks and the golden-fixture oracle |
+frames!(Base, Tool);
+let lift = Chain::new([Screw::prismatic(Vec3::unit(2))], Se3::<f64>::IDENTITY)
+    .in_frames::<Base, Tool>();
 
-Features: `liebe-core` has `std` (default, implies `alloc`), `alloc`, `libm`, `simd` and `cga`
-(default); `liebe` forwards `std`, `libm`, `simd` and `cga`; `liebe-solve` has `faer`. A `no_std` build needs
-`libm`.
+let poses = [0.0, 0.2, 0.4, 0.6].into_iter()
+    .map(|z| lift.forward(&Vector([z]))).collect();
+let path = CubicSpline::new(Knots::new(0.0, 1.0, 4), poses);
+let mut q = Vector([0.0]);
+let report = lift.solve_ik(&path.evaluate(0.5), &mut q, &IkOptions::default());
+assert!(report.converged());
 
-## Correctness and speed
+let tip = In::<Tool, _>::new(Point::new(0.0, 0.0, 0.0));
+let base_tip = lift.forward(&q) * tip;
+let plane = Plane::new(0.0, 0.0, 1.0, -0.3);
+assert!((plane ^ base_tip.into_inner()).abs() < 1e-9);
+```
 
-- **One place for every branch.** Removable singularities (`sin θ/θ`, `(θ − sin θ)/θ³`,
-  `γ(θ)`, the `Sim(3)` `W(σ, θ)` coefficients) live in `liebe_core::series`, with switch
-  points chosen from measured cancellation error, not guessed.
-- **Property tests at the hard angles.** proptest drives every group through θ ∈ {0, 1e-12,
-  around each series switch, π − 1e-12, π}, scales from 1e-6 to 1e6, and checks exp/log
-  roundtrips, `J_l J_l⁻¹ = I`, adjoint identities, and every Jacobian and VJP against
-  central differences. PGA products are checked against an independent 16-component
-  reference algebra.
-- **Lean 4 proofs.** [`proofs/`](proofs) machine-checks the PGA product table, duality,
-  reflection signs, Study normalization, the `Sim(3)` group laws and adjoint, the spline
-  basis and derivative recursions, and the `Rot9D` backward pass. It found and fixed real
-  errors in the original design (see [`docs/decisions.md`](docs/decisions.md)).
-- **Zero-cost abstractions.** Fixed-size arrays, `#[repr(transparent)]` newtypes, no
-  allocation in evaluation; frames compile away entirely.
+The last line uses the [PGA incidence product](docs/guide.md#build-flat-geometry-from-planes). Run this page as a test with `cargo test -p liebe --doc readme`.
 
-## Build and test
+## What the checks cover
 
-Nightly Rust (pinned by `rust-toolchain.toml`):
+- **Rotations.** [SO(3) tests](crates/liebe-core/tests/so3.rs) verify exact identity at zero and quaternion round-trip error below `1e-12` at π, π − 10⁻¹² and π − 10⁻⁷, allowing for the double cover.
+- **Coordinate frames.** [Seven compile-fail examples](crates/liebe-core/src/frames) check invalid compositions, mixed frames and incompatible motion and force types.
+- **Formula verification.** [Lean generates 551 cases across 21 fixture files](proofs/fixtures), including exact half turns, Jacobians and extended poses.
+- **Inverse kinematics.** [Analytic solvers](crates/liebe/src/kinematics/analytic), [constrained optimization](crates/liebe-solve/src/ik), [up to 16 solutions for a general 6R arm](crates/liebe-solve/src/ik/general.rs) and [bounded differential IK](docs/benchmarks.md#robot-control-and-rotation-averaging) cover tasks from pose queries to a measured **5.22 µs** seven-joint, three-task step.
+- **Global optimization.** [Shonan certified a 10,000-rotation graph](docs/benchmarks.md#robot-control-and-rotation-averaging) at rank 3 in 19 iterations.
+
+`Transform<Dst, Src>` reads as `dst_from_src`. This example must fail to compile because the camera and tool are different [frames](docs/guide.md#read-a-transform-from-right-to-left).
+
+```compile_fail
+use liebe::frames::{Transform, frames};
+use liebe::Se3;
+frames!(World, Camera, Tool);
+let world_from_camera = Transform::<World, Camera>::new(Se3::IDENTITY);
+let tool_from_world = Transform::<Tool, World>::new(Se3::IDENTITY);
+let _ = world_from_camera * tool_from_world;
+```
+
+## Performance
+
+Median **ns per operation** for `f64` on an AMD EPYC 9K65, generic x86-64, Rust 1.103.0-nightly.
+The [measurement notes](docs/benchmarks.md#method) include native builds, `f32` and shared-host variability.
+
+| SO(3) operation | liebe | nalgebra 0.35.0 | glam 0.33.12 |
+| --- | ---: | ---: | ---: |
+| Compose rotations | 2.97 | 9.88 | 10.16 |
+| Rotate a vector | 3.17 | 3.17 | 3.58 |
+| Rotation vector → quaternion | 14.82 | 14.21 | 14.12 |
+| Quaternion → matrix | 2.80 | 3.08 | 2.81 |
+
+For **1 million** `f32` points with a different rigid motion per point, [batch transformation](docs/benchmarks-batch.md) took 1.65 ns per point with data already in columns. The scalar loop took 2.66 ns.
+
+## Choose a crate
+
+```mermaid
+flowchart BT
+    core["liebe-core · no_std<br/>Lie groups · frames · PGA / CGA<br/>registration · batch kernels"]
+    robot["liebe · no_std + alloc<br/>splines · kinematics · dynamics<br/>differential IK · estimation"]
+    solve["liebe-solve · std<br/>nonlinear least squares · constrained IK<br/>spline fitting · homotopy · Shonan"]
+    core -->|re-exported by| robot
+    robot -->|used by| solve
+    style core fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    style robot fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    style solve fill:#fef3c7,stroke:#b45309,color:#78350f
+```
+
+| Module | Available on `main` | Status |
+| --- | --- | :---: |
+| [Geometry](crates/liebe-core/src) | SO(3), SE(3), SE₂(3), Sim(3), projective and conformal geometry, Rot6D/9D and derivatives | ✅ |
+| [Frames](crates/liebe-core/src/frames) | Typed transforms, twists and wrenches, runtime frame tree | ✅ |
+| [Trajectories](crates/liebe/src/spline) | Cubic and split splines, body motion, control Jacobians and IMU predictions | ✅ |
+| [Kinematics](crates/liebe/src/kinematics) | Chains, trees, analytic 6R and 7R SRS, bounded and hierarchical velocity control | ✅ |
+| [Dynamics](crates/liebe/src/dynamics) | Rigid-body integrators, RNEA, CRBA, ABA and centroidal momentum | ✅ |
+| [Estimation](crates/liebe/src/estimation) | Invariant EKF for bias-corrected IMU data and absolute position fixes | ✅ |
+| [Optimization](crates/liebe-solve/src) | Robust LM, hard equalities, parallel multistart, [closed mechanisms](crates/liebe-solve/src/ik/closed), rotation averaging | ✅ |
+| [Python](bindings/liebe-py) | NumPy batches and PyTorch autograd | ✅ |
+| [Open work](docs/roadmap.md) | Offset-wrist 7R solvers, floating bases and large-graph preconditioning | 🚧 |
+
+## Install
+
+The [v0.1.0 tag](https://github.com/lucky9-cyou/liebe/tree/v0.1.0) captures the first API release. This page describes [`main`](CHANGELOG.md#unreleased), including differential IK and estimation. From a Rust project with access to the repository, add the crates you use.
+
+```bash
+cargo add liebe --git ssh://git@github.com/lucky9-cyou/liebe.git --branch main
+cargo add liebe-solve --git ssh://git@github.com/lucky9-cyou/liebe.git --branch main
+```
+
+| Feature | Where | Effect |
+| --- | --- | --- |
+| `std` | core, liebe · default | Standard math functions, implies `alloc` in core |
+| `alloc` | core · always on in liebe | Runtime frame tree and structure-of-arrays batches |
+| `libm` | core, liebe | Math for `no_std` builds with defaults off |
+| `simd` | core, liebe | Nightly portable SIMD for selected batch operations |
+| `cga` | core, liebe · default | Conformal geometric algebra |
+| `rayon` | solve · default | Independent IK starts in parallel |
+| `faer` | solve | Sparse Cholesky with approximate minimum-degree ordering |
+| `parry` | solve | Distance queries for collision avoidance |
+
+For an allocator-free build, use [liebe-core](crates/liebe-core) with `--no-default-features --features libm`.
+
+### Python 3.10+
+
+From the checkout root, use [maturin](bindings/liebe-py/README.md) to install the NumPy extension. The binding guide also covers CPU PyTorch and gradient checks.
+
+```bash
+python3 -m venv bindings/liebe-py/.venv
+source bindings/liebe-py/.venv/bin/activate
+python -m pip install "maturin>=1.9,<2" numpy
+maturin develop --release -m bindings/liebe-py/Cargo.toml
+python -c 'from liebe import so3; print(so3.exp([0., 0., 0.]))'
+```
+
+## Verify the math
+
+[Property tests](crates/liebe-core/tests) sample difficult angles and scales.
+[Central differences](crates/liebe-core/src/numeric.rs) check derivatives.
+Independent matrix exponentials, nalgebra and glam check the geometric results.
+[Lean 4](proofs/README.md) proves algebraic identities and evaluates reference cases with rational arithmetic.
+[Rust tests](crates/liebe-core/tests/oracle.rs) replay them in both precisions with exact or condition-dependent error bounds.
+These proofs cover the specified formulas. Floating-point code and complete solvers are exercised separately.
 
 ```bash
 cargo test --workspace --all-features
-cargo build -p liebe --no-default-features --features libm        # no_std
-cd proofs && lake build                                            # Lean proofs
+(cd proofs && lake build && lake exe oracle)
+git diff --exit-code -- proofs/fixtures
 ```
 
-Python (≥ 3.10), see [`bindings/liebe-py/README.md`](bindings/liebe-py/README.md):
+[Guide](docs/guide.md) · Local API docs via `cargo doc --workspace --all-features --no-deps --open` · [Roadmap](docs/roadmap.md)
 
-```bash
-VIRTUAL_ENV=$PWD/bindings/liebe-py/.venv \
-  bindings/liebe-py/.venv/bin/maturin develop --release -m bindings/liebe-py/Cargo.toml
-bindings/liebe-py/.venv/bin/python -m pytest bindings/liebe-py/tests
-```
-
-## Documentation
-
-- [`docs/guide.md`](docs/guide.md): the conventions explained, with pictures.
-- [`docs/decisions.md`](docs/decisions.md): the source of truth for storage, conventions,
-  thresholds, code style and commit format.
-- [`docs/roadmap.md`](docs/roadmap.md): what is done and what comes next.
-- [`docs/design.md`](docs/design.md) and [`docs/design-audit.md`](docs/design-audit.md):
-  the technical design and the audit that revised it.
-
-## License
-
-MIT — see [`LICENSE`](LICENSE).
+Contributors can start with the [numerical conventions](docs/decisions.md) and [verification checklist](docs/handoff.md#3-质量门禁). Licensed under [MIT](LICENSE).

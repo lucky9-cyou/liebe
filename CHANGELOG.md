@@ -8,44 +8,31 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- The README includes a tested tool-to-plane example, a frame mismatch caught at compile time and comparisons against nalgebra and glam.
+- The guide now includes 13 tested Rust examples. The reference documents cover the new solvers, numerical conventions and reproducible performance measurements.
+- `estimation::InEkf` propagates a bias-corrected IMU and accepts absolute position fixes using a fixed-size, right-invariant covariance on `Se23`.
+- `Se23` represents attitude, velocity and position with tangent order `[v; p; ω]`. Lean checks the two SE(3) projections and adjoint. Twelve new rational fixtures cover the extended pose in both precisions.
+- `ik::closed` assembles constrained mechanisms from ball joints, rods and welds. It provides forward and inverse kinematics, projected Jacobians and constrained multibody dynamics.
+- `SevenSrs` solves shoulder–elbow–wrist chains at a prescribed arm angle and computes feasible angle intervals under joint limits. Offset wrists and coincident shoulder and wrist centers are outside this solver’s scope.
+- `solve_hierarchy` preserves each priority level’s achieved task velocities while solving lower priorities under the same safety limits.
+- `kinematics::differential` solves velocity IK with up to 40 joints, per-task diagnostics and hard bounds. Its fixed-size active-set QP works without heap allocation or `std`.
+- `Constraint`, `Problem::add_constraint` and `AugmentedLagrangian` enforce equality constraints. IK exposes `constraint` and `solve_constrained` for closed grasps and other exact tasks.
+- `Goal::relative` controls the transform between two links. Shared ancestors cancel in the body Jacobian, including two arms on a moving base.
+- `Goal::axis`, `look_at`, `on_line` and `on_plane` constrain selected degrees of freedom. Angular residuals measure the projected cross product in radians, including an explicit turn at opposite directions.
+
 ### Changed
 
 - The SIMD build lets the compiler choose vector width for `Vec3Batch::transform_each`. This improves native throughput on Zen 5 while keeping scalar rounding.
-
 - `IkProblem` now supports parallel multistart through the default `rayon` feature. Disabling default features retains serial execution. Start elements must be `Send` and distance queries must be `Send + Sync`.
-
-### Added
-
-- The guide now includes 13 tested Rust examples. The reference documents cover the new solvers, numerical conventions and reproducible performance measurements.
-
-- `estimation::InEkf` propagates a bias-corrected IMU and accepts absolute position fixes using a fixed-size, right-invariant covariance on `Se23`.
-
-- `Se23` represents attitude, velocity and position with tangent order `[v; p; ω]`. Lean checks the two SE(3) projections and adjoint. Twelve new rational fixtures cover the extended pose in both precisions.
-
-- `ik::closed` assembles constrained mechanisms from ball joints, rods and welds. It provides forward and inverse kinematics, projected Jacobians and constrained multibody dynamics.
-
-- `SevenSrs` solves shoulder–elbow–wrist chains at a prescribed arm angle and computes feasible angle intervals under joint limits. Offset wrists and coincident shoulder and wrist centers are outside this solver’s scope.
-
-- `solve_hierarchy` preserves each priority level’s achieved task velocities while solving lower priorities under the same safety limits.
-
-- `kinematics::differential` solves velocity IK with up to 40 joints, per-task diagnostics and hard bounds. Its fixed-size active-set QP works without heap allocation or `std`.
-
-- `Constraint`, `Problem::add_constraint` and `AugmentedLagrangian` enforce equality constraints. IK exposes `constraint` and `solve_constrained` for closed grasps and other exact tasks.
-
-- `Goal::relative` controls the transform between two links. Shared ancestors cancel in the body Jacobian, including two arms on a moving base.
-
-- `Goal::axis`, `look_at`, `on_line` and `on_plane` constrain selected degrees of freedom. Angular residuals measure the projected cross product in radians, including an explicit turn at opposite directions.
 
 ### Fixed
 
 - The General6R start-table generator now refines regular endpoints against Cartesian direction equations when the original projection is ill-conditioned. The stored table and runtime IK API are unchanged.
-
 - A non-finite real or imaginary part can no longer appear as a small complex residual during homotopy tracking.
-
 - Python type stubs now accept the same keyword arguments as all 55 native NumPy functions.
-
 - Levenberg–Marquardt no longer reports convergence on its first rejected step when a large constant cost hides an incorrect Jacobian.
-
 - The SE(3) Jacobian property now includes half turns and runs at 10,000 cases without exhausting the default rejection budget.
 
 ## [0.1.0] - 2026-12-31
