@@ -22,6 +22,12 @@ impl<S: Scalar, const K: usize> Cholesky<S, K> {
         Self { l: a }
     }
 
+    /// Whether every diagonal pivot was finite and strictly positive.
+    #[inline]
+    pub(crate) fn has_positive_pivots(&self) -> bool {
+        (0..K).all(|i| self.l[i][i].is_finite() && self.l[i][i] > S::ZERO)
+    }
+
     /// Solves `A x = b` by forward and back substitution.
     #[inline]
     pub(crate) fn solve(&self, mut b: Vector<S, K>) -> Vector<S, K> {

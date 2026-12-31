@@ -206,6 +206,63 @@ fn ik_stays_finite_at_the_elbow_singularity() {
 }
 
 #[test]
+fn zero_damping_recognizes_a_stationary_solution_on_a_slider() {
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::<f64>::IDENTITY);
+    let target = slider.forward(&Vector([0.2]));
+    for (v, w) in [(0.0, 0.0), (0.0, 1e-3), (1e-3, 0.0)] {
+        let settings =
+            IkOptions { translation_damping: v, rotation_damping: w, ..IkOptions::default() };
+        let mut seed = Vector([0.2]);
+        let report = slider.solve_ik(&target, &mut seed, &settings);
+        assert!(report.converged() && report.iterations == 0, "{report:?}");
+        assert_eq!(seed, Vector([0.2]));
+        let mut q = Vector([0.0]);
+        let reached = slider.solve_ik(&target, &mut q, &settings);
+        assert!(reached.converged(), "{reached:?}");
+        assert!((q[0] - 0.2).abs() <= settings.translation_tolerance);
+    }
+}
+
+#[test]
+fn nonfinite_damping_cannot_certify_a_stationary_solution() {
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::<f64>::IDENTITY);
+    let settings = IkOptions { translation_damping: f64::NAN, ..IkOptions::default() };
+    let mut q = Vector::zeros();
+    assert!(!slider.solve_ik(&Se3::IDENTITY, &mut q, &settings).converged());
+}
+
+#[test]
+fn zero_damping_preserves_an_exact_null_space_step() {
+    let slide = Screw::prismatic(Vec3::unit(0));
+    let chain = Chain::new([slide; 2], Se3::<f64>::IDENTITY);
+    let settings =
+        IkOptions { translation_damping: 0.0, rotation_damping: 0.0, ..IkOptions::default() };
+    let mut q = Vector::zeros();
+    let rest = Vector([0.25, -0.25]);
+    let report = chain.solve_ik_with(&Se3::IDENTITY, &mut q, &settings, |q| rest - *q);
+    assert!(report.converged() && report.iterations == 1, "{report:?}");
+    assert_eq!(q, rest);
+
+    let invalid =
+        chain.solve_ik_with(&Se3::IDENTITY, &mut q, &settings, |_| Vector([f64::NAN, 0.0]));
+    assert!(!invalid.converged());
+    assert_eq!(q, rest);
+}
+
+#[test]
+fn ik_projects_an_infeasible_seed_before_testing_the_pose() {
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::<f64>::IDENTITY)
+        .with_limits(Vector([0.0]), Vector([1.0]));
+    let mut q = Vector([2.0]);
+    let target = slider.forward(&q);
+    let settings = IkOptions { max_iterations: 0, ..IkOptions::default() };
+    let report = slider.solve_ik(&target, &mut q, &settings);
+    assert!(!report.converged());
+    assert_eq!(report.translation_error, 1.0);
+    assert_eq!(q, Vector([1.0]));
+}
+
+#[test]
 fn null_space_objective_keeps_the_task() {
     // Pull the redundant arm's third joint towards 1.0 while holding the end-effector.
     let chain = arm7();

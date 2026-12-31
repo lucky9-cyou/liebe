@@ -328,8 +328,7 @@ fn solve_fixed<const N: usize>(
     options: &IkOptions<f64>,
 ) -> PyResult<Report> {
     let chain = tree.chain::<N>()?;
-    // Rust checks convergence before its first iteration. Project the seed as well.
-    let mut q = chain.clamp(Vector::from_fn(|i| q[i]));
+    let mut q = Vector::from_fn(|i| q[i]);
     let report = py.detach(|| chain.solve_ik(&target, &mut q, options));
     Ok((
         q.to_vec(),

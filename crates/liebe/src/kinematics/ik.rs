@@ -80,7 +80,8 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     /// steps out of near-singular directions, and it vanishes at the solution, so convergence
     /// stays quadratic. `μ` adapts like Levenberg–Marquardt: a step that does not reduce
     /// `‖e‖` is rejected and `μ` raised tenfold, an accepted one lowers it back towards 1.
-    /// Steps are clamped to the joint limits.
+    /// The seed and every step are clamped to the joint limits. With zero damping,
+    /// a singular task matrix is retried with a diagonal shift at rounding scale.
     pub fn solve_ik(
         &self,
         target: &Se3<S>,
@@ -100,19 +101,29 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         options: &IkOptions<S>,
         mut secondary: impl FnMut(&Vector<S, N>) -> Vector<S, N>,
     ) -> IkReport<S> {
+        *q = self.clamp(*q);
         let damping = unit_damping(options);
         let (ten, max_mu) = (S::lit(10.0), S::lit(1e12));
         let mut mu = S::ONE;
         let mut current = Probe::new(self, q, target, options);
+        if !damping.max_abs().is_finite() {
+            return current.report(false, 0);
+        }
         let mut iterations = 0;
         loop {
             let j = current.kinematics.body_jacobian;
-            let jt = j.transpose();
-            let error_damping = Matrix::identity() * (S::HALF * current.cost());
-            let gram = Cholesky::new(j * jt + damping * mu + error_damping);
-            let task = jt * gram.solve(current.error);
             let q0 = secondary(q);
-            let null = q0 - jt * gram.solve(j * q0);
+            let twist = j * q0;
+            // Both right-hand sides vanish even at a singularity when the
+            // pose is exact and the secondary motion is in the null space.
+            let (task, null) = if current.error == Vector::zeros() && twist == Vector::zeros() {
+                (Vector::zeros(), q0)
+            } else {
+                let jt = j.transpose();
+                let error_damping = Matrix::identity() * (S::HALF * current.cost());
+                let gram = task_factor::<S, N>(j * jt + damping * mu + error_damping, options);
+                (jt * gram.solve(current.error), q0 - jt * gram.solve(twist))
+            };
             let step = task + null;
 
             // A NaN limit must not turn a clipped step into an unrestricted one.
@@ -179,6 +190,28 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
             manipulability: self.kinematics.manipulability(),
         }
     }
+}
+
+/// Factor `J Jᵀ + μΛ + ½‖e‖² I`, allowing for a rank-deficient task when
+/// the error-dependent shift is smaller than the rounding of the Gram matrix.
+fn task_factor<S: Scalar, const N: usize>(
+    mut gram: Matrix<S, 6, 6>,
+    options: &IkOptions<S>,
+) -> Cholesky<S, 6> {
+    let factor = Cholesky::new(gram);
+    let undamped = options.translation_damping == S::ZERO || options.rotation_damping == S::ZERO;
+    if !undamped || factor.has_positive_pivots() || !gram.max_abs().is_finite() {
+        return factor;
+    }
+    // Two roundings per product and sum in the N-term dots and the 6-row
+    // factorization. Scale each row in its own units. A zero row of J has
+    // no effect after multiplication by Jᵀ, so its pivot can be one.
+    let shift = S::TWO * S::lit((N + 6) as f64) * S::EPSILON;
+    for i in 0..6 {
+        let diagonal = gram[i][i];
+        gram[i][i] = if diagonal == S::ZERO { S::ONE } else { diagonal + shift * diagonal };
+    }
+    Cholesky::new(gram)
 }
 
 /// `Λ = diag(λ_v² I₃, λ_ω² I₃)`.

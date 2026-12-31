@@ -187,6 +187,28 @@ def test_damped_solve_recovers_configuration_and_preserves_seed():
     np.testing.assert_allclose(report.manipulability, singular.prod(), rtol=32 * EPS, atol=0)
 
 
+@pytest.mark.parametrize("v, w", [(0.0, 0.0), (0.0, 1e-3), (1e-3, 0.0)])
+def test_zero_damping_recognizes_an_exact_slider_pose(v, w):
+    slider = kin.Chain([kin.Screw.prismatic(X)], IDENTITY)
+    target = slider.forward([0.2])
+    options = kin.IkOptions(translation_damping=v, rotation_damping=w)
+    exact = slider.solve_ik(target, [0.2], options)
+    assert exact.converged() and exact.iterations == 0
+    np.testing.assert_array_equal(exact.q, [0.2])
+    moved = slider.solve_ik(target, [0], options)
+    assert moved.converged()
+    np.testing.assert_allclose(moved.q, [0.2], atol=options.translation_tolerance, rtol=0)
+
+
+def test_zero_damping_allows_rounding_in_a_revolute_pose():
+    joint = kin.Screw.revolute(0.1 * X + 0.2 * Y + 0.7 * Z, Y)
+    chain = kin.Chain([joint], [1, 0, 0, 0, 1, 2, -4])
+    options = kin.IkOptions(translation_damping=0.0, rotation_damping=0.0)
+    report = chain.solve_ik(chain.forward([0.3]), [0.3], options)
+    assert report.converged() and report.iterations == 0
+    np.testing.assert_array_equal(report.q, [0.3])
+
+
 def test_damped_solve_projects_an_infeasible_seed_before_stopping():
     chain = kin.Chain([kin.Screw.prismatic(X)], IDENTITY).with_limits([0], [1])
     report = chain.solve_ik(chain.forward([2]), [2], kin.IkOptions(max_iterations=3))

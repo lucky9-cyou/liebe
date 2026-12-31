@@ -190,6 +190,8 @@ class IkOptions(NamedTuple):
 
     Translation tolerance is relative to the target distance or one unit,
     whichever is larger. Step tolerance scales likewise with the joint norm.
+    Either damping can be zero. A singular solve then retries once with
+    a diagonal shift at rounding scale.
     """
 
     translation_damping: float = 1e-3
