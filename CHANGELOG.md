@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Fixed-base RNEA now computes joint torques and their position, velocity and acceleration Jacobians. The allocation-free method also supports external link wrenches.
 - The README includes a tested tool-to-plane example, a frame mismatch caught at compile time and comparisons against nalgebra and glam.
 - The guide now includes 13 tested Rust examples. The reference documents cover the new solvers, numerical conventions and reproducible performance measurements.
 - `estimation::InEkf` propagates a bias-corrected IMU and accepts absolute position fixes using a fixed-size, right-invariant covariance on `Se23`.

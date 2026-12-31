@@ -1,5 +1,5 @@
-//! Articulated-body dynamics throughput: RNEA, CRBA, ABA and centroidal momentum on a 7-DoF
-//! arm and a 30-joint tree, all through the allocation-free `_into` entry points.
+//! RNEA and its derivatives, CRBA, ABA and centroidal momentum on a 7-DoF arm
+//! and a 30-joint tree, all through the allocation-free `_into` entry points.
 
 use std::hint::black_box;
 
@@ -74,12 +74,30 @@ fn bench(c: &mut Criterion) {
         let mut ws = model.workspace();
         let mut out = vec![0.0; n];
         let mut mass = vec![0.0; n * n];
+        let mut dq = vec![0.0; n * n];
+        let mut dqd = vec![0.0; n * n];
         let mut columns = vec![Wrench::ZERO; n];
 
         c.bench_function(&format!("multibody/{name}/rnea"), |b| {
             b.iter(|| {
                 model.inverse_dynamics_into(&mut ws, black_box(&q), &qd, &qdd, None, &mut out);
                 black_box(&out);
+            });
+        });
+        c.bench_function(&format!("multibody/{name}/rnea_derivatives"), |b| {
+            b.iter(|| {
+                model.inverse_dynamics_derivatives_into(
+                    &mut ws,
+                    black_box(&q),
+                    &qd,
+                    &qdd,
+                    None,
+                    &mut out,
+                    &mut dq,
+                    &mut dqd,
+                    &mut mass,
+                );
+                black_box((&out, &dq, &dqd, &mass));
             });
         });
         c.bench_function(&format!("multibody/{name}/crba"), |b| {

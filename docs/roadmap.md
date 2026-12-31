@@ -32,13 +32,14 @@
 | `global::symmetric_eigen` | 直接累计非对角元素的平方，分辨近重根。 |
 | [Lean oracle](../proofs/README.md) | `f32` 和 `f64` 均回放 21 类参考数据，PGA 全多向量乘积同时用独立实现和库中算子核对。 |
 | oracle 覆盖检查 | CI 用空目录重新生成数据，并逐精度检查每例数学输出数组的回放记录。 |
+| `Multibody::inverse_dynamics_derivatives` | 解析计算固定基座关节力矩对位置、速度、加速度的雅可比，可复用缓冲区并施加连杆系外力。 |
 
 ## 尚待解决
 
 - **批处理与数值性能**。评估 `exp`、`log` 使用向量化超越函数的收益，保留逐位一致性。跟踪 `target-cpu=native` 对双精度雅可比的影响。数据见[旋转基准](benchmarks.md)和[批处理基准](benchmarks-batch.md)。
 - **大规模求解**。`SparseLdlt` 尚无降填充排序，大图可选用带 AMD 排序的 `FaerCholesky`。Shonan 的截断共轭梯度法还缺预条件子。
 - **解析 IK**。基于 SP5 和 SP6 的整臂求解器、以第七关节为参数的 Franka 等偏置腕解析解仍待实现。通用六轴解还可与 Manocha–Canny 方法交叉验证。
-- **多体动力学**。RNEA 解析导数、浮动基座、李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
+- **多体动力学**。浮动基座、李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
 
 ## 已确认的规划
 

@@ -1,8 +1,12 @@
 //! Recursive Newton–Euler, composite-rigid-body and articulated-body algorithms on a PoE tree.
 
+mod derivatives;
+
 use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+
+pub use derivatives::InverseDynamicsDerivatives;
 
 use super::{CenterOfMass, Link, SpatialInertia};
 use crate::frames::{Frame, Twist, Wrench, frames, power};
@@ -31,6 +35,7 @@ struct Body<S: Scalar> {
 /// | Method | Computes | Algorithm |
 /// | :--- | :--- | :--- |
 /// | [`inverse_dynamics`](Self::inverse_dynamics) | `τ = M(q) q̈ + h(q, q̇)` | RNEA |
+/// | [`inverse_dynamics_derivatives`](Self::inverse_dynamics_derivatives) | `τ, ∂τ/∂q, ∂τ/∂q̇, ∂τ/∂q̈` | differentiated RNEA |
 /// | [`bias_forces`](Self::bias_forces) | `h = C(q, q̇) q̇ + g(q)` | RNEA with `q̈ = 0` |
 /// | [`mass_matrix`](Self::mass_matrix) | `M(q)` | CRBA |
 /// | [`forward_dynamics`](Self::forward_dynamics) | `q̈ = M⁻¹(τ − h)` | ABA, `O(n)` |
@@ -272,16 +277,10 @@ impl<S: Scalar> Multibody<S> {
         assert_eq!(mass.len(), n * n, "mass matrix needs n² entries");
         // CRBA visits ancestor pairs only. Separate branches have zero coupling.
         mass.fill(S::ZERO);
-        for (i, body) in self.bodies.iter().enumerate() {
-            ws.placements[i] = self.place(i, q[i]);
-            ws.composite[i] = body.inertia;
+        for (i, &position) in q.iter().enumerate() {
+            ws.placements[i] = self.place(i, position);
         }
-        for (i, body) in self.bodies.iter().enumerate().rev() {
-            if let Some(p) = body.parent {
-                let moved = ws.placements[i].inertia_to_parent(&ws.composite[i]);
-                ws.composite[p] += moved;
-            }
-        }
+        self.accumulate_inertias(ws);
         for (i, body) in self.bodies.iter().enumerate() {
             let mut f = ws.composite[i].momentum(&body.axis);
             mass[i * n + i] = power(body.axis, f);
@@ -291,6 +290,19 @@ impl<S: Scalar> Multibody<S> {
                 let entry = power(self.bodies[p].axis, f);
                 (mass[i * n + p], mass[p * n + i]) = (entry, entry);
                 j = p;
+            }
+        }
+    }
+
+    /// `Iᶜ_i = G_i + Σ X_cᵀ Iᶜ_c X_c` for the placements already in the workspace.
+    fn accumulate_inertias(&self, ws: &mut Workspace<S>) {
+        for (i, body) in self.bodies.iter().enumerate() {
+            ws.composite[i] = body.inertia;
+        }
+        for (i, body) in self.bodies.iter().enumerate().rev() {
+            if let Some(p) = body.parent {
+                let moved = ws.placements[i].inertia_to_parent(&ws.composite[i]);
+                ws.composite[p] += moved;
             }
         }
     }

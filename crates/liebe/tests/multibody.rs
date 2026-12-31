@@ -1,6 +1,9 @@
 //! Articulated-body dynamics against independent references: textbook closed forms,
 //! a Lagrangian built from finite-difference Jacobians, and conservation laws.
 
+#[path = "multibody/derivatives.rs"]
+mod derivatives;
+
 use liebe::dynamics::multibody::{
     CenterOfMass, Link, Multibody, SpatialInertia, bracket, bracket_dual,
 };
