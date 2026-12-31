@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Lean two-link spatial dynamics fixtures exercise inverse and forward dynamics, the composite mass matrix and inverse dynamics derivatives.
 - Lean spline matrices provide independent values, body velocities, accelerations and control Jacobians for replay in both precisions.
 - Lean contact fixtures check signed distance, witness geometry and pose derivatives in both precisions.
 - Replay SO(3) exp and log directly and compare 6D and 9D rotations close to degenerate inputs in both precisions.

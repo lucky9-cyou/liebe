@@ -1259,6 +1259,59 @@ def se23 : Gen (List Case) := jacobianRotations.zipIdx.mapM fun (ω, i) => do
        ("velocity series", v3List v₅ == v3List velocity),
        ("position series", v3List p₅ == v3List position)] }
 
+/-! ## Spatial two-link dynamics on skew z and x axes -/
+
+open Multibody in
+def multibody : Gen (List Case) :=
+  let rotations : List (Rat × Rat) :=
+    [(1, 0), (0, 1), (-1, 0), (0, -1), (3/5, -4/5), (-4/5, 3/5),
+     (5/13, 12/13), (-12/13, -5/13), (8/17, -15/17), (-15/17, 8/17),
+     (7/25, 24/25), (-24/25, -7/25)]
+  rotations.zipIdx.mapM fun ((c₁, s₁), i) => do
+    let (c₂, s₂) := rotations[5 * i % rotations.length]!
+    let R₁ : Lie.M3 Rat := ⟨c₁, -s₁, 0, s₁, c₁, 0, 0, 0, 1⟩
+    let R₂ : Lie.M3 Rat := ⟨1, 0, 0, 0, c₂, -s₂, 0, s₂, c₂⟩
+    let I₁ : Inertia Rat := ⟨3/2, ⟨1/2, 1/4, -1/4⟩, ⟨1, 3/4, 1⟩⟩
+    let I₂ : Inertia Rat := ⟨2, ⟨3/4, -1/4, 1/2⟩, ⟨1, 3/4, 1/2⟩⟩
+    let m : Chain Rat := ⟨I₁, I₂, ⟨0, 0, 1⟩, ⟨1, 0, 0⟩,
+      ⟨R₁, Lie.V3.zero⟩, ⟨R₂, ⟨1, 1/2, -1/4⟩⟩, ⟨-1/2, -2, -3/4⟩⟩
+    let zero : Rat × Rat := (0, 0)
+    let rates := (← dyadic, ← dyadic)
+    let qd := if i == 1 then zero else rates
+    let qdd := (← dyadic, ← dyadic)
+    let applied := (← dyadic, ← dyadic)
+    let τ := m.rnea qd qdd
+    let M := m.crba
+    let mass := [[M.m₁₁, M.m₁₂], [M.m₁₂, M.m₂₂]]
+    let massInv := (inverse mass).getD []
+    let D₂ := M.m₂₂
+    let D₁ := M.m₁₁ - M.m₁₂ * (1 / D₂) * M.m₁₂
+    let inv := (1 / D₁, 1 / D₂)
+    let acceleration := m.aba qd applied inv
+    let pair (x : Rat × Rat) := [x.1, x.2]
+    let jacobian (f : Rat × Rat → Rat × Rat) :=
+      transposeRows [pair (f (1, 0)), pair (f (0, 1))]
+    let dτ := m.derivative qd qdd
+    let dqdd := jacobian (dτ zero zero)
+    return {
+      name := s!"multibody/{i}"
+      inputs := [("q1", [c₁, s₁]), ("q2", [c₂, s₂]), ("offset", v3List m.T₂.p),
+        ("gravity", v3List m.gravity), ("masses", [I₁.mass, I₂.mass]),
+        ("center1", v3List I₁.center), ("center2", v3List I₂.center),
+        ("moments1", v3List I₁.moments), ("moments2", v3List I₂.moments),
+        ("qd", pair qd), ("qdd", pair qdd), ("applied", pair applied)]
+      outputs := [("tau", pair τ), ("bias", pair (m.rnea qd zero)),
+        ("mass", mass.flatten), ("acceleration", pair acceleration),
+        ("dq", jacobian (fun d => dτ d zero zero)), ("dqd", jacobian (fun d => dτ zero d zero)),
+        ("dqdd", dqdd), ("condition", [normInf mass * normInf massInv])]
+      checks := [("joint rotations", isOrthogonal R₁ && isOrthogonal R₂),
+        ("M M⁻¹ = I", matMul mass massInv == identity 2),
+        ("coupled joints", M.m₁₂ != 0), ("positive pivots", D₁ > 0 && D₂ > 0),
+        ("pivot witnesses", D₁ * inv.1 == 1 && D₂ * inv.2 == 1),
+        ("ABA after RNEA", m.aba qd τ inv == qdd),
+        ("RNEA after ABA", m.rnea qd acceleration == applied),
+        ("acceleration derivative = CRBA", dqdd == mass.flatten)] }
+
 /-! ## CGA `R(4,1)` (`Cga.MV`, storage order of `docs/decisions.md`) -/
 
 def cgaList (a : Cga.MV Rat) : List Rat :=
@@ -1477,6 +1530,8 @@ def categories : List (String × String × List Case) :=
    ("sim3", "Sim(3) composition, action and inverse", run sim3 7),
    ("adjoint", "SE(3) and Sim(3) adjoint matrices, row-major, tangent order [v; ω; σ]",
       run adjoint 8),
+   ("multibody", "Spatial two-link RNEA, CRBA, ABA and torque Jacobians at rational poses",
+      run multibody 16),
    ("spline_basis", "Cumulative cubic basis B̃₁..₃ and its u-derivatives", splineBasis),
    ("spline", "Cumulative spline pose, body motion and right control-point Jacobians",
       SplineSample.cases),
