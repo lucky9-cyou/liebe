@@ -417,7 +417,7 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 | SP5/SP6 只有子问题 | 整臂求解器还没做 |
 | `se3::left_jacobian_linearizes_exp` 在 `PROPTEST_CASES≥3000` 时会因为拒绝太多用例而中止 | 改用直接生成合法样本的策略 |
 
-### 5.6 v0.1.0 之后的 IK 实战功能（负责人已同意，按这个顺序做）
+### 5.6 v0.1.0 之后的 IK 和估计功能（负责人已同意，按 ①→⑪ 的顺序做；③④ 的规格见下文，执行时排在 ⑦、⑨ 的位置）
 
 每一项都按 §3 的门禁和 §4 的审美要求来做。新类型遵守 §4.1 的命名规范；数学上拿不准时，先写测试。
 
@@ -431,18 +431,42 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 - 新增 `Goal::relative(link_a, link_b, a_from_b)`：两个连杆之间的相对 SE(3)，残差是 `log((a_from_b)⁻¹ · T_a⁻¹ T_b)`。用于双臂端同一个物体。
 - 测试：双 7 轴臂共用一棵树，左右手相对位姿锁住的同时，箱子跟随一个目标位姿；Jacobian 和中心差分对比。
 
-**③ 微分 IK**（`liebe::kinematics::differential`，no_std，不分配内存）
+**③ 微分 IK 的规格**（执行顺序见 ⑦；`liebe::kinematics::differential`，no_std，不分配内存）
 - 先写一个定长 dense 的凸 QP：`min ½ xᵀHx + gᵀx  s.t.  lb ≤ x ≤ ub, A x ≤ b`，用 active-set 方法，`n ≤ 40`，放在 `kinematics/differential/qp.rs`。测试：和暴力枚举有效集的结果对比；做退化情形（约束冗余、H 半正定）的测试。
 - 任务接口：`Task` trait，提供残差 `e(q)` 和 `J(q)`，与 ① 里的目标共用数学定义。每个控制步求解 `min Σ wᵢ‖Jᵢ q̇ − kᵢ eᵢ‖² + λ‖q̇‖²`，约束包括速度上下限，以及把关节限位转成的速度约束 `(q_min − q)/dt ≤ q̇ ≤ (q_max − q)/dt`（可选 CBF 增益）。
 - 返回 `q̇` 和一个报告（是否有约束被激活、各任务的误差）。
 - 测试：跟踪一条连续的 SE(3) 轨迹，关节速度始终不超限；穿过奇异位形时 q̇ 有界；在关节限位附近减速但不越界；逐帧积分后的轨迹没有跳变。基准：7 轴臂、3 个任务，单步耗时应远低于 2 ms，在提交信息里记录实测数字。
 
-**④ 7 轴臂角解析解**（`liebe::kinematics::analytic`）
+**④ 7 轴臂角解析解的规格**（执行顺序见 ⑨；`liebe::kinematics::analytic`）
 - `SevenSrs::new(&Chain<S, 7>) -> Result<Self, StructureError>`：检测 SRS 构型（关节 1–3 的轴交于一点，4 是肘关节，5–7 的轴交于一点）。`solve(&target, psi) -> Solutions<[S; 7], 8>`，其中 `psi` 是臂角。另外提供 `feasible_psi(&target, limits)`，返回满足关节限位的臂角区间。
 - Franka 这类带偏置的臂：`SevenOffset::solve(&target, q7)`，以 q7 为参数（He & Liu 2021）。如果推导复杂，可以只做 SRS，但要在文档里写明不支持哪些构型。
 - 测试：任取 q，正运动学得到位姿，再用 q 对应的臂角反解，解集里必须包含原来的 q；每组解都能复现位姿到 1e-12；和 `ik::General6R`、优化 IK 交叉验证。
 
-**⑤ 并联闭链**（在 ② 完成之后）：见 `roadmap.md`。
+**⑤ 并行多起点**（`liebe_solve::ik`，成本低）
+- 把 `IkProblem` 内部的 `Rc` 换成 `Arc`，确保它满足 `Send + Sync`（加上编译期断言 `fn assert_send<T: Send>() {}`）。
+- `solve_multistart` 在 `std` 下用 rayon 并行求解各个起点；挑选最优解的规则保持不变，包括 NaN 不能胜出。
+- 测试：并行和串行求解的结果逐比特一致。基准：在 UR5（±3 rad 限位）上，16 个起点和 64 个起点各自的耗时，写进提交信息。
+
+**⑥ 增广拉格朗日（ALM）等式硬约束**（`liebe_solve`）
+- 新增 `Constraint` trait，接口和 `Factor` 相同，但语义是"残差必须为 0"。`Problem::add_constraint(...)`。
+- 新增 `AugmentedLagrangian { inner: LevenbergMarquardt, options }`：外层循环把约束 `c(x)` 写成 `λᵀc + (μ/2)‖c‖²` 并入目标，交给 LM 求解。每轮按标准规则更新：`λ ← λ + μc`；如果 ‖c‖ 下降不够，`μ ← 10μ`。终止条件是 ‖c‖∞ 小于容差，并且内层 LM 已收敛。返回报告，包含约束违反量和外层迭代次数。
+- 用它改写双臂搬运：用协作任务空间（CTS）写法，绝对任务是箱子位姿，相对任务 `Goal::relative` 作为硬约束。
+- 测试：硬约束收敛到 1e-10，软约束版本做不到；在一个已知解析解的约束问题（例如球面上的最小二乘）上和闭式解对比。
+
+**⑦ 微分 IK**：内容同上文的 ③（原编号）。
+
+**⑧ 分层 QP**（`liebe::kinematics::differential`，在 ⑦ 之后）
+- `solve_hierarchy(levels: &[Level])`：从第 1 层开始逐层求 QP，每解完一层，就把它的任务残差最优值作为等式约束加到后续各层。等式约束统一用零空间投影或者 active-set 处理，选一种，并在注释里说明理由。
+- 测试：低优先级任务不能影响高优先级任务的最优值（逐层对比单独求解高优先级的结果）；人形或双臂例子，安全约束 > 闭环 > 末端任务 > 姿态舒适项。
+
+**⑨ 7 轴臂角解析解**：内容同上文的 ④（原编号）。
+
+**⑩ 并联闭链**（在 ⑥ 之后）：闭环约束写成 ⑥ 的 `Constraint`；运动学、IK、约束投影后的 Jacobian 都基于它；最后再做带约束的动力学。见 `roadmap.md`。
+
+**⑪ SE₂(3) 与 Invariant EKF**
+- 先在 `liebe-core` 新增 `Se23<S>`（扩展位姿：姿态 R、速度 v、位置 p）：实现 `LieGroup<9>`、`LieJacobian<9>`、`LieAlgebra<9>`。按 §4.4 的流程加 series 系数和 oracle 对拍，复用 SO3 的系数（右下块和 SE3 的 Q 类似，`v` 和 `p` 两列共享同一个 J_l）。
+- 然后在 `liebe` 新增 `estimation` 模块（no_std、定长）：IMU 预测加上腿式运动学或位置观测的 InEKF（Hartley 2020）。
+- 测试：`Se23` 的全套群测试（照抄 `tests/se3.rs` 的结构）；滤波器在仿真轨迹上的 NEES 一致性，并和普通 EKF 对比；误差动力学与状态无关，用数值验证。
 
 `roadmap.md` 里"规划"一节的条目（serde/互转、URDF、手眼标定、闭链等）**要等负责人确认后再做**。
 

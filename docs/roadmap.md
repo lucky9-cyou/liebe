@@ -32,6 +32,10 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | `liebe_solve::ik` 部分自由度目标 | 4 | `ik` | 轴对齐（锁位置和一条轴，绕轴自由转）、look-at（2 自由度）、点到线、点到面；微分 IK 复用同一套任务定义 | 每种目标都是一个残差加一个选择矩阵；Jacobian 用中心差分校验 |
 | `liebe::kinematics::analytic` 7 轴 | 4b | `analytic` | SRS 构型（KUKA iiwa、人形手臂）的臂角参数化闭式解（Shimizu 2008）；Franka 这类带偏置的臂以 q7 为参数求闭式解（He & Liu 2021） | 由 SP1–SP4 拼成；臂角和关节限位的可行区间要能解析算出 |
 
-依赖顺序：部分自由度目标、相对位姿目标、微分 IK、7 轴解析解都排在 v0.1.0 之后，按这个顺序做（见 `handoff.md` §5.6）。`align` 已完成；`proximity` 已完成。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学已完成；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。`homotopy` 已完成：`liebe_solve::homotopy` 和 `ik::General6R`（通用 6R 的全部逆解，单次查询约 15 ms）。
+| `liebe_solve` 增广拉格朗日（ALM） | 4 | LM | 等式硬约束：外层 ALM 循环复用现有 LM，按标准规则更新乘子 λ 和罚参数 μ；用协作任务空间（CTS，绝对任务加相对任务）写双臂搬运；闭链和带约束的拟合都建在它上面 | 约束残差要收敛到数值精度；排在闭链之前 |
+| `liebe::kinematics::differential` 分层 QP | 4b | 微分 IK 的 QP | 严格优先级（安全 > 闭环 > 任务 > 舒适）：按优先级依次求解 QP，每解完一层，把它的最优值作为等式约束锁进下一层 | 不引外部 QP 库，保持 no_std；变量数 n ≲ 40 |
+| `liebe_solve::ik` 并行多起点 | 4 | `ik`、rayon | `solve_multistart` 用 rayon 并行求解（cuRobo 的思路），解析初值和随机初值一起跑 | `IkProblem` 里的 `Rc` 改成 `Arc`，使其满足 `Send`；结果必须和串行求解逐比特一致 |
+| `liebe-core` SE₂(3) 与 `liebe::estimation` InEKF | 1 / 4 | core | 扩展位姿群 SE₂(3)（姿态、速度、位置）：exp/log、雅可比、伴随；腿式和 IMU 的 Invariant EKF（Barrau–Bonnabel，Hartley 2020），no_std、定长 | 误差动力学与状态无关；在 SE₂(3) 上和普通 EKF 对比一致性（NEES） |
+依赖顺序：v0.1.0 之后的 IK 和估计类功能按 `handoff.md` §5.6 的顺序做：部分自由度目标、相对位姿目标、并行多起点、增广拉格朗日、微分 IK、分层 QP、7 轴解析解、闭链、SE₂(3) 与 InEKF。`align` 已完成；`proximity` 已完成。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学已完成；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。`homotopy` 已完成：`liebe_solve::homotopy` 和 `ik::General6R`（通用 6R 的全部逆解，单次查询约 15 ms）。
 
 `global` 的旋转平均部分已完成：chordal 初始化、Shonan 阶梯和证书。SE-Sync（`SE(3)` 位姿图）要等 `LinearSolver` 支持一次分解、多次求解；凸松弛全局 IK 需要锥 SDP 求解器（候选 Clarabel.rs），接口设计写在 `global` 模块文档里。大图上截断 CG 还缺预条件子。
