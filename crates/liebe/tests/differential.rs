@@ -18,6 +18,22 @@ fn slider() -> Chain<f64, 1> {
         .with_limits(Vector([-1.0]), Vector([1.0]))
 }
 
+#[test]
+fn a_finite_task_residual_survives_overflow_of_its_square() {
+    let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT);
+    let target = step.linearize(&Vector([1e200]));
+    let (_, report) = step.solve(&[target.objective().gain(0.0)]).unwrap();
+    assert_eq!(report.task_residuals(), Vector([1e200]));
+}
+
+#[test]
+fn a_tiny_task_residual_survives_underflow_of_its_square() {
+    let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT);
+    let target = step.linearize(&Vector([1e-200]));
+    let (_, report) = step.solve(&[target.objective().gain(0.0)]).unwrap();
+    assert_eq!(report.task_residuals(), Vector([1e-200]));
+}
+
 fn check<const D: usize>(
     q: Vector<f64, 7>,
     task: impl Fn(&DifferentialIk<f64, 7>) -> TaskLinearization<f64, 7, D>,

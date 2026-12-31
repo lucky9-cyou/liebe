@@ -369,10 +369,15 @@ range. Recovery can take several cycles. A joint at or beyond a stop cannot
 move farther out. If that conflicts with the acceleration window, the solver
 returns `QpError::Infeasible` through `DifferentialError::QuadraticProgram`.
 
-The report gives the unweighted task residual norms before integration,
-in input order. Weights trade off task residuals in a single solve. With
-`solve_hierarchy`, each lower level must preserve the task velocities
-achieved at higher levels.
+With `solve`, the report gives one unweighted residual norm per task before
+integration, in input order. Weights trade off tasks in a single solve.
+
+With `solve_hierarchy(&[high, low])`, the lower level must preserve the
+task velocities achieved at the higher level. The result is again
+`(rate, report)`. Now `report.task_residuals()` gives one norm per level,
+from highest to lowest priority. A level with several tasks stacks their
+unweighted residuals before taking the norm. The report counts tight
+constraints at the final rate and sums iterations over all levels.
 
 ## Predict motion from a body-mounted IMU
 

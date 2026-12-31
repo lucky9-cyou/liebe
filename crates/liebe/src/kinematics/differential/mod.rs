@@ -83,7 +83,7 @@ impl From<QpError> for DifferentialError {
     }
 }
 
-/// Diagnostics for a velocity command with `M` tasks.
+/// Diagnostics for a velocity command with `M` tasks or priority levels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Report<S, const M: usize> {
@@ -93,17 +93,21 @@ pub struct Report<S, const M: usize> {
 }
 
 impl<S: Scalar, const M: usize> Report<S, M> {
-    /// Unweighted residual norms `‖rᵢ(q)‖` before integration, in input order.
+    /// Unweighted residual norms before integration, in input order.
+    ///
+    /// [`DifferentialIk::solve`] reports `‖rᵢ(q)‖` for each task.
+    /// [`DifferentialIk::solve_hierarchy`] reports `√(Σᵢ ‖rᵢ(q)‖²)` for each
+    /// priority level. Both include tasks with zero weight.
     pub const fn task_residuals(&self) -> Vector<S, M> {
         self.residuals
     }
 
-    /// Number of tight inequalities and joints at a velocity bound.
+    /// Number of tight inequalities and saturated joints in the final command.
     pub const fn active_count(&self) -> usize {
         self.active_count
     }
 
-    /// Active-set iterations, including the feasibility phase.
+    /// Total active-set iterations across all levels, including the feasibility phase.
     pub const fn iterations(&self) -> usize {
         self.iterations
     }
@@ -220,9 +224,8 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
         tasks: &[Objective<'_, S, N>; M],
     ) -> Result<(Vector<S, N>, Report<S, M>), DifferentialError> {
         let bounds = self.bounds()?;
-        let mut residuals = Vector::zeros();
-        let solution =
-            self.minimize(tasks, &bounds, &[], None, |index, norm| residuals[index] = norm)?;
+        let groups = tasks.each_ref().map(core::slice::from_ref);
+        let (solution, residuals) = self.minimize(&groups, &bounds, &[], None)?;
         let report = Report {
             residuals,
             active_count: solution.active_count(),
@@ -315,45 +318,48 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     }
 
     /// `H = λ I + Σ wᵢ Jᵢᵀ Jᵢ`, `g = Σ wᵢ kᵢ Jᵢᵀ rᵢ`.
-    fn minimize(
+    ///
+    /// Each group contributes one residual norm. All groups share one QP.
+    fn minimize<const M: usize>(
         &self,
-        tasks: &[Objective<'_, S, N>],
+        groups: &[Level<'_, S, N>; M],
         bounds: &Bounds<S, N>,
         equalities: &[(Vector<S, N>, S)],
         initial: Option<&Vector<S, N>>,
-        mut report: impl FnMut(usize, S),
-    ) -> Result<qp::Solution<S, N>, DifferentialError> {
+    ) -> Result<(qp::Solution<S, N>, Vector<S, M>), DifferentialError> {
         let mut h = Matrix::identity() * self.damping;
         let mut g = Vector::zeros();
         let mut g_error = Vector::zeros();
-        for (index, task) in tasks.iter().enumerate() {
-            let (w, k) = (task.weight, task.gain);
-            if !w.is_finite() || !k.is_finite() || w < S::ZERO || k < S::ZERO {
-                return Err(DifferentialError::Coefficient);
+        let mut residuals = Vector::zeros();
+        for (norm, &tasks) in residuals.iter_mut().zip(groups) {
+            for task in tasks {
+                let (w, k) = (task.weight, task.gain);
+                if !w.is_finite() || !k.is_finite() || w < S::ZERO || k < S::ZERO {
+                    return Err(DifferentialError::Coefficient);
+                }
+                for (&r, &row) in task.residual.iter().zip(task.jacobian) {
+                    let j = Vector(row);
+                    h += j.outer(&j) * w;
+                    // Rounding the product and the running sum can leave a
+                    // component in ker J. Scale each term before addition to
+                    // keep the error finite even for opposite, near-maximum rows.
+                    let gradient = j * (w * k * r);
+                    g += gradient;
+                    g_error += gradient.map(S::abs) * S::EPSILON + g.map(S::abs) * S::EPSILON;
+                    *norm = Vector([*norm, r]).scaled_norm();
+                }
+                if !norm.is_finite() {
+                    return Err(QpError::NonFinite.into());
+                }
             }
-            let mut residual_squared = S::ZERO;
-            for (&r, &row) in task.residual.iter().zip(task.jacobian) {
-                let j = Vector(row);
-                h += j.outer(&j) * w;
-                // Rounding the product and the running sum can leave a
-                // component in ker J. Scale each term before addition to
-                // keep the error finite even for opposite, near-maximum rows.
-                let gradient = j * (w * k * r);
-                g += gradient;
-                g_error += gradient.map(S::abs) * S::EPSILON + g.map(S::abs) * S::EPSILON;
-                residual_squared += r.squared();
-            }
-            if !residual_squared.is_finite() {
-                return Err(QpError::NonFinite.into());
-            }
-            report(index, residual_squared.sqrt());
         }
         let constraints = qp::Constraints {
             lower: &bounds.lower,
             upper: &bounds.upper,
             inequalities: self.inequalities,
         };
-        Ok(constraints.solve(&h, &g, &g_error, equalities, initial.copied())?)
+        let solution = constraints.solve(&h, &g, &g_error, equalities, initial.copied())?;
+        Ok((solution, residuals))
     }
 }
 
