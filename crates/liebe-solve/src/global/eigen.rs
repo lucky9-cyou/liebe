@@ -83,22 +83,63 @@ pub(crate) fn binary_scale(entries: impl IntoIterator<Item = f64>) -> f64 {
     f64::from_bits(exponent)
 }
 
-/// The result of [`smallest_eigenpair`].
+/// A Ritz pair and its residual from [`smallest_eigenpair`].
+///
+/// The value, vector and residual describe the same Lanczos iterate.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::global::Eigenpair;
+///
+/// fn replace_value(pair: &mut Eigenpair) {
+///     pair.value = -1.0;
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::global::Eigenpair;
+///
+/// fn clear_vector(pair: &mut Eigenpair) {
+///     pair.vector.clear();
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::global::Eigenpair;
+///
+/// fn reset_residual(pair: &mut Eigenpair) {
+///     pair.residual = 0.0;
+/// }
+/// ```
 #[derive(Clone, Debug)]
+#[must_use]
 pub struct Eigenpair {
-    /// The Ritz value `θ`, an upper bound on `λ_min`.
-    pub value: f64,
-    /// The unit Ritz vector.
-    pub vector: Vec<f64>,
-    /// `‖A x − θ x‖`.
-    pub residual: f64,
+    value: f64,
+    vector: Vec<f64>,
+    residual: f64,
+}
+
+impl Eigenpair {
+    /// The Ritz value `θ`, an upper bound on `λ_min` in exact arithmetic.
+    pub const fn value(&self) -> f64 {
+        self.value
+    }
+
+    /// The unit Ritz vector `x` associated with [`Self::value`].
+    pub const fn vector(&self) -> &[f64] {
+        self.vector.as_slice()
+    }
+
+    /// Lanczos estimate of the residual norm `‖A x − θ x‖₂`.
+    pub const fn residual(&self) -> f64 {
+        self.residual
+    }
 }
 
 /// The smallest eigenpair of the symmetric operator `apply` on `ℝ^dim`, by Lanczos with
 /// full reorthogonalization and explicit restarts from the current Ritz vector.
 ///
-/// A Ritz value is always `≥ λ_min`, so `value < 0` is a proof that the operator is
-/// indefinite and `vector` is a direction of negative curvature, converged or not.
+/// In exact arithmetic `pair.value() < 0` implies that `pair.vector()` is a direction
+/// of negative curvature, even before convergence.
 /// A non-finite Ritz value or residual is propagated immediately.
 ///
 /// # Panics
@@ -154,7 +195,7 @@ pub fn smallest_eigenpair(
         if !theta.is_finite() || !residual.is_finite() {
             return Eigenpair { value: theta, vector: x, residual };
         }
-        if theta < best.value {
+        if theta < best.value() {
             best = Eigenpair { value: theta, vector: x.clone(), residual };
         }
         if residual <= tolerance * max_abs([1.0, theta]) {

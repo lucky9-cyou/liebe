@@ -369,6 +369,17 @@ fn jacobi_diagonalizes_symmetric_matrices() {
 }
 
 #[test]
+fn lanczos_reports_the_value_and_residual_of_the_returned_unit_vector() {
+    // A single step from e₁ gives Ae₁ = 2e₁ + 3e₂, exactly in binary.
+    let apply = |x: &[f64]| vec![2.0 * x[0] + 3.0 * x[1], 3.0 * x[0] - 2.0 * x[1]];
+    let pair = smallest_eigenpair(apply, &[4.0, 0.0], 1, 0, 0.0);
+    let x: &[f64] = pair.vector();
+    assert_eq!(x, [1.0, 0.0]);
+    assert_eq!(pair.value(), 2.0);
+    assert_eq!(pair.residual(), 3.0);
+}
+
+#[test]
 fn lanczos_matches_dense_eigenvalues() {
     for (n, seed) in [(8, 61), (40, 62), (120, 63)] {
         let a = random_symmetric(n, seed);
@@ -377,12 +388,12 @@ fn lanczos_matches_dense_eigenvalues() {
         let start: Vec<f64> = (0..n).map(|i| ((i * 7919) % 13) as f64 - 6.0).collect();
         let pair = smallest_eigenpair(apply, &start, 40, 30, 1e-10);
         assert!(
-            (pair.value - values[0]).abs() < 1e-8 * liebe::linalg::max_abs([1.0, values[0]]),
+            (pair.value() - values[0]).abs() < 1e-8 * liebe::linalg::max_abs([1.0, values[0]]),
             "n = {n}: {} vs {}",
-            pair.value,
+            pair.value(),
             values[0]
         );
-        assert!(pair.residual < 1e-6);
+        assert!(pair.residual() < 1e-6);
     }
 }
 
@@ -395,7 +406,7 @@ fn lanczos_ritz_values_bound_the_minimum_from_above() {
     let start = vec![1.0; n];
     for basis in [2, 5, 10] {
         let pair = smallest_eigenpair(apply, &start, basis, 0, 0.0);
-        assert!(pair.value >= values[0] - 1e-12);
+        assert!(pair.value() >= values[0] - 1e-12);
     }
 }
 
@@ -479,6 +490,6 @@ fn shonan_scaling() {
 #[test]
 fn a_nan_operator_propagates_to_both_ritz_value_and_residual() {
     let pair = smallest_eigenpair(|_| vec![f64::NAN, 1.0], &[1.0, 0.0], 2, 0, f64::EPSILON);
-    assert!(pair.value.is_nan());
-    assert!(pair.residual.is_nan());
+    assert!(pair.value().is_nan());
+    assert!(pair.residual().is_nan());
 }

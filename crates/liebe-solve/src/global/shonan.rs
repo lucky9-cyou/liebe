@@ -3,7 +3,7 @@
 
 use liebe::{Mat3, So3};
 
-use super::eigen::{smallest_eigenpair, symmetric_eigen};
+use super::eigen::{Eigenpair, smallest_eigenpair, symmetric_eigen};
 use super::graph::{RotationGraph, anchored, block_transpose, nearest_rotation};
 use super::lifted::{Connection, Lifted, Quadratic};
 use super::preconditioner::Preconditioner;
@@ -375,7 +375,7 @@ impl ShonanOptions {
             let rotations = (minimum.z.p == 3).then(|| round(&minimum.z));
             let projected = rotations.as_deref().map(Lifted::from_rotations);
             let candidate = projected.as_ref().unwrap_or(&minimum.z);
-            let (certificate, direction) =
+            let (certificate, negative_pair) =
                 self.certify_lifted(graph, laplacian, candidate, &mut factorizes);
             levels.push(Level {
                 rank: minimum.z.p,
@@ -386,9 +386,9 @@ impl ShonanOptions {
                 certificate,
             });
             let escape =
-                direction.filter(|_| !certificate.certified && minimum.z.p < self.max_rank);
-            if let Some(v) = escape {
-                z = escape_saddle(laplacian, candidate, &v);
+                negative_pair.filter(|_| !certificate.certified && minimum.z.p < self.max_rank);
+            if let Some(pair) = escape {
+                z = escape_saddle(laplacian, candidate, pair.vector());
                 continue;
             }
             if let Some(rotations) = rotations {
@@ -401,15 +401,14 @@ impl ShonanOptions {
         }
     }
 
-    /// The certificate of a critical point `z`, and the Lanczos direction of `λ_min(S)`
-    /// when it is negative.
+    /// Certificate of `z` and the Ritz pair if Lanczos found negative curvature.
     fn certify_lifted(
         &self,
         graph: &RotationGraph,
         laplacian: &impl Quadratic,
         z: &Lifted,
         mut factorizes: impl FnMut(&[Mat3<f64>], f64) -> bool,
-    ) -> (Certificate, Option<Vec<f64>>) {
+    ) -> (Certificate, Option<Eigenpair>) {
         let multipliers = laplacian.apply(z).symmetric_products(z);
         let tolerance = self.certificate_tolerance * graph.max_weight();
         let certified = factorizes(&multipliers, tolerance);
@@ -426,8 +425,9 @@ impl ShonanOptions {
         };
         let pair =
             smallest_eigenpair(apply, &start_vector(3 * graph.len()), self.lanczos_basis, 8, 1e-8);
-        let certificate = Certificate { certified, min_eigenvalue: pair.value * scale, tolerance };
-        (certificate, (pair.value < 0.0).then_some(pair.vector))
+        let theta = pair.value();
+        let certificate = Certificate { certified, min_eigenvalue: theta * scale, tolerance };
+        (certificate, (theta < 0.0).then_some(pair))
     }
 }
 

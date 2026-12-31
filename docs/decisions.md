@@ -140,6 +140,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - `Sample`、`SplitSample` 的位姿和导数对应同一时刻。线性化结果将求值点与雅可比块、首个控制点编号 `first()` 配对。`Weights` 的位置权重之和为 1，速度和加速度权重之和都为 0。
 - `Centroidal` 的动量和惯量共用 `center_of_mass()` 给出的原点。`Step` 的 `state()`、`iterations()` 和 `converged()` 共同描述一次积分。
 - `LmSummary` 和 `AlmSummary` 的 `initial_cost()`、`final_cost()`、`iterations()` 和 `termination()` 来自同一次求解。LM 的 `successful_steps()` 不超过尝试的步数。ALM 的 `iterations()` 统计内层求解次数，`inner()` 返回最后一次 LM 报告的副本。Python 保留同名只读属性。
+- `global::Eigenpair` 的 `value()`、`vector()` 和 `residual()` 分别给出同一 Lanczos 迭代的 Ritz 值 `θ`、单位向量 `x` 和残差范数 `‖Ax − θx‖₂` 的估计。向量以只读切片借出。
 - 各分量可独立指定的普通数据，如向量、刚体初始状态 `State` 和外载荷 `ExternalLoad`，可以直接公开字段。
 
 ### 线性求解
