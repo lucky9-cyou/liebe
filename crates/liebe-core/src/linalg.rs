@@ -522,15 +522,20 @@ impl<S: Scalar> Mat3<S> {
         if !det.is_finite() {
             return None;
         }
-        // Six triple products with up to five roundings each. Near a rank-one
-        // matrix two singular values can be small while both remain resolvable.
+        // Six triple products with up to five roundings each. Near rank one,
+        // cancellation in the minors can make this error scale much larger
+        // than ε max |B| max |adj B| even if det B is well above roundoff.
         let norms = [a, b, c].map(|row| row.max_abs());
         let [u, v, w] = norms;
-        if det.abs() <= S::lit(16.0) * S::EPSILON * u * v * w {
+        let row_product = u * v * w;
+        let largest = max_abs(norms);
+        if det.abs() <= S::lit(16.0) * S::EPSILON * row_product
+            || largest * adj.max_abs() < row_product
+        {
             adj = adjugate(compensated_cross);
             det = compensated_dot(a, adj.column(0));
-            // Bound the reciprocal condition estimate |det| / (max |A| max |adj A|).
-            if det.abs() <= S::lit(4.0) * S::EPSILON * max_abs(norms) * adj.max_abs() {
+            // Bound the reciprocal condition estimate |det B| / (max |B| max |adj B|).
+            if det.abs() <= S::lit(4.0) * S::EPSILON * largest * adj.max_abs() {
                 return None;
             }
         }
@@ -545,7 +550,7 @@ impl<S: Scalar> Mat3<S> {
     }
 }
 
-/// `a × b` with compensated 2 × 2 minors when the determinant is unresolved.
+/// `a × b` with compensated 2 × 2 minors.
 fn compensated_cross<S: Scalar>(a: &Vec3<S>, b: &Vec3<S>) -> Vec3<S> {
     let [x, y, z] = a.0;
     let [u, v, w] = b.0;

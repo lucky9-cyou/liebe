@@ -71,6 +71,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `Mat3::solve` and Sim3 inverse blocks retain small minors near rank one. Regressions include gaps just above the determinant threshold.
 - General6R now returns the documented positive representative of an exact half-turn.
 - General6R keeps its start paths and fold solutions when a chain is expressed in different length units.
 - Sim3 inverse Jacobians near a full turn and rigid bodies at extreme scales use the shared three-dimensional solver. A failed LGVI Newton solve retains its input state.

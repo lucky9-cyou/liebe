@@ -222,6 +222,28 @@ fn two_small_singular_values_remain_resolvable() {
 }
 
 #[test]
+fn cramer_resolves_nearly_parallel_rows_above_the_determinant_roundoff_scale() {
+    fn check<S: Scalar>() {
+        // det = δ² ≈ 18.5ε. Rounding (1 + δ)² before subtracting 1
+        // loses nearly half an ulp of that product.
+        let mut a = Matrix([[S::ONE; 3]; 3]);
+        let delta = S::lit(4.3) * S::EPSILON.sqrt();
+        a[1][1] += delta;
+        a[2][2] += delta;
+        let delta = a[1][1] - S::ONE;
+        // κ∞ = (3 + δ)(1 + 4/δ). Check the solve and the exact inverse
+        // entry 1/δ to within the scale of the amplified input rounding.
+        let bound = S::lit(16.) * S::EPSILON / delta;
+        let x = a.solve(a.column(1)).unwrap();
+        assert!((x - Vector::unit(1)).max_abs() <= bound, "solution {x:?}, bound {bound:?}");
+        let inverse = a.try_inverse().unwrap();
+        assert!((inverse[1][1] * delta - S::ONE).abs() <= bound);
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
 fn scaling_a_large_rhs_keeps_the_small_equations_intact() {
     fn check<S: Scalar>() {
         let tiny = S::MIN_POSITIVE * S::EPSILON;
