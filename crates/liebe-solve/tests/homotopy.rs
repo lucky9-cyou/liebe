@@ -257,6 +257,97 @@ fn a_singular_start_on_the_straight_route_is_recovered() {
     assert_eq!(ik.paths(), 48);
 }
 
+fn skew_arm() -> Chain<f64, 6> {
+    Chain::new(
+        [
+            Screw::revolute(v3(0.0, 0.0, 1.0), Vec3::zeros()),
+            Screw::revolute(v3(0.0, 1.0, 0.2), v3(0.1, 0.0, 0.4)),
+            Screw::revolute(v3(0.3, 1.0, 0.0), v3(0.5, 0.1, 0.5)),
+            Screw::revolute(v3(1.0, 0.0, 0.4), v3(0.8, 0.0, 0.6)),
+            Screw::revolute(v3(0.0, 0.6, 1.0), v3(0.9, 0.2, 0.3)),
+            Screw::revolute(v3(1.0, 0.3, 0.0), v3(1.0, 0.1, 0.4)),
+        ],
+        Se3::from_translation(v3(1.1, 0.1, 0.4)),
+    )
+}
+
+#[test]
+fn a_finite_double_root_survives_the_cauchy_endgame() {
+    let arm = skew_arm();
+    // Bisection on det J. The two paths coalesce to within the √ε angular resolution.
+    let q = Vector([
+        -3.227802666311849,
+        -2.234449921297509,
+        -3.7103585403173875,
+        -1.3844096406705955,
+        2.4687488815923047,
+        3.5381304589433205,
+    ]);
+    let target = arm.forward(&q);
+    let solutions = General6R::new(&arm).unwrap().solve(&target);
+    assert_eq!(solutions.iter().filter(|s| angle_gap(s, &q) <= f64::EPSILON.sqrt()).count(), 1);
+}
+
+#[test]
+fn two_real_branches_near_a_fold_are_distinct() {
+    let arm = skew_arm();
+    // A displacement of 1e-6 along a line crossing det J = 0. The other local root
+    // is about 5.4e-6 rad away, while all remaining roots are over 0.1 rad away.
+    let q = Vector([
+        -2.7111689184398045,
+        0.34907488836726785,
+        2.044267054071718,
+        1.0644912066959487,
+        0.047780660786370444,
+        0.4883505436910873,
+    ]);
+    let target = arm.forward(&q);
+    let solutions = General6R::new(&arm).unwrap().solve(&target);
+    let pair: Vec<_> = solutions.iter().filter(|s| angle_gap(s, &q) < 1e-5).collect();
+    assert_eq!(pair.len(), 2);
+    assert!(pair.iter().any(|s| angle_gap(s, &q) < f64::EPSILON.sqrt()));
+    // Six exponentials and a pose logarithm fit inside 64 ε at the pose scale.
+    for s in pair {
+        assert!(
+            pose_error(&arm, &s, &target)
+                <= 64.0 * f64::EPSILON * (1.0 + target.translation().norm())
+        );
+    }
+}
+
+#[test]
+fn nearly_straight_elbows_retain_every_analytic_branch() {
+    for (arm, bend) in [(ur5(), 0.0), (industrial(), -0.6_f64.atan2(0.1))] {
+        let q = Vector([0.3, -0.7, bend + 1e-6, 0.4, -0.9, 0.6]);
+        let target = arm.forward(&q);
+        let analytic = if let Ok(parallel) = ThreeParallel::new(&arm) {
+            parallel.solve(&target)
+        } else {
+            SphericalWrist::new(&arm).unwrap().solve(&target)
+        };
+        let solutions = General6R::new(&arm).unwrap().solve(&target);
+        assert_eq!(solutions.len(), analytic.len());
+        for expected in analytic {
+            // At a fold a pose error of ε can perturb an angle by √ε.
+            assert!(solutions.iter().any(|s| angle_gap(&s, &expected) < f64::EPSILON.sqrt()));
+        }
+    }
+}
+
+#[test]
+fn extending_past_the_fold_does_not_create_a_real_root() {
+    let arm = ur5();
+    let q = Vector([0.3, -0.7, 0.0, 0.4, -0.9, 0.6]);
+    let pose = arm.forward(&q);
+    // This translation is far above FK roundoff but below the ordinary pose filter.
+    // A projected complex pair used to masquerade as a straight-elbow solution.
+    let target = Se3::new(pose.rotation(), pose.translation() + Vec3::unit(0) * 1e-12);
+    let analytic = ThreeParallel::new(&arm).unwrap().solve(&target);
+    let solutions = General6R::new(&arm).unwrap().solve(&target);
+    assert_eq!(analytic.len(), 6);
+    assert_eq!(solutions.len(), analytic.len());
+}
+
 #[test]
 fn closed_form_solutions_are_among_the_general_ones() {
     let mut samples = Samples(0x636c_6f73_6564);

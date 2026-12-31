@@ -374,8 +374,9 @@ class General6R:
     def solve(self, target: ArrayLike) -> _Array:
         """Return up to 16 verified solutions of shape ``(k, 6)``, ignoring joint limits.
 
-        Each row contains angles in radians. An unreachable target gives
-        shape ``(0, 6)``. Use nonempty results as starts for bounded optimization.
+        Each row contains angles in radians. At a fold, branches whose midpoint
+        reproduces the target to roundoff share one representative. An unreachable
+        target gives shape ``(0, 6)``. Use nonempty results as starts for bounded optimization.
         """
         solutions = self._native.solve(_vector(target, 7, "target"))
         return np.asarray(solutions, dtype=np.float64).reshape(-1, 6)

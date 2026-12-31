@@ -44,6 +44,8 @@
 //! [`General6R::new`] tracks those 48 paths to the given arm at a generic complex target, and
 //! each [`General6R::solve`] tracks the regular ones from there to the real target.
 
+mod fold;
+
 use core::ops::{Add, Mul, Sub};
 use std::vec::Vec;
 
@@ -166,8 +168,12 @@ impl<S: Scalar> General6R<S> {
         self.starts.len()
     }
 
-    /// Every solution `q` with `forward(q) = target`, angles in `(−π, π]`, each verified to
-    /// reproduce the pose; at most 16. An unreachable target gives none.
+    /// Up to 16 isolated solutions `q` with `forward(q) = target`, angles in `(−π, π]`.
+    ///
+    /// At a simple fold, the Cauchy integral gives the mean of two branches. A bordered
+    /// solve separates them before real Newton refinement. When the midpoint itself fits
+    /// within forward-kinematics roundoff the two branches are indistinguishable and
+    /// return one representative. Higher multiplicities can remain unresolved.
     pub fn solve(&self, target: &Se3<S>) -> Solutions<Vector<S, 6>, 16> {
         let x = *target * self.chain.home().inverse();
         let (z0, p0) = axis(&self.chain.screws()[5]);
@@ -178,21 +184,37 @@ impl<S: Scalar> General6R<S> {
         }
 
         let mut solutions = Solutions::new(Fit::Exact);
+        // Near a simple fold the two sheets separate like √(1 − t). A local circle
+        // keeps other branch points outside the integral and its samples well separated.
+        let local = Tracker::new(TrackerOptions {
+            endgame_radius: S::lit(8.0) * S::EPSILON.sqrt(),
+            ..self.tracker.options
+        });
         let (_, ends) =
-            track(&self.tracker, &self.system, self.start, goal, &self.starts, Destination::Pose);
+            track(&local, &self.system, self.start, goal, &self.starts, Destination::Pose);
         for end in ends {
-            let Some(q) = end.solution().and_then(|y| self.joints(y, &x, z0)) else { continue };
-            let fresh = solutions.iter().all(|s| max_angle_gap(&s, &q) > S::EPSILON.sqrt());
-            if fresh && solutions.len() < 16 && self.reproduces(&q, target) {
-                solutions.push(q);
+            let Some(q) = self.joints(&end, &x, z0) else { continue };
+            let candidates = match end {
+                Endpoint::Singular { winding: 2, .. } => fold::resolve(&self.chain, target, q),
+                _ => Solutions::one(q, Fit::Exact),
+            };
+            for candidate in candidates {
+                let fresh =
+                    solutions.iter().all(|s| max_angle_gap(&s, &candidate) > S::EPSILON.sqrt());
+                if fresh && solutions.len() < 16 && self.reproduces(&candidate, target) {
+                    solutions.push(candidate);
+                }
             }
         }
         solutions
     }
 
-    /// The joint angles of a real, finite endpoint, with `θ₆` from subproblem 1; `None` for a
-    /// complex one. Chain axes are unit, so `λ = 1`: `θ = atan2(s̃, 1 − c̃)`.
-    fn joints(&self, y: &[Complex<S>; UNKNOWNS], x: &Se3<S>, z0: Vec3<S>) -> Option<Vector<S, 6>> {
+    /// Joint angles from `θ = atan2(s̃, 1 − c̃)` with `θ₆` from subproblem 1.
+    fn joints(&self, end: &Endpoint<S, UNKNOWNS>, x: &Se3<S>, z0: Vec3<S>) -> Option<Vector<S, 6>> {
+        let y = end.solution()?;
+        // A mean in projective coordinates need not be real even when both roots
+        // are real. Its projection is only a seed for the bordered Newton solve.
+        let midpoint = matches!(end, Endpoint::Singular { winding: 2, .. });
         let mut q = Vector::zeros();
         for i in 0..JOINTS {
             let [c, s, h] = [y[3 * i], y[3 * i + 1], y[3 * i + 2]];
@@ -203,7 +225,7 @@ impl<S: Scalar> General6R<S> {
             let (c, s) = (c / h, s / h);
             let real =
                 |z: Complex<S>| z.im.abs() <= S::EPSILON.sqrt() * S::lit(1e-2) * (S::ONE + z.abs());
-            if !(real(c) && real(s)) {
+            if !c.is_finite() || !s.is_finite() || !(midpoint || real(c) && real(s)) {
                 return None;
             }
             q[i] = s.re.atan2(S::ONE - c.re);
