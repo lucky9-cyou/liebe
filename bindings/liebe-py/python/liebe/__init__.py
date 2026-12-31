@@ -1,12 +1,13 @@
 """liebe: singularity-free 3D spatial computing.
 
-Batched, multithreaded NumPy kernels backed by Rust:
+Geometry, coordinate frames and derivatives backed by Rust.
 
-- :mod:`liebe.so3`: rotations as unit quaternions ``[w, x, y, z]``;
-- :mod:`liebe.se3`: rigid motions ``[w, x, y, z, tx, ty, tz]``;
-- :mod:`liebe.sim3`: similarities ``[w, x, y, z, tx, ty, tz, s]``;
-- :mod:`liebe.rot`: 6D and 9D rotation representations with VJPs;
-- :mod:`liebe.pga`: planes, points, lines and motors in ``R(3,0,1)``;
+- :mod:`liebe.so3`: rotations as unit quaternions ``[w, x, y, z]``.
+- :mod:`liebe.se3`: rigid motions ``[w, x, y, z, tx, ty, tz]``.
+- :mod:`liebe.sim3`: similarities ``[w, x, y, z, tx, ty, tz, s]``.
+- :mod:`liebe.rot`: 6D and 9D rotation representations with VJPs.
+- :mod:`liebe.pga`: planes, points, lines and motors in ``R(3,0,1)``.
+- :mod:`liebe.frames`: rigid transforms between named coordinate frames.
 - :mod:`liebe.torch`: autograd functions (imported on demand, needs PyTorch).
 
 >>> import numpy as np, liebe
@@ -15,6 +16,6 @@ Batched, multithreaded NumPy kernels backed by Rust:
 array([0., 1., 0.])
 """
 
-from . import pga, rot, se3, sim3, so3
+from . import frames, pga, rot, se3, sim3, so3
 
-__all__ = ["pga", "rot", "se3", "sim3", "so3"]
+__all__ = ["frames", "pga", "rot", "se3", "sim3", "so3"]

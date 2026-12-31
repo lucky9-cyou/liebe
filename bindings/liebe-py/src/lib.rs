@@ -2,6 +2,7 @@
 //!
 //! The public Python modules `liebe.so3`, `liebe.se3`, `liebe.sim3`, `liebe.rot` and
 //! `liebe.pga` broadcast batch dimensions, promote dtypes and copy to C order as needed.
+//! `liebe.frames.FrameTree` stores relative rigid motions in double precision.
 //! The [Python guide](https://github.com/lucky9-cyou/liebe/blob/main/bindings/liebe-py/README.md)
 //! also covers automatic differentiation with `liebe.torch`.
 //!
@@ -40,6 +41,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod batch;
+mod frames;
 
 use batch::{
     Floats, InputResult, MAT3, MAT4, MAT6, MOTOR, PGA4, PGA6, QUAT, SE3, SIM3, VEC3, VEC6, VEC7,
@@ -49,6 +51,8 @@ use liebe_core::batch::{BatchScalar, MotorBatch, So3Batch, Vec3Batch};
 use liebe_core::pga::{Bivector, Line, Motor, Plane, Point, Reflect};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se3, Sim3, So3, Vector};
+use numpy::{PyArray1, PyReadonlyArray1};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 
 /// Generates a `#[pyfunction]` per kernel from a scalar formula or a columnar kernel.
@@ -244,7 +248,10 @@ kernels! {
 /// The native half of the `liebe` Python package.
 #[pymodule]
 fn _liebe(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    register(module)
+    register(module)?;
+    let child = PyModule::new(module.py(), "_frames")?;
+    frames::register(&child)?;
+    module.add_submodule(&child)
 }
 
 /// Normalize each row with the same contract as the scalar kernels.
@@ -275,6 +282,24 @@ fn from_se3<S: Scalar>(g: Se3<S>) -> [S; 7] {
     let [w, x, y, z] = g.rotation().quaternion();
     let [tx, ty, tz] = g.translation().0;
     [w, x, y, z, tx, ty, tz]
+}
+
+/// Reads a single rigid motion under the same input contract as the batch kernels.
+///
+/// # Errors
+/// Rejects unaligned arrays, invalid shapes and invalid rigid motions.
+fn read_se3(pose: &PyReadonlyArray1<'_, f64>) -> PyResult<Se3<f64>> {
+    let row = pose
+        .as_slice()
+        .map_err(|_| PyTypeError::new_err("expected a C-contiguous, scalar-aligned pose"))?;
+    let components =
+        row.try_into().map_err(|_| PyValueError::new_err("expected a pose of shape (7,)"))?;
+    se3(components).map_err(PyValueError::new_err)
+}
+
+/// A fresh `float64` array in the `liebe.se3` layout.
+fn write_se3(py: Python<'_>, pose: Se3<f64>) -> Bound<'_, PyArray1<f64>> {
+    PyArray1::from_slice(py, &from_se3(pose))
 }
 
 /// `[w, x, y, z, tx, ty, tz, s]` as a similarity.
