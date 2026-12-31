@@ -23,3 +23,8 @@ jobs:
         with:
           lake-package-directory: proofs
           use-mathlib-cache: false
+      - name: oracle fixtures are up to date
+        run: |
+          lake exe oracle
+          git diff --exit-code -- fixtures
+          test -z "$(git status --porcelain -- fixtures)"
