@@ -6,6 +6,7 @@
 //! - cancellation (`θ − sin θ`, `γ`): the closed form loses `~ε/θ²` relative accuracy,
 //!   so switch at `SMALL_EPS_HIGH` and carry the series to `O(θ⁶)`.
 
+// Qualify Lanes to keep Scalar::abs unambiguous.
 use crate::{Scalar, lanes};
 
 /// Horner evaluation of `c₀ + c₁x + c₂x² + …`.
@@ -21,7 +22,7 @@ fn horner<V: lanes::Lanes, const N: usize>(x: V, coefficients: [f64; N]) -> V {
 #[inline(always)]
 fn sinc_with<V: lanes::Lanes>(theta: V, sin: impl FnOnce() -> V) -> V {
     V::select_with(
-        theta.abs().lt(V::splat(Scalar::SMALL_EPS_LOW)),
+        theta.abs().less_than(V::splat(Scalar::SMALL_EPS_LOW)),
         || horner(theta.squared(), [1.0, -1.0 / 6.0, 1.0 / 120.0]),
         || sin() / theta,
     )
@@ -51,7 +52,7 @@ pub fn one_minus_cos_over_sq<V: lanes::Lanes>(theta: V) -> V {
 #[inline(always)]
 pub fn theta_minus_sin_over_cube<V: lanes::Lanes>(theta: V) -> V {
     V::select_with(
-        theta.abs().lt(V::splat(Scalar::SMALL_EPS_HIGH)),
+        theta.abs().less_than(V::splat(Scalar::SMALL_EPS_HIGH)),
         || horner(theta.squared(), [1.0 / 6.0, -1.0 / 120.0, 1.0 / 5040.0, -1.0 / 362_880.0]),
         || (theta - theta.map(Scalar::sin)) / (theta * theta.squared()),
     )
@@ -69,7 +70,7 @@ pub fn sin_minus_cos_over_cube<V: lanes::Lanes>(u: V) -> V {
 #[inline(always)]
 pub fn sin_minus_cos_over_cube_of<V: lanes::Lanes>(u: V, sin: V, cos: V) -> V {
     V::select_with(
-        u.abs().lt(V::splat(Scalar::SMALL_EPS_HIGH)),
+        u.abs().less_than(V::splat(Scalar::SMALL_EPS_HIGH)),
         || horner(u.squared(), [1.0 / 3.0, -1.0 / 30.0, 1.0 / 840.0, -1.0 / 45_360.0]),
         || (sin - u * cos) / (u * u.squared()),
     )
@@ -81,7 +82,7 @@ pub fn sin_minus_cos_over_cube_of<V: lanes::Lanes>(u: V, sin: V, cos: V) -> V {
 #[inline(always)]
 pub fn jl_inv_gamma<V: lanes::Lanes>(theta: V) -> V {
     V::select_with(
-        theta.abs().lt(V::splat(Scalar::SMALL_EPS_HIGH)),
+        theta.abs().less_than(V::splat(Scalar::SMALL_EPS_HIGH)),
         || horner(theta.squared(), [1.0 / 12.0, 1.0 / 720.0, 1.0 / 30_240.0, 1.0 / 1_209_600.0]),
         || {
             let half_angle = V::splat(Scalar::HALF) * theta;
@@ -100,7 +101,7 @@ pub fn jl_inv_gamma<V: lanes::Lanes>(theta: V) -> V {
 #[inline(always)]
 pub fn atan2_over_y<V: lanes::Lanes>(y: V, x: V) -> V {
     V::select_with(
-        y.lt(V::splat(Scalar::SMALL_EPS_LOW) * x),
+        y.less_than(V::splat(Scalar::SMALL_EPS_LOW) * x),
         || horner((y / x).squared(), [1.0, -1.0 / 3.0, 1.0 / 5.0]) / x,
         || y.zip_map(x, Scalar::atan2) / y,
     )
@@ -110,7 +111,7 @@ pub fn atan2_over_y<V: lanes::Lanes>(y: V, x: V) -> V {
 #[inline(always)]
 pub fn exp_m1_over_x<V: lanes::Lanes>(x: V) -> V {
     V::select_with(
-        x.abs().lt(V::splat(Scalar::SMALL_EPS_LOW)),
+        x.abs().less_than(V::splat(Scalar::SMALL_EPS_LOW)),
         || horner(x, [1.0, 1.0 / 2.0, 1.0 / 6.0, 1.0 / 24.0]),
         || x.map(Scalar::exp_m1) / x,
     )
@@ -135,7 +136,7 @@ pub fn sim3_w<V: lanes::Lanes>(sigma: V, theta: V) -> (V, V, V) {
     let theta_sq = theta.squared();
     let modulus_sq = sigma.squared() + theta_sq;
     let (b, c) = V::select_pair_with(
-        modulus_sq.lt(one),
+        modulus_sq.less_than(one),
         || sim3_w_series(sigma, theta_sq),
         || {
             // Factor out s = e^σ before multiplying: σ·s overflows long before
@@ -164,7 +165,7 @@ pub fn se3_q<V: lanes::Lanes>(theta: V) -> (V, V, V) {
     let c2 = theta_minus_sin_over_cube(theta);
     let theta_sq = theta.squared();
     let (c3, c4) = V::select_pair_with(
-        theta_sq.lt(one),
+        theta_sq.less_than(one),
         || se3_q_series(theta_sq),
         || {
             let two = V::splat(Scalar::TWO);
@@ -188,7 +189,7 @@ pub fn se3_q<V: lanes::Lanes>(theta: V) -> (V, V, V) {
 pub fn se3_q_derivatives<V: lanes::Lanes>(theta: V) -> (V, V, V) {
     let two = V::splat(Scalar::TWO);
     V::select_triple_with(
-        theta.abs().lt(two),
+        theta.abs().less_than(two),
         || {
             let x = -theta.squared();
             (

@@ -2,8 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::so3::Transform;
-use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
+use super::{Affine, BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
 use crate::linalg::Mat3;
 use crate::pga::Motor;
 use crate::pga::motor::MotorParts;
@@ -62,8 +61,9 @@ impl<S: BatchScalar> Vec3Batch<S> {
     pub fn transform(&mut self, m: &Motor<S>) {
         let motor = MotorParts::from(*m);
         let [e0, e1, e2] = [0, 1, 2].map(|i| motor.point(Vec3::unit(i), S::ZERO).0);
-        let t = motor.point(Vec3::zeros(), S::ONE).0;
-        run(&Transform(Mat3::from_columns(&e0, &e1, &e2), t.0), self.0.slices_mut(), []);
+        let linear = Mat3::from_columns(&e0, &e1, &e2);
+        let translation = motor.point(Vec3::zeros(), S::ONE).0;
+        run(&Affine { linear, translation }, self.0.slices_mut(), []);
     }
 
     /// `pᵢ ← Mᵢ pᵢ M̃ᵢ` for unit motors, bit for bit the vector part of `mᵢ * Point::new(pᵢ)`.

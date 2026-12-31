@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Batch `Transform` → `Affine` with named linear and translation components. `Lanes::lt` and `Lanes::eq` → `less_than` and `equals`.
 - `DynTransform::try_apply` → `try_mul`. Disconnection errors now list the destination before the source.
 - `Plane::from_parts` → `from_normal`, `Point::from_parts` → `from_homogeneous`, `Screw::from_parts` → `new`. For raw motors use `Motor::from_array` in place of `Motor::from_parts`.
 - Analytic arms and General6R use `Screw::revolute_axis`. Regression tests reject scaled axes and nonzero pitch.

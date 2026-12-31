@@ -52,9 +52,9 @@ pub trait Lanes:
     fn zip_map(self, rhs: Self, f: impl Fn(Self::Scalar, Self::Scalar) -> Self::Scalar) -> Self;
 
     /// Lane-wise `self < rhs`.
-    fn lt(self, rhs: Self) -> Self::Mask;
+    fn less_than(self, rhs: Self) -> Self::Mask;
     /// Lane-wise `self == rhs`.
-    fn eq(self, rhs: Self) -> Self::Mask;
+    fn equals(self, rhs: Self) -> Self::Mask;
     /// `then` where `mask` holds, `otherwise` elsewhere.
     fn select(mask: Self::Mask, then: Self, otherwise: Self) -> Self;
 
@@ -163,12 +163,12 @@ impl<S: Scalar> Lanes for S {
     }
 
     #[inline(always)]
-    fn lt(self, rhs: S) -> bool {
+    fn less_than(self, rhs: S) -> bool {
         self < rhs
     }
 
     #[inline(always)]
-    fn eq(self, rhs: S) -> bool {
+    fn equals(self, rhs: S) -> bool {
         self == rhs
     }
 
@@ -303,12 +303,12 @@ mod wide {
                 }
 
                 #[inline(always)]
-                fn lt(self, rhs: Self) -> Self::Mask {
+                fn less_than(self, rhs: Self) -> Self::Mask {
                     self.simd_lt(rhs)
                 }
 
                 #[inline(always)]
-                fn eq(self, rhs: Self) -> Self::Mask {
+                fn equals(self, rhs: Self) -> Self::Mask {
                     self.simd_eq(rhs)
                 }
 
@@ -341,6 +341,26 @@ mod wide {
 #[cfg(test)]
 mod tests {
     use super::Lanes;
+
+    #[test]
+    fn lane_comparisons_leave_standard_scalar_methods_visible() {
+        let zero = -0.0_f64;
+        for rhs in [0.0, 1.0, -1.0, f64::NAN] {
+            assert_eq!(zero.equals(rhs), zero.eq(&rhs));
+            assert_eq!(zero.less_than(rhs), zero.lt(&rhs));
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    #[test]
+    fn comparison_masks_match_scalar_order_in_each_lane() {
+        use core::simd::f32x4;
+
+        let x = f32x4::from_array([f32::NAN, -0.0, -1.0, 1.0]);
+        let zero = f32x4::splat(0.0);
+        assert_eq!(x.equals(zero).to_array(), [false, true, false, false]);
+        assert_eq!(x.less_than(zero).to_array(), [false, false, true, false]);
+    }
 
     #[test]
     fn a_scalar_evaluates_only_the_selected_branch() {

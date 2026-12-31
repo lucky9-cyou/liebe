@@ -41,8 +41,8 @@ fn horner<V: Lanes>(x: V, coefficients: &[f64]) -> V {
 #[inline(always)]
 pub(super) fn sin_cos<V: Lanes>(t: V) -> (V, V) {
     let constant = |x| V::splat(Scalar::lit(x));
-    let first = t.lt(constant(FRAC_PI_4));
-    let middle = t.lt(constant(3.0 * FRAC_PI_4));
+    let first = t.less_than(constant(FRAC_PI_4));
+    let middle = t.less_than(constant(3.0 * FRAC_PI_4));
     let k = V::select(first, constant(0.0), V::select(middle, constant(1.0), constant(2.0)));
     // The low part restores the bits lost when t and kπ/2 nearly cancel.
     let high = V::Scalar::lit(FRAC_PI_2);
@@ -61,8 +61,8 @@ pub(super) fn sin_cos<V: Lanes>(t: V) -> (V, V) {
 #[inline(always)]
 pub(super) fn atan2<V: Lanes>(y: V, x: V) -> V {
     let slope = V::splat(Scalar::lit(SQRT_2 - 1.0));
-    let lower = y.lt(slope * x);
-    let upper = x.lt(slope * y);
+    let lower = y.less_than(slope * x);
+    let upper = x.less_than(slope * y);
     let numerator = V::select(lower, y, V::select(upper, -x, y - x));
     let denominator = V::select(lower, x, V::select(upper, y, y + x));
     let offset = V::select(

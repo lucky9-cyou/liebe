@@ -10,6 +10,7 @@ use core::ops::{Add, AddAssign, Deref, DerefMut, Mul, MulAssign, Neg, Sub, SubAs
 pub use factor::{Cholesky, LdltError, PivotedLdlt};
 
 use crate::scalar::power_of_two_near;
+// Qualify Lanes to keep Scalar::mul_add unambiguous.
 use crate::{Scalar, lanes};
 
 /// Column vector `[S; N]`.

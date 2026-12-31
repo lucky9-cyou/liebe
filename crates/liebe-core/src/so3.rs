@@ -13,6 +13,7 @@ use crate::linalg::{Mat3, Matrix, Vec3, Vector};
 use crate::series::{
     atan2_over_y, jl_inv_gamma, one_minus_cos_over_sq, sinc_cos, theta_minus_sin_over_cube,
 };
+// Qualify Lanes to keep Scalar::sqrt unambiguous.
 use crate::{Scalar, lanes};
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
@@ -308,9 +309,10 @@ impl<V: lanes::Lanes> Quaternion<V> {
     pub(crate) fn needs_flip(self) -> V::Mask {
         let [w, x, y, z] = self.to_array();
         let zero = V::splat(Scalar::ZERO);
-        let leading =
-            V::select(w.eq(zero), V::select(x.eq(zero), V::select(y.eq(zero), z, y), x), w);
-        leading.lt(zero)
+        let yz = V::select(y.equals(zero), z, y);
+        let xyz = V::select(x.equals(zero), yz, x);
+        let leading = V::select(w.equals(zero), xyz, w);
+        leading.less_than(zero)
     }
 
     /// The representative on the principal hemisphere of the double cover.

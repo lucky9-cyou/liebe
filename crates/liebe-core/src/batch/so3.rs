@@ -3,10 +3,9 @@
 use alloc::vec::Vec;
 use core::ops::{Mul, MulAssign};
 
-use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
-use crate::linalg::Mat3;
+use super::{Affine, BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
 use crate::so3::Quaternion;
-use crate::{So3, Vector};
+use crate::{So3, Vec3, Vector};
 
 /// Rotations, stored as columns `w, x, y, z` of unit quaternions.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,7 +119,8 @@ impl<S: BatchScalar> MulAssign<&So3Batch<S>> for So3Batch<S> {
 impl<S: BatchScalar> Vec3Batch<S> {
     /// `vᵢ ← R vᵢ` for one rotation, through its matrix (a few ulp from `r * vᵢ`).
     pub fn rotate(&mut self, r: &So3<S>) {
-        run(&Transform(r.to_matrix(), [S::ZERO; 3]), self.0.slices_mut(), []);
+        let rotation = Affine { linear: r.to_matrix(), translation: Vec3::zeros() };
+        run(&rotation, self.0.slices_mut(), []);
     }
 
     /// `vᵢ ← Rᵢ vᵢ`, bit for bit `rᵢ * vᵢ`.
@@ -131,20 +131,6 @@ impl<S: BatchScalar> Vec3Batch<S> {
     pub fn rotate_each(&mut self, r: &So3Batch<S>) {
         assert_eq!(self.len(), r.len(), "batch lengths differ");
         run(&RotateEach, self.0.slices_mut(), r.0.slices());
-    }
-}
-
-/// `v ← A v + t` for one affine map shared by all elements.
-pub(super) struct Transform<S>(pub Mat3<S>, pub [S; 3]);
-
-impl<S: BatchScalar> Kernel<S, 3, 0> for Transform<S> {
-    #[inline(always)]
-    fn eval<V: Lanes<Scalar = S>>(&self, v: [V; 3], _: [V; 0]) -> [V; 3] {
-        let [x, y, z] = v;
-        core::array::from_fn(|i| {
-            let [a, b, c] = self.0[i].map(V::splat);
-            a.mul_add(x, b.mul_add(y, c.mul_add(z, V::splat(self.1[i]))))
-        })
     }
 }
 

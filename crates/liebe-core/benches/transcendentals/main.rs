@@ -42,7 +42,7 @@ fn exp<V: Lanes>(omega: Vec3<V>, sin_cos: impl Fn(V) -> (V, V)) -> Vector<V, 4> 
 #[inline(always)]
 fn log<V: Lanes>(q: Vector<V, 4>, atan2: impl Fn(V, V) -> V) -> Vec3<V> {
     let [w, x, y, z] = q.0;
-    let flip = w.lt(V::splat(Scalar::ZERO));
+    let flip = w.less_than(V::splat(Scalar::ZERO));
     let u = Vec3::new(x, y, z).map(|c| V::select(flip, -c, c));
     let norm = u.norm();
     u * (V::splat(Scalar::TWO) * (atan2(norm, w.abs()) / norm))

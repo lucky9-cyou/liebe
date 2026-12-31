@@ -29,7 +29,7 @@ pub use motor::MotorBatch;
 pub use so3::So3Batch;
 
 pub use crate::lanes::{BatchScalar, Lanes};
-use crate::linalg::Vec3;
+use crate::linalg::{Mat3, Vec3};
 
 /// `K` equal-length columns.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +137,23 @@ fn sweep<S: BatchScalar, V: Lanes<Scalar = S>, const K: usize, const I: usize>(
         for (column, lanes) in state.iter_mut().zip(new) {
             column[j] = lanes.store();
         }
+    }
+}
+
+/// `v ← A v + t` for one affine map shared by all elements.
+struct Affine<S> {
+    linear: Mat3<S>,
+    translation: Vec3<S>,
+}
+
+impl<S: BatchScalar> Kernel<S, 3, 0> for Affine<S> {
+    #[inline(always)]
+    fn eval<V: Lanes<Scalar = S>>(&self, v: [V; 3], _: [V; 0]) -> [V; 3] {
+        let [x, y, z] = v;
+        core::array::from_fn(|i| {
+            let [a, b, c] = self.linear[i].map(V::splat);
+            a.mul_add(x, b.mul_add(y, c.mul_add(z, V::splat(self.translation[i]))))
+        })
     }
 }
 
