@@ -431,13 +431,14 @@ proptest! {
         let line = cga::Line::from(pp ^ pq);
         close(&line.to_array(), &(p ^ q).to_array(), 1e-15);
         prop_assert_eq!(pga::Line::from(line), pp ^ pq);
-        let point = pga::Point::from_parts(v3(x) * 2.0, 2.0);
+        let point = pga::Point::from_homogeneous(v3(x) * 2.0, 2.0);
         let cpoint = cga::Point::try_from(point).unwrap();
         common::assert_close!(cpoint.position(), v3(x), 1e-15);
         prop_assert_eq!(pga::Point::from(cpoint), point);
         prop_assert_eq!(cga::Point::try_from(pga::Point::ideal(1.0, 0.0, 0.0)), Err(cga::PointError::Ideal));
         prop_assert_eq!(cga::Point::try_from(pga::Point::new(f64::NAN, 0.0, 0.0)), Err(cga::PointError::NonFinite));
-        prop_assert_eq!(cga::Point::try_from(pga::Point::from_parts(v3(x), f64::INFINITY)), Err(cga::PointError::NonFinite));
+        let nonfinite = pga::Point::from_homogeneous(v3(x), f64::INFINITY);
+        prop_assert_eq!(cga::Point::try_from(nonfinite), Err(cga::PointError::NonFinite));
         // Motions agree on planes and lines too.
         let m = cga::Motor::translator(v3(x)) * cga::Motor::rotor(So3::from_axis_angle(v3([0.0, 0.0, 1.0]), 0.7));
         let pm = pga::Motor::from(m);
@@ -580,12 +581,12 @@ fn f32_smoke() {
 
 #[test]
 fn degenerate_flats_convert_without_nan() {
-    let ideal = cga::Plane::from(pga::Plane::from_parts(Vec3::zeros(), 2.0));
+    let ideal = cga::Plane::from(pga::Plane::from_normal(Vec3::zeros(), 2.0));
     assert_eq!(ideal.to_array(), [0.0, 0.0, 0.0, 0.0, -2.0]);
-    assert_eq!(pga::Plane::from(ideal), pga::Plane::from_parts(Vec3::zeros(), 2.0));
+    assert_eq!(pga::Plane::from(ideal), pga::Plane::from_normal(Vec3::zeros(), 2.0));
     let line = cga::Line::from(
-        pga::Plane::from_parts(v3([1.0, 0.0, 0.0]), 0.0)
-            ^ pga::Plane::from_parts(v3([2.0, 0.0, 0.0]), 1.0),
+        pga::Plane::from_normal(v3([1.0, 0.0, 0.0]), 0.0)
+            ^ pga::Plane::from_normal(v3([2.0, 0.0, 0.0]), 1.0),
     );
     assert!(line.to_array().iter().all(|x| x.is_finite()));
     assert!(cga::Point::try_from(pga::Point::new(1.0, 2.0, 3.0)).is_ok());

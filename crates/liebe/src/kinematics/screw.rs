@@ -25,19 +25,28 @@ impl<S: Scalar> Screw<S> {
     /// A prismatic joint sliding along `axis` (any nonzero length).
     #[inline]
     pub fn prismatic(axis: Vec3<S>) -> Self {
-        Self::from_parts(axis.normalized(), Vec3::zeros())
+        Self::new(axis.normalized(), Vec3::zeros())
     }
 
     /// A helical joint about `axis` through `point`, advancing `pitch` per radian.
     #[inline]
     pub fn helical(axis: Vec3<S>, point: Vec3<S>, pitch: S) -> Self {
         let omega = axis.normalized();
-        Self::from_parts(point.cross(&omega) + omega * pitch, omega)
+        Self::new(point.cross(&omega) + omega * pitch, omega)
     }
 
-    /// The screw `[v; ω]` from its linear and angular parts.
+    /// The screw `[v; ω]` from linear and angular parts, preserving their scale.
+    ///
+    /// ```
+    /// use liebe::kinematics::Screw;
+    /// use liebe::{Vec3, Vector};
+    ///
+    /// let screw = Screw::new(Vec3::new(0.0, -2.0, 0.5), Vec3::new(0.0, 0.0, 2.0));
+    /// assert_eq!(screw.twist(), Vector([0.0, -2.0, 0.5, 0.0, 0.0, 2.0]));
+    /// assert_eq!(screw.pitch(), 0.25);
+    /// ```
     #[inline]
-    pub const fn from_parts(v: Vec3<S>, omega: Vec3<S>) -> Self {
+    pub const fn new(v: Vec3<S>, omega: Vec3<S>) -> Self {
         Self(Vector::concat(v, omega))
     }
 

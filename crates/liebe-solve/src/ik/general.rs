@@ -139,7 +139,7 @@ impl<S: Scalar> General6R<S> {
         let moments = screws.iter().flat_map(|s| s.v().0.map(Scalar::to_f64));
         let length = binary_scale(moments.chain([S::MIN_POSITIVE.to_f64()]));
         let length_scale = S::lit(length.recip());
-        let axes = screws.map(|s| Screw::from_parts(s.v() * length_scale, s.omega()));
+        let axes = screws.map(|s| Screw::new(s.v() * length_scale, s.omega()));
         let home = scaled_pose(chain.home(), length_scale);
         Self::from_scaled_chain(Chain::new(axes, home), length_scale)
     }

@@ -361,7 +361,7 @@ impl<S: Scalar> Sphere<S> {
 }
 
 impl<S: Scalar> Plane<S> {
-    /// The plane `normal · x + offset = 0`, as in [`crate::pga::Plane::from_parts`].
+    /// The plane `normal · x + offset = 0`, as in [`crate::pga::Plane::from_normal`].
     #[inline]
     pub fn new(normal: Vec3<S>, offset: S) -> Self {
         Self(vector(normal, S::ZERO, -offset))

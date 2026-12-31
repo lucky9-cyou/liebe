@@ -640,7 +640,7 @@ fn f32_dynamics_stay_consistent() {
         let _link = tree32
             .add(
                 tree.parent(joint),
-                Screw::from_parts(narrow(screw.v()), narrow(screw.omega())),
+                Screw::new(narrow(screw.v()), narrow(screw.omega())),
                 Se3::new(
                     So3::from_quaternion([w as f32, x as f32, y as f32, z as f32]),
                     Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32),

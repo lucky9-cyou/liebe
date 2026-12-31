@@ -336,7 +336,7 @@ fn solvers_check_the_axis_structure() {
 #[test]
 fn f32_solutions_reproduce_the_pose() {
     let cast = |s: &Screw<f64>| {
-        Screw::from_parts(Vector(s.v().0.map(|x| x as f32)), Vector(s.omega().0.map(|x| x as f32)))
+        Screw::new(Vector(s.v().0.map(|x| x as f32)), Vector(s.omega().0.map(|x| x as f32)))
     };
     let chain = ur5();
     let home = chain.home().to_matrix();

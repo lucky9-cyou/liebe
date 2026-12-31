@@ -80,7 +80,8 @@ fn quaternion_rejects_zero_and_nonfinite_components() {
 #[test]
 fn motor_checks_both_study_residuals_without_projecting() {
     fn check<S: Scalar>() {
-        let motor = |s, c| Motor::from_parts(s, Vec3::zeros(), c, Vec3::unit(0));
+        let z = S::ZERO;
+        let motor = |s, c| Motor::from_array([s, z, z, z, c, S::ONE, z, z]);
         for beta in [-S::STUDY_TOL, S::STUDY_TOL] {
             let m = motor(S::ONE, beta);
             assert_eq!(Se3::try_from_motor(m).map(|g| g.motor()), Some(m));
@@ -93,17 +94,20 @@ fn motor_checks_both_study_residuals_without_projecting() {
     check::<f64>();
 }
 
+/// With q = (½, ½, ½, ½) the two large terms cancel, leaving β = (c + 1)/2.
+fn cancelling_motor<S: Scalar>(large: S, c: S) -> Motor<S> {
+    let h = S::HALF;
+    Motor::from_array([h, -h, -h, -h, c, large, S::ONE, -large])
+}
+
 #[test]
 fn study_check_retains_small_terms_between_cancelling_products() {
     fn check<S: Scalar>(large: S) {
-        let b = Vector([-S::HALF; 3]);
-        let m = Vec3::new(large, S::ONE, -large);
-        // With q = (½, ½, ½, ½) the two large terms cancel, leaving β = (c + 1)/2.
-        let invalid = Motor::from_parts(S::HALF, b, S::ZERO, m);
+        let invalid = cancelling_motor(large, S::ZERO);
         assert!(Se3::try_from_motor(invalid).is_none());
         assert_eq!(invalid.study_residuals(), [S::ZERO, S::HALF]);
 
-        let valid = Motor::from_parts(S::HALF, b, -S::ONE, m);
+        let valid = cancelling_motor(large, -S::ONE);
         assert_eq!(valid.study_residuals(), [S::ZERO; 2]);
         assert_eq!(Se3::try_from_motor(valid).map(|g| g.motor()), Some(valid));
     }
@@ -114,12 +118,7 @@ fn study_check_retains_small_terms_between_cancelling_products() {
 #[test]
 fn study_projection_and_inverse_preserve_exact_cancellation() {
     fn check<S: Scalar>(large: S) {
-        let unit = Motor::from_parts(
-            S::HALF,
-            Vector([-S::HALF; 3]),
-            -S::ONE,
-            Vec3::new(large, S::ONE, -large),
-        );
+        let unit = cancelling_motor(large, -S::ONE);
         // β = (−1 + L + 1 − L)/2 = 0. At scale ε, n² is lost in n² − 1.
         for scale in [S::ONE, S::EPSILON] {
             let motor = Motor::from_array(unit.to_array().map(|x| x * scale));
@@ -137,12 +136,10 @@ fn study_check_retains_the_roundoff_of_a_product() {
         let epsilon = S::EPSILON;
         let scale = S::ONE / epsilon.squared();
         // β = ((1 + ε)(1 − ε) − 1)/(2ε²) = −½ even though (1 + ε)(1 − ε) rounds to one.
-        let motor = Motor::from_parts(
-            S::HALF * (S::ONE + epsilon),
-            Vector([-S::HALF; 3]),
-            (S::ONE - epsilon) * scale,
-            Vec3::new(-scale, S::ZERO, S::ZERO),
-        );
+        let h = S::HALF;
+        let s = h * (S::ONE + epsilon);
+        let c = (S::ONE - epsilon) * scale;
+        let motor = Motor::from_array([s, -h, -h, -h, c, -scale, S::ZERO, S::ZERO]);
         assert!(Se3::try_from_motor(motor).is_none());
         let [_, beta] = motor.study_residuals();
         assert_eq!(beta, -S::HALF);
@@ -154,8 +151,7 @@ fn study_check_retains_the_roundoff_of_a_product() {
 #[test]
 fn study_check_keeps_small_terms_when_product_errors_also_cancel() {
     // The equal products 0.7 × 10⁸⁰ also have equal rounding errors much larger than 0.1.
-    let motor =
-        Motor::from_parts(0.7_f64, Vec3::new(0.1, 0.7, 0.1), 1e80, Vec3::new(1.0, 1e80, 0.0));
+    let motor = Motor::from_array([0.7_f64, 0.1, 0.7, 0.1, 1e80, 1.0, 1e80, 0.0]);
     assert!(Se3::try_from_motor(motor).is_none());
     let [_, beta] = motor.study_residuals();
     assert_eq!(beta, -0.1);
@@ -164,8 +160,8 @@ fn study_check_keeps_small_terms_when_product_errors_also_cancel() {
 #[test]
 fn motor_requires_finite_representable_motion() {
     fn check<S: Scalar>() {
-        let motor =
-            |x| Motor::from_parts(S::ONE, Vec3::zeros(), S::ZERO, Vec3::new(x, S::ZERO, S::ZERO));
+        let z = S::ZERO;
+        let motor = |x| Motor::from_array([S::ONE, z, z, z, z, x, z, z]);
         for x in [S::lit(f64::NAN), S::INFINITY, S::MAX] {
             assert!(Se3::try_from_motor(motor(x)).is_none());
         }

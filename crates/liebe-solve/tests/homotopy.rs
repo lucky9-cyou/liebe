@@ -328,7 +328,7 @@ fn skew_arm<S: liebe::Scalar>() -> Chain<S, 6> {
 
 fn resized<S: liebe::Scalar>(arm: &Chain<S, 6>, scale: S) -> Chain<S, 6> {
     let home = arm.home();
-    let axes = arm.screws().map(|s| Screw::from_parts(s.v() * scale, s.omega()));
+    let axes = arm.screws().map(|s| Screw::new(s.v() * scale, s.omega()));
     Chain::new(axes, Se3::new(home.rotation(), home.translation() * scale))
 }
 
@@ -609,7 +609,7 @@ fn a_nonunit_revolute_twist_cannot_be_a_radian_coordinate() {
         let axis = joints[i];
         // Even a stretch below √ε moves ordinary configurations beyond the FK tolerance.
         for scale in [2.0, 1.0 + 1.4e-8] {
-            joints[i] = Screw::from_parts(axis.v() * scale, axis.omega() * scale);
+            joints[i] = Screw::new(axis.v() * scale, axis.omega() * scale);
             assert!(General6R::new(&Chain::new(joints, arm.home())).is_none());
         }
     }

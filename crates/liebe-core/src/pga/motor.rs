@@ -234,7 +234,7 @@ impl<S: Scalar> Mul<Point<S>> for Motor<S> {
     fn mul(self, point: Point<S>) -> Point<S> {
         let (x, w) = point.parts();
         let (image, weight) = MotorParts::from(self).point(x, w);
-        Point::from_parts(image, weight)
+        Point::from_homogeneous(image, weight)
     }
 }
 
@@ -248,7 +248,7 @@ impl<S: Scalar> Mul<Plane<S>> for Motor<S> {
         let MotorParts { s, b, c, m } = motor;
         let (normal, offset) = plane.parts();
         let shift = normal.dot(&(m * s + b * c + b.cross(&m))) * S::TWO;
-        Plane::from_parts(motor.rotate(normal), motor.rotor_norm_squared() * offset + shift)
+        Plane::from_normal(motor.rotate(normal), motor.rotor_norm_squared() * offset + shift)
     }
 }
 

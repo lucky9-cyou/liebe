@@ -311,7 +311,7 @@ mod partial {
         #[test]
         fn plane_jacobian_matches_central_differences(phi in coordinates(), t in target()) {
             let (problem, model) = setup(phi);
-            let plane = Plane::from_parts(t.rotation() * Vec3::new(-3.0, 0.1, 0.3), -1.2);
+            let plane = Plane::from_normal(t.rotation() * Vec3::new(-3.0, 0.1, 0.3), -1.2);
             check_task(&problem, Branch::new(model.clone(), model.tree.joint(4).unwrap()), Vector([2.1]), move |pose| {
                 task::on_plane(pose, Vec3::new(-0.2, 0.3, 0.1), plane)
             });

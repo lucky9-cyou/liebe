@@ -201,7 +201,7 @@ fn a_transformed_revolute_axis_fixes_its_points() {
 
 #[test]
 fn an_unrepresentable_axis_point_is_rejected() {
-    let screw = Screw::from_parts(v3(f64::NAN, 0.0, 0.0), Vec3::unit(2));
+    let screw = Screw::new(v3(f64::NAN, 0.0, 0.0), Vec3::unit(2));
     assert!(screw.axis().is_none());
     assert!(screw.revolute_axis().is_none());
 }

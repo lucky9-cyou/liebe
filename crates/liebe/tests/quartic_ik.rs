@@ -299,7 +299,7 @@ fn nonunit_or_nonfinite_screws_do_not_define_joint_angles() {
     let chain = spherical::<f64>();
     for axis in [Vec3::unit(2) * 2.0, Vec3::new(f64::NAN, 0.0, 1.0)] {
         let mut screws = *chain.screws();
-        screws[0] = Screw::from_parts(Vec3::zeros(), axis);
+        screws[0] = Screw::new(Vec3::zeros(), axis);
         let malformed = Chain::new(screws, chain.home());
         assert_eq!(SphericalWrist::new(&malformed), Err(StructureError::NotRevolute(0)));
     }

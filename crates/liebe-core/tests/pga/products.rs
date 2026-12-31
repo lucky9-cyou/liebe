@@ -23,22 +23,22 @@ impl<S: Scalar> Mv<S> {
     /// `A = E + O J` with both factors even and `J = e123`.
     fn even_factors(self) -> (Motor<S>, Motor<S>) {
         let (even, plane, point) = self.parts();
-        let (n, d) = plane.parts();
-        let (p, w) = point.parts();
-        (even, Motor::from_parts(w, -n, -d, -p))
+        let [d, nx, ny, nz] = plane.to_array();
+        let [x, y, z, w] = point.to_array();
+        (even, Motor::from_array([w, -nx, -ny, -nz, -d, -x, -y, -z]))
     }
 }
 
 /// `J M J⁻¹` changes the sign of exactly the blades containing e0.
 fn conjugate<S: Scalar>(motor: Motor<S>) -> Motor<S> {
-    let (s, b, c, m) = motor.parts();
-    Motor::from_parts(s, b, -c, -m)
+    let [s, b1, b2, b3, c, m1, m2, m3] = motor.to_array();
+    Motor::from_array([s, b1, b2, b3, -c, -m1, -m2, -m3])
 }
 
 /// `M J` in the plane and point bases.
 fn times_j<S: Scalar>(motor: Motor<S>) -> Mv<S> {
     let (s, b, c, m) = motor.parts();
-    Plane::from_parts(-b, -c).mv() + Point::from_parts(-m, s).mv()
+    Plane::from_normal(-b, -c).mv() + Point::from_homogeneous(-m, s).mv()
 }
 
 /// `(E + O J)(F + P J) = E F − O (J P J⁻¹) + (E P + O (J F J⁻¹)) J`, since `J² = −1`.

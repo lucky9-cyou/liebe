@@ -207,7 +207,7 @@ fn any_plane() -> impl Strategy<Value = Plane<f64>> {
 }
 
 fn unit_plane() -> impl Strategy<Value = Plane<f64>> {
-    (unit_axis(), -2.0..2.0).prop_map(|(n, d)| Plane::from_parts(n, d))
+    (unit_axis(), -2.0..2.0).prop_map(|(n, d)| Plane::from_normal(n, d))
 }
 
 fn any_point() -> impl Strategy<Value = Point<f64>> {
@@ -221,7 +221,7 @@ fn any_rotation() -> impl Strategy<Value = So3<f64>> {
 }
 
 fn euclidean_point() -> impl Strategy<Value = Point<f64>> {
-    vec3(2.0).prop_map(|p| Point::from_parts(p, 1.0))
+    vec3(2.0).prop_map(|p| Point::from_homogeneous(p, 1.0))
 }
 
 fn any_bivector() -> impl Strategy<Value = Bivector<f64>> {
@@ -255,10 +255,11 @@ fn arrays_follow_the_blade_order() {
     let d = Vec3::new(1.0, 2.0, 3.0);
     let m = Vec3::new(4.0, 5.0, 6.0);
     let plane = Plane::new(1.0, 2.0, 3.0, -4.0);
+    assert_eq!(Plane::from_normal(d, -4.0), plane);
     assert_eq!(plane.to_array(), [-4.0, 1.0, 2.0, 3.0]);
     assert_eq!(Plane::from_array(plane.to_array()), plane);
 
-    let point = Point::from_parts(d, -4.0);
+    let point = Point::from_homogeneous(d, -4.0);
     assert_eq!(point.to_array(), [1.0, 2.0, 3.0, -4.0]);
     assert_eq!(Point::from_array(point.to_array()), point);
 
@@ -266,7 +267,8 @@ fn arrays_follow_the_blade_order() {
     assert_eq!(bivector.to_array(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     assert_eq!(Bivector::from_array(bivector.to_array()), bivector);
 
-    let motor = Motor::from_parts(-1.0, d, -2.0, m);
+    let motor = Motor::from_array([-1.0, 1.0, 2.0, 3.0, -2.0, 4.0, 5.0, 6.0]);
+    assert_eq!(motor.parts(), (-1.0, d, -2.0, m));
     assert_eq!(motor.to_array(), [-1.0, 1.0, 2.0, 3.0, -2.0, 4.0, 5.0, 6.0]);
     assert_eq!(Motor::from_array(motor.to_array()), motor);
 }
@@ -421,7 +423,7 @@ proptest! {
     fn rigid_motion_acts_as_rotation_then_translation(rotation in any_rotation(), t in vec3(3.0), x in vec3(3.0)) {
         let q = rotation.quaternion();
         let m = Motor::new(rotation, t);
-        assert_close!((m * Point::from_parts(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, 1e-12);
+        assert_close!((m * Point::from_homogeneous(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, 1e-12);
         assert_close!(Vector(m.quaternion()), Vector(q), 0.0);
         assert_close!(m.translation(), t, 1e-12);
         assert_close!(Vector(m.study_residuals()), Vector([0.0; 2]), 1e-14);
@@ -557,7 +559,7 @@ proptest! {
         let xi = Vector::concat(v, omega);
         let m = Motor::exp(Bivector::from_twist(xi));
         let (rotation, translation) = se3_exp(v, omega);
-        assert_close!((m * Point::from_parts(x, 1.0)).xyz(), rotation(x) + translation, 1e-11);
+        assert_close!((m * Point::from_homogeneous(x, 1.0)).xyz(), rotation(x) + translation, 1e-11);
         assert_close!(Bivector::from_twist(xi).twist(), xi, 1e-15);
     }
 }

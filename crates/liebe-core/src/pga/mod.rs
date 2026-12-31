@@ -130,7 +130,7 @@ impl<S: Scalar> Plane<S> {
 
     /// The plane `normal · x + offset = 0`.
     #[inline(always)]
-    pub const fn from_parts(normal: Vec3<S>, offset: S) -> Self {
+    pub const fn from_normal(normal: Vec3<S>, offset: S) -> Self {
         let [a, b, c] = normal.0;
         Self([offset, a, b, c])
     }
@@ -147,7 +147,7 @@ impl<S: Scalar> Plane<S> {
     pub fn normalized(&self) -> Self {
         let (normal, offset) = self.parts();
         let inv = S::ONE / normal.norm();
-        Self::from_parts(normal * inv, offset * inv)
+        Self::from_normal(normal * inv, offset * inv)
     }
 }
 
@@ -302,9 +302,9 @@ impl<S: Scalar> Point<S> {
         Self([x, y, z, S::ZERO])
     }
 
-    /// The point `(v, w)`.
+    /// The homogeneous point `(v, w)`, with position `v / w` when `w ≠ 0`.
     #[inline(always)]
-    pub const fn from_parts(v: Vec3<S>, w: S) -> Self {
+    pub const fn from_homogeneous(v: Vec3<S>, w: S) -> Self {
         let [x, y, z] = v.0;
         Self([x, y, z, w])
     }
@@ -350,7 +350,7 @@ impl<S: Scalar> Motor<S> {
 
     /// The motor `s + b·e_jk + c e0123 + m·e0i`.
     #[inline(always)]
-    pub const fn from_parts(s: S, b: Vec3<S>, c: S, m: Vec3<S>) -> Self {
+    pub(crate) const fn from_parts(s: S, b: Vec3<S>, c: S, m: Vec3<S>) -> Self {
         let ([b1, b2, b3], [m1, m2, m3]) = (b.0, m.0);
         Self::from_array([s, b1, b2, b3, c, m1, m2, m3])
     }

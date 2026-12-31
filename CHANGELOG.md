@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Plane::from_parts` → `from_normal`, `Point::from_parts` → `from_homogeneous`, `Screw::from_parts` → `new`. For raw motors use `Motor::from_array` in place of `Motor::from_parts`.
 - Analytic arms and General6R use `Screw::revolute_axis`. Regression tests reject scaled axes and nonzero pitch.
 - The `rayon` feature controls both multistart and homotopy. Disable it to run all start paths serially.
 - The Se₂(3) adjoint test uses the shared central difference operator. Higher-order checks retain their specialized stencils.

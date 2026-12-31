@@ -212,7 +212,7 @@ fn only_the_first_six_axes_have_incidence_requirements() {
         assert_eq!(build(i, Screw::prismatic(z)), Err(StructureError::NotRevolute(i)));
         assert_eq!(build(i, Screw::helical(z, z, 0.1)), Err(StructureError::NotRevolute(i)));
         assert_eq!(
-            build(i, Screw::from_parts(Vec3::unit(0), z * 2.0)),
+            build(i, Screw::new(Vec3::unit(0), z * 2.0)),
             Err(StructureError::NotRevolute(i))
         );
     }

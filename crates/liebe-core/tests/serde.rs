@@ -95,7 +95,7 @@ fn similarity_and_extended_pose_keep_xyz_blocks_in_constructor_order() {
 #[test]
 fn raw_pga_coefficients_preserve_weights_ideal_elements_and_nonunit_motors() {
     layout(Plane::new(1.0, 2.0, 3.0, 4.0), [4.0, 1.0, 2.0, 3.0]);
-    layout(Point::from_parts(Vec3::new(1.0, 2.0, 3.0), -2.0), [1.0, 2.0, 3.0, -2.0]);
+    layout(Point::from_homogeneous(Vec3::new(1.0, 2.0, 3.0), -2.0), [1.0, 2.0, 3.0, -2.0]);
     layout(Point::ideal(1.0, 2.0, 3.0), [1.0, 2.0, 3.0, 0.0]);
     roundtrip(Plane::new(0.0, 0.0, 0.0, 1.0));
     let d = Vec3::new(1.0, 2.0, 3.0);
@@ -184,7 +184,8 @@ fn rotor_and_motor_checks_use_the_scalar_study_tolerance() {
         assert_eq!(rotation.quaternion(), q);
         reject::<So3<S>>(&to_string(&[S::ONE + tol, S::ZERO, S::ZERO, S::ZERO]).unwrap());
 
-        let motor = |c| Motor::from_parts(S::ONE, Vec3::zeros(), c, Vec3::zeros());
+        let z = S::ZERO;
+        let motor = |c| Motor::from_array([S::ONE, z, z, z, c, z, z, z]);
         let pose: Se3<S> = from_str(&to_string(&motor(tol)).unwrap()).unwrap();
         assert_eq!(pose.motor(), motor(tol));
         reject::<Se3<S>>(&to_string(&motor(S::TWO * tol)).unwrap());
@@ -197,7 +198,7 @@ fn rotor_and_motor_checks_use_the_scalar_study_tolerance() {
 fn rotation_and_motor_round_the_same_norm_at_the_study_boundary() {
     fn check<S: Scalar + Serialize + DeserializeOwned>(s: S, y: S) {
         let q = [s, s, y, s];
-        let motor = Motor::from_parts(s, -Vec3::new(s, y, s), S::ZERO, Vec3::zeros());
+        let motor = Motor::from_array([s, -s, -y, -s, S::ZERO, S::ZERO, S::ZERO, S::ZERO]);
         let rotation = from_str::<So3<S>>(&to_string(&q).unwrap()).ok();
         let motion = from_str::<Se3<S>>(&to_string(&motor).unwrap()).ok();
         assert_eq!(motion.map(|g| g.rotation()), rotation);

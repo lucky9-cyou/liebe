@@ -209,7 +209,7 @@ fn nonorthogonal_slides_recover_a_coupled_solution_without_bisection() {
 #[test]
 fn nonunit_helical_twist_matches_the_closed_form_across_half_turns() {
     // The screw follows a unit-radius circle with angle 2q and rises by q/2.
-    let screw = Screw::from_parts(Y * -2.0 + Z * 0.5, Z * 2.0);
+    let screw = Screw::new(Y * -2.0 + Z * 0.5, Z * 2.0);
     for q in [-PI, -FRAC_PI_2, -1e-12, 0.0, 1e-12, FRAC_PI_2, PI] {
         let arm = Chain::new([screw], Se3::IDENTITY).with_limits(Vector([q]), Vector([q]));
         let problem = GlobalIk::try_new(&arm, &Se3::IDENTITY, 0.5).unwrap();
@@ -224,7 +224,7 @@ fn nonunit_helical_twist_matches_the_closed_form_across_half_turns() {
 
 #[test]
 fn tiny_joint_ranges_scale_the_twist_before_the_moment_arm() {
-    let screw = Screw::from_parts(Vec3::zeros(), Z * 1e300);
+    let screw = Screw::new(Vec3::zeros(), Z * 1e300);
     let radius = 1e20;
     for h in [0.0, 1e-300] {
         let arm = Chain::new([screw], Se3::from_translation(X * radius))

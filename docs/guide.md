@@ -230,10 +230,10 @@ at `z = 3`, then reflect the intersection across the floor.
 use liebe::{Plane, Point, Reflect, Vec3};
 
 let ceiling = Plane::new(0.0, 0.0, 1.0, -3.0);
-let floor = Plane::new(0.0, 0.0, 1.0, 0.0);
+let floor = Plane::from_normal(Vec3::unit(2), 0.0);
 assert_eq!(ceiling.to_array(), [-3.0, 0.0, 0.0, 1.0]);
 
-let foot = Point::new(1.0, 2.0, 0.0);
+let foot = Point::from_homogeneous(Vec3::new(1.0, 2.0, 0.0), 1.0);
 let up = Point::ideal(0.0, 0.0, 1.0);
 let hit = ceiling ^ (foot & up);
 assert_eq!(hit.xyz(), Vec3::new(1.0, 2.0, 3.0));

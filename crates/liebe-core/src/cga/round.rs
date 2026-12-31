@@ -108,7 +108,7 @@ impl<S: Scalar> TryFrom<pga::Point<S>> for Point<S> {
 impl<S: Scalar> From<Point<S>> for pga::Point<S> {
     #[inline]
     fn from(point: Point<S>) -> Self {
-        Self::from_parts(euclidean(&point.0), point.weight())
+        Self::from_homogeneous(euclidean(&point.0), point.weight())
     }
 }
 
@@ -126,7 +126,7 @@ impl<S: Scalar> From<Plane<S>> for pga::Plane<S> {
     #[inline]
     fn from(plane: Plane<S>) -> Self {
         let (normal, offset) = plane.parts();
-        Self::from_parts(normal, offset)
+        Self::from_normal(normal, offset)
     }
 }
 

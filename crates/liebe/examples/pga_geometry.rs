@@ -43,7 +43,7 @@ fn meets_and_joins() {
 fn reflections() {
     println!("\nreflections in z = 0");
     let mirror = z_plane();
-    let p = Point::new(1.0, 2.0, 3.0);
+    let p = Point::from_homogeneous(Vec3::new(1.0, 2.0, 3.0), 1.0);
     let reflected = mirror.reflect(p);
     let (_, w) = reflected.parts();
     println!("  point (1, 2, 3)  → {}  with weight {w:+}", point(reflected));
@@ -99,7 +99,7 @@ fn motors() {
 }
 
 const fn z_plane() -> Plane<f64> {
-    Plane::new(0.0, 0.0, 1.0, 0.0)
+    Plane::from_normal(Vec3::new(0.0, 0.0, 1.0), 0.0)
 }
 
 fn point(p: Point<f64>) -> String {

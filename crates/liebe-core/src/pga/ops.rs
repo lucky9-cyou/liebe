@@ -33,7 +33,7 @@ impl<S: Scalar> BitXor<Line<S>> for Plane<S> {
     fn bitxor(self, line: Line<S>) -> Point<S> {
         let (n, d) = self.parts();
         let (l, k) = (line.direction(), line.moment());
-        Point::from_parts(n.cross(&k) - l * d, n.dot(&l))
+        Point::from_homogeneous(n.cross(&k) - l * d, n.dot(&l))
     }
 }
 
@@ -99,7 +99,7 @@ impl<S: Scalar> BitAnd<Line<S>> for Point<S> {
     fn bitand(self, line: Line<S>) -> Plane<S> {
         let (p, w) = self.parts();
         let (l, k) = (line.direction(), line.moment());
-        Plane::from_parts(k * w + l.cross(&p), -k.dot(&p))
+        Plane::from_normal(k * w + l.cross(&p), -k.dot(&p))
     }
 }
 
@@ -122,7 +122,7 @@ impl<S: Scalar> Not for Plane<S> {
     #[inline(always)]
     fn not(self) -> Point<S> {
         let (n, d) = self.parts();
-        Point::from_parts(n, d)
+        Point::from_homogeneous(n, d)
     }
 }
 
@@ -133,7 +133,7 @@ impl<S: Scalar> Not for Point<S> {
     #[inline(always)]
     fn not(self) -> Plane<S> {
         let (p, w) = self.parts();
-        Plane::from_parts(-p, -w)
+        Plane::from_normal(-p, -w)
     }
 }
 
@@ -188,7 +188,7 @@ impl<S: Scalar> Reflect<Plane<S>> for Plane<S> {
     fn reflect(&self, plane: Plane<S>) -> Plane<S> {
         let ((n, d), (k, e)) = (self.parts(), plane.parts());
         let scale = S::TWO * n.dot(&k) / n.norm_squared();
-        Plane::from_parts(k - n * scale, e - d * scale)
+        Plane::from_normal(k - n * scale, e - d * scale)
     }
 }
 
@@ -198,7 +198,7 @@ impl<S: Scalar> Reflect<Point<S>> for Plane<S> {
     fn reflect(&self, point: Point<S>) -> Point<S> {
         let ((n, d), (p, w)) = (self.parts(), point.parts());
         let scale = S::TWO * (n.dot(&p) + d * w) / n.norm_squared();
-        Point::from_parts(n * scale - p, -w)
+        Point::from_homogeneous(n * scale - p, -w)
     }
 }
 

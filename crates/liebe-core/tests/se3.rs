@@ -126,7 +126,7 @@ proptest! {
         assert_close!(moved.moment(), expected.moment(), 1e-10);
 
         let n = d.normalized();
-        let plane = Plane::from_parts(n, -n.dot(&p));
+        let plane = Plane::from_normal(n, -n.dot(&p));
         let (n_moved, offset) = (g * plane).parts();
         // The moved plane contains the moved point.
         prop_assert!((n_moved.dot(&(g * p)) + offset).abs() < 1e-10);
