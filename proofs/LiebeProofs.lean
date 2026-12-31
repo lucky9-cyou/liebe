@@ -5,3 +5,5 @@ import LiebeProofs.Exp
 import LiebeProofs.Jacobian
 import LiebeProofs.Se23
 import LiebeProofs.Cga
+import LiebeProofs.Ik.Closed
+import LiebeProofs.Ik.Samples

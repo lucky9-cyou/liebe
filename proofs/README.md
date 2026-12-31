@@ -49,6 +49,33 @@ with weight `−‖n‖² w` (`reflect_point_general`), meets are preserved
   component of the first factor (after `simp` drops the vanishing products) and reassembled by
   left distributivity. This file dominates the build time (~10 min of CPU, parallel).
 
+## Analytic IK and closed chains (`LiebeProofs/Ik/`)
+
+- [Elimination.lean](LiebeProofs/Ik/Elimination.lean) derives the two SP5
+  rows from height and squared length, and the SP6 rows from the plane
+  projections. For an invertible elimination block, `Rows.generated_root`
+  proves that every solution with a finite shifted half-angle parameter
+  gives a root of the polynomial supplied to `real_roots`.
+- [Quartic.lean](LiebeProofs/Ik/Quartic.lean) checks the five coefficients,
+  their derivative, the joint Horner pass and the double factor at a
+  stationary zero. `Rows.contact` links parallel tangents to stationarity.
+  These identities leave rank selection, root isolation and rounding to
+  numerical tests.
+- [SevenSrs.lean](LiebeProofs/Ik/SevenSrs.lean) verifies the spherical
+  projection and its squared sine formula at either pole, the elbow phase
+  and factored half-angle expressions, both meridian frames and the signed
+  swivel coordinates. Branch selection and joint limits are outside the proof.
+- [Closed.lean](LiebeProofs/Ik/Closed.lean) uses second-order jets at
+  constant joint rates. For an arbitrary path ending at a fixed home frame,
+  `body_drift` proves that the descendant-first accumulation in `Link::new`
+  gives `J̇_b q̇ = Σ_{i<j} [Vᵢ,Vⱼ]`, with `Vᵢ = J_b,i q̇ᵢ`.
+- [Samples.lean](LiebeProofs/Ik/Samples.lean) checks rational cases in
+  the kernel. The same inputs appear in [ik_rational.rs](../crates/liebe/tests/ik_rational.rs)
+  and the [link geometry tests](../crates/liebe-solve/src/ik/closed/geometry.rs).
+  Both precisions exercise contact, two nearby roots, a skew hinge and
+  all three ordered pairs of a three-joint path. These examples use
+  literals shared by convention and have no generated JSON files.
+
 ## Tier 2: derivatives (`LiebeProofs/Diff/`)
 
 Derivatives are algebra, not analysis: time derivatives are second-order jets

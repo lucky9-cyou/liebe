@@ -535,6 +535,8 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 - 对 `M = [s, b, c, m]`，令 `n² = s² + ‖b‖²`，`β = sc − b·m`，则 `M M̃ = n² + 2β e0123`，两项 Study 残差为 `[n² − 1, β]`。若 `R` 是 motor 的转子部分，平移为 `t = −2⟨M R̃⟩_{e0i}`。
 - `R[t]×Rᵀ = [cof(R)t]×`。取 `R ∈ SO(3)` 时右侧为 `[Rt]×`，这一步依赖 `det R = +1`。相似变换在 `[v; ω; σ]` 上的伴随是 `[[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
 - [`Se23.lean`](../proofs/LiebeProofs/Se23.lean) 的 `adjoint_conjugates` 分别验证伴随的速度列和位置列，`ad_is_bracket` 验证小伴随。`project_power` 证明每一列投影与任意次 `ad` 幂相容，因此可逐项复用 SE(3) 雅可比级数。
+- [解析 IK](../proofs/LiebeProofs/Ik/Elimination.lean) 从 SP5 的高度和模长平方、SP6 的平面投影推出两行消元式。消元块可逆且平移后的半角参数有限时，生成解使四次式为零。相切时两个切向量成比例，导数也为零。[半角多项式](../proofs/LiebeProofs/Ik/Quartic.lean)给出二重因子与 Horner 同步求导公式。数值判秩、实根隔离和去重另由 Rust 测试覆盖。
+- [SevenSrs](../proofs/LiebeProofs/Ik/SevenSrs.lean) 核对球关节在两极附近使用的 `radius² − (d − offset)²` 等价式、肘角相位和半角公式、南北两图的单位参考向量与臂角正负号。[闭链](../proofs/LiebeProofs/Ik/Closed.lean)在关节速度恒定时用二阶 jet 证明任意长度路径的体雅可比漂移项 `J̇_b q̇ = Σ_{i<j} [Vᵢ,Vⱼ]`。有理数样本由 [Lean 内核](../proofs/LiebeProofs/Ik/Samples.lean)求值，Rust 用相同输入核对两种精度。
 - PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
 - `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
 

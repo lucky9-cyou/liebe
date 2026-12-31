@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Lean IK identities and rational examples cover polynomial roots, SP5/SP6 contacts, a skew seven-axis arm and the ordered brackets of closed-chain drift.
 - New `differential_ik`, `seven_srs` and `inekf` examples demonstrate task priority, swivel selection and invariant filtering. The rotation example uses the public operations throughout.
 - Python regressions check all plane and line coefficients, reject a zero quaternion in rotation comparisons and cover negative strides.
 - Compare weighted Karcher means against a Newton solve on the unit quaternion sphere.

@@ -249,6 +249,28 @@ mod tests {
     use crate::ik::chart::Chart;
     use crate::ik::factors::Model;
 
+    fn drift_at_home<S: Scalar>() {
+        let mut tree = Tree::new();
+        let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+        let origin = Vec3::zeros();
+        let roll = tree.add(None, Screw::revolute(x, origin), Se3::IDENTITY).unwrap();
+        let pitch = tree.add(Some(roll), Screw::revolute(y, origin), Se3::IDENTITY).unwrap();
+        let home = Se3::from_translation(Vec3::new(S::TWO, S::lit(3.0), S::lit(5.0)));
+        let tip = tree.add(Some(pitch), Screw::revolute(z, origin), home).unwrap();
+        let link = Link::new(&tree, tip, &Vector::zeros(), &Vector([S::ONE, S::TWO, S::lit(3.0)]));
+
+        // The Lean sample sums all three brackets separately. At zero angles
+        // every intermediate is a small integer or its exact binary half.
+        assert_eq!(link.velocity, Vector([1.0, 1.0, -1.0, 1.0, 2.0, 3.0].map(S::lit)));
+        assert_eq!(link.drift, Vector([-21.0, -26.0, 24.0, 6.0, -3.0, 2.0].map(S::lit)));
+    }
+
+    #[test]
+    fn descendant_first_drift_counts_each_ordered_pair_once() {
+        drift_at_home::<f32>();
+        drift_at_home::<f64>();
+    }
+
     // h³ ≈ ε. At unit scale allow ε/h for the O(h²) term and four
     // more for differencing rounded poses and their point velocities.
     const H: f64 = 6.0e-6;
