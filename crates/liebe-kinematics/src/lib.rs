@@ -5,6 +5,8 @@
 //! - [`Chain`]: a serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M`, sized at compile time;
 //!   pose, space and body Jacobians in one sweep, and damped least-squares IK.
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
+//! - `optim` (feature `optim`): IK as manifold least squares — many goals, priors and
+//!   joint limits as reflecting charts, on Levenberg–Marquardt.
 //!
 //! No DH parameters, no Euler angles: every joint is one screw, and every query is a product
 //! of exponentials.
@@ -35,6 +37,8 @@ extern crate alloc;
 mod chain;
 mod dense;
 mod ik;
+#[cfg(feature = "optim")]
+pub mod optim;
 mod screw;
 mod tree;
 

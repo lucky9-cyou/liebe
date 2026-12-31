@@ -11,9 +11,12 @@ publish.workspace = true
 default = ["std"]
 std = ["liebe-core/std"]
 libm = ["liebe-core/libm"]
+# Optimization-based IK on liebe-optim (needs std).
+optim = ["std", "dep:liebe-optim"]
 
 [dependencies]
 liebe-core.workspace = true
+liebe-optim = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

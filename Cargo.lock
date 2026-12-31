@@ -530,6 +530,7 @@ name = "liebe-kinematics"
 version = "0.0.1"
 dependencies = [
  "liebe-core",
+ "liebe-optim",
  "proptest",
 ]
 
