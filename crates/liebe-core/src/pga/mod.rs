@@ -63,9 +63,6 @@ impl<S: Scalar> Motor<S> {
     #[inline(always)]
     pub const fn identity() -> Self {
         let z = S::ZERO;
-        Self {
-            p1: [S::ONE, z, z, z],
-            p2: [z, z, z, z],
-        }
+        Self { p1: [S::ONE, z, z, z], p2: [z, z, z, z] }
     }
 }

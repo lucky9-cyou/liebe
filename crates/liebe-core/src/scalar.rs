@@ -214,19 +214,5 @@ macro_rules! paste_libm {
     };
 }
 
-impl_scalar!(
-    f32 {
-        low: 1e-2,
-        high: 1e-1,
-        study: 1e-5
-    },
-    f32
-);
-impl_scalar!(
-    f64 {
-        low: 1e-4,
-        high: 1e-2,
-        study: 1e-11
-    },
-    f64
-);
+impl_scalar!(f32 { low: 1e-2, high: 5e-1, study: 1e-5 }, f32);
+impl_scalar!(f64 { low: 1e-4, high: 1e-1, study: 1e-11 }, f64);

@@ -16,6 +16,7 @@ pub mod pga;
 pub mod rot;
 pub mod scalar;
 pub mod se3;
+pub mod series;
 pub mod sim3;
 pub mod so3;
 
