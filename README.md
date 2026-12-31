@@ -51,7 +51,7 @@ The last line uses the [PGA incidence product](docs/guide.md#build-flat-geometry
 
 - **Rotations.** [SO(3) tests](crates/liebe-core/tests/so3.rs) verify exact identity at zero and quaternion round-trip error below `1e-12` at π, π − 10⁻¹² and π − 10⁻⁷, allowing for the double cover.
 - **Coordinate frames.** [Seven compile-fail examples](crates/liebe-core/src/frames) check invalid compositions, mixed frames and incompatible motion and force types.
-- **Formula verification.** [Lean generates 563 cases across 21 fixture files](proofs/fixtures), including exact half turns, Jacobians and extended poses.
+- **Formula verification.** [Lean generates 593 cases across 21 fixture files](proofs/fixtures), including exact half turns, Jacobians and extended poses.
 - **Inverse kinematics.** [Analytic solvers](crates/liebe/src/kinematics/analytic), [constrained optimization](crates/liebe-solve/src/ik), [up to 16 solutions for a general 6R arm](crates/liebe-solve/src/ik/general.rs) and [bounded differential IK](docs/benchmarks.md#robot-control-and-rotation-averaging) cover tasks from pose queries to a measured **5.22 µs** seven-joint, three-task step.
 - **Global optimization.** [Shonan certified a 10,000-rotation graph](docs/benchmarks.md#robot-control-and-rotation-averaging) at rank 3 in 4 trust-region steps and 16 CG iterations. [SE-Sync](crates/liebe-solve/src/global/se_sync) adds translation measurements. The optional `clarabel` feature bounds the best attainable pose error for a [joint-limited serial chain](crates/liebe-solve/src/ik/global).
 

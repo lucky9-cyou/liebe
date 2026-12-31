@@ -59,6 +59,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `series::se3_q_derivatives` avoids cancellation in inertial propagation. New checks cover the switch, very large angles and the last subnormal coefficient in both scalar and SIMD paths.
 - `Vector` gains `max_abs`, `is_finite` and `scaled_norm`. NaN propagation tests cover geometry, projection, damping, matrix assembly, eigensolvers and path tracking.
 - `General6R` retries singular start systems with a different generic complex target. The lost-path regression recovers 48 regular starts and all ten known joint configurations.
 - `estimation::try_covariance` and the filters accept roundoff in transformed priors and noise matrices. Regressions retain rejection of inconsistent or indefinite inputs.

@@ -178,6 +178,53 @@ pub fn se3_q<V: lanes::Lanes>(theta: V) -> (V, V, V) {
     (c2, c3, c4)
 }
 
+/// `(c₁′(θ), c₂′(θ), c₃′(θ)) / θ` for the first two integrated rotations.
+///
+/// Here `c₁` is [`one_minus_cos_over_sq`] and `c₂`, `c₃` come from [`se3_q`].
+/// Multiplying each result by `ω` gives the gradient of `cⱼ(‖ω‖)`, including at zero.
+/// The last closed numerator cancels through order four, so for `|θ| < 2` we sum
+/// `−Σ (2n+2)(−θ²)ⁿ/(2n+j+3)!` through `n = 11`. The next term is below `1.5e−21`.
+#[inline]
+pub fn se3_q_derivatives<V: lanes::Lanes>(theta: V) -> (V, V, V) {
+    let two = V::splat(Scalar::TWO);
+    V::select_triple_with(
+        theta.abs().lt(two),
+        || {
+            let x = -theta.squared();
+            (
+                horner(x, const { radial_coefficients(1) }),
+                horner(x, const { radial_coefficients(2) }),
+                horner(x, const { radial_coefficients(3) }),
+            )
+        },
+        || {
+            // Use reciprocal powers so θ⁶ never overflows.
+            let one = V::splat(Scalar::ONE);
+            let (sin, cos) = theta.sin_cos();
+            let inv = one / theta;
+            let inv_sq = inv.squared();
+            let sinc = sin * inv;
+            let twice_c1 = two * (one - cos) * inv_sq;
+            let d1 = (sinc - twice_c1) * inv_sq;
+            // θ⁻⁴ alone can underflow before the product does.
+            let d2 = (V::splat(Scalar::lit(3.0)) * sinc - cos - two) * inv_sq * inv_sq;
+            let d3 = (two * twice_c1 - one - sinc) * inv_sq * inv_sq;
+            (d1, d2, d3)
+        },
+    )
+}
+
+/// Coefficients of `cⱼ′(θ)/θ` in powers of `−θ²`.
+const fn radial_coefficients(j: usize) -> [f64; 12] {
+    let mut coefficients = [0.0; 12];
+    let mut n = 0;
+    while n < coefficients.len() {
+        coefficients[n] = -((2 * n + 2) as f64) * INV_FACTORIAL[2 * n + j + 3];
+        n += 1;
+    }
+    coefficients
+}
+
 /// The power series of `(c₃, c₄)` in [`se3_q`], summed over `n = 0..8`.
 #[inline(always)]
 fn se3_q_series<V: lanes::Lanes>(theta_sq: V) -> (V, V) {
@@ -215,9 +262,9 @@ const fn unit_disc_terms<S>() -> usize {
     if size_of::<S>() == size_of::<f32>() { 12 } else { 20 }
 }
 
-/// `1/n!` for `n = 0..=22`.
-const INV_FACTORIAL: [f64; 23] = {
-    let mut table = [1.0; 23];
+/// `1/n!` for `n = 0..=28`.
+const INV_FACTORIAL: [f64; 29] = {
+    let mut table = [1.0; 29];
     let mut n = 1;
     while n < table.len() {
         table[n] = table[n - 1] / n as f64;
@@ -361,6 +408,81 @@ mod tests {
         }
         let (a, b, c) = sim3_w(0.0, 0.0);
         assert_eq!((a, b, c), (1.0, 0.5, 1.0 / 6.0));
+    }
+
+    #[test]
+    fn se3_q_derivatives_have_the_radial_limits_at_zero() {
+        assert_eq!(se3_q_derivatives(0.0_f64), (-1.0 / 12.0, -1.0 / 60.0, -1.0 / 360.0));
+        assert_eq!(se3_q_derivatives(0.0_f32), (-1.0 / 12.0, -1.0 / 60.0, -1.0 / 360.0));
+    }
+
+    #[test]
+    fn se3_q_derivatives_are_continuous_at_both_switches() {
+        fn check<S: Scalar>(theta: S) {
+            let (a, b, c) = se3_q_derivatives(theta * (S::ONE - S::EPSILON));
+            let (d, e, f) = se3_q_derivatives(theta * (S::ONE + S::EPSILON));
+            // The closed numerators amplify rounding by < 5, 18, 75 at |θ| = 2.
+            // Eight operations per term, plus four ulps for Horner and the step.
+            for (below, above, condition) in [(a, d, 5.0), (b, e, 18.0), (c, f, 75.0)] {
+                let relative = S::lit(8.0 * condition + 4.0) * S::EPSILON;
+                assert!((above - below).abs() <= relative * below.abs());
+            }
+        }
+        for sign in [-1.0, 1.0] {
+            check(f64::lit(sign) * 2.0);
+            check(f32::lit(sign) * 2.0);
+        }
+    }
+
+    #[test]
+    fn se3_q_derivatives_match_the_differentiated_closed_forms() {
+        for theta in [1.5_f64, 2.0, core::f64::consts::PI, 5.0] {
+            let (sin, cos) = theta.sin_cos();
+            let c1 = (1.0 - cos) / theta.powi(2);
+            let c2 = (theta - sin) / theta.powi(3);
+            let c3 = (theta * theta + 2.0 * cos - 2.0) / (2.0 * theta.powi(4));
+            let (d1, d2, d3) = se3_q_derivatives(theta);
+            // Undo the quotient rule. The identities only add terms of order cⱼ.
+            for (j, c, d, previous) in
+                [(2.0, c1, d1, sin / theta), (3.0, c2, d2, c1), (4.0, c3, d3, c2)]
+            {
+                assert!(
+                    (theta * theta * d + j * c - previous).abs()
+                        <= 32.0 * f64::EPSILON * (j * c.abs() + previous.abs())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn se3_q_derivatives_do_not_overflow_at_large_finite_angles() {
+        // At the largest finite angle all three true values are below half a subnormal.
+        assert_eq!(se3_q_derivatives(f64::MAX), (0.0, 0.0, 0.0));
+        assert_eq!(se3_q_derivatives(f32::MAX), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn se3_q_derivatives_retain_the_last_subnormal_in_d2() {
+        // θ⁻⁴ rounds to zero, but d₂ is about −1.21 and −0.98 subnormals respectively.
+        assert_eq!(se3_q_derivatives(8.4e80_f64).1, -f64::from_bits(1));
+        assert_eq!(se3_q_derivatives(2.11e11_f32).1, -f32::from_bits(1));
+    }
+
+    #[test]
+    fn se3_q_derivatives_propagate_nan() {
+        let (d1, d2, d3) = se3_q_derivatives(f64::NAN);
+        assert!(d1.is_nan() && d2.is_nan() && d3.is_nan());
+    }
+
+    #[cfg(feature = "simd")]
+    #[test]
+    fn se3_q_derivatives_select_per_lane() {
+        use core::simd::f32x4;
+        let angles = [0.0, -1.5, 2.0, 3.0];
+        let (a, b, c) = se3_q_derivatives(f32x4::from_array(angles));
+        for (i, theta) in angles.into_iter().enumerate() {
+            assert_eq!((a[i], b[i], c[i]), se3_q_derivatives(theta));
+        }
     }
 
     #[test]

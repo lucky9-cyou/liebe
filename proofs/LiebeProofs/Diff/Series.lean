@@ -136,7 +136,7 @@ Each closed form below is checked, coefficient by coefficient, against a power s
 an explicit term formula. The oracle evaluates these term formulas to high order at dyadic
 arguments (with a stated tail bound), so its values are the true functions, not truncations;
 `series.rs` must reproduce them in both of its branches. Agreement is checked through `x²⁰`,
-past every truncation `series.rs` uses (the longest, `se3_q`, stops at `x¹⁴`). -/
+and through `x²²` for the twelve-term radial derivatives. -/
 
 /-- `(−1)ⁿ` as a rational. -/
 def altSign (n : Nat) : Rat := if n % 2 = 0 then 1 else -1
@@ -168,6 +168,34 @@ def se3C3Term := factorialTerm 4 (fun _ => 1)
 
 /-- Barfoot's `c₄ = (2θ − 3 sin θ + θ cos θ)/(2θ⁵) = Σ (−1)ⁿ (n + 1) θ²ⁿ/(2n + 5)!`. -/
 def se3C4Term := factorialTerm 5 (fun n => n + 1)
+
+/-- Coefficients of `−cⱼ′(θ)/θ`. Using the negative gives the positive first term
+required by the alternating enclosure in the oracle. -/
+def se3RadialTerm (j : Nat) := factorialTerm (j + 3) (fun n => 2 * n + 2)
+
+/-- The derivative divided by θ sends the coefficient of θ²ⁿ⁺² to 2(n+1) times
+that coefficient at θ²ⁿ. This holds at every order, including the limit at zero. -/
+theorem se3_radial_term (j n : Nat) :
+    -se3RadialTerm j n = ((2 * n + 2 : Nat) : Rat) * factorialTerm (j + 1) (fun _ => 1) (n + 1) := by
+  have flip : altSign (n + 1) = -altSign n := by
+    unfold altSign
+    split <;> split <;> first | omega | decide
+  unfold se3RadialTerm factorialTerm
+  rw [flip, show 2 * (n + 1) + (j + 1) = 2 * n + (j + 3) by omega]
+  simp only [Rat.natCast_ofNat, Rat.div_def]
+  grind
+
+/-- Numerators of the three closed forms after clearing θ⁴, θ⁵, θ⁶. -/
+theorem se3_radial_closed :
+    let xs := shiftUp 1 sin
+    let xc := shiftUp 1 cos
+    let versine := sub one cos
+    agreeTo 26 (sub (smul 2 versine) xs) (shiftUp 4 (evenSeries (se3RadialTerm 1))) ∧
+    agreeTo 27 (sub (add (smul 2 x) xc) (smul 3 sin))
+      (shiftUp 5 (evenSeries (se3RadialTerm 2))) ∧
+    agreeTo 28 (sub (add (shiftUp 2 one) xs) (smul 4 versine))
+      (shiftUp 6 (evenSeries (se3RadialTerm 3))) := by
+  decide +kernel
 
 theorem sinc_series : agreeTo 20 (shiftDown 1 sin) (evenSeries sincTerm) := by decide +kernel
 

@@ -21,7 +21,8 @@ mod sealed {
 /// | [`STUDY_TOL`](Self::STUDY_TOL) | `1e-11` | `1e-5` | Bound each Study residual in [`Se3::try_from_motor`](crate::Se3::try_from_motor). |
 ///
 /// The more sensitive `c₃` and `c₄` in [`se3_q`](crate::series::se3_q) use series for
-/// `|θ| < 1`. [`sim3_w`](crate::series::sim3_w) uses a joint expansion for `σ² + θ² < 1`.
+/// `|θ| < 1`. The radial derivatives in [`se3_q_derivatives`](crate::series::se3_q_derivatives)
+/// use series for `|θ| < 2`. [`sim3_w`](crate::series::sim3_w) uses a joint expansion for `σ² + θ² < 1`.
 pub trait Scalar:
     sealed::Sealed
     + Copy

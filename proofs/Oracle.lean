@@ -544,7 +544,8 @@ def expQ (x : Rat) : Rat := psEval Series.exp x
 /-- High-order reference and the distinct series or closed-form budgets of the two replays. -/
 def evenCase (name : String) (t : Nat → Rat) (x : Rat) (switch64 switch32 : Rat)
     (rustTerms : Nat) (closedTerms : List Rat)
-    (tail : Series.EvenTail t 9 := by apply Series.factorial_tail; intro n; omega) : Case :=
+    (tail : Series.EvenTail t 9 := by apply Series.factorial_tail; intro n; omega)
+    (negate : Bool := false) : Case :=
   let ref := evenEnclosure t x fullTerms 9 tail
   let bound := ref.upper - ref.lower
   let polynomial := Series.evenPartialSum t rustTerms x
@@ -554,8 +555,9 @@ def evenCase (name : String) (t : Nat → Rat) (x : Rat) (switch64 switch32 : Ra
   let budget (threshold : Rat) := if x < threshold then (omitted, 1) else (0, condition)
   let (trunc64, κ64) := budget switch64
   let (trunc32, κ32) := budget switch32
+  let value := if negate then -ref.lower else ref.lower
   { name, inputs := [("x", [x])],
-    outputs := [("value", [ref.lower]), ("bound", [bound]), ("truncation", [trunc64]),
+    outputs := [("value", [value]), ("bound", [bound]), ("truncation", [trunc64]),
       ("condition", [κ64]), ("truncation_f32", [trunc32]), ("condition_f32", [κ32])],
     checks := [("tail hypotheses", ref.valid && 4 ≤ rustTerms && rustTerms % 2 == 0),
       ("first omitted term encloses the reference",
@@ -583,7 +585,15 @@ def seriesFull : List Case :=
     evenCase s!"se3_c3/{i}" Series.se3C3Term θ 1 1 8 [θ * θ, 2 * cosQ θ, -2]
   let c4 := qs.zipIdx.map fun (θ, i) =>
     evenCase s!"se3_c4/{i}" Series.se3C4Term θ 1 1 8 [2 * θ, -3 * sinQ θ, θ * cosQ θ]
-  thetaMinusSin ++ sinMinusCos ++ c3 ++ c4
+  -- The three radial derivatives switch at 2. Both neighbors are exact in f32.
+  let radial : List Rat := [0, 1/2^20, 1/4, 1, 3/2, 2 - 1/2^23, 2, 2 + 1/2^22, 5/2, 3]
+  let derivatives := radial.zipIdx.flatMap fun (θ, i) =>
+    let s := sinQ θ
+    let c := cosQ θ
+    [evenCase s!"se3_d1/{i}" (Series.se3RadialTerm 1) θ 2 2 12 [θ * s, 2 * c, -2] (negate := true),
+     evenCase s!"se3_d2/{i}" (Series.se3RadialTerm 2) θ 2 2 12 [3 * s, -θ * c, -2 * θ] (negate := true),
+     evenCase s!"se3_d3/{i}" (Series.se3RadialTerm 3) θ 2 2 12 [4, -4 * c, -θ * s, -θ * θ] (negate := true)]
+  thetaMinusSin ++ sinMinusCos ++ c3 ++ c4 ++ derivatives
 
 /-- `W(σ, θ)`: `A`, `B`, `C` from `Exp.wCoeffs`, with per-coefficient truncation and condition
 for the branch `series::sim3_w` takes (`|z|² < 1`: a 20-term sum of the same series;

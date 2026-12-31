@@ -308,6 +308,9 @@ fn coefficient_functions_match_the_oracle_in_both_branches() {
             "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
             "se3_c3" => series::se3_q(x).1,
             "se3_c4" => series::se3_q(x).2,
+            "se3_d1" => series::se3_q_derivatives(x).0,
+            "se3_d2" => series::se3_q_derivatives(x).1,
+            "se3_d3" => series::se3_q_derivatives(x).2,
             other => panic!("unknown series `{other}`"),
         };
         let value = c.output_scalar("value");

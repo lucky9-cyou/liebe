@@ -81,6 +81,18 @@ pub trait Lanes:
         (Self::select(mask, a, c), Self::select(mask, b, d))
     }
 
+    /// A shared branch for three coefficients using the same trigonometric pair.
+    #[inline(always)]
+    fn select_triple_with(
+        mask: Self::Mask,
+        then: impl FnOnce() -> (Self, Self, Self),
+        otherwise: impl FnOnce() -> (Self, Self, Self),
+    ) -> (Self, Self, Self) {
+        let (a, b, c) = then();
+        let (d, e, f) = otherwise();
+        (Self::select(mask, a, d), Self::select(mask, b, e), Self::select(mask, c, f))
+    }
+
     /// `x²`.
     #[inline(always)]
     fn squared(self) -> Self {
@@ -185,6 +197,15 @@ impl<S: Scalar> Lanes for S {
         then: impl FnOnce() -> (Self, Self),
         otherwise: impl FnOnce() -> (Self, Self),
     ) -> (Self, Self) {
+        if mask { then() } else { otherwise() }
+    }
+
+    #[inline(always)]
+    fn select_triple_with(
+        mask: bool,
+        then: impl FnOnce() -> (Self, Self, Self),
+        otherwise: impl FnOnce() -> (Self, Self, Self),
+    ) -> (Self, Self, Self) {
         if mask { then() } else { otherwise() }
     }
 }
@@ -326,5 +347,7 @@ mod tests {
         assert_eq!(f64::select_with(true, || 1.0, || unreachable!()), 1.0);
         assert_eq!(f32::select_with(false, || unreachable!(), || 2.0), 2.0);
         assert_eq!(f64::select_pair_with(true, || (1.0, 2.0), || unreachable!()), (1.0, 2.0));
+        let triple = (1.0, 2.0, 3.0);
+        assert_eq!(f64::select_triple_with(false, || unreachable!(), || triple), triple);
     }
 }

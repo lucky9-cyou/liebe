@@ -36,7 +36,7 @@
 use core::fmt;
 
 use crate::kinematics::dense::Cholesky;
-use crate::series::{one_minus_cos_over_sq, se3_q, sin_minus_cos_over_cube, sinc};
+use crate::series::{one_minus_cos_over_sq, se3_q, se3_q_derivatives};
 use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se23, So3, Vec3, Vector};
 
 mod contact;
@@ -284,15 +284,8 @@ fn integrals<S: Scalar>(phi: Vec3<S>, f: Vec3<S>) -> [(Mat3<S>, Mat3<S>); 2] {
     let k = phi.skew();
     let kf = k * f;
     let c1 = one_minus_cos_over_sq(theta);
-    let (c2, c3, c4) = se3_q(theta);
-    // dⱼ = cⱼ′(θ)/θ. Half-angle forms c₁ = sinc²(x)/2, c₃ = (1+sinc(x)) c₂(x)/8
-    // with x = θ/2 avoid the cancellation in (c₂ − 4 c₃)/θ².
-    let x = theta * S::HALF;
-    let (half_c2, _, half_c4) = se3_q(x);
-    let j = sin_minus_cos_over_cube(x);
-    let d1 = -sinc(x) * j / S::lit(4.);
-    let d2 = -S::TWO * c4;
-    let d3 = -(j * half_c2 + S::TWO * (S::ONE + sinc(x)) * half_c4) / S::lit(32.);
+    let (c2, c3, _) = se3_q(theta);
+    let (d1, d2, d3) = se3_q_derivatives(theta);
 
     let integral = |a: S, b: S, c: S, db: S, dc: S| {
         let gamma = Mat3::identity() * a + k * b + k * k * c;

@@ -364,6 +364,9 @@ fn series_match_the_oracle_in_f32() {
             "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
             "se3_c3" => series::se3_q(x).1,
             "se3_c4" => series::se3_q(x).2,
+            "se3_d1" => series::se3_q_derivatives(x).0,
+            "se3_d2" => series::se3_q_derivatives(x).1,
+            "se3_d3" => series::se3_q_derivatives(x).2,
             other => panic!("unknown series `{other}`"),
         };
         c.check_f32("value", [actual], branch_tolerance(c.output_scalar("condition_f32")));
@@ -390,6 +393,7 @@ fn series_budget_matches_the_f32_switches() {
         let threshold = match kind {
             "theta_minus_sin_over_cube" | "sin_minus_cos_over_cube" => f32::SMALL_EPS_HIGH,
             "se3_c3" | "se3_c4" => 1.0,
+            "se3_d1" | "se3_d2" | "se3_d3" => 2.0,
             other => panic!("unknown series `{other}`"),
         };
         let x = c.input_scalar_f32("x");

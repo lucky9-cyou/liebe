@@ -73,7 +73,9 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   first-order polar decomposition `dM = dR S + R dS`, and the exact VJP
   `⟨G, dR⟩ = ⟨R V Ω Vᵀ, dM⟩`.
 - `Series.lean`: the small-angle Taylor coefficients in `series.rs` and §3.4, recomputed from
-  exact rational power series (`γ` through its defining relation).
+  exact rational power series (`γ` through its defining relation). For the integrated
+  rotation coefficients, `se3_radial_term` proves the coefficient rule for `cⱼ′(θ)/θ`
+  at every order. `se3_radial_closed` checks the three closed forms through `θ²²`.
 
 ## Oracle: locking Rust to the proofs
 
@@ -109,14 +111,14 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   Each successful array comparison records its precision, category, case and field.
   The coverage check excludes bound, truncation and conditioning metadata.
 - Transcendental coefficients (`theta_minus_sin_over_cube`, `sin_minus_cos_over_cube`,
-  `se3_q`, `sim3_w`) and the motor exponential are defined in `Diff/Series.lean` and
+  `se3_q`, `se3_q_derivatives`, `sim3_w`) and the motor exponential are defined in `Diff/Series.lean` and
   `Exp.lean` by their power series: closed forms are checked against explicit term formulas
   through `x²⁰`, `W(σ, ω) = Σ (σI + K)ⁿ/(n + 1)!` is reduced to the division-free recurrence
   `series.rs` runs (`power_coeffs`, `kpoly_matrix`), and `exp B = Σ Bᵏ/k!` uses the proven
   geometric product. Lean bounds the finite tails of the alternating, factorial
   and exponential sums. Passing to the limit uses convergence of the underlying
   series. For the 41 small-angle samples, the oracle checks both the polynomial
-  and a reference value with a rational remainder bound. The 70 `series_full`
+  and a reference value with a rational remainder bound. The 100 `series_full`
   samples carry separate cancellation and truncation estimates for each
   precision. Rust uses the switch actually taken by the kernel.
 - CGA (`cga_products`, `cga_sandwich`, `cga_geometry`; 72 cases) evaluates `Cga.MV.gp`,
