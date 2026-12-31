@@ -16,6 +16,8 @@
 
 mod motor;
 mod ops;
+#[cfg(feature = "serde")]
+mod serialization;
 
 pub use ops::Reflect;
 

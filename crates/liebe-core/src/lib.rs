@@ -45,6 +45,8 @@
 //! | `libm` | No | Provides math functions when `std` is off. |
 //! | `simd` | No | Enables nightly portable SIMD for lane operations and batch kernels. |
 //! | `cga` | Yes | Enables the `cga` module for conformal geometry in `R(4,1)`. |
+//! | `serde` | No | Serializes fixed-size geometry and static frame tags without an allocator. |
+#![cfg_attr(feature = "serde", doc = include_str!("serialization.md"))]
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(feature = "simd", feature(portable_simd))]
@@ -78,6 +80,8 @@ pub mod rot;
 pub mod scalar;
 pub mod se23;
 pub mod se3;
+#[cfg(feature = "serde")]
+mod serialization;
 pub mod series;
 pub mod sim3;
 pub mod so3;

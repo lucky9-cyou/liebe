@@ -5,7 +5,9 @@
 /// Frames are pure type-level tags: declare them with [`frames!`](super::frames), never
 /// instantiate them.
 pub trait Frame: 'static {
-    /// Human-readable name, used by `Debug` output.
+    /// The name used by `Debug` and as the frame tag with the `serde` feature.
+    ///
+    /// Choose stable, unique names for frames exchanged between applications.
     const NAME: &'static str;
 }
 

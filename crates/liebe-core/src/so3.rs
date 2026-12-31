@@ -5,6 +5,9 @@
 
 use core::ops::Mul;
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
 use crate::series::{
@@ -153,6 +156,15 @@ impl<S: Scalar> So3<S> {
         let [_, x, y, z] = self.q;
         Vector([x, y, z])
     }
+}
+
+#[cfg(feature = "serde")]
+crate::serialization::coefficients! {
+    So3 as Vector<S, 4> => |rotation| Vector(rotation.q), |q| {
+        // Renormalization would round the coefficients again on every round trip.
+        let unit = (q.norm_squared() - S::ONE).abs() <= S::STUDY_TOL;
+        unit.then_some(Self { q: q.0 })
+    };
 }
 
 impl<S: Scalar> LieGroup<3> for So3<S> {

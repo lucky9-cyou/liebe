@@ -23,6 +23,7 @@
 //! | `libm` | no | Math functions on targets without `std` |
 //! | `cga` | yes | Conformal geometry in `liebe::cga` |
 //! | `simd` | no | Portable SIMD for the batch kernels |
+//! | `serde` | no | Checked serialization of fixed-size [core geometry](liebe_core) and static frame tags |
 //! | `urdf` | no | Fixed-base URDF import with `model::RobotModel` |
 //! | `mjcf` | no | Fixed-base MJCF import with `model::RobotModel` |
 //!

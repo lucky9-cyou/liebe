@@ -83,6 +83,8 @@ mod kernel;
 mod local;
 mod ops;
 mod round;
+#[cfg(feature = "serde")]
+mod serialization;
 mod versor;
 
 pub use local::Local;
