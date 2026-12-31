@@ -24,6 +24,7 @@
 //! | `cga` | yes | Conformal geometry in `liebe::cga` |
 //! | `simd` | no | Portable SIMD for the batch kernels |
 //! | `urdf` | no | Fixed-base URDF import with `model::RobotModel` |
+//! | `mjcf` | no | Fixed-base MJCF import with `model::RobotModel` |
 //!
 //! This crate always enables `liebe-core/alloc`. For bare-metal builds with no allocator,
 //! use `liebe-core` with `default-features = false` and `features = ["libm"]`.
@@ -79,7 +80,7 @@ pub use liebe_core::*;
 pub mod dynamics;
 pub mod estimation;
 pub mod kinematics;
-#[cfg(feature = "urdf")]
+#[cfg(any(feature = "urdf", feature = "mjcf"))]
 pub mod model;
 pub mod spline;
 

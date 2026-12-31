@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- The optional `mjcf` feature imports fixed-base trees with compound hinge and slide joints, reference poses, limits and explicit inertias. Unsupported default classes and geometry-derived inertia return a model error.
 - The optional `urdf` feature imports fixed-base robot trees with named frames, joint limits and inertias. Fixed links contribute their inertia to the nearest moving body or base. Geometry is skipped.
 - The invariant filter accepts leg kinematics with encoder noise. `Stance` tracks one unknown stationary contact through touchdown and lift-off, including its cross-covariance with the base.
 - `Pinhole` and `Reprojection` support radial and tangential distortion, typed camera poses, analytic derivatives and joint fitting of poses, points and intrinsics.

@@ -1,0 +1,30 @@
+<mujoco model="arm &amp; slide">
+  <!-- Same bodies as branch.urdf. The cart precedes the wheel in depth-first order. -->
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="base">
+      <inertial pos="0 0 0" mass="8" diaginertia="3 4 5"/>
+      <body name="mount" pos="1 2 0" quat="1 0 0 1">
+        <inertial pos=".5 0 0" mass="4" diaginertia="1 1.5 1.75"/>
+        <body name="arm" pos="1 0 0" quat="1 1 0 0">
+          <joint name="hinge" range="-1 1.5"/>
+          <inertial pos=".1 -.2 .3" mass="2" fullinertia="4 3 5 -.2 -.3 -.1"/>
+          <body name="bracket" pos=".5 0 0" quat="1 0 0 1">
+            <inertial pos=".25 0 .25" mass=".5" diaginertia=".25 .375 .5"/>
+            <body name="tool" pos="1 0 0" quat="1 0 0 -1">
+              <inertial pos="0 0 .125" mass="1.5" diaginertia="1 1 2"/>
+              <body name="cart" pos="0 0 .5">
+                <joint name="slide" type="slide" axis="1 0 0" range="-.3 .8"/>
+                <inertial pos=".125 .25 .5" mass="3" diaginertia=".375 .5 .625"/>
+              </body>
+            </body>
+          </body>
+          <body name="wheel" pos="0 .25 0">
+            <joint name="spin" axis="0 1 0"/>
+            <inertial pos=".25 -.5 0" mass="2" diaginertia=".25 .375 .5"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

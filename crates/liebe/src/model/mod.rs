@@ -14,6 +14,8 @@ use crate::dynamics::multibody::{Multibody, SpatialInertia};
 use crate::kinematics::{JointId, Screw, Tree};
 use crate::{Scalar, Se3, Vec3};
 
+#[cfg(feature = "mjcf")]
+mod mjcf;
 #[cfg(feature = "urdf")]
 mod urdf;
 mod xml;
