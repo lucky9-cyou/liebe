@@ -151,20 +151,32 @@ impl<S: Scalar> LieJacobian<3> for So3<S> {
     /// `J_l(ω) = I + (1 − cos θ)/θ² [ω]× + (θ − sin θ)/θ³ [ω]×²`.
     #[inline]
     fn left_jacobian(omega: Vec3<S>) -> Mat3<S> {
-        let theta = omega.norm();
-        let k = omega.skew();
-        Mat3::identity()
-            + k * one_minus_cos_over_sq(theta)
-            + (k * k) * theta_minus_sin_over_cube(theta)
+        let theta_sq = omega.norm_squared();
+        let theta = theta_sq.sqrt();
+        quadratic_in_skew(
+            &omega,
+            theta_sq,
+            one_minus_cos_over_sq(theta),
+            theta_minus_sin_over_cube(theta),
+        )
     }
 
     /// `J_l⁻¹(ω) = I − ½[ω]× + γ(θ) [ω]×²`, for `θ < 2π`.
     #[inline]
     fn left_jacobian_inv(omega: Vec3<S>) -> Mat3<S> {
-        let theta = omega.norm();
-        let k = omega.skew();
-        Mat3::identity() - k * S::HALF + (k * k) * jl_inv_gamma(theta)
+        let theta_sq = omega.norm_squared();
+        quadratic_in_skew(&omega, theta_sq, -S::HALF, jl_inv_gamma(theta_sq.sqrt()))
     }
+}
+
+/// `I + a [ω]× + b [ω]×²`, expanded through `[ω]×² = ωωᵀ − θ² I`.
+///
+/// Forming `[ω]×²` as a matrix product costs 27 multiply-adds and, for `f32`, lets the SLP
+/// vectorizer pack the 3-wide rows into shuffle-heavy SSE code; the outer product is 9.
+#[inline(always)]
+fn quadratic_in_skew<S: Scalar>(omega: &Vec3<S>, theta_sq: S, a: S, b: S) -> Mat3<S> {
+    let diagonal = S::ONE - b * theta_sq;
+    omega.outer(omega) * b + omega.skew() * a + Mat3::diagonal(&Vector([diagonal; 3]))
 }
 
 /// The Hamilton product `(w₁w₂ − u₁·u₂, w₁u₂ + w₂u₁ + u₁ × u₂)`.
