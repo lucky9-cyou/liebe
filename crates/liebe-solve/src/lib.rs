@@ -23,6 +23,7 @@
 //! | `rayon` (default) | Solve independent IK starts in parallel with deterministic selection |
 //! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
 //! | `parry` | Distance queries for `parry3d-f64` shapes |
+//! | `clarabel` | SOCP relaxations and verifiable global bounds for joint-limited IK |
 //!
 //! # Fit a rotation with a Huber loss
 //!

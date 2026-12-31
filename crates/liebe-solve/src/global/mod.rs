@@ -26,14 +26,9 @@
 //! Everything here is `f64`: the certificate compares eigenvalues against `−η` with
 //! `η ≈ 1e-6 κ_max`, below what `f32` resolves on graphs of useful size.
 //!
-//! # Deferred
-//! - **Certifiable global inverse kinematics.** Distance-geometric IK (Marić et al. 2021)
-//!   is a low-rank Gram-matrix problem and fits the same staircase, but its useful
-//!   relaxations (Giamou et al. 2022, convex IK) carry inequality constraints — joint limits —
-//!   that a Burer–Monteiro factorization cannot express. They need a conic SDP solver;
-//!   Clarabel.rs is the candidate. The intended interface is a `ConicSolver` trait in this
-//!   module, with the IK relaxation building its PSD and second-order-cone blocks from a
-//!   [`Chain`](liebe::kinematics::Chain); no dependency is added until it exists.
+//! For bounded inverse kinematics on a serial chain, enable the optional
+//! `clarabel` feature and use `ik::global::GlobalIk`. It bounds the chordal
+//! pose error with second-order cone relaxations and branch and bound.
 
 mod eigen;
 mod graph;

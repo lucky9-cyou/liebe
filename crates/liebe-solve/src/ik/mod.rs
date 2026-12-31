@@ -1,4 +1,4 @@
-//! Inverse kinematics as manifold least squares.
+//! Inverse kinematics with limits and task constraints.
 //!
 //! Where [`Chain::solve_ik`](liebe::kinematics::Chain::solve_ik) follows one damped Jacobian step at a
 //! time towards one pose, an [`IkProblem`] states the whole objective and hands it to
@@ -24,6 +24,9 @@
 //!
 //! Pose goals use the right ⊟ residual `log(T*⁻¹ T)`, the body-frame error. Its Jacobian
 //! combines the body Jacobian with `J_r⁻¹` and the joint chart slope.
+//!
+//! With feature `clarabel`, `ik::global::GlobalIk` bounds the global minimum of a weighted
+//! chordal pose distance on a serial chain, with a replayable branch-and-bound certificate.
 
 mod chart;
 pub mod closed;
@@ -31,6 +34,8 @@ mod factors;
 mod framed;
 mod general;
 mod general_start;
+#[cfg(feature = "clarabel")]
+pub mod global;
 mod goal;
 mod problem;
 mod seed;
