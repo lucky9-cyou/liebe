@@ -12,6 +12,8 @@ use super::{Frame, In, Transform};
 use crate::LieGroup;
 
 /// Frame index local to one [`FrameTree`].
+///
+/// Keep operands in the same tree. Different trees can issue the same index.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FrameId(usize);
@@ -25,25 +27,47 @@ impl FrameId {
 }
 
 /// A value `X` tagged with a runtime frame.
+///
+/// Tag a measurement with [`FrameTree::tag`] or convert a static value with [`In::into_dyn`].
+/// Use [`DynTransform::try_mul`] to change coordinates. The frame cannot be reassigned.
+///
+/// ```compile_fail,E0616
+/// use liebe_core::frames::{FrameId, Framed};
+/// fn relabel<X>(point: &mut Framed<X>, frame: FrameId) {
+///     point.frame = frame;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Framed<X> {
-    /// The frame `value` is expressed in.
-    pub frame: FrameId,
-    /// The untagged value.
-    pub value: X,
+    frame: FrameId,
+    value: X,
 }
 
 /// A group element mapping `src` quantities to `dst`, frames checked at runtime.
+///
+/// Query [`FrameTree::transform`] or convert a static transform with [`Transform::into_dyn`].
+/// Composition and inversion determine both frame IDs. Neither can be reassigned.
+///
+/// ```compile_fail,E0616
+/// use liebe_core::frames::{DynTransform, FrameId};
+/// fn change_destination<G>(transform: &mut DynTransform<G>, dst: FrameId) {
+///     transform.dst = dst;
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_core::frames::{DynTransform, FrameId};
+/// fn change_source<G>(transform: &mut DynTransform<G>, src: FrameId) {
+///     transform.src = src;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct DynTransform<G> {
-    /// Destination frame.
-    pub dst: FrameId,
-    /// Source frame.
-    pub src: FrameId,
-    /// The untagged group element.
-    pub value: G,
+    dst: FrameId,
+    src: FrameId,
+    value: G,
 }
 
 /// Why a runtime frame operation failed.
@@ -90,6 +114,24 @@ fn check(expected: FrameId, found: FrameId) -> Result<(), FrameError> {
 }
 
 impl<X> Framed<X> {
+    /// The frame in which the value is expressed.
+    #[inline(always)]
+    pub const fn frame(&self) -> FrameId {
+        self.frame
+    }
+
+    /// The untagged value.
+    #[inline(always)]
+    pub const fn get(&self) -> &X {
+        &self.value
+    }
+
+    /// Drops the frame tag.
+    #[inline(always)]
+    pub fn into_inner(self) -> X {
+        self.value
+    }
+
     /// Checks that `self` is expressed in `expected` and tags it with the static frame `F`.
     ///
     /// # Errors
@@ -101,7 +143,7 @@ impl<X> Framed<X> {
 }
 
 impl<F: Frame, X> In<F, X> {
-    /// Replaces the static frame with the runtime id `frame`.
+    /// Replaces `F` with its caller-supplied runtime ID `frame`.
     #[inline(always)]
     pub fn into_dyn(self, frame: FrameId) -> Framed<X> {
         Framed { frame, value: self.into_inner() }
@@ -109,7 +151,7 @@ impl<F: Frame, X> In<F, X> {
 }
 
 impl<Dst: Frame, Src: Frame, G> Transform<Dst, Src, G> {
-    /// Replaces the static frames with the runtime ids `dst` and `src`.
+    /// Replaces `Dst` and `Src` with their caller-supplied IDs from the same tree.
     #[inline(always)]
     pub fn into_dyn(self, dst: FrameId, src: FrameId) -> DynTransform<G> {
         DynTransform { dst, src, value: self.into_inner() }
@@ -117,6 +159,30 @@ impl<Dst: Frame, Src: Frame, G> Transform<Dst, Src, G> {
 }
 
 impl<G> DynTransform<G> {
+    /// The destination frame.
+    #[inline(always)]
+    pub const fn dst(&self) -> FrameId {
+        self.dst
+    }
+
+    /// The source frame.
+    #[inline(always)]
+    pub const fn src(&self) -> FrameId {
+        self.src
+    }
+
+    /// The untagged group element.
+    #[inline(always)]
+    pub const fn get(&self) -> &G {
+        &self.value
+    }
+
+    /// Drops both frame tags.
+    #[inline(always)]
+    pub fn into_inner(self) -> G {
+        self.value
+    }
+
     /// Checks both ids and tags `self` as a transform from `Src` into `Dst`.
     ///
     /// # Errors
@@ -276,6 +342,16 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     /// The first frame called `name`.
     pub fn find(&self, name: &str) -> Option<FrameId> {
         self.nodes.iter().position(|node| node.name == name).map(FrameId)
+    }
+
+    /// Tags a value expressed in `frame` after checking its index in this tree.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unknown`] if `frame` lies outside the tree.
+    #[inline]
+    pub fn tag<X>(&self, frame: FrameId, value: X) -> Result<Framed<X>, FrameError> {
+        self.node(frame)?;
+        Ok(Framed { frame, value })
     }
 
     /// `ᵈˢᵗT_src`, composed through the lowest common ancestor.

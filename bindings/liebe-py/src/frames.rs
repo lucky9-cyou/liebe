@@ -123,7 +123,7 @@ impl PyFrameTree {
         src: &Bound<'_, PyAny>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
         let pose = self.tree.transform(self.id(dst)?, self.id(src)?).map_err(frame_error)?;
-        Ok(write_se3(py, pose.value))
+        Ok(write_se3(py, pose.into_inner()))
     }
 }
 

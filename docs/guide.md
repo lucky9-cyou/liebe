@@ -47,10 +47,11 @@ Reversing that product would give `Camera` and `World` as the inner frames.
 Rust rejects the mismatch. When you learn the frame names at runtime,
 `FrameTree::transform(dst, src)` uses the same order. Use `try_mul` to compose
 transforms or move a value between frames. It checks the shared frame at
-runtime. Check both IDs to recover a statically typed transform.
+runtime. Use IDs from the same tree for both operands. Check both IDs to
+recover a statically typed transform.
 
 ```rust
-use liebe::frames::{FrameTree, In, frames};
+use liebe::frames::{FrameTree, frames};
 use liebe::{Se3, Vec3};
 
 frames!(World, Camera);
@@ -59,9 +60,11 @@ let world = tree.add_root("world");
 let pose = Se3::from_translation(Vec3::new(1.0, 0.0, 2.0));
 let camera = tree.add("camera", world, pose).unwrap();
 let world_from_camera = tree.transform(world, camera).unwrap();
-let origin = In::<Camera, _>::new(Vec3::zeros()).into_dyn(camera);
+assert_eq!((world_from_camera.dst(), world_from_camera.src()), (world, camera));
+let origin = tree.tag(camera, Vec3::zeros()).unwrap();
 let position = world_from_camera.try_mul(origin).unwrap();
-assert_eq!(position.try_into_static::<World>(world).unwrap().into_inner(), pose.translation());
+assert_eq!(position.frame(), world);
+assert_eq!(*position.get(), pose.translation());
 
 let typed = world_from_camera.try_into_static::<World, Camera>(world, camera).unwrap();
 assert_eq!(*typed.get(), pose);
