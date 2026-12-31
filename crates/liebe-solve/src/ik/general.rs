@@ -49,11 +49,12 @@ mod fold;
 use core::ops::{Add, Mul, Sub};
 use std::vec::Vec;
 
-use liebe::kinematics::Chain;
 use liebe::kinematics::analytic::{Fit, Solutions, rotate_onto};
+use liebe::kinematics::{Chain, Screw};
 use liebe::{LieGroup, Scalar, Se3, Vec3, Vector};
 
 use super::general_start::{DIRECTIONS, PARAMETERS, PATCHES, SOLUTIONS};
+use crate::global::binary_scale;
 use crate::homotopy::{
     Complex, Endpoint, ParameterPath, ParametricSystem, Ring, Tracker, TrackerOptions,
 };
@@ -74,7 +75,9 @@ const TARGET: usize = 36;
 ///
 /// The complex paths use `f64` even for an `f32` chain. Single-precision rounding on
 /// projective patches can otherwise cause distinct starts to merge. Joint angles and
-/// final forward checks use the chain's own precision.
+/// final forward checks use the chain's own precision. Positions are expressed
+/// in a common power-of-two length unit before both continuation and real
+/// refinement, so changing length units preserves their relative scale.
 ///
 /// Construction tracks 48 paths once; every [`solve`](Self::solve) then tracks the regular
 /// ones to the target, using the current Rayon pool when `rayon` is enabled. Paths
@@ -112,6 +115,8 @@ const TARGET: usize = 36;
 #[derive(Clone, Debug)]
 pub struct General6R<S: Scalar> {
     chain: Chain<S, 6>,
+    /// From physical lengths to the dimensionless placement equations.
+    length_scale: S,
     // The same projective table and continuation precision for both input types.
     system: Placement<f64>,
     /// The arm's axes, axis points, `P₀` and `z₀`, then the generic start target.
@@ -125,8 +130,22 @@ impl<S: Scalar> General6R<S> {
     /// The solver for a chain of six revolute axes with joint coordinates in radians.
     ///
     /// Returns `None` if a [revolute axis](liebe::kinematics::Screw::revolute_axis)
-    /// is invalid or the generic target yields no isolated starts.
+    /// is invalid after length normalization or the generic target yields no isolated starts.
     pub fn new(chain: &Chain<S, 6>) -> Option<Self> {
+        let screws = chain.screws();
+        // For a revolute joint ‖v‖ is the axis distance from the origin.
+        // Scale by a power of two to balance position and direction equations
+        // without rounding the axis points. Keep the reciprocal finite for S.
+        let moments = screws.iter().flat_map(|s| s.v().0.map(Scalar::to_f64));
+        let length = binary_scale(moments.chain([S::MIN_POSITIVE.to_f64()]));
+        let length_scale = S::lit(length.recip());
+        let axes = screws.map(|s| Screw::from_parts(s.v() * length_scale, s.omega()));
+        let home = scaled_pose(chain.home(), length_scale);
+        Self::from_scaled_chain(Chain::new(axes, home), length_scale)
+    }
+
+    /// The reverse sweep reuses the same normalized screws in reverse order.
+    fn from_scaled_chain(chain: Chain<S, 6>, length_scale: S) -> Option<Self> {
         let screws = chain.screws();
         let system = Placement::from_table();
         let tracker = Tracker::default();
@@ -158,7 +177,7 @@ impl<S: Scalar> General6R<S> {
                 starts.push(x);
             }
         }
-        (!starts.is_empty()).then_some(Self { chain: *chain, system, start, starts, tracker })
+        (!starts.is_empty()).then_some(Self { chain, length_scale, system, start, starts, tracker })
     }
 
     /// The number of distinct regular starts retained for each [`solve`](Self::solve).
@@ -180,13 +199,16 @@ impl<S: Scalar> General6R<S> {
     /// If paths fail, diverge or wind more than twice, a second sweep places the
     /// first axis instead. Higher multiplicities can remain unresolved.
     pub fn solve(&self, target: &Se3<S>) -> Solutions<Vector<S, 6>, 16> {
+        let target = &scaled_pose(*target, self.length_scale);
         let (mut solutions, unresolved) = self.place(target);
         if unresolved && solutions.len() < 16 {
             // If E₁⋯E₆ M = T*, the reversed screws at −q₆,…,−q₁ reach M T*⁻¹.
             // Projecting along joint 1 can isolate roots that the last axis cannot.
             let mut screws = *self.chain.screws();
             screws.reverse();
-            if let Some(reverse) = Self::new(&Chain::new(screws, Se3::IDENTITY)) {
+            if let Some(reverse) =
+                Self::from_scaled_chain(Chain::new(screws, Se3::IDENTITY), S::ONE)
+            {
                 let (roots, _) = reverse.place(&(self.chain.home() * target.inverse()));
                 for root in roots {
                     let q = Vector::from_fn(|i| -root[5 - i]);
@@ -312,6 +334,11 @@ impl<S: Scalar> General6R<S> {
         let error = (self.chain.forward(q).inverse() * *target).log();
         error.norm() <= S::EPSILON.sqrt() * S::lit(1e-1) * (S::ONE + target.translation().norm())
     }
+}
+
+/// A change of length unit acts on the translation alone.
+fn scaled_pose<S: Scalar>(pose: Se3<S>, scale: S) -> Se3<S> {
+    Se3::new(pose.rotation(), pose.translation() * scale)
 }
 
 /// Only regular endpoints at the generic complex target can start the next homotopy.

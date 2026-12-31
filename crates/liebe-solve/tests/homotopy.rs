@@ -326,6 +326,67 @@ fn skew_arm<S: liebe::Scalar>() -> Chain<S, 6> {
     )
 }
 
+fn resized<S: liebe::Scalar>(arm: &Chain<S, 6>, scale: S) -> Chain<S, 6> {
+    let home = arm.home();
+    let axes = arm.screws().map(|s| Screw::from_parts(s.v() * scale, s.omega()));
+    Chain::new(axes, Se3::new(home.rotation(), home.translation() * scale))
+}
+
+#[test]
+fn changing_length_units_preserves_every_branch() {
+    let arm = skew_arm::<f64>();
+    let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6]);
+    let reference = General6R::new(&arm).unwrap().solve(&arm.forward(&q));
+    assert_eq!(reference.len(), 8);
+    for scale in [1e-3, 1e3] {
+        let scaled = resized(&arm, scale);
+        let ik = General6R::new(&scaled).expect("six scaled axes");
+        assert_eq!(ik.paths(), 48);
+        let solutions = ik.solve(&scaled.forward(&q));
+        assert_eq!(solutions.len(), reference.len());
+        for root in reference.iter() {
+            // Away from folds, angular differences stay below the √ε deduplication radius.
+            assert!(solutions.iter().any(|s| angle_gap(&s, &root) < f64::EPSILON.sqrt()));
+        }
+    }
+}
+
+#[test]
+fn a_large_single_precision_arm_has_the_same_eight_roots() {
+    let arm = resized(&skew_arm::<f32>(), 1e6);
+    let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6]);
+    let ik = General6R::new(&arm).expect("six scaled axes");
+    assert_eq!(ik.paths(), 48);
+    let target = arm.forward(&q);
+    let solutions = ik.solve(&target);
+    assert_eq!(solutions.len(), 8);
+    assert!(solutions.iter().any(|s| (s - q).norm() <= f32::EPSILON.sqrt()));
+    // Check both components of the physical pose after six rounded motions.
+    let tolerance = 64.0 * f32::EPSILON;
+    for s in solutions {
+        let error = arm.forward(&s).inverse() * target;
+        assert!(error.rotation().log().norm() <= tolerance);
+        assert!(error.translation().norm() <= tolerance * (1.0 + target.translation().norm()));
+    }
+}
+
+#[test]
+fn changing_length_units_keeps_a_nearly_straight_elbow_resolvable() {
+    let arm = ur5();
+    let q = Vector([0.3, -0.7, 1e-6, 0.4, -0.9, 0.6]);
+    let reference = ThreeParallel::new(&arm).unwrap().solve(&arm.forward(&q));
+    assert_eq!(reference.len(), 8);
+    for scale in [1e-3, 1e3] {
+        let scaled = resized(&arm, scale);
+        let solutions = General6R::new(&scaled).unwrap().solve(&scaled.forward(&q));
+        assert_eq!(solutions.len(), reference.len());
+        for root in reference.iter() {
+            // An ε-sized pose perturbation moves the angles by O(√ε) near this fold.
+            assert!(solutions.iter().any(|s| angle_gap(&s, &root) < f64::EPSILON.sqrt()));
+        }
+    }
+}
+
 #[test]
 fn a_single_precision_arm_keeps_the_eight_branches_of_the_example_pose() {
     let arm = skew_arm::<f32>();

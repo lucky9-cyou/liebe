@@ -71,6 +71,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- General6R keeps its start paths and fold solutions when a chain is expressed in different length units.
 - Sim3 inverse Jacobians near a full turn and rigid bodies at extreme scales use the shared three-dimensional solver. A failed LGVI Newton solve retains its input state.
 - `S2::boxminus` returns a half-turn for oblique antipodes and retains the approach direction at subnormal offsets.
 - Complex reciprocals, division and pivot selection now preserve finite solutions even when squaring magnitudes would overflow or underflow.
