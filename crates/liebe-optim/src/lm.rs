@@ -1,0 +1,203 @@
+//! Levenberg–Marquardt on manifolds (§6.1).
+//!
+//! Each iteration solves `(H + λD) δ = b` with `b = −∇F` and Marquardt scaling
+//! `D = clamp(diag H)`, tries `x ⊞ δ`, and accepts it when the gain ratio
+//! `ϱ = (F(x) − F(x ⊞ δ)) / (L(0) − L(δ))` is positive. The damping follows
+//! Nielsen: on success `λ ← λ · max(⅓, 1 − (2ϱ − 1)³)`, `ν ← 2`; on failure
+//! `λ ← λν`, `ν ← 2ν`. A rejected step costs nothing to undo: the trial point
+//! lives in a second buffer and is only swapped in on acceptance.
+
+use liebe_core::Scalar;
+
+use crate::linear::{DenseLdlt, LinearSolver, SymmetricMatrix};
+use crate::problem::Problem;
+
+/// Stopping criteria and initial damping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options<S> {
+    /// Maximum number of iterations (accepted or rejected steps).
+    pub max_iterations: usize,
+    /// Stop when `‖∇F‖∞` falls below this.
+    pub gradient_tolerance: S,
+    /// Stop when `‖δ‖` falls below this.
+    pub step_tolerance: S,
+    /// Stop when an accepted step lowers the cost by less than this fraction.
+    pub cost_tolerance: S,
+    /// Initial `λ`.
+    pub initial_lambda: S,
+}
+
+impl<S: Scalar> Default for Options<S> {
+    fn default() -> Self {
+        Self {
+            max_iterations: 100,
+            gradient_tolerance: S::lit(1e-10),
+            step_tolerance: S::lit(1e-10),
+            cost_tolerance: S::lit(1e-12),
+            initial_lambda: S::lit(1e-4),
+        }
+    }
+}
+
+/// Why the solver stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Termination {
+    /// `‖∇F‖∞` is below the gradient tolerance.
+    GradientTolerance,
+    /// The step is below the step tolerance.
+    StepTolerance,
+    /// The relative cost decrease is below the cost tolerance.
+    CostTolerance,
+    /// The iteration limit was reached.
+    MaxIterations,
+    /// The damping overflowed or the cost is not finite.
+    NoProgress,
+}
+
+/// Outcome of a solve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Summary<S> {
+    /// Cost before the first step.
+    pub initial_cost: S,
+    /// Cost at the returned values.
+    pub final_cost: S,
+    /// Iterations taken.
+    pub iterations: usize,
+    /// Accepted steps.
+    pub successful_steps: usize,
+    /// Why the solver stopped.
+    pub termination: Termination,
+}
+
+impl<S> Summary<S> {
+    /// Whether one of the tolerances was met.
+    pub fn converged(&self) -> bool {
+        !matches!(self.termination, Termination::MaxIterations | Termination::NoProgress)
+    }
+}
+
+/// Bounds on the Marquardt scaling `D = diag H`, as in Ceres.
+const MIN_DIAGONAL: f64 = 1e-6;
+const MAX_DIAGONAL: f64 = 1e32;
+/// Damping beyond which the step is negligible.
+const MAX_LAMBDA: f64 = 1e32;
+
+/// The Levenberg–Marquardt solver, generic over its linear solver.
+#[derive(Clone, Debug)]
+pub struct LevenbergMarquardt<S, L = DenseLdlt<S>> {
+    /// Stopping criteria and initial damping.
+    pub options: Options<S>,
+    solver: L,
+}
+
+impl<S: Scalar> Default for LevenbergMarquardt<S> {
+    fn default() -> Self {
+        Self::new(Options::default())
+    }
+}
+
+impl<S: Scalar> LevenbergMarquardt<S> {
+    /// A solver with the dense `L D Lᵀ` backend.
+    pub fn new(options: Options<S>) -> Self {
+        Self { options, solver: DenseLdlt::new() }
+    }
+}
+
+impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
+    /// A solver with a custom linear backend.
+    pub fn with_solver(options: Options<S>, solver: L) -> Self {
+        Self { options, solver }
+    }
+
+    /// Minimizes the cost of `problem`, leaving the best values found in it.
+    pub fn solve(&mut self, problem: &mut Problem<S>) -> Summary<S> {
+        let o = self.options;
+        let layout = problem.layout();
+        let n = layout.dim();
+
+        let mut residuals = vec![S::ZERO; problem.residual_dim()];
+        let mut trial_residuals = residuals.clone();
+        let mut scratch = vec![S::ZERO; problem.scratch_len()];
+        let mut h = SymmetricMatrix::zeros(n);
+        let mut b = vec![S::ZERO; n];
+        let mut damping = vec![S::ZERO; n];
+        let mut delta = vec![S::ZERO; n];
+        let mut trial = problem.values.clone();
+
+        let mut cost = problem.evaluate(&problem.values, &mut residuals);
+        problem.linearize(&problem.values, &residuals, &layout, &mut scratch, &mut h, &mut b);
+        let initial_cost = cost;
+        let (mut lambda, mut nu) = (o.initial_lambda, S::TWO);
+        let (mut iterations, mut successful_steps) = (0, 0);
+
+        let termination = loop {
+            if !cost.is_finite() || lambda > S::lit(MAX_LAMBDA) {
+                break Termination::NoProgress;
+            }
+            if max_abs(&b) <= o.gradient_tolerance {
+                break Termination::GradientTolerance;
+            }
+            if iterations == o.max_iterations {
+                break Termination::MaxIterations;
+            }
+            iterations += 1;
+
+            for (i, d) in damping.iter_mut().enumerate() {
+                *d = lambda * h[(i, i)].max(S::lit(MIN_DIAGONAL)).min(S::lit(MAX_DIAGONAL));
+            }
+            if self.solver.solve(&h, &damping, &b, &mut delta).is_err() {
+                (lambda, nu) = (lambda * nu, nu * S::TWO);
+                continue;
+            }
+            if norm(&delta) <= o.step_tolerance {
+                break Termination::StepTolerance;
+            }
+
+            trial.retract_all(&problem.values, &delta, layout.columns());
+            let trial_cost = problem.evaluate(&trial, &mut trial_residuals);
+            // L(0) − L(δ) = bᵀδ − ½δᵀHδ = ½ δᵀ(b + λDδ), using (H + λD)δ = b.
+            let predicted = S::HALF
+                * delta
+                    .iter()
+                    .zip(&b)
+                    .zip(&damping)
+                    .fold(S::ZERO, |acc, ((&x, &bi), &di)| acc + x * (bi + di * x));
+            let gain = (cost - trial_cost) / predicted;
+
+            if predicted > S::ZERO && gain > S::ZERO {
+                core::mem::swap(&mut problem.values, &mut trial);
+                core::mem::swap(&mut residuals, &mut trial_residuals);
+                let decrease = cost - trial_cost;
+                cost = trial_cost;
+                successful_steps += 1;
+                let shrink = S::ONE - (S::TWO * gain - S::ONE) * (S::TWO * gain - S::ONE).squared();
+                (lambda, nu) = (lambda * shrink.max(S::ONE / S::lit(3.0)), S::TWO);
+                if decrease <= o.cost_tolerance * (cost + decrease) {
+                    break Termination::CostTolerance;
+                }
+                problem.linearize(
+                    &problem.values,
+                    &residuals,
+                    &layout,
+                    &mut scratch,
+                    &mut h,
+                    &mut b,
+                );
+            } else {
+                (lambda, nu) = (lambda * nu, nu * S::TWO);
+            }
+        };
+
+        Summary { initial_cost, final_cost: cost, iterations, successful_steps, termination }
+    }
+}
+
+#[inline]
+fn max_abs<S: Scalar>(v: &[S]) -> S {
+    v.iter().fold(S::ZERO, |m, &x| m.max(x.abs()))
+}
+
+#[inline]
+fn norm<S: Scalar>(v: &[S]) -> S {
+    v.iter().fold(S::ZERO, |acc, &x| x.mul_add(x, acc)).sqrt()
+}

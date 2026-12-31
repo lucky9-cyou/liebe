@@ -1,0 +1,17 @@
+[package]
+name = "liebe-optim"
+description = "Manifold nonlinear least squares for liebe: Levenberg–Marquardt with robust kernels"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+liebe-core = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
