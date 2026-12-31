@@ -783,11 +783,11 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "liebe"
 version = "0.0.1"
 dependencies = [
+ "glam 0.30.10",
  "liebe-core",
- "liebe-frames",
- "liebe-kinematics",
- "liebe-optim",
- "liebe-spline",
+ "nalgebra 0.34.2",
+ "proptest",
+ "serde_json",
 ]
 
 [[package]]
@@ -803,33 +803,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "liebe-frames"
-version = "0.0.1"
-dependencies = [
- "liebe-core",
- "proptest",
-]
-
-[[package]]
-name = "liebe-kinematics"
-version = "0.0.1"
-dependencies = [
- "liebe-core",
- "liebe-optim",
- "proptest",
-]
-
-[[package]]
-name = "liebe-optim"
-version = "0.0.1"
-dependencies = [
- "faer",
- "liebe-core",
- "liebe-spline",
- "proptest",
-]
-
-[[package]]
 name = "liebe-py"
 version = "0.0.1"
 dependencies = [
@@ -840,21 +813,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "liebe-spline"
+name = "liebe-solve"
 version = "0.0.1"
 dependencies = [
+ "faer",
+ "liebe",
  "liebe-core",
- "proptest",
- "serde_json",
-]
-
-[[package]]
-name = "liebe-xtests"
-version = "0.0.1"
-dependencies = [
- "glam 0.30.10",
- "liebe-core",
- "nalgebra 0.34.2",
  "proptest",
 ]
 

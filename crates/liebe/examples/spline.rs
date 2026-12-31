@@ -4,10 +4,10 @@
 //! Run with `cargo run -p liebe --example spline`.
 //!
 //! The spline is built directly from control points; fitting one to measurements is an
-//! optimization problem and belongs to `liebe-optim`.
+//! optimization problem and belongs to `liebe_solve::fit`.
 
-use liebe::core::{LieGroup, So3, Vec3};
 use liebe::spline::CubicSpline;
+use liebe::{LieGroup, So3, Vec3};
 
 /// Control points every 0.1 s of a tumbling motion: a steady spin about z plus a wobble.
 fn control_points(step: f64, count: usize) -> Vec<So3<f64>> {

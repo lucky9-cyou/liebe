@@ -22,11 +22,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - uses: taiki-e/install-action@cargo-hack
-      # Every crate needs `std` or `libm` for transcendental functions; the empty set is a
-      # deliberate `compile_error!`, so only combinations with at least one are checked.
+      # The no_std crates need `std` or `libm` for transcendental functions; the empty set
+      # is a deliberate `compile_error!`, so only combinations with at least one are checked.
       - run: >-
-          cargo hack check --workspace --feature-powerset
+          cargo hack check -p liebe-core -p liebe --feature-powerset
           --exclude-no-default-features --at-least-one-of std,libm
+      - run: cargo hack check -p liebe-solve --feature-powerset
 
   proofs:
     runs-on: ubuntu-latest

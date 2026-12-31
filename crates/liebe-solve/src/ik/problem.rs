@@ -1,0 +1,237 @@
+//! The IK problem builder and its solution.
+
+use std::rc::Rc;
+use std::vec::Vec;
+
+use liebe::kinematics::{Chain, JointId, Tree};
+use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
+
+use super::chart::Chart;
+use super::factors::{Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor};
+use super::goal::{Goal, GoalError, Target};
+use crate::{LevenbergMarquardt, Options, Problem, Summary};
+
+/// Inverse kinematics as manifold least squares on a [`Tree`] (or a [`Chain`]).
+///
+/// Build it once from goals, then [`solve`](Self::solve) from any start; it is cheap to
+/// re-solve, e.g. for random restarts.
+///
+/// ```
+/// use liebe_core::{Se3, So3, Vec3, Vector};
+/// use liebe_solve::ik::{IkProblem, Options};
+/// use liebe::kinematics::{Chain, Screw};
+///
+/// let z = Vec3::new(0.0, 0.0, 1.0);
+/// let arm = Chain::new(
+///     [Screw::revolute(z, Vec3::zeros()), Screw::revolute(z, Vec3::new(1.0, 0.0, 0.0))],
+///     Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(2.0, 0.0, 0.0)),
+/// )
+/// .with_limits(Vector([-3.0, 0.0]), Vector([3.0, 3.0])); // the elbow bends one way only
+///
+/// let tip = arm.end_effector();
+/// let solution = IkProblem::from(&arm)
+///     .position(tip, Vec3::new(1.0, 1.0, 0.0), 1.0)
+///     .solve(&[0.0, 0.5], &Options::default());
+///
+/// assert!(solution.summary.converged());
+/// assert!(solution.errors[0].translation.unwrap() < 1e-9);
+/// assert!(solution.q[1] >= 0.0);
+/// ```
+#[derive(Clone, Debug)]
+pub struct IkProblem<S: Scalar> {
+    tree: Tree<S>,
+    lower: Vec<S>,
+    upper: Vec<S>,
+    goals: Vec<Goal<S>>,
+    prior: Option<(Vec<S>, S)>,
+}
+
+/// The joint values an [`IkProblem`] found, with the solver summary and per-goal errors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IkSolution<S: Scalar> {
+    /// Joint values, always inside the limits.
+    pub q: Vec<S>,
+    /// The Levenberg–Marquardt summary.
+    pub summary: Summary<S>,
+    /// The error of every goal, in the order they were added.
+    pub errors: Vec<GoalError<S>>,
+}
+
+impl<S: Scalar> IkProblem<S> {
+    /// A problem on `tree` with no limits, goals or prior.
+    pub fn new(tree: &Tree<S>) -> Self {
+        let infinity = S::lit(f64::INFINITY);
+        Self {
+            tree: tree.clone(),
+            lower: std::vec![-infinity; tree.len()],
+            upper: std::vec![infinity; tree.len()],
+            goals: Vec::new(),
+            prior: None,
+        }
+    }
+
+    /// Limits `lower ≤ q ≤ upper` on one joint; an infinite bound means none.
+    #[must_use]
+    pub fn limit(mut self, joint: JointId, lower: S, upper: S) -> Self {
+        assert!(lower <= upper, "empty joint range");
+        self.lower[joint.0] = lower;
+        self.upper[joint.0] = upper;
+        self
+    }
+
+    /// Adds a goal.
+    #[must_use]
+    pub fn goal(mut self, goal: Goal<S>) -> Self {
+        assert!(goal.link.0 < self.tree.len(), "unknown link");
+        self.goals.push(goal);
+        self
+    }
+
+    /// Bring `link` to `pose`, weighting translation and rotation alike.
+    #[must_use]
+    pub fn target(self, link: JointId, pose: Se3<S>, weight: S) -> Self {
+        self.goal(Goal::pose(link, pose).weight(weight))
+    }
+
+    /// Bring the origin of `link` to `position`.
+    #[must_use]
+    pub fn position(self, link: JointId, position: Vec3<S>, weight: S) -> Self {
+        self.goal(Goal::position(link, position).weight(weight))
+    }
+
+    /// Turn `link` to `orientation`.
+    #[must_use]
+    pub fn orientation(self, link: JointId, orientation: So3<S>, weight: S) -> Self {
+        self.goal(Goal::orientation(link, orientation).weight(weight))
+    }
+
+    /// Pull every joint towards `rest` with residual `w (q − q̄)`: it resolves redundancy
+    /// and keeps unreachable goals from driving joints anywhere.
+    ///
+    /// A small `w` biases the goals only by `O(w²)`, but progress along the redundant
+    /// directions is then slow, since Levenberg–Marquardt sees their curvature `w²` next to
+    /// the goals' much larger one; allow a few hundred iterations for weights around `1e-5`.
+    #[must_use]
+    pub fn prior(mut self, rest: &[S], weight: S) -> Self {
+        assert_eq!(rest.len(), self.tree.len(), "one rest value per joint");
+        self.prior = Some((rest.into(), weight));
+        self
+    }
+
+    /// Minimizes the weighted goal residuals from `q0`, which is moved inside the limits.
+    ///
+    /// Joints that no goal or prior depends on keep their start value.
+    pub fn solve(&self, q0: &[S], options: &Options<S>) -> IkSolution<S> {
+        assert_eq!(q0.len(), self.tree.len(), "one start value per joint");
+        let charts: Vec<_> =
+            self.lower.iter().zip(&self.upper).map(|(&a, &b)| Chart::new(a, b)).collect();
+
+        let mut problem = Problem::new();
+        let variables: Vec<_> = charts
+            .iter()
+            .zip(q0)
+            .map(|(chart, &q)| problem.add_variable(Vector([chart.coordinate(q)])))
+            .collect();
+        let mut moved = std::vec![self.prior.is_some(); self.tree.len()];
+        for goal in &self.goals {
+            self.tree.path(goal.link).into_iter().for_each(|j| moved[j.0] = true);
+        }
+        for ((variable, chart), moved) in variables.iter().zip(&charts).zip(&moved) {
+            if !moved || chart.is_fixed() {
+                problem.fix(*variable);
+            }
+        }
+
+        let model = Rc::new(Model {
+            tree: self.tree.clone(),
+            charts: charts.into(),
+            variables: variables.into(),
+        });
+        for goal in &self.goals {
+            add_goal(&mut problem, &model, goal);
+        }
+        if let Some((rest, weight)) = &self.prior {
+            for (j, &rest) in rest.iter().enumerate() {
+                let joint = JointId(j);
+                let prior = PriorFactor { model: model.clone(), joint, rest, weight: *weight };
+                problem.add_factor(prior);
+            }
+        }
+
+        let summary = LevenbergMarquardt::new(*options).solve(&mut problem);
+        let x = problem.values();
+        let q = (0..self.tree.len()).map(|j| model.charts[j].joint(x[model.variables[j]][0]));
+        let q: Vec<S> = q.collect();
+        let poses = self.tree.forward(&q);
+        let errors = self.goals.iter().map(|g| g.target.error(&poses[g.link.0])).collect();
+        IkSolution { q, summary, errors }
+    }
+}
+
+impl<S: Scalar> IkProblem<S> {
+    /// Solves from every start and keeps the solution of lowest cost.
+    ///
+    /// Joint limits split configuration space into basins, and a local solver from a single
+    /// start stays in its own; a handful of starts (random, or previous solutions) finds the
+    /// basin that reaches the goals.
+    ///
+    /// # Panics
+    /// If `starts` is empty.
+    pub fn solve_multistart<Q: AsRef<[S]>>(
+        &self,
+        starts: impl IntoIterator<Item = Q>,
+        options: &Options<S>,
+    ) -> IkSolution<S> {
+        starts
+            .into_iter()
+            .map(|q0| self.solve(q0.as_ref(), options))
+            .reduce(|best, s| if s.summary.final_cost < best.summary.final_cost { s } else { best })
+            .expect("at least one start")
+    }
+}
+
+fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Rc<Model<S>>, goal: &Goal<S>) {
+    let branch = Branch::new(model.clone(), goal.link);
+    let (wt, wr) = (goal.translation_weight, goal.rotation_weight);
+    match goal.target {
+        Target::Pose(pose) => problem.add_robust_factor(
+            PoseFactor {
+                branch,
+                target_inverse: pose.inverse(),
+                weight: Vector([wt, wt, wt, wr, wr, wr]),
+            },
+            goal.loss,
+        ),
+        Target::Position(target) => {
+            problem.add_robust_factor(PositionFactor { branch, target, weight: wt }, goal.loss)
+        }
+        Target::Orientation(r) => problem.add_robust_factor(
+            OrientationFactor { branch, target_inverse: r.inverse(), weight: wr },
+            goal.loss,
+        ),
+    }
+}
+
+impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
+    /// The chain as a single-branch tree with its joint limits; goals for the end effector
+    /// use [`Chain::end_effector`].
+    fn from(chain: &Chain<S, N>) -> Self {
+        let (lower, upper) = chain.limits();
+        Self { lower: lower.0.into(), upper: upper.0.into(), ..Self::new(&chain.tree()) }
+    }
+}
+
+impl<S: Scalar> IkSolution<S> {
+    /// The joint values as a fixed-size vector, for a [`Chain`] with `N` joints.
+    pub fn joints<const N: usize>(&self) -> Vector<S, N> {
+        assert_eq!(self.q.len(), N, "joint count mismatch");
+        Vector::from_fn(|i| self.q[i])
+    }
+
+    /// The largest translation and rotation errors over all goals.
+    pub fn worst_error(&self) -> (S, S) {
+        self.errors.iter().fold((S::ZERO, S::ZERO), |(t, r), e| {
+            (t.max(e.translation.unwrap_or(S::ZERO)), r.max(e.rotation.unwrap_or(S::ZERO)))
+        })
+    }
+}
