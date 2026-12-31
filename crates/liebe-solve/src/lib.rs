@@ -8,6 +8,7 @@
 //!   [`SparseLdlt`] or `FaerCholesky` as the [`LinearSolver`]. All three implement
 //!   [`ReusableLinearSolver`] for repeated solves with a fixed matrix.
 //! - [`AugmentedLagrangian`] adds equality [constraints](Constraint) to the same variables.
+//! - [`calibration`] estimates hand–eye and robot–world transforms.
 //! - [`fit`] estimates continuous-time splines from asynchronous observations.
 //! - [`ik`] handles joint limits, priors, clearances and relative goals. [`ik::closed`]
 //!   covers loop closure, projected Jacobians and constrained dynamics. The optional
@@ -19,7 +20,7 @@
 //!
 //! | Feature | Effect |
 //! | --- | --- |
-//! | Base | Dense and sparse LDLᵀ, spline fitting, IK, continuation, rotation averaging and pose graphs |
+//! | Base | Dense and sparse LDLᵀ, calibration, spline fitting, IK, continuation, rotation averaging and pose graphs |
 //! | `rayon` (default) | Solve independent IK starts in parallel with deterministic selection |
 //! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
 //! | `parry` | Distance queries for `parry3d-f64` shapes |
@@ -56,6 +57,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod alm;
+pub mod calibration;
 pub mod check;
 mod factor;
 #[cfg(feature = "faer")]
