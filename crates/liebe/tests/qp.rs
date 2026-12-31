@@ -801,3 +801,55 @@ fn a_descent_axis_does_not_certify_an_infeasible_program() {
         Err(QpError::Infeasible)
     );
 }
+
+#[test]
+fn a_tangential_limit_cannot_stop_an_oblique_ray() {
+    let a = Vector([1.0, 0.0, 1.0]);
+    let h = a.outer(&a);
+    let g = Vector([-3.75, 7.0, -5.75]);
+    let upper = Vector([f64::INFINITY; 3]);
+    let inequalities = [
+        (Vector([1.0, -1.0, 1.0]), 1.25),
+        (Vector::unit(1), -0.5),
+        (Vector([1.0, -1.0, -1.0]), 0.25),
+    ];
+    // (0, −½, ¼) + t (−1, 0, 1) is feasible for t ≥ 0 and costs −2 per unit.
+    for scale in [1.0, 1e-200, 1e200] {
+        let rows = inequalities.map(|(a, b)| (a * scale, b * scale));
+        assert_eq!(
+            solve(&(h * scale), &(g * scale), &-upper, &upper, &rows, &[]),
+            Err(QpError::Unbounded)
+        );
+    }
+}
+
+#[test]
+fn a_small_component_of_an_oblique_ray_can_hit_a_bound() {
+    let a = Vector([1.0, 1.0, -1.0]);
+    let h = a.outer(&a);
+    let upper = Vector([f64::INFINITY; 3]);
+    for p in 44..=52 {
+        let delta = 2.0_f64.powi(-p);
+        let g = Vector([0.0, -delta * delta, 0.0]);
+        let fixed = [(Vector([1.0, 1.0 + delta, 1.0]), 0.0)];
+        // Every kernel direction on this plane has d_z = −δ d_y / 2.
+        // Negative cost slope therefore requires moving towards the lower stop.
+        let mut lower = -upper;
+        lower[2] = -0.5 * delta;
+        let answer = solve(&h, &g, &lower, &upper, &[], &fixed).unwrap();
+        assert_eq!(answer.x()[2], lower[2]);
+    }
+}
+
+#[test]
+fn a_bound_on_one_kernel_direction_leaves_another_oblique_descent() {
+    let a = Vector([1.0, -1.0, -1.0, -3.0]);
+    let h = a.outer(&a);
+    let g = Vector([0.0, 2.0, 2.0, 3.0]);
+    let upper = Vector([f64::INFINITY; 4]);
+    let mut lower = -upper;
+    lower[3] = -1.0;
+    let inequalities = [(Vector([-1.0, 1.0, -1.0, 3.0]), 0.0)];
+    // From the origin, (1, −2, 0, 1) stays on the plane and costs −1 per unit.
+    assert_eq!(solve(&h, &g, &lower, &upper, &inequalities, &[]), Err(QpError::Unbounded));
+}

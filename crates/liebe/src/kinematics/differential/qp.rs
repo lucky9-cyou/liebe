@@ -68,7 +68,7 @@ impl<S: Scalar, const N: usize> Solution<S, N> {
         self.active_count
     }
 
-    /// Active-set iterations, including the feasibility phase.
+    /// Feasibility and minimization iterations, excluding the optional recession check.
     pub const fn iterations(&self) -> usize {
         self.iterations
     }
@@ -651,6 +651,31 @@ fn row_tolerance<S: Scalar, const N: usize>(a: &Vector<S, N>, b: S, x: &Vector<S
     tolerance * (S::ONE + b.abs()) + a.map(S::abs).dot(&(x.map(S::abs) * tolerance))
 }
 
+enum Projection {
+    Point,
+    Direction,
+}
+
+/// `−D P_null g` with `D = det(B Bᵀ)` for the independent face normals B.
+/// The common factor avoids introducing fractions for small integer rows.
+/// Adding a normal updates the Gram determinant by its Schur complement.
+fn projected_descent<const N: usize>(
+    g: Vector<f64, N>,
+    normals: impl Iterator<Item = Vector<f64, N>>,
+) -> Vector<f64, N> {
+    let mut p = Matrix::<f64, N, N>::identity();
+    let mut determinant = 1.0;
+    for a in normals {
+        let z = p * a;
+        let next = a.dot(&z);
+        if next != 0.0 {
+            p = (p * next - z.outer(&z)).map(|x| x / determinant);
+            determinant = next;
+        }
+    }
+    -(p * g)
+}
+
 impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
     /// Bound rows are implicit, so even a full box costs only two vectors.
     fn rows(&self) -> impl Iterator<Item = Result<Row<S, N>, QpError>> {
@@ -838,6 +863,83 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         })
     }
 
+    /// Project `−g` onto the recession cone intersected with `ker H`.
+    /// Its nonzero projection d satisfies `gᵀd = −‖d‖²`. Rotations can leave
+    /// roundoff in a stationary component, so use them only to select a face.
+    fn has_oblique_ray(
+        &self,
+        h: &Matrix<S, N, N>,
+        g: &Vector<S, N>,
+        equalities: &[(Vector<S, N>, S)],
+        limit: usize,
+    ) -> bool {
+        let bounded = |i: usize| self.lower[i].is_finite() && self.upper[i].is_finite();
+        if (0..N).all(bounded) {
+            return false;
+        }
+        let axes = (0..N).filter(|&i| bounded(i)).map(Vector::unit);
+        let equations =
+            axes.chain(h.iter().copied().map(Vector)).chain(equalities.iter().map(|&(a, _)| a));
+        let mut active = Active::new();
+        for a in equations.clone() {
+            let Ok((a, _)) = normalize(a, S::ZERO) else { return false };
+            let r = active.q * a;
+            if active.free_slope(&a, &r).is_some() && active.insert(usize::MAX, r).is_err() {
+                return false;
+            }
+        }
+        active.fixed = active.rank;
+        let scale = g.max_abs();
+        let mut d = active.free(&(active.q * g.map(|v| -v / scale)));
+        if self.project(&mut active, &mut d, &mut 0, limit, Projection::Direction).is_err() {
+            return false;
+        }
+
+        // Recover the original normals. Try row scaling only if the raw
+        // determinant update loses accuracy or runs out of exponent range.
+        let face = active.ids[active.fixed..active.rank].iter().map(|&id| {
+            if id < 2 * N { Vector::unit(id / 2) } else { self.inequalities[id - 2 * N].0 }
+        });
+        let normals = equations.chain(face).map(|a| Vector(a.0.map(S::to_f64)));
+        let cost = Vector(g.0.map(S::to_f64));
+        let scaled = |a: Vector<f64, N>| {
+            let scale = a.max_abs();
+            if scale == 0.0 { a } else { a.map(|v| v / scale) }
+        };
+        let certifies = |ray| self.certifies_ray(h, g, equalities, ray);
+        certifies(projected_descent(cost, normals.clone()))
+            || certifies(projected_descent(scaled(cost), normals.map(scaled)))
+    }
+
+    /// `H d = 0`, `gᵀd < 0` and no tightening constraint in the original units.
+    /// A genuine positive slope, however small, still limits the step.
+    fn certifies_ray(
+        &self,
+        h: &Matrix<S, N, N>,
+        g: &Vector<S, N>,
+        equalities: &[(Vector<S, N>, S)],
+        ray: Vector<f64, N>,
+    ) -> bool {
+        let slope = |a: Vector<S, N>| {
+            let a = Vector(a.0.map(S::to_f64));
+            // Compensation cannot recover a product lost to underflow.
+            if (0..N).any(|i| a[i] != 0.0 && ray[i] != 0.0 && !(a[i] * ray[i]).is_normal()) {
+                return None;
+            }
+            let value = compensated_dot(a, ray);
+            value.is_finite().then_some(value)
+        };
+        ray.is_finite()
+            && slope(*g).is_some_and(|v| v < 0.0)
+            && h.iter().all(|&row| slope(Vector(row)) == Some(0.0))
+            && equalities.iter().all(|&(a, _)| slope(a) == Some(0.0))
+            && (0..N).all(|i| {
+                (!self.lower[i].is_finite() || ray[i] >= 0.0)
+                    && (!self.upper[i].is_finite() || ray[i] <= 0.0)
+            })
+            && self.inequalities.iter().all(|&(a, _)| slope(a).is_some_and(|v| v <= 0.0))
+    }
+
     /// A supplied linear term has no assembly error. For least squares,
     /// account for cancellation in Jᵀr when deciding whether a ray exists.
     pub(super) fn solve(
@@ -862,7 +964,9 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         let mut active = Active::new();
         // Check convexity on the whole space, including directions that may
         // later disappear under an equality or an active bound.
-        let mut first = Some(active.step(h, g, &g.map(S::abs), g_error, false)?);
+        let unconstrained = active.step(h, g, &g.map(S::abs), g_error, false)?;
+        let may_escape = unconstrained.ray;
+        let mut first = Some(unconstrained);
         // Warm starts have already passed a check against the original rows.
         let cold_rows = if feasible.is_none() { equalities } else { &[] };
         let mut x = self.initial_face(&mut active, &mut fixed, cold_rows)?;
@@ -877,14 +981,16 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             x = start;
             first = None;
         } else {
-            self.project(&mut active, &mut x, &mut iterations, limit)?;
+            self.project(&mut active, &mut x, &mut iterations, limit, Projection::Point)?;
             if active.rank != 0 {
                 first = None;
             }
         }
 
         // A recession direction certifies unboundedness only from a feasible point.
-        if self.has_axis_ray(h, g, equalities) {
+        if self.has_axis_ray(h, g, equalities)
+            || (may_escape && self.has_oblique_ray(h, g, equalities, limit))
+        {
             return Err(QpError::Unbounded);
         }
         let mut released = None;
@@ -974,22 +1080,27 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         Ok(false)
     }
 
-    /// Minimum-norm feasible point. Increase the multiplier of a violated row
-    /// until it binds or an earlier inequality loses its multiplier. The latter
-    /// case also handles parallel rows with different right-hand sides.
+    /// Project onto the feasible set or its cone of recession directions.
+    /// Increase a violated row’s multiplier until it binds or an earlier
+    /// inequality loses its multiplier. The latter case also handles parallel
+    /// rows with different right-hand sides.
     fn project(
         &self,
         active: &mut Active<S, N>,
         x: &mut Vector<S, N>,
         iterations: &mut usize,
         limit: usize,
+        projection: Projection,
     ) -> Result<(), QpError> {
         let mut multipliers = Vector::<S, N>::zeros();
         let tolerance = precision::<S, N>();
         loop {
             let mut violated = None;
             for row in self.rows() {
-                let row = row?;
+                let mut row = row?;
+                if matches!(projection, Projection::Direction) {
+                    row.b = S::ZERO;
+                }
                 if !active.contains(row.id)
                     && row.a.dot(x) - row.b > row_tolerance(&row.a, row.b, x)
                 {
