@@ -24,6 +24,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Lean: reflections are proven for arbitrary planes (`reflect_point_general`) and the join sign flip `f(P ∨ Q) = −(f P ∨ f Q)` is now a theorem (`reflect_join_points`); `Jacobian.lean` defines `ad` as the `sim(3)` bracket and `J_l = Σ ad_ζⁿ/(n + 1)!`.
 - Lean oracle: Jacobian fixtures for `So3`, `Se3` and `Sim3` (72 cases), rotations just below π and exact half turns (16 cases), and an `f32` replay of every category (`tests/oracle_f32.rs`).
 - `liebe::dynamics::multibody`: articulated-body dynamics on a PoE `Tree` — `SpatialInertia` (ten-parameter form, `transported`, `momentum`, 6×6 view), and `Multibody` with inverse dynamics (RNEA), the mass matrix (CRBA), forward dynamics (ABA), bias and gravity torques, and centroidal momentum `h_G = A_G(q) q̇` with the composite rigid-body inertia; allocation-free `_into` variants on a `Workspace`.
+- `liebe_solve::homotopy`: polynomial homotopy continuation. Systems are written once over a `Ring` and differentiated by forward-mode `Jet`s; `LinearProduct` start systems (total-degree or multihomogeneous) with all solutions by small linear solves; `StraightLine` (gamma trick) and `ParameterPath` homotopies; a `Tracker` with RK4 predictor, Newton corrector, adaptive steps and a Cauchy endgame that tells singular endpoints from paths to infinity.
+- `liebe_solve::ik::General6R`: every inverse kinematics solution (up to 16) of an arm of six revolute joints in general position, by a parameter homotopy from a stored generic member in multiprojective coordinates; 48 paths per query, re-routed when a path fails or two collide, each solution verified against forward kinematics.
 
 ### Changed
 

@@ -1,0 +1,348 @@
+//! Homotopy continuation: known roots, singular endpoints, roots at infinity, parameter
+//! homotopies, and every IK solution of general 6R arms.
+
+use liebe::kinematics::analytic::{SphericalWrist, ThreeParallel};
+use liebe::kinematics::{Chain, Screw};
+use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
+use liebe_solve::homotopy::{
+    Complex, Endpoint, LinearProduct, ParameterPath, ParametricSystem, Ring, StraightLine, System,
+    Tracker,
+};
+use liebe_solve::ik::General6R;
+
+type C = Complex<f64>;
+
+fn ends<const N: usize>(
+    start: &LinearProduct<f64, N>,
+    target: &(impl System<f64, N> + Sync),
+) -> Vec<Endpoint<f64, N>> {
+    Tracker::default().track_all(&StraightLine::new(start, target), &start.solutions())
+}
+
+fn regular<const N: usize>(ends: &[Endpoint<f64, N>]) -> Vec<[C; N]> {
+    ends.iter()
+        .filter_map(|e| match e {
+            Endpoint::Regular(x) => Some(*x),
+            _ => None,
+        })
+        .collect()
+}
+
+fn close(a: C, b: C, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+// ---- Univariate and bivariate systems --------------------------------------------------------
+
+/// `(x − 1)(x − 2)(x − 3)`.
+struct Cubic;
+
+impl System<f64, 1> for Cubic {
+    fn evaluate<T: Ring<f64>>(&self, [x]: &[T; 1]) -> [T; 1] {
+        let r = |k: f64| *x - T::real(k);
+        [r(1.0) * r(2.0) * r(3.0)]
+    }
+}
+
+/// `(x − 1)²(x + 2)`: a double root.
+struct DoubleRoot;
+
+impl System<f64, 1> for DoubleRoot {
+    fn evaluate<T: Ring<f64>>(&self, [x]: &[T; 1]) -> [T; 1] {
+        let one = *x - T::real(1.0);
+        [one * one * (*x + T::real(2.0))]
+    }
+}
+
+/// `x²y = 1`, `xy² = 2`: three finite roots, the rest of any Bézout count at infinity.
+struct Cusp;
+
+impl System<f64, 2> for Cusp {
+    fn evaluate<T: Ring<f64>>(&self, [x, y]: &[T; 2]) -> [T; 2] {
+        [*x * *x * *y - T::real(1.0), *x * *y * *y - T::real(2.0)]
+    }
+}
+
+/// `(x − y)² = 0`, `x + y = 2`: the double point `(1, 1)`.
+struct Tangent;
+
+impl System<f64, 2> for Tangent {
+    fn evaluate<T: Ring<f64>>(&self, [x, y]: &[T; 2]) -> [T; 2] {
+        let d = *x - *y;
+        [d * d, *x + *y - T::real(2.0)]
+    }
+}
+
+/// `x² = p`.
+struct Square;
+
+impl ParametricSystem<f64, 1, 1> for Square {
+    fn evaluate<T: Ring<f64>>(&self, [x]: &[T; 1], [p]: &[T; 1]) -> [T; 1] {
+        [*x * *x - *p]
+    }
+}
+
+#[test]
+fn total_degree_finds_every_root() {
+    let start = LinearProduct::total_degree([3], 1);
+    let roots = regular(&ends(&start, &Cubic));
+    assert_eq!(roots.len(), 3);
+    for k in [1.0, 2.0, 3.0] {
+        assert!(roots.iter().any(|[x]| close(*x, Complex::real(k), 1e-12)), "{roots:?}");
+    }
+}
+
+#[test]
+fn the_cauchy_endgame_resolves_a_double_root() {
+    let start = LinearProduct::total_degree([3], 2);
+    let ends = ends(&start, &DoubleRoot);
+    assert!(regular(&ends).iter().any(|[x]| close(*x, Complex::real(-2.0), 1e-12)));
+    let double: Vec<_> = ends
+        .iter()
+        .filter_map(|e| match e {
+            Endpoint::Singular { x: [x], winding } => Some((*x, *winding)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(double.len(), 2, "{ends:?}");
+    for (x, winding) in double {
+        assert!(close(x, Complex::ONE, 1e-8), "{x:?}");
+        assert_eq!(winding, 2);
+    }
+}
+
+#[test]
+fn a_double_point_of_a_bivariate_system() {
+    let start = LinearProduct::total_degree([2, 1], 3);
+    let ends = ends(&start, &Tangent);
+    assert_eq!(ends.len(), 2);
+    for end in &ends {
+        let [x, y] = *end.solution().expect("finite endpoint");
+        assert!(close(x, Complex::ONE, 1e-7) && close(y, Complex::ONE, 1e-7), "{end:?}");
+    }
+}
+
+#[test]
+fn paths_to_infinity_are_told_apart_from_roots() {
+    let real_cube_root = 2f64.powf(-1.0 / 3.0);
+    let check = |ends: &[Endpoint<f64, 2>], paths: usize| {
+        assert_eq!(ends.len(), paths);
+        let roots = regular(ends);
+        assert_eq!(roots.len(), 3, "{ends:?}");
+        assert!(roots.iter().any(|[x, _]| close(*x, Complex::real(real_cube_root), 1e-12)));
+        let infinite = ends.iter().filter(|e| matches!(e, Endpoint::AtInfinity)).count();
+        assert_eq!(infinite, paths - 3, "{ends:?}");
+    };
+    // Total degree: 3 · 3 = 9 paths.
+    check(&ends(&LinearProduct::total_degree([3, 3], 4), &Cusp), 9);
+    // Groups {x}, {y} with degrees (2, 1) and (1, 2): (2α + β)(α + 2β) gives 5 paths.
+    let mhom = LinearProduct::multihomogeneous(&[vec![0], vec![1]], &[[2, 1], [1, 2]], 5);
+    assert_eq!(mhom.solutions().len(), 5);
+    check(&ends(&mhom, &Cusp), 5);
+}
+
+#[test]
+fn a_parameter_homotopy_follows_the_family() {
+    // A generic member with known roots ±a, a² = p₀.
+    let a = Complex::new(0.6, -0.8) * 1.3;
+    let p0 = [a * a];
+    let starts = [[a], [-a]];
+    let tracker = Tracker::default();
+    let to_four =
+        tracker.track_all(&ParameterPath::new(&Square, p0, [Complex::real(4.0)]), &starts);
+    let roots = regular(&to_four);
+    assert_eq!(roots.len(), 2);
+    assert!(roots.iter().any(|[x]| close(*x, Complex::real(2.0), 1e-12)));
+    assert!(roots.iter().any(|[x]| close(*x, Complex::real(-2.0), 1e-12)));
+    // At p = 0 both roots meet: one singular point of winding 2.
+    for end in tracker.track_all(&ParameterPath::new(&Square, p0, [Complex::ZERO]), &starts) {
+        assert!(matches!(end, Endpoint::Singular { winding: 2, .. }), "{end:?}");
+        assert!(end.solution().expect("finite")[0].abs() < 1e-8);
+    }
+}
+
+// ---- General 6R inverse kinematics ------------------------------------------------------------
+
+/// Deterministic uniform samples.
+struct Samples(u64);
+
+impl Samples {
+    fn uniform(&mut self, lo: f64, hi: f64) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        lo + (hi - lo) * (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn vector(&mut self, r: f64) -> Vec3<f64> {
+        Vec3::new(self.uniform(-r, r), self.uniform(-r, r), self.uniform(-r, r))
+    }
+
+    fn unit(&mut self) -> Vec3<f64> {
+        loop {
+            let v = self.vector(1.0);
+            if v.norm() > 0.2 {
+                return v.normalized();
+            }
+        }
+    }
+
+    fn joints(&mut self) -> Vector<f64, 6> {
+        Vector(core::array::from_fn(|_| self.uniform(-3.0, 3.0)))
+    }
+
+    /// Six revolute joints with random axes through random points: no special geometry.
+    fn arm(&mut self) -> Chain<f64, 6> {
+        let screws = core::array::from_fn(|i| {
+            let along = Vec3::new(0.3 * i as f64, 0.0, 0.0);
+            Screw::revolute(self.unit(), along + self.vector(0.4))
+        });
+        let tool = So3::exp(self.vector(2.0));
+        Chain::new(
+            screws,
+            Se3::from_rotation_translation(tool, Vec3::new(1.8, 0.0, 0.0) + self.vector(0.3)),
+        )
+    }
+}
+
+const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
+    Vec3::new(x, y, z)
+}
+
+/// The UR5 in its zero configuration (Lynch & Park, *Modern Robotics*, Example 4.5).
+fn ur5() -> Chain<f64, 6> {
+    let (w1, w2, l1, l2, h1, h2) = (0.109, 0.082, 0.425, 0.392, 0.089, 0.095);
+    let (y, z) = (v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
+    let screws = [
+        Screw::revolute(z, v3(0.0, 0.0, 0.0)),
+        Screw::revolute(y, v3(0.0, 0.0, h1)),
+        Screw::revolute(y, v3(l1, 0.0, h1)),
+        Screw::revolute(y, v3(l1 + l2, 0.0, h1)),
+        Screw::revolute(-z, v3(l1 + l2, w1, 0.0)),
+        Screw::revolute(y, v3(l1 + l2, 0.0, h1 - h2)),
+    ];
+    let r = So3::from_matrix(&Matrix([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]));
+    Chain::new(screws, Se3::from_rotation_translation(r, v3(l1 + l2, w1 + w2, h1 - h2)))
+}
+
+/// A spherical-wrist industrial arm with a lateral offset.
+fn industrial() -> Chain<f64, 6> {
+    let (a1, d1, a2, a3, d4, lateral, d6) = (0.15, 0.5, 0.7, 0.1, 0.6, 0.12, 0.08);
+    let (x, y, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
+    let wrist = v3(a1 + d4, lateral, d1 + a2 + a3);
+    let screws = [
+        Screw::revolute(z, v3(0.0, 0.0, 0.0)),
+        Screw::revolute(y, v3(a1, 0.0, d1)),
+        Screw::revolute(y, v3(a1, lateral, d1 + a2)),
+        Screw::revolute(x, wrist),
+        Screw::revolute(y, wrist),
+        Screw::revolute(x, wrist),
+    ];
+    let tool = So3::from_axis_angle(v3(0.3, -0.5, 1.0), 0.7);
+    Chain::new(screws, Se3::from_rotation_translation(tool, wrist + x * d6))
+}
+
+fn pose_error(chain: &Chain<f64, 6>, q: &Vector<f64, 6>, target: &Se3<f64>) -> f64 {
+    (chain.forward(q).inverse() * *target).log().norm()
+}
+
+/// `max |aᵢ − bᵢ|` with each difference wrapped into `(−π, π]`.
+fn angle_gap(a: &Vector<f64, 6>, b: &Vector<f64, 6>) -> f64 {
+    (0..6).map(|i| (a[i] - b[i]).sin().atan2((a[i] - b[i]).cos()).abs()).fold(0.0, f64::max)
+}
+
+#[test]
+fn general_arms_yield_every_generating_configuration() {
+    let mut samples = Samples(0x6a6f_696e_7473);
+    for _ in 0..8 {
+        let arm = samples.arm();
+        let ik = General6R::new(&arm).expect("six revolute joints");
+        assert_eq!(ik.paths(), 48);
+        for _ in 0..3 {
+            let q = samples.joints();
+            let target = arm.forward(&q);
+            let solutions = ik.solve(&target);
+            assert!(solutions.len() % 2 == 0 && solutions.len() <= 16, "{}", solutions.len());
+            for s in solutions.iter() {
+                assert!(pose_error(&arm, &s, &target) < 1e-9);
+            }
+            assert!(solutions.iter().any(|s| angle_gap(&s, &q) < 1e-7), "q = {q:?} missing");
+        }
+    }
+}
+
+#[test]
+fn closed_form_solutions_are_among_the_general_ones() {
+    let mut samples = Samples(0x636c_6f73_6564);
+    for (arm, analytic) in [
+        (
+            ur5(),
+            Box::new(|t: &Se3<f64>| ThreeParallel::new(&ur5()).unwrap().solve(t))
+                as Box<dyn Fn(&_) -> _>,
+        ),
+        (
+            industrial(),
+            Box::new(|t: &Se3<f64>| SphericalWrist::new(&industrial()).unwrap().solve(t)),
+        ),
+    ] {
+        let ik = General6R::new(&arm).expect("six revolute joints");
+        for _ in 0..4 {
+            let q = samples.joints();
+            let target = arm.forward(&q);
+            let general = ik.solve(&target);
+            let closed = analytic(&target);
+            assert!(!closed.is_empty());
+            for s in closed.iter() {
+                assert!(general.iter().any(|g| angle_gap(&g, &s) < 1e-7), "{s:?} not found");
+            }
+            for g in general.iter() {
+                assert!(pose_error(&arm, &g, &target) < 1e-9);
+            }
+        }
+    }
+}
+
+#[test]
+fn non_revolute_joints_are_rejected() {
+    let mut screws = *ur5().screws();
+    screws[2] = Screw::prismatic(v3(1.0, 0.0, 0.0));
+    assert!(General6R::new(&Chain::new(screws, ur5().home())).is_none());
+    screws[2] = Screw::helical(v3(0.0, 1.0, 0.0), v3(0.4, 0.0, 0.1), 0.05);
+    assert!(General6R::new(&Chain::new(screws, ur5().home())).is_none());
+}
+
+/// Real solution counts and timings over many random arms (release build).
+#[test]
+#[ignore = "report: cargo test --release -p liebe-solve --test homotopy -- --ignored --nocapture"]
+fn report() {
+    let mut samples = Samples(0x7265_706f_7274);
+    let mut histogram = [0usize; 17];
+    let (mut build, mut query, mut queries, mut paths) = (0.0, 0.0, 0usize, Vec::new());
+    for _ in 0..50 {
+        let arm = samples.arm();
+        let started = std::time::Instant::now();
+        let ik = General6R::new(&arm).expect("revolute");
+        build += started.elapsed().as_secs_f64();
+        paths.push(ik.paths());
+        for _ in 0..4 {
+            let q = samples.joints();
+            let target = arm.forward(&q);
+            let started = std::time::Instant::now();
+            let solutions = ik.solve(&target);
+            query += started.elapsed().as_secs_f64();
+            queries += 1;
+            histogram[solutions.len()] += 1;
+            assert!(solutions.iter().any(|s| angle_gap(&s, &q) < 1e-7));
+        }
+    }
+    eprintln!(
+        "paths per arm: min {} max {}",
+        paths.iter().min().unwrap(),
+        paths.iter().max().unwrap()
+    );
+    eprintln!(
+        "real solutions: {:?}",
+        histogram.iter().enumerate().filter(|(_, n)| **n > 0).collect::<Vec<_>>()
+    );
+    eprintln!("new: {:.2} ms, solve: {:.2} ms", 1e3 * build / 50.0, 1e3 * query / queries as f64);
+}

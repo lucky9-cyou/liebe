@@ -28,6 +28,6 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | `liebe_solve::calib` | 4 | LM、`Motor` | 手眼标定 AX=XB / AX=YB：Daniilidis 对偶四元数闭式解加 LM 精修；相机模型（pinhole、radtan、Kannala–Brandt）和重投影因子，复用逆深度流形 | 观测模型放在 liebe-solve，不进核心 |
 | `liebe-core` 的 `serde`、`nalgebra`、`glam` feature | 1 | 可选依赖 | 按 `to_array` 的文档布局序列化，保持 no_std 可用；与 nalgebra、glam 的群和向量类型互转 | 四元数分量顺序不同：nalgebra 存储为 `[i,j,k,w]`，glam 为 `xyzw`，liebe 为 `wxyz`；每个方向都写往返测试 |
 | `liebe::kinematics` 闭链 | 4b | `kinematics`、`liebe-solve` | 并联闭链机构（人形的脚踝、膝盖）：闭环约束作为残差，配合约束投影后的 Jacobian，先做运动学和 IK；带约束的动力学排在多刚体之后 | 约束的雅可比用中心差分校验，用四连杆和人形脚踝机构做测试 |
-依赖顺序：`align` 已完成；`proximity` 已完成。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学已完成；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。
+依赖顺序：`align` 已完成；`proximity` 已完成。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学已完成；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。`homotopy` 已完成：`liebe_solve::homotopy` 和 `ik::General6R`（通用 6R 的全部逆解，单次查询约 15 ms）。
 
 `global` 的旋转平均部分已完成：chordal 初始化、Shonan 阶梯和证书。SE-Sync（`SE(3)` 位姿图）要等 `LinearSolver` 支持一次分解、多次求解；凸松弛全局 IK 需要锥 SDP 求解器（候选 Clarabel.rs），接口设计写在 `global` 模块文档里。大图上截断 CG 还缺预条件子。

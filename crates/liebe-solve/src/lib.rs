@@ -12,6 +12,9 @@
 //! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
 //! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits,
 //!   clearances.
+//! - [`homotopy`]: polynomial homotopy continuation — linear-product start systems, parameter
+//!   homotopies, a Cauchy endgame — and on it [`ik::General6R`], every IK solution of a
+//!   general 6R arm.
 //! - [`global`]: certifiably correct rotation averaging (chordal initialization, Shonan).
 //! - `parry` (feature `parry`): a [`DistanceQuery`](liebe::kinematics::proximity::DistanceQuery)
 //!   over `parry3d-f64` shapes, for separation goals against any convex shape or mesh.
@@ -48,6 +51,7 @@ mod factor;
 mod faer_cholesky;
 pub mod fit;
 pub mod global;
+pub mod homotopy;
 pub mod ik;
 mod linear;
 mod lm;
