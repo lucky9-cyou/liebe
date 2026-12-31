@@ -127,12 +127,20 @@ impl<S: Scalar> Manifold for PositiveScalar<S> {
     type Scalar = S;
     type Tangent = Vector<S, 1>;
 
-    /// `ρ eᵟ`, kept inside the normal `f32` range so that a huge step cannot
-    /// underflow to `0` or overflow to `∞` (both types share these bounds).
+    /// `ρ eᵟ`, kept inside the normal range of `S` so that a huge step cannot
+    /// underflow to `0` or overflow to `∞`. A NaN step stays NaN, so the solver
+    /// sees a non-finite trial and rejects it rather than a silently valid value.
     #[inline]
     fn boxplus(&self, delta: Vector<S, 1>) -> Self {
-        let (lo, hi) = (S::lit(f32::MIN_POSITIVE.into()), S::lit(f32::MAX.into()));
-        Self((self.0 * delta[0].exp()).max(lo).min(hi))
+        let rho = self.0 * delta[0].exp();
+        // Comparisons are false for NaN, which therefore falls through unchanged.
+        Self(if rho < S::MIN_POSITIVE {
+            S::MIN_POSITIVE
+        } else if rho > S::MAX {
+            S::MAX
+        } else {
+            rho
+        })
     }
 
     #[inline]

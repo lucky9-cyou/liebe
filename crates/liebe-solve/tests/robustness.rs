@@ -3,7 +3,8 @@
 
 use liebe_core::{Matrix, Scalar, Vector};
 use liebe_solve::{
-    Factor, Jacobians, Keys, LevenbergMarquardt, Problem, Termination, Values, VarId,
+    Factor, Jacobians, Keys, LevenbergMarquardt, Manifold, PositiveScalar, Problem, Termination,
+    Values, VarId,
 };
 
 /// `r = x − target`, with a Jacobian supplied by the test (possibly wrong).
@@ -64,4 +65,29 @@ fn nan_residual_is_not_reported_as_converged() {
     let summary = LevenbergMarquardt::default().solve(&mut problem);
     assert_eq!(summary.termination, Termination::NonFinite, "{summary:?}");
     assert!(!summary.converged());
+}
+
+/// The clamp used `f32` bounds in generic code: an `f64` ρ of 1e-40 or 1e300
+/// moved under a zero step, breaking `ρ ⊞ 0 = ρ`.
+#[test]
+fn positive_scalar_zero_step_is_the_identity_across_the_f64_range() {
+    for rho in [1e-300, 1e-40, 1.0, 1e40, 1e300] {
+        assert_eq!(PositiveScalar::new(rho).boxplus(Vector([0.0])).get(), rho);
+    }
+    assert_eq!(PositiveScalar::new(1e-30_f32).boxplus(Vector([0.0])).get(), 1e-30);
+}
+
+#[test]
+fn positive_scalar_clamps_to_the_normal_range_of_its_own_type() {
+    let tiny = PositiveScalar::new(1.0_f64).boxplus(Vector([-1e4]));
+    assert_eq!(tiny.get(), f64::MIN_POSITIVE);
+    let huge = PositiveScalar::new(1.0_f64).boxplus(Vector([1e4]));
+    assert_eq!(huge.get(), f64::MAX);
+    assert_eq!(PositiveScalar::new(1.0_f32).boxplus(Vector([-1e4])).get(), f32::MIN_POSITIVE);
+}
+
+/// `max` used to replace a NaN step by the lower bound, a valid-looking value.
+#[test]
+fn positive_scalar_propagates_a_nan_step() {
+    assert!(PositiveScalar::new(2.0_f64).boxplus(Vector([f64::NAN])).get().is_nan());
 }

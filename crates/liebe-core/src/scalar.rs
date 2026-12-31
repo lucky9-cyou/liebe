@@ -45,6 +45,10 @@ pub trait Scalar:
     const PI: Self;
     /// Machine epsilon.
     const EPSILON: Self;
+    /// Smallest positive normal value.
+    const MIN_POSITIVE: Self;
+    /// Largest finite value.
+    const MAX: Self;
     /// Series switch for `θ¹..θ³` denominators.
     const SMALL_EPS_LOW: Self;
     /// Series switch for `θ⁴..θ⁵` denominators.
@@ -128,6 +132,8 @@ macro_rules! impl_scalar {
             const HALF: Self = 0.5;
             const PI: Self = core::$t::consts::PI;
             const EPSILON: Self = $t::EPSILON;
+            const MIN_POSITIVE: Self = $t::MIN_POSITIVE;
+            const MAX: Self = $t::MAX;
             const SMALL_EPS_LOW: Self = $low;
             const SMALL_EPS_HIGH: Self = $high;
             const STUDY_TOL: Self = $study;

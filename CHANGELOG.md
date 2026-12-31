@@ -10,6 +10,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
+
 ### Changed
 
 ### Fixed
@@ -19,6 +21,9 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe-solve`: `Termination::StepTolerance` is only reached after an accepted
   step. A run where every step is rejected used to stop as "converged" once the
   growing damping had shrunk the step; it now ends with `NoProgress`.
+- `liebe-solve`: `PositiveScalar ⊞` clamps to the normal range of its own scalar
+  type instead of the `f32` range, so `f64` values outside `[1e-38, 3e38]` survive
+  a zero step. A NaN step now stays NaN instead of becoming the lower bound.
 
 ## [0.1.0] - TBD
 
