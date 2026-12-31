@@ -131,10 +131,12 @@ pub fn sim3_w<S: Scalar>(sigma: S, theta: S) -> (S, S, S) {
     let (b, c) = if modulus_sq < S::ONE {
         sim3_w_series(sigma, theta_sq)
     } else {
-        let s = sigma.exp();
+        // `s = e^σ` is factored out of the numerators before it multiplies anything: `σ·s`
+        // overflows long before `s/σ ≈ A` does (`σ ≈ 85` in `f32`).
+        let (s, inv) = (sigma.exp(), S::ONE / modulus_sq);
         let (sinc, cosc) = (sinc(theta), one_minus_cos_over_sq(theta));
-        let b = (sigma * (s * sinc - a) + s * theta_sq * cosc) / modulus_sq;
-        let c = (s * sigma * cosc + a - s * sinc) / modulus_sq;
+        let b = s * ((sigma * sinc + theta_sq * cosc) * inv) - sigma * a * inv;
+        let c = s * ((sigma * cosc - sinc) * inv) + a * inv;
         (b, c)
     };
     (a, b, c)

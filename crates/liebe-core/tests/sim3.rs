@@ -330,3 +330,27 @@ fn left_jacobian_of_a_non_finite_twist_returns_non_finite() {
     let zeta = Vector([0.1f32, 0.2, 0.3, f32::INFINITY, -0.2, 0.3, 0.5]);
     assert!(Sim3::left_jacobian(zeta).iter().flatten().any(|x| !x.is_finite()));
 }
+
+/// `det W ~ e^{3σ}/σ³` overflowed in Cramer's rule (`σ ≈ 30` in `f32`, `≈ 236` in `f64`) and
+/// `log` silently returned a zero translation.
+#[test]
+fn log_recovers_the_translation_at_large_log_scales() {
+    let (v, omega) = ([0.7, -0.4, 0.25], [0.3, -0.5, 0.2]);
+    for sigma in [240.0, 500.0, 700.0] {
+        let zeta = Vector([v[0], v[1], v[2], omega[0], omega[1], omega[2], sigma]);
+        let back = Sim3::exp(zeta).log();
+        assert_close!(back, zeta, 1e-10 * sigma);
+        let product = Sim3::left_jacobian_inv(zeta) * Sim3::left_jacobian(zeta);
+        assert_close!(product, Matrix::identity(), 1e-9);
+    }
+}
+
+#[test]
+fn f32_log_recovers_the_translation_at_large_log_scales() {
+    for sigma in [30.0f32, 60.0, 85.0] {
+        let zeta = Vector([0.7f32, -0.4, 0.25, 0.3, -0.5, 0.2, sigma]);
+        let back = Sim3::exp(zeta).log();
+        let err = (0..7).map(|i| f64::from((back[i] - zeta[i]).abs())).fold(0.0, common::nan_max);
+        assert!(err < 2e-4 * f64::from(sigma), "σ = {sigma}: {back:?}");
+    }
+}
