@@ -300,3 +300,46 @@ fn locked_spherical_joints_keep_an_isolated_swivel_near_a_fold() {
         assert!((lo - psi).abs() < 1e-12);
     }
 }
+
+#[test]
+fn a_downward_reach_recovers_the_swivel_on_both_sides_of_the_south_pole() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    // Equal links and q₃ = 0 put the reach at inclination q₂ + q₄ / 2.
+    // The shoulder and wrist triples are regular, so FK, angle extraction
+    // and the two decompositions cost at most a few hundred ulps.
+    let tolerance = 256.0 * f64::EPSILON;
+    for tilt in [-1e-7, -1e-13, 0.0, 1e-13, 1e-7] {
+        let q = Vector([0.4, PI - 0.5 + tilt, 0.0, 1.0, 0.3, 1.2, -0.7]);
+        let psi = solver.psi(&q).unwrap();
+        let target = arm.forward(&q);
+        let solutions = solver.solve(&target, psi);
+        assert!(solutions.iter().any(|root| (Vector(root) - q).norm() < tolerance));
+        for root in solutions {
+            let swivel = solver.psi(&Vector(root)).unwrap();
+            assert!((swivel - psi).abs() < tolerance);
+        }
+        let margin = Vector([1e-8; 7]);
+        let intervals = solver.feasible_psi(&target, (q - margin, q + margin));
+        assert!(intervals.iter().any(|(lo, hi)| lo <= psi && psi <= hi));
+    }
+}
+
+#[test]
+fn the_swivel_chart_is_the_same_for_the_configuration_and_its_target() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    // The shoulder product and FK give opposite rounding at this chart seam.
+    let q = Vector([FRAC_PI_2, 0.8943951023932113, 0.0, 2.4, 0.3, 1.2, -0.7]);
+    let target = arm.forward(&q);
+    let psi = solver.psi(&q).unwrap();
+    let margin = Vector([1e-4; 7]);
+    for limits in [(q - margin, q + margin), (q, q)] {
+        let solutions = solver.solve_with_limits(&target, psi, limits);
+        assert!(solutions.iter().any(|root| same_angles(q, root)));
+        let intervals = solver.feasible_psi(&target, limits);
+        // A locked shoulder gives an isolated angle reconstructed by SP1.
+        let tolerance = 64.0 * f64::EPSILON;
+        assert!(intervals.iter().any(|(lo, hi)| lo <= psi + tolerance && psi <= hi + tolerance));
+    }
+}

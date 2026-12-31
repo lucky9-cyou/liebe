@@ -378,7 +378,12 @@ class SevenSrs:
         self._native = _kin.SevenSrs(chain._native)
 
     def psi(self, q: ArrayLike) -> float | None:
-        """Signed elbow swivel in ``[−π, π]``, undefined for coincident joint centers."""
+        """Signed elbow swivel in ``[−π, π]``, undefined for coincident joint centers.
+
+        The swivel reference transports the base y-axis from +z to the
+        shoulder-to-wrist direction u, starting from −z when u_z < −½ − 64ε.
+        Recompute the swivel when crossing this chart boundary.
+        """
         return self._native.psi(_vector(q, 7, "q"))
 
     def solve(self, target: ArrayLike, psi: float) -> Solutions:

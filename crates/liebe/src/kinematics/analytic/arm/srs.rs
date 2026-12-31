@@ -22,7 +22,11 @@ use super::{
 /// the moved elbow axis. In a planar arm this measures the arm plane with a consistent
 /// sign through elbow extension. If `u ∥ k₄`, the upper arm supplies the azimuth.
 /// The right-handed reference basis is `(x, u × x, u)`, where the shortest rotation
-/// taking `e₃` to `u` carries `e₂` to `x`. At `u = −e₃` the convention is `x = e₂`.
+/// taking `e₃` to `u` carries `e₂` to `x`. For `u₃ < −½ − 64ε` the transport starts
+/// at `−e₃` instead. This keeps a downward reach regular. The two charts can differ
+/// by up to π at their seam. [`Self::psi`] chooses the chart from [`Chain::forward`].
+/// A separately rounded target or a recovered joint vector can cross the seam
+/// within a few ulps. Recompute the swivel after a chart change.
 /// Coincident centres leave more than one degree of freedom and have no swivel in
 /// this parametrization.
 ///
@@ -50,7 +54,7 @@ pub struct SevenSrs<S: Scalar> {
     shoulder: Ball<S>,
     wrist: Ball<S>,
     elbow: Elbow<S>,
-    home_inverse: Se3<S>,
+    chain: Chain<S, 7>,
 }
 
 impl<S: Scalar> SevenSrs<S> {
@@ -65,7 +69,7 @@ impl<S: Scalar> SevenSrs<S> {
         let shoulder = Ball::new([a, b, c], 0)?;
         let wrist = Ball::new([d, e, f], 4)?;
         let elbow = Elbow::new(hinge, shoulder.centre, wrist.centre)?;
-        Ok(Self { shoulder, wrist, elbow, home_inverse: chain.home().inverse() })
+        Ok(Self { shoulder, wrist, elbow, chain: *chain })
     }
 
     /// The signed elbow azimuth in `[−π, π]`, or `None` for coincident centres or nonfinite joints.
@@ -80,7 +84,10 @@ impl<S: Scalar> SevenSrs<S> {
         let shoulder = self.shoulder.product([q[0], q[1], q[2]]);
         let u = reach.normalized();
         let axis = shoulder * u;
-        let x = meridian(axis);
+        // The chart must see the very same rounded reach as the inverse solve.
+        // Keep the direct shoulder product for the basis of a nearly folded arm.
+        let (_, displacement) = self.target_geometry(&self.chain.forward(q));
+        let x = meridian(axis, displacement);
         let direction = shoulder * self.elbow.reference(u);
         let psi = axis.cross(&x).dot(&direction).atan2(x.dot(&direction));
         psi.is_finite().then_some(psi)
@@ -164,6 +171,12 @@ impl<S: Scalar> SevenSrs<S> {
         intervals
     }
 
+    /// The rotation of `G = target M⁻¹` and the reach `G w − s`.
+    fn target_geometry(&self, target: &Se3<S>) -> (So3<S>, Vec3<S>) {
+        let g = *target * self.chain.home().inverse();
+        (g.rotation(), g * self.wrist.centre - self.shoulder.centre)
+    }
+
     /// `Q(ψ) = R(u, ψ)Q₀` and `P(ψ) = R₄⁻¹ Q(ψ)⁻¹ R_G`.
     fn branches(
         &self,
@@ -171,8 +184,7 @@ impl<S: Scalar> SevenSrs<S> {
         limits: (Vector<S, 7>, Vector<S, 7>),
     ) -> Solutions<Branch<S>, 2> {
         let mut branches = Solutions::new(Fit::Exact);
-        let g = *target * self.home_inverse;
-        let direction = g * self.wrist.centre - self.shoulder.centre;
+        let (rotation, direction) = self.target_geometry(target);
         let bound = |i| Limit { lo: limits.0[i], hi: limits.1[i] };
         let shoulder_limits = [0, 1, 2].map(bound);
         let wrist_limits = [4, 5, 6].map(bound);
@@ -185,19 +197,20 @@ impl<S: Scalar> SevenSrs<S> {
             let prescribed =
                 locked(shoulder_limits).map(|q| self.shoulder.product(q)).or_else(|| {
                     locked(wrist_limits)
-                        .map(|q| g.rotation() * (turn * self.wrist.product(q)).inverse())
+                        .map(|q| rotation * (turn * self.wrist.product(q)).inverse())
                 });
-            let u = if let Some(rotation) = prescribed {
-                if (rotation * reach - direction).norm() > self.elbow.precision {
+            let u = if let Some(shoulder) = prescribed {
+                if (shoulder * reach - direction).norm() > self.elbow.precision {
                     continue;
                 }
-                rotation * local
+                shoulder * local
             } else {
                 direction.normalized()
             };
             let frame = |z: Vec3<S>, x: Vec3<S>| Mat3::from_columns(&x, &z.cross(&x), &z);
             let shoulder = So3::from_matrix(
-                &(frame(u, meridian(u)) * frame(local, self.elbow.reference(local)).transpose()),
+                &(frame(u, meridian(u, direction))
+                    * frame(local, self.elbow.reference(local)).transpose()),
             );
             let inverse = (shoulder * turn).inverse();
             branches.push(Branch {
@@ -211,7 +224,7 @@ impl<S: Scalar> SevenSrs<S> {
                 wrist: Orbit {
                     ball: self.wrist,
                     axis: -(inverse * u),
-                    home: inverse * g.rotation(),
+                    home: inverse * rotation,
                     limits: wrist_limits,
                 },
             });
@@ -350,17 +363,16 @@ impl<S: Scalar> Elbow<S> {
     }
 }
 
-/// The shortest-arc transport `e₂ − u₂ (u + e₃) / (1 + u₃)` has just one pole.
-/// A reference switching between coordinate axes would give different swivels
-/// when FK and IK put the same reach on opposite sides of the switch by one ulp.
-fn meridian<S: Scalar>(u: Vec3<S>) -> Vec3<S> {
+/// Shortest-arc transport of `e₂` from `s e₃` to `u`.
+///
+/// The north chart winds twice around the south pole. Switching to the south
+/// chart bounds the reciprocal below two up to rounding. Give the common
+/// 120° inclination a roundoff band so both FK and IK choose the north chart.
+fn meridian<S: Scalar>(u: Vec3<S>, reach: Vec3<S>) -> Vec3<S> {
     let [x, y, z] = u.0;
-    let horizontal = x.squared() + y.squared();
-    if z < S::ZERO && horizontal <= roundoff::<S>().squared() {
-        return Vec3::unit(1);
-    }
-    let height = if z < S::ZERO { horizontal / (S::ONE - z) } else { S::ONE + z };
-    Vec3::unit(1) - Vec3::new(x, y, height) * (y / height)
+    let cos_inclination = reach[2] / reach.norm();
+    let pole = if cos_inclination < -S::HALF - roundoff::<S>() { -S::ONE } else { S::ONE };
+    Vec3::unit(1) - Vec3::new(x, y, z + pole) * (y / (S::ONE + pole * z))
 }
 
 /// A spherical joint, with axis directions in product order.
