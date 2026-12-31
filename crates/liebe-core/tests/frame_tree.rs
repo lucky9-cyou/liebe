@@ -47,15 +47,15 @@ proptest! {
         let [world_from_base, base_from_arm, arm_from_hand, world_from_camera] = s.poses;
         let expected = world_from_camera.inverse() * world_from_base * base_from_arm * arm_from_hand;
 
-        let camera_from_hand = s.tree.transform(s.hand, s.camera).unwrap();
+        let camera_from_hand = s.tree.transform(s.camera, s.hand).unwrap();
         prop_assert_eq!((camera_from_hand.src, camera_from_hand.dst), (s.hand, s.camera));
         prop_assert!(distance(camera_from_hand.value, expected) < TOL);
     }
 
     #[test]
     fn tree_lookups_are_mutually_inverse(s in any_scene()) {
-        let forward = s.tree.transform(s.hand, s.camera).unwrap();
-        let backward = s.tree.transform(s.camera, s.hand).unwrap();
+        let forward = s.tree.transform(s.camera, s.hand).unwrap();
+        let backward = s.tree.transform(s.hand, s.camera).unwrap();
         let roundtrip = backward.try_mul(forward).unwrap();
         prop_assert_eq!((roundtrip.src, roundtrip.dst), (s.hand, s.hand));
         prop_assert!(distance(roundtrip.value, Se2::IDENTITY) < TOL);
@@ -64,7 +64,7 @@ proptest! {
     #[test]
     fn ancestor_lookup_is_the_parent_chain(s in any_scene()) {
         let [world_from_base, base_from_arm, _, _] = s.poses;
-        let world_from_arm = s.tree.transform(s.arm, s.world).unwrap();
+        let world_from_arm = s.tree.transform(s.world, s.arm).unwrap();
         prop_assert!(distance(world_from_arm.value, world_from_base * base_from_arm) < TOL);
         let base_from_base = s.tree.transform(s.base, s.base).unwrap();
         prop_assert!(distance(base_from_base.value, Se2::IDENTITY) < TOL);
@@ -72,11 +72,11 @@ proptest! {
 
     #[test]
     fn dynamic_application_matches_static(a in any_se2(), x in -3.0..3.0f64, y in -3.0..3.0f64) {
-        let (camera, world) = (FrameId(1), FrameId(0));
-        let world_from_camera = Transform::<Camera, World, Se2>::new(a);
+        let Scene { camera, world, .. } = scene([Se2::IDENTITY; 4]);
+        let world_from_camera = Transform::<World, Camera, Se2>::new(a);
         let p_camera = In::<Camera, _>::new(Vector([x, y]));
 
-        let dynamic = world_from_camera.into_dyn(camera, world).try_apply(p_camera.into_dyn(camera));
+        let dynamic = world_from_camera.into_dyn(world, camera).try_apply(p_camera.into_dyn(camera));
         let statically = world_from_camera * p_camera;
         prop_assert_eq!(dynamic.unwrap().value, statically.into_inner());
     }
@@ -85,8 +85,8 @@ proptest! {
 #[test]
 fn mismatched_frames_are_rejected() {
     let s = scene([Se2::IDENTITY; 4]);
-    let hand_in_camera = s.tree.transform(s.hand, s.camera).unwrap();
-    let base_in_world = s.tree.transform(s.base, s.world).unwrap();
+    let hand_in_camera = s.tree.transform(s.camera, s.hand).unwrap();
+    let base_in_world = s.tree.transform(s.world, s.base).unwrap();
     assert_eq!(
         hand_in_camera.try_mul(base_in_world),
         Err(FrameError::Mismatch { expected: s.hand, found: s.world }),
@@ -103,15 +103,17 @@ fn mismatched_frames_are_rejected() {
 fn disconnected_and_unknown_frames_are_errors() {
     let s = scene([Se2::IDENTITY; 4]);
     assert_eq!(
-        s.tree.transform(s.hand, s.elsewhere),
+        s.tree.transform(s.elsewhere, s.hand),
         Err(FrameError::Disconnected { src: s.hand, dst: s.elsewhere }),
     );
-    assert_eq!(s.tree.transform(s.hand, FrameId(99)), Err(FrameError::Unknown(FrameId(99))));
+    let unknown = s.tree.clone().add_root("other");
+    assert_eq!(s.tree.transform(unknown, s.hand), Err(FrameError::Unknown(unknown)));
 }
 
 #[test]
 fn names_parents_and_updates() {
     let mut s = scene([Se2::IDENTITY; 4]);
+    assert_eq!(s.arm.index(), 2);
     assert_eq!(s.tree.find("arm"), Some(s.arm));
     assert_eq!(s.tree.name(s.hand), Ok("hand"));
     assert_eq!(s.tree.parent(s.hand), Ok(Some(s.arm)));
@@ -119,20 +121,20 @@ fn names_parents_and_updates() {
 
     let moved = Se2 { theta: 0.5, t: Vector([1.0, 2.0]) };
     s.tree.set(s.camera, moved).unwrap();
-    let world_from_camera = s.tree.transform(s.camera, s.world).unwrap();
+    let world_from_camera = s.tree.transform(s.world, s.camera).unwrap();
     assert!(distance(world_from_camera.value, moved) < TOL);
 }
 
 #[test]
 fn static_round_trip_checks_ids() {
-    let (camera, world) = (FrameId(1), FrameId(0));
+    let Scene { camera, world, .. } = scene([Se2::IDENTITY; 4]);
     let a = Se2 { theta: 0.3, t: Vector([1.0, -1.0]) };
-    let dynamic = Transform::<Camera, World, Se2>::new(a).into_dyn(camera, world);
+    let dynamic = Transform::<World, Camera, Se2>::new(a).into_dyn(world, camera);
 
-    let back = dynamic.try_into_static::<Camera, World>(camera, world).unwrap();
+    let back = dynamic.try_into_static::<World, Camera>(world, camera).unwrap();
     assert_eq!(back.into_inner(), a);
     assert_eq!(
-        dynamic.try_into_static::<Camera, World>(world, world).map(Transform::into_inner),
+        dynamic.try_into_static::<World, Camera>(world, world).map(Transform::into_inner),
         Err(FrameError::Mismatch { expected: world, found: camera }),
     );
 

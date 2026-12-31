@@ -1,6 +1,6 @@
 //! Residual factors and their Jacobian blocks.
 
-use liebe_core::{Manifold, Matrix, Scalar, Vector};
+use liebe_core::{Manifold, Matrix, Scalar, Tangent, Vector};
 
 use crate::values::{Key, Values, VarId};
 
@@ -94,15 +94,29 @@ pub struct Jacobians<'a, S, const R: usize> {
 }
 
 impl<S: Scalar, const R: usize> Jacobians<'_, S, R> {
-    /// Sets `∂r/∂δ` for the variable `id`; its shape `R × D` is checked at compile time.
+    /// Sets `∂r/∂δ` for the variable `id`, checking its `R × D` shape at compile time.
+    ///
+    /// A frame tag leaves the number of columns unchanged. A rigid transform needs six.
+    ///
+    /// ```compile_fail
+    /// use liebe::frames::{Transform, frames};
+    /// use liebe::Matrix;
+    /// use liebe_solve::{Jacobians, VarId};
+    /// frames!(World, Camera);
+    /// fn wrong(j: &mut Jacobians<f64, 3>, pose: VarId<Transform<World, Camera>>) {
+    ///     j.set(pose, Matrix::<f64, 3, 3>::identity());
+    /// }
+    /// ```
     ///
     /// # Panics
     /// If `id` is not one of the factor's keys.
     #[inline]
     pub fn set<M, const D: usize>(&mut self, id: VarId<M>, block: Matrix<S, R, D>)
     where
-        M: Manifold<Scalar = S, Tangent = Vector<S, D>>,
+        M: Manifold<Scalar = S>,
+        M::Tangent: Tangent<Coordinates = Vector<S, D>>,
     {
+        const { assert!(M::Tangent::DIM == D) }
         let k =
             self.keys.iter().position(|&key| key == id.key()).expect("not a key of this factor");
         let start = self.offsets[k];
@@ -118,8 +132,10 @@ impl<S: Scalar, const R: usize> Jacobians<'_, S, R> {
     #[inline]
     pub(crate) fn add<M, const D: usize>(&mut self, id: VarId<M>, block: Matrix<S, R, D>)
     where
-        M: Manifold<Scalar = S, Tangent = Vector<S, D>>,
+        M: Manifold<Scalar = S>,
+        M::Tangent: Tangent<Coordinates = Vector<S, D>>,
     {
+        const { assert!(M::Tangent::DIM == D) }
         let k =
             self.keys.iter().position(|&key| key == id.key()).expect("not a key of this factor");
         let start = self.offsets[k];

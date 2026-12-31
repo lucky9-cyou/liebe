@@ -7,7 +7,7 @@
 
 use core::f64::consts::FRAC_PI_2;
 
-use liebe::frames::{self, FrameTree, Transform, frames};
+use liebe::frames::{FrameTree, In, Transform, frames};
 use liebe::{Sim3, So3, Vec3};
 
 frames!(World, Rig, Camera, Marker);
@@ -21,9 +21,9 @@ fn typed_transforms() {
     println!("typed transforms");
 
     // ᴰˢᵗT_Src, read "Dst from Src": it re-expresses Src quantities in Dst.
-    let world_from_rig: Transform<Rig, World, Sim3<f64>> =
+    let world_from_rig: Transform<World, Rig, Sim3<f64>> =
         Transform::new(rigid(So3::from_axis_angle(z(), FRAC_PI_2), Vec3::new(2.0, 0.0, 1.0)));
-    let rig_from_camera: Transform<Camera, Rig, Sim3<f64>> =
+    let rig_from_camera: Transform<Rig, Camera, Sim3<f64>> =
         Transform::new(rigid(So3::from_axis_angle(x(), -FRAC_PI_2), Vec3::new(0.0, 0.1, 0.0)));
 
     // Frames cancel like units: World ← Rig ← Camera.
@@ -33,8 +33,8 @@ fn typed_transforms() {
     assert_eq!(world_from_camera, same);
 
     // A marker one metre in front of the camera (camera z looks forward).
-    let p_camera = frames::Vec3::<Camera>::new(Vec3::new(0.0, 0.0, 1.0));
-    let p_world: frames::Vec3<World> = world_from_camera * p_camera;
+    let p_camera = In::<Camera, _>::new(Vec3::new(0.0, 0.0, 1.0));
+    let p_world: In<World, Vec3<f64>> = world_from_camera * p_camera;
     println!("  marker in camera {}  →  in world {}", vec3(*p_camera.get()), vec3(*p_world.get()));
 
     let camera_from_world = world_from_camera.inverse();
@@ -46,7 +46,7 @@ fn typed_transforms() {
     //     rig_from_camera * world_from_rig        // Camera ≠ World
     //     world_from_rig * p_camera               // Rig transform applied to a Camera point
     //     p_camera + p_world                      // adding points from different frames
-    //     let t: Transform<World, Camera, _> = world_from_camera;   // direction reversed
+    //     let t: Transform<Camera, World, _> = world_from_camera;   // direction reversed
     println!("  (misuse such as rig_from_camera * world_from_rig is a compile error)");
 }
 
@@ -61,10 +61,10 @@ fn runtime_frame_tree() {
     let marker = tree.add("marker", world, rigid(So3::IDENTITY, Vec3::new(3.0, 0.5, 1.0))).unwrap();
 
     let camera_from_marker = tree
-        .transform(marker, camera)
-        .and_then(|t| t.try_into_static::<Marker, Camera>(marker, camera))
+        .transform(camera, marker)
+        .and_then(|t| t.try_into_static::<Camera, Marker>(camera, marker))
         .unwrap();
-    let origin = frames::Vec3::<Marker>::new(Vec3::new(0.0, 0.0, 0.0));
+    let origin = In::<Marker, _>::new(Vec3::new(0.0, 0.0, 0.0));
     println!(
         "  {} → {} through their common ancestor: marker origin at {}",
         tree.name(marker).unwrap(),
@@ -73,7 +73,7 @@ fn runtime_frame_tree() {
     );
 
     let wrong =
-        tree.transform(marker, camera).unwrap().try_into_static::<Marker, Camera>(rig, camera);
+        tree.transform(camera, marker).unwrap().try_into_static::<Camera, Marker>(camera, rig);
     println!(
         "  claiming the wrong source frame: {}",
         wrong.err().map_or("ok".into(), |e| format!("{e}"))

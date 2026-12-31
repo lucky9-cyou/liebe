@@ -9,11 +9,11 @@ in [`decisions.md`](decisions.md); when the two disagree, `decisions.md` wins.
 ## Transforms are named `Dst from Src`
 
 A transform re-expresses a quantity given in one frame in another. liebe writes it
-`ᴰˢᵗT_Src`, spells it `dst_from_src` in code, and types it `Transform<Src, Dst>`:
+`ᴰˢᵗT_Src`, spells it `dst_from_src` in code, and types it `Transform<Dst, Src>`:
 
 ```text
    p_camera ──── world_from_camera ────▶ p_world
-              Transform<Camera, World>
+              Transform<World, Camera>
 ```
 
 With that name, composition reads like cancelling units — the inner frames must match,
@@ -29,7 +29,8 @@ and the result keeps the outer ones:
 `liebe_core::frames` turns the "must match" into a type check: `rig_from_camera * world_from_rig`
 does not compile, and neither does adding a `Camera` point to a `World` point. When the
 frames are only known at runtime (a robot description, a scene graph), a `FrameTree`
-composes them by name and `try_into_static` returns to typed transforms after one check.
+uses `tree.transform(world, camera)` in the same destination-first order. The result's
+`try_into_static::<World, Camera>(world, camera)` checks both ids and restores the static types.
 
 `a.then(b)` is `b * a`, for code that reads better in time order: "first camera to rig,
 then rig to world".
@@ -65,7 +66,11 @@ The Jacobians follow suit. `J_r(ξ)` is the one that appears with right perturba
 ```
 
 and the adjoint moves a tangent vector between frames:
-`g · exp(ξ) · g⁻¹ = exp(Ad_g ξ)`.
+`g · exp(ξ) · g⁻¹ = exp(Ad_g ξ)`. A `Transform<World, Camera>` has a tangent
+`In<Camera, Vector<f64, 6>>` and can be optimized directly. The spatial velocity
+`Twist<Camera>` transforms by `Ad_g`, while a `Wrench<Camera>` transforms by
+`Ad_g⁻ᵀ`. This preserves `power(twist, wrench)` and makes `j.transpose() * wrench`
+a vector of joint torques for a Jacobian `j` in the same frame.
 
 ## Logarithms are principal
 

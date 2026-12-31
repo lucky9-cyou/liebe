@@ -1,6 +1,6 @@
 //! Manifolds with a local retraction `⊞` and its inverse `⊟` (§6.1).
 //!
-//! Every manifold has a fixed-size tangent `Vector<S, D>`, so Jacobian blocks are
+//! Every manifold has fixed-size tangent coordinates `Vector<S, D>`, so Jacobian blocks are
 //! `Matrix<S, R, D>` and their shapes are checked at compile time.
 //!
 //! Lie groups use right perturbation, `x ⊞ δ = x · exp(δ)` (`docs/decisions.md`).
@@ -12,6 +12,8 @@ use crate::{LieGroup, Scalar, Se3, Sim3, So3, Vector};
 pub trait Tangent: Copy {
     /// Scalar type.
     type Scalar: Scalar;
+    /// The untagged `Vector<S, D>` whose dimension `D` equals [`Self::DIM`].
+    type Coordinates: Tangent<Scalar = Self::Scalar>;
     /// Dimension of the tangent space.
     const DIM: usize;
 
@@ -28,6 +30,7 @@ pub trait Tangent: Copy {
 
 impl<S: Scalar, const N: usize> Tangent for Vector<S, N> {
     type Scalar = S;
+    type Coordinates = Self;
     const DIM: usize = N;
 
     #[inline(always)]
@@ -60,7 +63,7 @@ impl<S: Scalar, const N: usize> Tangent for Vector<S, N> {
 pub trait Manifold: Copy + 'static {
     /// Scalar type.
     type Scalar: Scalar;
-    /// Tangent vector, `Vector<S, D>` for a `D`-dimensional manifold.
+    /// Tangent vector, possibly tagged with its coordinate frame.
     type Tangent: Tangent<Scalar = Self::Scalar>;
 
     /// The retraction `self ⊞ δ`.

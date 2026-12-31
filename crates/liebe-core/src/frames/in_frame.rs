@@ -6,32 +6,18 @@ use core::marker::PhantomData;
 use core::ops::{Add, Neg, Sub};
 
 use super::Frame;
-use crate::Vector;
+use crate::Tangent;
 
 /// A value `X` expressed in frame `F`, with the same layout as `X`.
 ///
-/// One generic wrapper instead of separate `Point<F>`, `Line<F>`, `Plane<F>` types: every
-/// object a group acts on (and every one added later) gets frame safety from the same few
-/// impls, and the algebra of `X` carries over untouched. `In<F, Vec3>` can be added to
-/// another `In<F, Vec3>` because `Vec3: Add`; homogeneous points cannot, because they don't
-/// implement `Add`. Mixing frames never type-checks.
+/// `In<F, X>` inherits addition from `X` and requires both operands to share a frame.
+/// This works for `In<F, Vec3<f64>>`. Homogeneous points do not implement addition.
 #[must_use]
 #[repr(transparent)]
 pub struct In<F: Frame, X> {
     value: X,
     frame: PhantomData<fn() -> F>,
 }
-
-/// A homogeneous PGA point in frame `F`.
-pub type Point<F, S = f64> = In<F, crate::Point<S>>;
-/// A PGA plane in frame `F`.
-pub type Plane<F, S = f64> = In<F, crate::Plane<S>>;
-/// A PGA line in frame `F`.
-pub type Line<F, S = f64> = In<F, crate::Line<S>>;
-/// A Euclidean 3-vector in frame `F`.
-pub type Vec3<F, S = f64> = In<F, crate::Vec3<S>>;
-/// A tangent vector (twist) of a `D`-dimensional group, expressed in frame `F`.
-pub type Twist<F, const D: usize, S = f64> = In<F, Vector<S, D>>;
 
 impl<F: Frame, X> In<F, X> {
     /// Tags `value` as expressed in `F`.
@@ -50,6 +36,22 @@ impl<F: Frame, X> In<F, X> {
     #[inline(always)]
     pub fn into_inner(self) -> X {
         self.value
+    }
+}
+
+impl<F: Frame, T: Tangent> Tangent for In<F, T> {
+    type Scalar = T::Scalar;
+    type Coordinates = T::Coordinates;
+    const DIM: usize = T::DIM;
+
+    #[inline(always)]
+    fn from_slice(slice: &[Self::Scalar]) -> Self {
+        Self::new(T::from_slice(slice))
+    }
+
+    #[inline(always)]
+    fn as_slice(&self) -> &[Self::Scalar] {
+        self.value.as_slice()
     }
 }
 

@@ -37,6 +37,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Transform<Src, Dst, G>` → `Transform<Dst, Src, G>` and `FrameTree::transform(src, dst)` → `transform(dst, src)`. `FrameId.0` → `index()`. Use `In<F, X>` for frame-tagged values. `Transform::ad` → `transport`. Separate `Twist` and `Wrench` with `power` and Jacobian transpose actions. A typed transform is now a `Manifold` with a source-frame tangent.
+
 - `DynTransform::try_then` → `next.try_mul(previous)`. Removed `Scalar::{tan, sinh, cosh}` and `Matrix::trace`.
 
 - `series` and quaternion kernels share their scalar and SIMD formulas through `Lanes`. `no_std` builds on FMA targets use ordinary multiply-add to avoid a recursive call.

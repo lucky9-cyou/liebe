@@ -20,7 +20,7 @@ Status: pre-alpha (milestone M1). APIs will change.
 | Similarity | `Sim3`: exp/log for `s ∈ [1e-6, 1e6]`, adjoint, ⊞/⊟, `J_l`/`J_r` and inverses | ✅ |
 | Rigid groups | `Se3` on top of `Motor`, with Barfoot's `Q` Jacobians and `ad` | ✅ |
 | Learning | `Rot6D`, `Rot9D` (own 3×3 Jacobi SVD) with analytic VJPs | ✅ |
-| Frames | `Transform<Src, Dst>`, `In<F, X>`, runtime `FrameTree` | ✅ |
+| Frames | `Transform<Dst, Src>`, `In<F, X>`, runtime `FrameTree` | ✅ |
 | Trajectories | Cumulative cubic B-splines: pose, body velocity/acceleration, control-point Jacobians | ✅ |
 | Optimization | Manifold Levenberg–Marquardt, Huber/Cauchy, `S²`, inverse depth | ✅ |
 | Fitting & sparse | Spline fitting from async sensors and IMUs, block-sparse LDLᵀ, `faer` backend | ✅ |
@@ -33,7 +33,7 @@ Status: pre-alpha (milestone M1). APIs will change.
 ## A taste
 
 ```rust
-use liebe::frames::{self, Transform, frames};
+use liebe::frames::{In, Transform, frames};
 use liebe::spline::CubicSpline;
 use liebe::{LieGroup, Plane, So3, Vec3};
 
@@ -44,9 +44,9 @@ let (x1, y2, z0) = (Plane::new(1.0, 0.0, 0.0, -1.0), Plane::new(0.0, 1.0, 0.0, -
 let corner = z0 ^ (x1 ^ y2); // (1, 2, 0)
 
 // Transforms only compose when their frames chain; the wrong order does not compile.
-let world_from_camera: Transform<Camera, World, So3<f64>> = Transform::new(So3::exp(Vec3::new(0.0, 0.0, 1.0)));
-let p_camera = frames::Vec3::<Camera>::new(Vec3::new(1.0, 0.0, 0.0));
-let p_world: frames::Vec3<World> = world_from_camera * p_camera;
+let world_from_camera: Transform<World, Camera, So3<f64>> = Transform::new(So3::exp(Vec3::new(0.0, 0.0, 1.0)));
+let p_camera = In::<Camera, _>::new(Vec3::new(1.0, 0.0, 0.0));
+let p_world: In<World, Vec3<f64>> = world_from_camera * p_camera;
 
 // A C² trajectory with analytic body velocity, exactly on the group.
 let spin = (0..8).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * k as f64))).collect();

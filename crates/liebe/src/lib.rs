@@ -22,7 +22,7 @@
 //! ```
 //! use core::f64::consts::PI;
 //!
-//! use liebe::frames::{self, Transform, frames};
+//! use liebe::frames::{In, Transform, frames};
 //! use liebe::spline::CubicSpline;
 //! use liebe::{LieGroup, Plane, Point, So3, Vec3};
 //!
@@ -41,9 +41,9 @@
 //!
 //! // Frames: transforms only compose when their frames chain.
 //! frames!(World, Camera);
-//! let world_from_camera: Transform<Camera, World, So3<f64>> = Transform::new(half_turn);
-//! let forward = frames::Vec3::<Camera>::new(Vec3::new(1.0, 0.0, 0.0));
-//! let in_world: frames::Vec3<World> = world_from_camera * forward;
+//! let world_from_camera: Transform<World, Camera, So3<f64>> = Transform::new(half_turn);
+//! let forward = In::<Camera, _>::new(Vec3::new(1.0, 0.0, 0.0));
+//! let in_world: In<World, Vec3<f64>> = world_from_camera * forward;
 //! assert!((in_world.get()[0] + 1.0).abs() < 1e-15);
 //!
 //! // Trajectories: a C² spline through rotations, with analytic body velocity.

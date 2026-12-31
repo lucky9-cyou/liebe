@@ -11,9 +11,18 @@ use core::ops::Mul;
 use super::{Frame, In, Transform};
 use crate::LieGroup;
 
-/// Runtime handle of a frame.
+/// Frame index local to one [`FrameTree`].
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FrameId(pub u32);
+pub struct FrameId(usize);
+
+impl FrameId {
+    /// The zero-based index in insertion order.
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
 
 /// A value `X` tagged with a runtime frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,10 +38,10 @@ pub struct Framed<X> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct DynTransform<G> {
-    /// Source frame.
-    pub src: FrameId,
     /// Destination frame.
     pub dst: FrameId,
+    /// Source frame.
+    pub src: FrameId,
     /// The untagged group element.
     pub value: G,
 }
@@ -82,6 +91,9 @@ fn check(expected: FrameId, found: FrameId) -> Result<(), FrameError> {
 
 impl<X> Framed<X> {
     /// Checks that `self` is expressed in `expected` and tags it with the static frame `F`.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Mismatch`] if the frame differs from `expected`.
     #[inline]
     pub fn try_into_static<F: Frame>(self, expected: FrameId) -> Result<In<F, X>, FrameError> {
         check(expected, self.frame).map(|()| In::new(self.value))
@@ -96,38 +108,47 @@ impl<F: Frame, X> In<F, X> {
     }
 }
 
-impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
-    /// Replaces the static frames with the runtime ids `src` and `dst`.
+impl<Dst: Frame, Src: Frame, G> Transform<Dst, Src, G> {
+    /// Replaces the static frames with the runtime ids `dst` and `src`.
     #[inline(always)]
-    pub fn into_dyn(self, src: FrameId, dst: FrameId) -> DynTransform<G> {
-        DynTransform { src, dst, value: self.into_inner() }
+    pub fn into_dyn(self, dst: FrameId, src: FrameId) -> DynTransform<G> {
+        DynTransform { dst, src, value: self.into_inner() }
     }
 }
 
 impl<G> DynTransform<G> {
-    /// Checks both frames and tags `self` with the static frames `Src` and `Dst`.
+    /// Checks both ids and tags `self` as a transform from `Src` into `Dst`.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Mismatch`] if either id differs from the given one.
     #[inline]
-    pub fn try_into_static<Src: Frame, Dst: Frame>(
+    pub fn try_into_static<Dst: Frame, Src: Frame>(
         self,
-        src: FrameId,
         dst: FrameId,
-    ) -> Result<Transform<Src, Dst, G>, FrameError> {
-        check(src, self.src)?;
+        src: FrameId,
+    ) -> Result<Transform<Dst, Src, G>, FrameError> {
         check(dst, self.dst)?;
+        check(src, self.src)?;
         Ok(Transform::new(self.value))
     }
 
-    /// `self * rhs`, requiring `rhs.dst == self.src`.
+    /// `self * rhs` composes the two transforms.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Mismatch`] unless `rhs.dst == self.src`.
     #[inline]
     pub fn try_mul(self, rhs: Self) -> Result<Self, FrameError>
     where
         G: Mul<Output = G>,
     {
         check(self.src, rhs.dst)?;
-        Ok(DynTransform { src: rhs.src, dst: self.dst, value: self.value * rhs.value })
+        Ok(DynTransform { dst: self.dst, src: rhs.src, value: self.value * rhs.value })
     }
 
-    /// `self * x`, requiring `x` to be expressed in `self.src`.
+    /// `self * x` in the destination frame.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Mismatch`] unless `x` is expressed in `self.src`.
     #[inline]
     pub fn try_apply<X>(&self, x: Framed<X>) -> Result<Framed<X>, FrameError>
     where
@@ -143,13 +164,28 @@ impl<G> DynTransform<G> {
     where
         G: LieGroup<D>,
     {
-        DynTransform { src: self.dst, dst: self.src, value: self.value.inverse() }
+        DynTransform { dst: self.src, src: self.dst, value: self.value.inverse() }
     }
 }
 
 /// A forest of frames, each stored relative to its parent.
 ///
-/// `transform(src, dst)` walks up to the lowest common ancestor in `O(depth)`.
+/// `transform(dst, src)` walks up to the lowest common ancestor in `O(depth)`.
+/// Frame ids are local to this tree. Their order matches the type parameters of [`Transform`].
+///
+/// ```
+/// use liebe_core::frames::{FrameError, FrameTree, frames};
+/// use liebe_core::{LieGroup, Se3, Vector};
+/// frames!(World, Tool);
+/// let mut tree = FrameTree::<Se3<f64>>::new();
+/// let world = tree.add_root("world");
+/// let lift = Se3::exp(Vector([0., 0., 2., 0., 0., 0.]));
+/// let tool = tree.add("tool", world, lift)?;
+/// let world_from_tool = tree.transform(world, tool)?
+///     .try_into_static::<World, Tool>(world, tool)?;
+/// assert_eq!(world_from_tool.get(), &lift);
+/// # Ok::<_, FrameError>(())
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct FrameTree<G> {
     nodes: Vec<Node<G>>,
@@ -159,7 +195,7 @@ pub struct FrameTree<G> {
 struct Node<G> {
     name: String,
     parent: Option<FrameId>,
-    depth: u32,
+    depth: usize,
     /// `ᵖᵃʳᵉⁿᵗT_self`; unused for roots.
     to_parent: G,
 }
@@ -180,6 +216,9 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     }
 
     /// Adds a child of `parent`, placed by `ᵖᵃʳᵉⁿᵗT_child`.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unknown`] if `parent` lies outside the tree.
     pub fn add(
         &mut self,
         name: impl Into<String>,
@@ -193,32 +232,45 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     }
 
     /// Moves `child` relative to its parent.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unknown`] if `child` lies outside the tree.
     pub fn set(&mut self, child: FrameId, parent_from_child: G) -> Result<(), FrameError> {
-        let node = self.nodes.get_mut(child.0 as usize).ok_or(FrameError::Unknown(child))?;
+        let node = self.nodes.get_mut(child.index()).ok_or(FrameError::Unknown(child))?;
         node.to_parent = parent_from_child;
         Ok(())
     }
 
     /// The parent of `frame`, `None` for roots.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unknown`] if `frame` lies outside the tree.
     pub fn parent(&self, frame: FrameId) -> Result<Option<FrameId>, FrameError> {
         Ok(self.node(frame)?.parent)
     }
 
     /// The name `frame` was added with.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unknown`] if `frame` lies outside the tree.
     pub fn name(&self, frame: FrameId) -> Result<&str, FrameError> {
         Ok(&self.node(frame)?.name)
     }
 
     /// The first frame called `name`.
     pub fn find(&self, name: &str) -> Option<FrameId> {
-        self.nodes.iter().position(|node| node.name == name).map(Self::id)
+        self.nodes.iter().position(|node| node.name == name).map(FrameId)
     }
 
     /// `ᵈˢᵗT_src`, composed through the lowest common ancestor.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unknown`] for an out-of-range id and
+    /// [`FrameError::Disconnected`] when the frames have no common ancestor.
     pub fn transform<const D: usize>(
         &self,
-        src: FrameId,
         dst: FrameId,
+        src: FrameId,
     ) -> Result<DynTransform<G>, FrameError>
     where
         G: LieGroup<D>,
@@ -232,8 +284,8 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
         }
         // ᵈˢᵗT_src = (ᵃⁿᶜT_dst)⁻¹ · ᵃⁿᶜT_src
         Ok(DynTransform {
-            src,
             dst,
+            src,
             value: from_dst.ancestor_from_start.inverse() * from_src.ancestor_from_start,
         })
     }
@@ -247,30 +299,26 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     }
 
     fn node(&self, frame: FrameId) -> Result<&Node<G>, FrameError> {
-        self.nodes.get(frame.0 as usize).ok_or(FrameError::Unknown(frame))
+        self.nodes.get(frame.index()).ok_or(FrameError::Unknown(frame))
     }
 
     fn push(&mut self, node: Node<G>) -> FrameId {
         self.nodes.push(node);
-        Self::id(self.nodes.len() - 1)
-    }
-
-    fn id(index: usize) -> FrameId {
-        FrameId(u32::try_from(index).expect("more than u32::MAX frames"))
+        FrameId(self.nodes.len() - 1)
     }
 }
 
 /// A walk from a starting frame towards the root, tracking `ᶠʳᵃᵐᵉT_start`.
 struct Climber<G> {
     frame: FrameId,
-    depth: u32,
+    depth: usize,
     ancestor_from_start: G,
 }
 
 impl<G: Copy + Mul<Output = G>> Climber<G> {
     /// Moves one level up; `None` at a root.
     fn step(&mut self, tree: &FrameTree<G>) -> Option<()> {
-        let node = &tree.nodes[self.frame.0 as usize];
+        let node = &tree.nodes[self.frame.index()];
         self.frame = node.parent?;
         self.depth -= 1;
         self.ancestor_from_start = node.to_parent * self.ancestor_from_start;

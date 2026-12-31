@@ -4,14 +4,14 @@ mod se2;
 
 use core::mem::{align_of, size_of};
 
-use liebe_core::frames::{In, InFrame, Transform, Twist, frames};
-use liebe_core::{LieGroup, Vector};
+use liebe_core::frames::{In, InFrame, Transform, frames};
+use liebe_core::{LieGroup, Manifold, Vector};
 use proptest::prelude::*;
 use se2::{Se2, any_se2, any_tangent, distance};
 
 frames!(World, Camera, Hand);
 
-type T<Src, Dst> = Transform<Src, Dst, Se2>;
+type T<Dst, Src> = Transform<Dst, Src, Se2>;
 type P<F> = In<F, Vector<f64, 2>>;
 
 const TOL: f64 = 1e-9;
@@ -28,14 +28,14 @@ fn tagged_identity_is_a_constant() {
 
 #[test]
 fn wrappers_are_zero_cost() {
-    assert_eq!(size_of::<T<Camera, World>>(), size_of::<Se2>());
-    assert_eq!(align_of::<T<Camera, World>>(), align_of::<Se2>());
+    assert_eq!(size_of::<T<World, Camera>>(), size_of::<Se2>());
+    assert_eq!(align_of::<T<World, Camera>>(), align_of::<Se2>());
     assert_eq!(size_of::<P<World>>(), size_of::<Vector<f64, 2>>());
 }
 
 #[test]
 fn debug_names_the_frames() {
-    let t = T::<Camera, World>::new(Se2::IDENTITY);
+    let t = T::<World, Camera>::new(Se2::IDENTITY);
     assert!(format!("{t:?}").starts_with("Camera → World: "));
     let p: P<Hand> = Vector([1.0, 2.0]).in_frame();
     assert!(format!("{p:?}").ends_with(" in Hand"));
@@ -46,8 +46,8 @@ proptest! {
     fn composition_acts_like_sequential_application(
         a in any_se2(), b in any_se2(), x in -3.0..3.0f64, y in -3.0..3.0f64,
     ) {
-        let world_from_camera = T::<Camera, World>::new(a);
-        let camera_from_hand = T::<Hand, Camera>::new(b);
+        let world_from_camera = T::<World, Camera>::new(a);
+        let camera_from_hand = T::<Camera, Hand>::new(b);
         let p_hand: P<Hand> = Vector([x, y]).in_frame();
 
         let composed = (world_from_camera * camera_from_hand) * p_hand;
@@ -57,8 +57,8 @@ proptest! {
 
     #[test]
     fn then_is_multiplication_in_reading_order(a in any_se2(), b in any_se2()) {
-        let camera_from_hand = T::<Hand, Camera>::new(a);
-        let world_from_camera = T::<Camera, World>::new(b);
+        let camera_from_hand = T::<Camera, Hand>::new(a);
+        let world_from_camera = T::<World, Camera>::new(b);
         let forward = camera_from_hand.then(world_from_camera);
         let product = world_from_camera * camera_from_hand;
         prop_assert!(distance(forward.into_inner(), product.into_inner()) < TOL);
@@ -68,8 +68,8 @@ proptest! {
     fn inverse_swaps_frames_and_undoes_the_transform(
         a in any_se2(), x in -3.0..3.0f64, y in -3.0..3.0f64,
     ) {
-        let world_from_camera = T::<Camera, World>::new(a);
-        let camera_from_world: T<World, Camera> = world_from_camera.inverse();
+        let world_from_camera = T::<World, Camera>::new(a);
+        let camera_from_world: T<Camera, World> = world_from_camera.inverse();
         let p_camera: P<Camera> = Vector([x, y]).in_frame();
         let roundtrip = camera_from_world * (world_from_camera * p_camera);
         prop_assert!(close(roundtrip.into_inner(), p_camera.into_inner()));
@@ -79,10 +79,10 @@ proptest! {
     }
 
     #[test]
-    fn ad_conjugates_twists_into_the_destination_frame(a in any_se2(), xi in any_tangent()) {
-        let world_from_camera = T::<Camera, World>::new(a);
-        let xi_camera: Twist<Camera, 3> = xi.in_frame();
-        let xi_world: Twist<World, 3> = world_from_camera.ad(xi_camera);
+    fn transport_conjugates_twists_into_the_destination_frame(a in any_se2(), xi in any_tangent()) {
+        let world_from_camera = T::<World, Camera>::new(a);
+        let xi_camera: In<Camera, Vector<f64, 3>> = xi.in_frame();
+        let xi_world: In<World, Vector<f64, 3>> = world_from_camera.transport(xi_camera);
 
         let conjugated = a * Se2::exp(xi) * a.inverse();
         prop_assert!(distance(conjugated, Se2::exp(xi_world.into_inner())) < TOL);
@@ -90,8 +90,8 @@ proptest! {
 
     #[test]
     fn boxminus_inverts_boxplus(a in any_se2(), xi in any_tangent()) {
-        let world_from_camera = T::<Camera, World>::new(a);
-        let delta: Twist<Camera, 3> = xi.in_frame();
+        let world_from_camera = T::<World, Camera>::new(a);
+        let delta: In<Camera, Vector<f64, 3>> = xi.in_frame();
         let perturbed = world_from_camera.boxplus(delta);
         let recovered = perturbed.boxminus(&world_from_camera);
         prop_assert!((recovered.into_inner() - xi).norm() < TOL);
@@ -106,5 +106,75 @@ proptest! {
         prop_assert_eq!((a + b).into_inner(), Vector([x + u, y + v]));
         prop_assert_eq!((a - b).into_inner(), Vector([x - u, y - v]));
         prop_assert_eq!((-a).into_inner(), Vector([-x, -y]));
+    }
+}
+
+mod spatial {
+    use core::mem::size_of;
+
+    use liebe_core::frames::{In, Transform, Twist, Wrench, power};
+    use liebe_core::{LieGroup, Matrix, Se3, Vector};
+    use proptest::prelude::*;
+
+    use super::{Hand, World};
+
+    #[test]
+    fn spatial_types_are_transparent() {
+        assert_eq!(size_of::<Twist<Hand>>(), size_of::<Vector<f64, 6>>());
+        assert_eq!(size_of::<Wrench<Hand, f32>>(), size_of::<Vector<f32, 6>>());
+    }
+
+    fn six_vector() -> impl Strategy<Value = Vector<f64, 6>> {
+        proptest::array::uniform6(-1.0..=1.0f64).prop_map(Vector)
+    }
+
+    proptest! {
+        #[test]
+        fn spatial_transforms_match_the_velocity_and_moment_arm_formulas(
+            xi in six_vector(), velocity in six_vector(), load in six_vector(),
+        ) {
+            let pose = Se3::exp(xi);
+            let (r, t) = (pose.rotation(), pose.translation());
+            let world_from_hand = Transform::<World, Hand>::new(pose);
+            let v = Twist::<Hand>::new(velocity);
+            let f = Wrench::<Hand>::new(load);
+            let velocity_world = Twist::from_velocity(
+                r * v.linear() + t.cross(&(r * v.angular())),
+                r * v.angular(),
+            );
+            let load_world = Wrench::from_load(
+                r * f.force(),
+                r * f.torque() + t.cross(&(r * f.force())),
+            );
+            // An adjoint product combines six terms and two rotations of bounded vectors.
+            prop_assert!(((world_from_hand * v - velocity_world).into_inner()).norm() < 32.0 * f64::EPSILON);
+            prop_assert!(((world_from_hand * f - load_world).into_inner()).norm() < 32.0 * f64::EPSILON);
+        }
+
+        #[test]
+        fn changing_frames_preserves_power(
+            xi in six_vector(), velocity in six_vector(), load in six_vector(),
+        ) {
+            let world_from_hand = Transform::<World, Hand>::new(Se3::exp(xi));
+            let v = Twist::<Hand>::new(velocity);
+            let f = Wrench::<Hand>::new(load);
+            let in_world = power(world_from_hand * v, world_from_hand * f);
+            let in_hand = power(v, f);
+            // Two adjoint products and a six-term inner product with unit-scale inputs.
+            prop_assert!((in_world - in_hand).abs() < 64.0 * f64::EPSILON);
+        }
+
+        #[test]
+        fn jacobian_transpose_preserves_power(
+            a in six_vector(), b in six_vector(), load in six_vector(),
+            rates in proptest::array::uniform2(-1.0..=1.0f64),
+        ) {
+            let j = In::<Hand, Matrix<f64, 6, 2>>::new(Matrix::from_fn(|i, k| [a[i], b[i]][k]));
+            let rates = Vector(rates);
+            let f = Wrench::new(load);
+            let torques = j.transpose() * f;
+            // The two expressions group twelve unit-scale products differently.
+            prop_assert!((rates.dot(&torques) - power(j * rates, f)).abs() < 16.0 * f64::EPSILON);
+        }
     }
 }

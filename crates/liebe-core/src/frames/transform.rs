@@ -12,18 +12,29 @@ use crate::{LieGroup, Manifold, Scalar, Se3, Vector};
 /// This is `ᴰˢᵗT_Src` in the usual notation. It has the same layout as `G`, and the frames
 /// only exist for the type checker:
 ///
-/// - `Transform<B, C> * Transform<A, B>` is a `Transform<A, C>`;
-/// - `t_ab.then(t_bc)` is the same product in reading order;
-/// - `Transform<A, B> * In<A, X>` is an `In<B, X>` for every `X` the group acts on;
+/// - `Transform<C, B> * Transform<B, A>` is a `Transform<C, A>`;
+/// - `b_from_a.then(c_from_b)` is the same product in reading order;
+/// - `Transform<B, A> * In<A, X>` is an `In<B, X>` for every `X` the group acts on;
 /// - `.inverse()` swaps the frames.
+///
+/// The right increment of a transform lives in its source frame.
+///
+/// ```compile_fail
+/// use liebe_core::frames::{In, Transform, frames};
+/// use liebe_core::{Manifold, Se3, Vector};
+/// frames!(World, Tool);
+/// let world_from_tool = Transform::<World, Tool>::new(Se3::IDENTITY);
+/// let delta = In::<World, _>::new(Vector::<f64, 6>::zeros());
+/// let moved = world_from_tool.boxplus(delta);
+/// ```
 #[must_use]
 #[repr(transparent)]
-pub struct Transform<Src: Frame, Dst: Frame, G = Se3<f64>> {
+pub struct Transform<Dst: Frame, Src: Frame, G = Se3<f64>> {
     group: G,
-    frames: PhantomData<fn() -> (Src, Dst)>,
+    frames: PhantomData<fn() -> (Dst, Src)>,
 }
 
-impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
+impl<Dst: Frame, Src: Frame, G> Transform<Dst, Src, G> {
     /// Tags `group` as mapping `Src` to `Dst`.
     #[inline(always)]
     pub const fn new(group: G) -> Self {
@@ -44,7 +55,7 @@ impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
 
     /// `next * self`: first `Src → Dst`, then `Dst → Next`.
     #[inline(always)]
-    pub fn then<Next: Frame>(self, next: Transform<Dst, Next, G>) -> Transform<Src, Next, G>
+    pub fn then<Next: Frame>(self, next: Transform<Next, Dst, G>) -> Transform<Next, Src, G>
     where
         G: Mul<Output = G>,
     {
@@ -53,7 +64,7 @@ impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
 
     /// `ᴰˢᵗT_Src⁻¹ = ˢʳᶜT_Dst`.
     #[inline(always)]
-    pub fn inverse<const D: usize>(&self) -> Transform<Dst, Src, G>
+    pub fn inverse<const D: usize>(&self) -> Transform<Src, Dst, G>
     where
         G: LieGroup<D>,
     {
@@ -63,7 +74,7 @@ impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
     /// `Ad_T ξ`: re-expresses a twist given in `Src` in `Dst`, so that
     /// `T · exp(ξ_Src) · T⁻¹ = exp(ξ_Dst)`.
     #[inline(always)]
-    pub fn ad<const D: usize>(
+    pub fn transport<const D: usize>(
         &self,
         xi: In<Src, Vector<G::Scalar, D>>,
     ) -> In<Dst, Vector<G::Scalar, D>>
@@ -72,22 +83,20 @@ impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
     {
         In::new(self.group.adjoint() * xi.into_inner())
     }
+}
 
-    /// Right perturbation `T · exp(δ)`, with `δ` expressed in `Src` (the body frame).
+/// Body-frame increments are expressed in `Src`, the source of the transform.
+impl<Dst: Frame, Src: Frame, G: Manifold> Manifold for Transform<Dst, Src, G> {
+    type Scalar = G::Scalar;
+    type Tangent = In<Src, G::Tangent>;
+
     #[inline(always)]
-    pub fn boxplus<const D: usize>(&self, delta: In<Src, Vector<G::Scalar, D>>) -> Self
-    where
-        G: LieGroup<D>,
-    {
-        Transform::new(self.group.boxplus(delta.into_inner()))
+    fn boxplus(&self, delta: Self::Tangent) -> Self {
+        Self::new(self.group.boxplus(delta.into_inner()))
     }
 
-    /// `log(other⁻¹ · self)`, expressed in `Src`, so that `other ⊞ (self ⊟ other) = self`.
     #[inline(always)]
-    pub fn boxminus<const D: usize>(&self, other: &Self) -> In<Src, Vector<G::Scalar, D>>
-    where
-        G: LieGroup<D>,
-    {
+    fn boxminus(&self, other: &Self) -> Self::Tangent {
         In::new(self.group.boxminus(&other.group))
     }
 }
@@ -101,19 +110,19 @@ where
 }
 
 /// `ᶜT_B * ᴮT_A = ᶜT_A`.
-impl<A: Frame, B: Frame, C: Frame, G: Mul<Output = G>> Mul<Transform<A, B, G>>
-    for Transform<B, C, G>
+impl<A: Frame, B: Frame, C: Frame, G: Mul<Output = G>> Mul<Transform<B, A, G>>
+    for Transform<C, B, G>
 {
-    type Output = Transform<A, C, G>;
+    type Output = Transform<C, A, G>;
 
     #[inline(always)]
-    fn mul(self, rhs: Transform<A, B, G>) -> Transform<A, C, G> {
+    fn mul(self, rhs: Transform<B, A, G>) -> Transform<C, A, G> {
         Transform::new(self.group * rhs.group)
     }
 }
 
 /// `ᴮT_A * x_A = x_B`.
-impl<A: Frame, B: Frame, G: Mul<X, Output = X>, X> Mul<In<A, X>> for Transform<A, B, G> {
+impl<A: Frame, B: Frame, G: Mul<X, Output = X>, X> Mul<In<A, X>> for Transform<B, A, G> {
     type Output = In<B, X>;
 
     #[inline(always)]
@@ -122,23 +131,23 @@ impl<A: Frame, B: Frame, G: Mul<X, Output = X>, X> Mul<In<A, X>> for Transform<A
     }
 }
 
-impl<Src: Frame, Dst: Frame, G: Clone> Clone for Transform<Src, Dst, G> {
+impl<Dst: Frame, Src: Frame, G: Clone> Clone for Transform<Dst, Src, G> {
     #[inline(always)]
     fn clone(&self) -> Self {
         Transform::new(self.group.clone())
     }
 }
 
-impl<Src: Frame, Dst: Frame, G: Copy> Copy for Transform<Src, Dst, G> {}
+impl<Dst: Frame, Src: Frame, G: Copy> Copy for Transform<Dst, Src, G> {}
 
-impl<Src: Frame, Dst: Frame, G: PartialEq> PartialEq for Transform<Src, Dst, G> {
+impl<Dst: Frame, Src: Frame, G: PartialEq> PartialEq for Transform<Dst, Src, G> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
         self.group == other.group
     }
 }
 
-impl<Src: Frame, Dst: Frame, G: fmt::Debug> fmt::Debug for Transform<Src, Dst, G> {
+impl<Dst: Frame, Src: Frame, G: fmt::Debug> fmt::Debug for Transform<Dst, Src, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} → {}: {:?}", Src::NAME, Dst::NAME, self.group)
     }
