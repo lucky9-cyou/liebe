@@ -26,6 +26,9 @@ Before 1.0, a minor version bump may contain breaking changes.
   a zero step. A NaN step now stays NaN instead of becoming the lower bound.
 - `liebe-solve`: `S2 ⊞` returns NaN on a non-finite step instead of panicking, so
   one bad linear solve no longer aborts the whole optimization.
+- `liebe-solve`: the default LM tolerances and damping bounds depend on the scalar
+  type. With `f32`, the old `f64` values could never be met, and `λ·D` could
+  overflow. The `f64` defaults are unchanged.
 
 ## [0.1.0] - TBD
 

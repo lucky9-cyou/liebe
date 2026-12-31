@@ -108,3 +108,53 @@ fn sphere_step_stays_unit_length() {
         assert!((x.boxplus(Vector(step)).get().norm() - 1.0).abs() < 4.0 * f64::EPSILON);
     }
 }
+
+/// `r = x² − 2`: a nonlinear residual whose gradient at the root is only as
+/// small as `f32` rounding allows (about 1e-7), far above the `f64` tolerance.
+struct Square<S> {
+    x: VarId<Vector<S, 1>>,
+}
+
+impl<S: Scalar> Factor<S, 1> for Square<S> {
+    fn keys(&self) -> impl Keys {
+        self.x
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
+        let v = x[self.x][0];
+        Vector([v * v - S::TWO])
+    }
+
+    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<S, 1>) {
+        j.set(self.x, Matrix([[S::TWO * x[self.x][0]]]));
+    }
+}
+
+/// With the `f64`-calibrated defaults an `f32` solve could not meet any tolerance
+/// and ran until its steps were rejected; the defaults now follow the precision.
+#[test]
+fn f32_solve_converges_with_default_options() {
+    let mut problem = Problem::<f32>::new();
+    let x = problem.add_variable(Vector([3.0_f32]));
+    problem.add_factor(Square { x });
+    let summary = LevenbergMarquardt::default().solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!((problem[x][0] - core::f32::consts::SQRT_2).abs() < 4.0 * f32::EPSILON);
+}
+
+/// The `f64` damping bounds overflowed `λ D` in `f32`, so an `f32` solve with no
+/// acceptable step failed through repeated non-finite factorizations.
+#[test]
+fn f32_rejected_steps_end_with_no_progress_before_the_damping_overflows() {
+    let (mut problem, x) = offset_problem(5.0_f32, -1.0);
+    let summary = LevenbergMarquardt::default().solve(&mut problem);
+    assert_eq!(summary.termination, Termination::NoProgress, "{summary:?}");
+    assert!(summary.iterations < 50, "{summary:?}");
+    assert_eq!(problem[x][0], 5.0);
+}
+
+#[test]
+fn f64_defaults_are_unchanged() {
+    let o = liebe_solve::Options::<f64>::default();
+    assert_eq!((o.gradient_tolerance, o.step_tolerance, o.cost_tolerance), (1e-10, 1e-10, 1e-12));
+}

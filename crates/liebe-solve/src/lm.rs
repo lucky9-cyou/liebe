@@ -33,13 +33,15 @@ pub struct Options<S> {
     pub initial_lambda: S,
 }
 
+/// Tolerances depend on the precision: the `f64` values are far below what
+/// `f32` rounding allows (its ε is 1.2e-7), so an `f32` solve could never meet them.
 impl<S: Scalar> Default for Options<S> {
     fn default() -> Self {
         Self {
             max_iterations: 100,
-            gradient_tolerance: S::lit(1e-10),
-            step_tolerance: S::lit(1e-10),
-            cost_tolerance: S::lit(1e-12),
+            gradient_tolerance: by_precision(1e-10, 1e-5),
+            step_tolerance: by_precision(1e-10, 1e-5),
+            cost_tolerance: by_precision(1e-12, 1e-6),
             initial_lambda: S::lit(1e-4),
         }
     }
@@ -87,11 +89,25 @@ impl<S> Summary<S> {
     }
 }
 
-/// Bounds on the Marquardt scaling `D = diag H`, as in Ceres.
+/// Lower bound on the Marquardt scaling `D = diag H`, as in Ceres.
 const MIN_DIAGONAL: f64 = 1e-6;
-const MAX_DIAGONAL: f64 = 1e32;
-/// Damping beyond which the step is negligible.
-const MAX_LAMBDA: f64 = 1e32;
+
+/// Upper bound on `D`, as in Ceres for `f64`. For `f32` it is lowered so that
+/// `λ D ≤ max_lambda · max_diagonal = 1e32` stays finite (`f32::MAX ≈ 3.4e38`).
+fn max_diagonal<S: Scalar>() -> S {
+    by_precision(1e32, 1e16)
+}
+
+/// Damping beyond which the step is negligible; bounded like [`max_diagonal`].
+fn max_lambda<S: Scalar>() -> S {
+    by_precision(1e32, 1e16)
+}
+
+/// `double` for `f64`, `single` for `f32` (the only two `Scalar` types).
+#[inline]
+fn by_precision<S: Scalar>(double: f64, single: f64) -> S {
+    S::lit(if S::EPSILON.to_f64() < 1e-10 { double } else { single })
+}
 
 /// The Levenberg–Marquardt solver, generic over its linear solver.
 #[derive(Clone, Debug)]
@@ -151,7 +167,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             if !cost.is_finite() || !b.iter().all(|x| x.is_finite()) {
                 break Termination::NonFinite;
             }
-            if lambda > S::lit(MAX_LAMBDA) {
+            if lambda > max_lambda::<S>() {
                 break Termination::NoProgress;
             }
             if max_abs(&b) <= o.gradient_tolerance {
@@ -163,7 +179,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             iterations += 1;
 
             for (i, d) in damping.iter_mut().enumerate() {
-                *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(S::lit(MAX_DIAGONAL));
+                *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(max_diagonal());
             }
             if self.solver.solve(&h, &damping, &b, &mut delta).is_err() {
                 (lambda, nu) = (lambda * nu, nu * S::TWO);
