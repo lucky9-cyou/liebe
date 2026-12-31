@@ -406,3 +406,41 @@ fn nan_damping_cannot_recover_as_a_positive_number() {
     assert_eq!(summary.termination, LmTermination::NonFinite);
     assert_eq!(problem[x], Vector([5.0]));
 }
+
+#[test]
+fn positive_scalar_retracts_across_unrepresentable_ratios() {
+    fn check<S: Scalar>(half: S) {
+        let start = PositiveScalar::new((-half).exp());
+        let target = PositiveScalar::new(half.exp());
+        // Two rounded endpoints, one exponential and up to four products.
+        let tolerance = S::lit(8.0) * S::EPSILON;
+        let delta = S::TWO * half;
+        assert!(
+            (start.boxplus(Vector([delta])).value() / target.value() - S::ONE).abs() <= tolerance
+        );
+        assert!((target.boxminus(&start)[0] / delta - S::ONE).abs() <= tolerance);
+    }
+    for half in [50.0_f32, 60.0] {
+        check(half);
+        check(-half);
+    }
+    for half in [370.0_f64, 500.0] {
+        check(half);
+        check(-half);
+    }
+}
+
+#[test]
+fn positive_scalar_preserves_a_subnormal_input_at_zero_step() {
+    let rho = PositiveScalar::new(f64::from_bits(1));
+    assert_eq!(rho.boxplus(Vector::zeros()), rho);
+}
+
+#[test]
+fn positive_scalar_log_ratios_are_finite_between_extreme_values() {
+    let small = PositiveScalar::new(f32::MIN_POSITIVE);
+    let large = PositiveScalar::new(f32::MAX);
+    let delta = f32::MAX.ln() - f32::MIN_POSITIVE.ln();
+    assert_eq!(large.boxminus(&small), Vector([delta]));
+    assert_eq!(small.boxminus(&large), Vector([-delta]));
+}

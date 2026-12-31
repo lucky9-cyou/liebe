@@ -38,15 +38,25 @@ impl<S: Scalar> Manifold for PositiveScalar<S> {
     type Scalar = S;
     type Tangent = Vector<S, 1>;
 
-    /// `ρ eᵟ`, kept inside the normal range of `S` so that a huge step cannot
-    /// underflow to `0` or overflow to `∞`. A NaN step stays NaN, so the solver
-    /// sees a non-finite trial and rejects it rather than a silently valid value.
+    /// `ρ eᵟ`, saturated to the normal range of `S`. A subnormal starting value
+    /// permits positive subnormal results, so a zero step always preserves `ρ`.
+    /// A NaN step stays NaN and the solver rejects the trial.
     #[inline]
     fn boxplus(&self, delta: Vector<S, 1>) -> Self {
-        let rho = self.0 * delta[0].exp();
+        let factor = delta[0].exp();
+        let rho = if factor < S::MIN_POSITIVE || factor > S::MAX {
+            // Even a step between the smallest subnormal and MAX has a normal
+            // fourth root. Apply each factor to ρ before forming the next product.
+            let quarter = (delta[0] * S::lit(0.25)).exp();
+            self.0 * quarter * quarter * quarter * quarter
+        } else {
+            self.0 * factor
+        };
+        let lower =
+            if self.0 < S::MIN_POSITIVE { S::MIN_POSITIVE * S::EPSILON } else { S::MIN_POSITIVE };
         // Comparisons are false for NaN, which therefore falls through unchanged.
-        Self(if rho < S::MIN_POSITIVE {
-            S::MIN_POSITIVE
+        Self(if rho < lower {
+            lower
         } else if rho > S::MAX {
             S::MAX
         } else {
@@ -56,7 +66,13 @@ impl<S: Scalar> Manifold for PositiveScalar<S> {
 
     #[inline]
     fn boxminus(&self, other: &Self) -> Vector<S, 1> {
-        Vector([(self.0 / other.0).ln()])
+        let ratio = self.0 / other.0;
+        // Keep the ratio near unity, where subtracting logarithms loses digits.
+        Vector([if ratio < S::MIN_POSITIVE || ratio > S::MAX {
+            self.0.ln() - other.0.ln()
+        } else {
+            ratio.ln()
+        }])
     }
 }
 

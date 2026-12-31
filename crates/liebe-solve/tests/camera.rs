@@ -251,3 +251,165 @@ fn tilted_board_views_recover_shared_intrinsics_each_pose_and_a_free_landmark() 
         assert!(problem[id].boxminus(&target).norm() < 1e-10);
     }
 }
+
+#[test]
+fn pixels_can_be_representable_even_when_the_ray_is_not() {
+    fn check<S: liebe::Scalar>(small: S, large: S) {
+        let narrow = Pinhole::try_new(large, large, S::ZERO, S::ZERO).unwrap();
+        let point = Vec3::new(small, -small, large);
+        let expected = Vector([small, -small]);
+        assert_eq!(narrow.project(point).unwrap(), expected);
+        let projection = narrow.linearize(point).unwrap();
+        assert_eq!(projection.pixel(), expected);
+        assert_eq!(projection.intrinsics_jacobian()[0][0], small);
+        assert_eq!(projection.point_jacobian()[0][0], S::ONE);
+
+        let wide = Pinhole::try_new(small, small, S::ZERO, S::ZERO).unwrap();
+        let point = Vec3::new(large, -large, small);
+        assert_eq!(wide.project(point).unwrap(), Vector([large, -large]));
+        // The derivative with respect to k₃ grows as the seventh power of the ray.
+        assert_eq!(wide.linearize(point), Err(CameraError::NonFinite));
+    }
+    check(2.0_f32.powi(-80), 2.0_f32.powi(80));
+    check(2.0_f64.powi(-600), 2.0_f64.powi(600));
+}
+
+#[test]
+fn tangential_distortion_survives_an_underflowing_squared_radius() {
+    let f = 2.0_f32.powi(40);
+    let p2 = 2.0_f32.powi(120);
+    let camera = Pinhole::try_new(f, 1.0, 0.0, 0.0)
+        .unwrap()
+        .try_with_distortion(Vec3::zeros(), Vector([0.0, p2]))
+        .unwrap();
+    let point = Vec3::new(2.0_f32.powi(-80), 0.0, 1.0);
+    // f x rounds away, but f p₂ x² = 1 exactly.
+    assert_eq!(camera.project(point).unwrap(), Vector([3.0, 0.0]));
+    let projection = camera.linearize(point).unwrap();
+    assert_eq!(projection.point_jacobian()[0], [6.0 / point[0], 0.0, -6.0]);
+    assert_eq!(projection.intrinsics_jacobian()[0][8], 3.0 / p2);
+}
+
+#[test]
+fn radial_derivatives_include_the_focal_length_before_rounding() {
+    for exponent in [-160, 160] {
+        let f = 2.0_f64.powi(-2 * exponent);
+        let x = 2.0_f64.powi(exponent);
+        let camera = Pinhole::try_new(f, 1.0, 0.0, 0.0).unwrap();
+        let projection = camera.linearize(Vec3::new(x, 0.0, 1.0)).unwrap();
+        assert_eq!(projection.intrinsics_jacobian()[0][6], 2.0_f64.powi(5 * exponent));
+    }
+}
+
+#[test]
+fn large_radial_coefficients_leave_the_optical_axis_unchanged() {
+    let camera = Pinhole::try_new(1.0_f32, 1.0, 0.0, 0.0).unwrap();
+    let distorted =
+        camera.try_with_distortion(Vec3::new(0.0, f32::MAX, 0.0), Vector::zeros()).unwrap();
+    assert_eq!(distorted.linearize(Vec3::unit(2)), camera.linearize(Vec3::unit(2)));
+}
+
+#[test]
+fn overflow_in_a_fixed_camera_block_leaves_the_point_jacobian_usable() {
+    let mut problem = Problem::new();
+    let camera = problem.add_variable(Pinhole::try_new(600.0_f32, 600.0, 0.0, 0.0).unwrap());
+    let point = problem.add_variable(Vec3::new(1e6, 0.0, 1.0));
+    let pose = problem.add_variable(Se3::IDENTITY);
+    problem.fix(camera);
+    problem.fix(pose);
+    problem.add_factor(Reprojection::try_new(camera, pose, point, Vector([6e8, 0.0])).unwrap());
+    assert!(LevenbergMarquardt::default().solve(&mut problem).converged());
+}
+
+#[test]
+fn overflow_in_fixed_geometry_leaves_the_camera_jacobian_usable() {
+    let mut problem = Problem::new();
+    let camera = problem.add_variable(camera());
+    let point = problem.add_variable(Vec3::new(0.0, 0.0, f64::MIN_POSITIVE));
+    let pose = problem.add_variable(Se3::IDENTITY);
+    problem.fix(point);
+    problem.fix(pose);
+    let measured = problem[camera].principal_point();
+    problem.add_factor(Reprojection::try_new(camera, pose, point, measured).unwrap());
+    assert!(LevenbergMarquardt::default().solve(&mut problem).converged());
+}
+
+#[test]
+fn a_subpixel_offset_remains_visible_in_the_residual_and_gradient() {
+    let mut problem = Problem::new();
+    let model = Pinhole::try_new(4096.0_f32, 4096.0, 4096.0, 0.0).unwrap();
+    let camera = problem.add_variable(model);
+    let pose = problem.add_variable(Se3::IDENTITY);
+    let point = problem.add_variable(Vec3::new(2.0_f32.powi(-25), 0.0, 1.0));
+    problem.fix(camera);
+    problem.fix(pose);
+    let measured = model.principal_point();
+    let factor = Reprojection::try_new(camera, pose, point, measured).unwrap();
+    // The offset is a quarter ulp of the principal point. Jᵀr has first entry ½.
+    assert_eq!(model.project(problem[point]).unwrap(), measured);
+    assert_eq!(factor.try_residual(problem.values()).unwrap(), Vector([2.0_f32.powi(-13), 0.0]));
+    problem.add_factor(factor);
+    let report = LevenbergMarquardt::default().solve(&mut problem);
+    assert!(report.converged() && report.successful_steps > 0, "{report:?}");
+}
+
+#[test]
+fn a_small_principal_point_remains_visible_beside_a_large_offset() {
+    let mut problem = Problem::new();
+    let camera = problem.add_variable(Pinhole::try_new(1.0_f64, 1.0, 1.0, 0.0).unwrap());
+    let pose = problem.add_variable(Se3::IDENTITY);
+    let x = 2.0_f64.powi(55);
+    let point = problem.add_variable(Vec3::new(x, 0.0, 1.0));
+    let factor = Reprojection::try_new(camera, pose, point, Vector([x, 0.0])).unwrap();
+    assert_eq!(factor.try_residual(problem.values()).unwrap(), Vector([1.0, 0.0]));
+}
+
+#[test]
+fn reprojection_preserves_depth_across_a_large_translation() {
+    fn check<S: liebe::Scalar>(distance: S) {
+        let mut problem = Problem::new();
+        let camera =
+            problem.add_variable(Pinhole::try_new(S::ONE, S::ONE, S::ZERO, S::ZERO).unwrap());
+        // R cycles (X,Y,Z) to (Z,X,Y). The translated point is exactly (0,0,1).
+        let rotation = So3::from_quaternion([S::HALF; 4]);
+        let pose = problem.add_variable(Se3::new(rotation, Vec3::new(S::ZERO, -distance, S::ZERO)));
+        let point = problem.add_variable(Vec3::new(distance, S::ONE, S::ZERO));
+        let factor = Reprojection::try_new(camera, pose, point, Vector::zeros()).unwrap();
+        assert_eq!(factor.try_residual(problem.values()), Ok(Vector::zeros()));
+        problem.add_factor(factor);
+        // A different depth in the Jacobian would invalidate this exact fit.
+        let report = LevenbergMarquardt::default().solve(&mut problem);
+        assert!(report.converged(), "{report:?}");
+    }
+    check(1e17_f64);
+    check(1e8_f32);
+}
+
+#[test]
+fn reprojection_preserves_a_coordinate_when_large_rotated_terms_cancel() {
+    let mut problem = Problem::new();
+    let distance = 2.0_f64.powi(60);
+    let camera = problem.add_variable(Pinhole::try_new(distance, 1.0, 0.0, 0.0).unwrap());
+    let rotation = So3::from_quaternion([0.0, 1.0, 1.0, 1.0]);
+    let pose = problem.add_variable(Se3::from_rotation(rotation));
+    let point = problem.add_variable(Vec3::new(1.0, distance, -distance));
+    let factor = Reprojection::try_new(camera, pose, point, Vector::zeros()).unwrap();
+    let residual = factor.try_residual(problem.values()).unwrap();
+    // A half turn around (1,1,1) gives X = −1/3 and Z = distance + 2/3.
+    // The depth correction is below 1 ulp. Allow rounding of R and the ratio.
+    assert!((residual[0] + 1.0 / 3.0).abs() < 4.0 * f64::EPSILON, "{residual:?}");
+}
+
+#[test]
+fn a_ray_that_rounds_to_zero_can_still_move_the_pixel() {
+    fn check<S: liebe::Scalar>() {
+        let camera = Pinhole::try_new(S::TWO, S::TWO, S::ZERO, S::ZERO).unwrap();
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let point = Vec3::new(tiny, -tiny, S::TWO);
+        // Dividing by Z first would round both coordinates to zero.
+        assert_eq!(camera.project(point).unwrap(), Vector([tiny, -tiny]));
+        assert_eq!(camera.linearize(point).unwrap().intrinsics_jacobian()[0][0], tiny);
+    }
+    check::<f32>();
+    check::<f64>();
+}

@@ -63,6 +63,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Avoid intermediate overflow and cancellation in camera projections and their Jacobians.
 - Screen nearly parallel wrist axes by their physical separation and verify analytic poses on the input chain.
 - Recover SP1 and SP2 angles for short radii near an axis.
 - DLS checks convergence inside the joint limits and recovers from singular undamped steps.
