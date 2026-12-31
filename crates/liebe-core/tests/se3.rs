@@ -135,9 +135,9 @@ proptest! {
 
     #[test]
     fn inverse_and_identity(g in any_se3()) {
-        prop_assert!(distance(g * g.inverse(), Se3::identity()) < 1e-13);
-        prop_assert!(distance(g.inverse() * g, Se3::identity()) < 1e-13);
-        prop_assert!(distance(g * Se3::identity(), g) < 1e-15);
+        prop_assert!(distance(g * g.inverse(), Se3::IDENTITY) < 1e-13);
+        prop_assert!(distance(g.inverse() * g, Se3::IDENTITY) < 1e-13);
+        prop_assert!(distance(g * Se3::IDENTITY, g) < 1e-15);
     }
 
     #[test]
@@ -228,7 +228,7 @@ proptest! {
 
     #[test]
     fn study_drift_stays_bounded(steps in proptest::collection::vec(twist(0.0..3.0), 64)) {
-        let g = steps.iter().fold(Se3::identity(), |g, &xi| g * Se3::exp(xi));
+        let g = steps.iter().fold(Se3::IDENTITY, |g, &xi| g * Se3::exp(xi));
         let [norm, beta] = g.motor().study_residuals();
         prop_assert!(norm.abs() < 1e-13 && beta.abs() < 1e-12);
         let [norm, beta] = g.normalized().motor().study_residuals();
@@ -248,8 +248,8 @@ fn sim3_tangent() -> impl Strategy<Value = Vector<f64, 7>> {
 
 #[test]
 fn identity_has_zero_log() {
-    assert_close!(Se3::<f64>::identity().log(), Vector::zeros(), 0.0);
-    assert_eq!(Se3::exp(Vector::<f64, 6>::zeros()), Se3::identity());
+    assert_close!(Se3::<f64>::IDENTITY.log(), Vector::zeros(), 0.0);
+    assert_eq!(Se3::exp(Vector::<f64, 6>::zeros()), Se3::IDENTITY);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use core::ops::Mul;
 
 use super::{Frame, In};
-use crate::{LieGroup, Se3, Vector};
+use crate::{LieGroup, Manifold, Scalar, Se3, Vector};
 
 /// A group element that re-expresses `Src` quantities in `Dst`: `x_Dst = T * x_Src`.
 ///
@@ -92,15 +92,12 @@ impl<Src: Frame, Dst: Frame, G> Transform<Src, Dst, G> {
     }
 }
 
-impl<F: Frame, G> Transform<F, F, G> {
+impl<F: Frame, S: Scalar, G, const D: usize> Transform<F, F, G>
+where
+    G: Manifold<Scalar = S, Tangent = Vector<S, D>> + LieGroup<D>,
+{
     /// The identity transform of `F`.
-    #[inline(always)]
-    pub fn identity<const D: usize>() -> Self
-    where
-        G: LieGroup<D>,
-    {
-        Transform::new(G::identity())
-    }
+    pub const IDENTITY: Self = Self::new(G::IDENTITY);
 }
 
 /// `ᶜT_B * ᴮT_A = ᶜT_A`.

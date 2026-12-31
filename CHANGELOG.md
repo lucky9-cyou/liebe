@@ -31,6 +31,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `LieGroup::identity()`, `Motor::identity()` and `Transform::identity()` → the associated constant `IDENTITY`.
+
 - Rust `liebe_solve::{Manifold, Tangent}` → `liebe_core::{Manifold, Tangent}`. Import `Manifold` for `boxplus` and `boxminus` on concrete groups. Implement it before implementing `LieGroup`.
 
 - Python `liebe.torch.se3_log` backward inverts the pose in closed form (`[[Rᵀ, −Rᵀp], [0, 1]]`) instead of a general `torch.linalg.inv`.

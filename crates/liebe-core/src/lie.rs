@@ -20,7 +20,7 @@ pub trait LieGroup<const DOF: usize>:
     Manifold<Tangent = Vector<<Self as Manifold>::Scalar, DOF>> + Mul<Output = Self>
 {
     /// The identity element.
-    fn identity() -> Self;
+    const IDENTITY: Self;
 
     /// The group inverse.
     fn inverse(&self) -> Self;

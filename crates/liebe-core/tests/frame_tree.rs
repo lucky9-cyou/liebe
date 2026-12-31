@@ -58,7 +58,7 @@ proptest! {
         let backward = s.tree.transform(s.camera, s.hand).unwrap();
         let roundtrip = backward.try_mul(forward).unwrap();
         prop_assert_eq!((roundtrip.src, roundtrip.dst), (s.hand, s.hand));
-        prop_assert!(distance(roundtrip.value, Se2::identity()) < TOL);
+        prop_assert!(distance(roundtrip.value, Se2::IDENTITY) < TOL);
     }
 
     #[test]
@@ -67,7 +67,7 @@ proptest! {
         let world_from_arm = s.tree.transform(s.arm, s.world).unwrap();
         prop_assert!(distance(world_from_arm.value, world_from_base * base_from_arm) < TOL);
         let base_from_base = s.tree.transform(s.base, s.base).unwrap();
-        prop_assert!(distance(base_from_base.value, Se2::identity()) < TOL);
+        prop_assert!(distance(base_from_base.value, Se2::IDENTITY) < TOL);
     }
 
     #[test]
@@ -84,7 +84,7 @@ proptest! {
 
 #[test]
 fn mismatched_frames_are_rejected() {
-    let s = scene([Se2::identity(); 4]);
+    let s = scene([Se2::IDENTITY; 4]);
     let hand_in_camera = s.tree.transform(s.hand, s.camera).unwrap();
     let base_in_world = s.tree.transform(s.base, s.world).unwrap();
     assert_eq!(
@@ -101,7 +101,7 @@ fn mismatched_frames_are_rejected() {
 
 #[test]
 fn disconnected_and_unknown_frames_are_errors() {
-    let s = scene([Se2::identity(); 4]);
+    let s = scene([Se2::IDENTITY; 4]);
     assert_eq!(
         s.tree.transform(s.hand, s.elsewhere),
         Err(FrameError::Disconnected { src: s.hand, dst: s.elsewhere }),
@@ -111,7 +111,7 @@ fn disconnected_and_unknown_frames_are_errors() {
 
 #[test]
 fn names_parents_and_updates() {
-    let mut s = scene([Se2::identity(); 4]);
+    let mut s = scene([Se2::IDENTITY; 4]);
     assert_eq!(s.tree.find("arm"), Some(s.arm));
     assert_eq!(s.tree.name(s.hand), Ok("hand"));
     assert_eq!(s.tree.parent(s.hand), Ok(Some(s.arm)));

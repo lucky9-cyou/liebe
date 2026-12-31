@@ -21,6 +21,12 @@ fn close(a: Vector<f64, 2>, b: Vector<f64, 2>) -> bool {
 }
 
 #[test]
+fn tagged_identity_is_a_constant() {
+    const IDENTITY: T<World, World> = T::IDENTITY;
+    assert_eq!(IDENTITY.into_inner(), Se2::IDENTITY);
+}
+
+#[test]
 fn wrappers_are_zero_cost() {
     assert_eq!(size_of::<T<Camera, World>>(), size_of::<Se2>());
     assert_eq!(align_of::<T<Camera, World>>(), align_of::<Se2>());
@@ -29,7 +35,7 @@ fn wrappers_are_zero_cost() {
 
 #[test]
 fn debug_names_the_frames() {
-    let t = T::<Camera, World>::new(Se2::identity());
+    let t = T::<Camera, World>::new(Se2::IDENTITY);
     assert!(format!("{t:?}").starts_with("Camera → World: "));
     let p: P<Hand> = Vector([1.0, 2.0]).in_frame();
     assert!(format!("{p:?}").ends_with(" in Hand"));
@@ -69,7 +75,7 @@ proptest! {
         prop_assert!(close(roundtrip.into_inner(), p_camera.into_inner()));
 
         let identity = camera_from_world * world_from_camera;
-        prop_assert!(distance(identity.into_inner(), Se2::identity()) < TOL);
+        prop_assert!(distance(identity.into_inner(), Se2::IDENTITY) < TOL);
     }
 
     #[test]

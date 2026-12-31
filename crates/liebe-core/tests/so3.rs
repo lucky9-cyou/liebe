@@ -68,8 +68,8 @@ proptest! {
 
     #[test]
     fn inverse_and_identity(r in any_rotation()) {
-        assert!(rotation_distance(r * r.inverse(), So3::identity()) < 1e-14);
-        assert!(rotation_distance(r * So3::identity(), r) < 1e-14);
+        assert!(rotation_distance(r * r.inverse(), So3::IDENTITY) < 1e-14);
+        assert!(rotation_distance(r * So3::IDENTITY, r) < 1e-14);
     }
 
     #[test]

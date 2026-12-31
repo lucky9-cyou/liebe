@@ -67,9 +67,7 @@ impl Manifold for Se2 {
 }
 
 impl LieGroup<3> for Se2 {
-    fn identity() -> Self {
-        Se2 { theta: 0.0, t: Vector::zeros() }
-    }
+    const IDENTITY: Self = Self { theta: 0.0, t: Vector([0.0; 2]) };
 
     fn inverse(&self) -> Self {
         Se2 { theta: -self.theta, t: -Se2::rotate(-self.theta, self.t) }

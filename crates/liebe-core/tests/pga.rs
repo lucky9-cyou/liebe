@@ -414,8 +414,8 @@ proptest! {
     #[test]
     fn inverse_is_the_two_sided_inverse(m in any_even()) {
         prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
-        assert_close!((m * m.inverse()).mv(), Motor::identity().mv(), 1e-10);
-        assert_close!((m.inverse() * m).mv(), Motor::identity().mv(), 1e-10);
+        assert_close!((m * m.inverse()).mv(), Motor::IDENTITY.mv(), 1e-10);
+        assert_close!((m.inverse() * m).mv(), Motor::IDENTITY.mv(), 1e-10);
     }
 
     #[test]
@@ -461,7 +461,7 @@ proptest! {
 #[test]
 fn study_residual_stays_tiny_after_ten_thousand_compositions() {
     let step = Motor::exp(Bivector::new(Vec3::new(0.3, -0.2, 0.5), Vec3::new(0.7, 0.1, -0.4)));
-    let mut m = Motor::identity();
+    let mut m = Motor::IDENTITY;
     for _ in 0..10_000 {
         m = m * step;
     }

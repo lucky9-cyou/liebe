@@ -139,9 +139,9 @@ proptest! {
 
     #[test]
     fn inverse_and_identity(g in any_sim3()) {
-        prop_assert!(distance(g * g.inverse(), Sim3::identity()) < 1e-12);
-        prop_assert!(distance(g.inverse() * g, Sim3::identity()) < 1e-12);
-        prop_assert!(distance(g * Sim3::identity(), g) < 1e-15);
+        prop_assert!(distance(g * g.inverse(), Sim3::IDENTITY) < 1e-12);
+        prop_assert!(distance(g.inverse() * g, Sim3::IDENTITY) < 1e-12);
+        prop_assert!(distance(g * Sim3::IDENTITY, g) < 1e-15);
     }
 
     #[test]
@@ -174,8 +174,8 @@ proptest! {
 
 #[test]
 fn identity_has_zero_log() {
-    assert_close!(Sim3::<f64>::identity().log(), Vector::zeros(), 0.0);
-    assert_eq!(Sim3::exp(Vector::<f64, 7>::zeros()), Sim3::identity());
+    assert_close!(Sim3::<f64>::IDENTITY.log(), Vector::zeros(), 0.0);
+    assert_eq!(Sim3::exp(Vector::<f64, 7>::zeros()), Sim3::IDENTITY);
 }
 
 #[test]

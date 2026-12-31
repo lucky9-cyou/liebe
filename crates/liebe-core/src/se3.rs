@@ -24,7 +24,7 @@ pub struct Se3<S: Scalar>(Motor<S>);
 
 impl<S: Scalar> Se3<S> {
     /// The identity motion.
-    pub const IDENTITY: Self = Self(Motor::identity());
+    pub const IDENTITY: Self = Self(Motor::IDENTITY);
 
     /// The motion `p ↦ R p + t`.
     #[inline]
@@ -76,10 +76,7 @@ impl<S: Scalar> Se3<S> {
 }
 
 impl<S: Scalar> LieGroup<6> for Se3<S> {
-    #[inline(always)]
-    fn identity() -> Self {
-        Self::IDENTITY
-    }
+    const IDENTITY: Self = Self::IDENTITY;
 
     /// `M⁻¹ = M̃` for a unit motor.
     #[inline(always)]

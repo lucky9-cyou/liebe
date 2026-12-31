@@ -34,8 +34,8 @@
 //! # use liebe_core::{LieGroup, Se3};
 //! # use liebe_core::frames::{frames, Transform};
 //! # frames!(World, Camera, Hand);
-//! let world_from_camera: Transform<Camera, World> = Transform::new(Se3::identity());
-//! let camera_from_hand: Transform<Hand, Camera> = Transform::new(Se3::identity());
+//! let world_from_camera: Transform<Camera, World> = Transform::new(Se3::IDENTITY);
+//! let camera_from_hand: Transform<Hand, Camera> = Transform::new(Se3::IDENTITY);
 //! let wrong = camera_from_hand * world_from_camera;
 //! ```
 //!
@@ -45,7 +45,7 @@
 //! # use liebe_core::{LieGroup, Se3};
 //! # use liebe_core::frames::{frames, Point, Transform};
 //! # frames!(World, Camera, Hand);
-//! let world_from_camera: Transform<Camera, World> = Transform::new(Se3::identity());
+//! let world_from_camera: Transform<Camera, World> = Transform::new(Se3::IDENTITY);
 //! let p_hand = Point::<Hand>::new(liebe_core::Point::new(0.0, 0.0, 0.1));
 //! let wrong = world_from_camera * p_hand;
 //! ```

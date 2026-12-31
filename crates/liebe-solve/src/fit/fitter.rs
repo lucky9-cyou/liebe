@@ -42,7 +42,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     /// A fitter for a spline on `knots`, with every control point at the identity.
     pub fn new(knots: Knots<G::Scalar>) -> Self {
         let mut problem = Problem::new();
-        let points = (0..knots.count()).map(|_| problem.add_variable(G::identity())).collect();
+        let points = (0..knots.count()).map(|_| problem.add_variable(G::IDENTITY)).collect();
         Self { knots, problem, points, poses: Vec::new(), initialized: false }
     }
 

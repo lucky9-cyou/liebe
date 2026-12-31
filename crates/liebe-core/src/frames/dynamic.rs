@@ -185,7 +185,7 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     where
         G: LieGroup<D>,
     {
-        self.push(Node { name: name.into(), parent: None, depth: 0, to_parent: G::identity() })
+        self.push(Node { name: name.into(), parent: None, depth: 0, to_parent: G::IDENTITY })
     }
 
     /// Adds a child of `parent`, placed by `ᵖᵃʳᵉⁿᵗT_child`.
@@ -252,7 +252,7 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
         G: LieGroup<D>,
     {
         let depth = self.node(frame)?.depth;
-        Ok(Climber { frame, depth, ancestor_from_start: G::identity() })
+        Ok(Climber { frame, depth, ancestor_from_start: G::IDENTITY })
     }
 
     fn node(&self, frame: FrameId) -> Result<&Node<G>, FrameError> {

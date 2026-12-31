@@ -65,10 +65,7 @@ impl<S: Scalar> Sim3<S> {
 }
 
 impl<S: Scalar> LieGroup<7> for Sim3<S> {
-    #[inline(always)]
-    fn identity() -> Self {
-        Self::IDENTITY
-    }
+    const IDENTITY: Self = Self::IDENTITY;
 
     /// `(R, t, s)⁻¹ = (Rᵀ, −Rᵀt/s, 1/s)`.
     #[inline]

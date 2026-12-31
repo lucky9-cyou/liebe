@@ -130,10 +130,7 @@ impl<S: Scalar> So3<S> {
 }
 
 impl<S: Scalar> LieGroup<3> for So3<S> {
-    #[inline(always)]
-    fn identity() -> Self {
-        Self::IDENTITY
-    }
+    const IDENTITY: Self = Self::IDENTITY;
 
     /// `q* = (w, −u)`.
     #[inline(always)]

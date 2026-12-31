@@ -197,11 +197,7 @@ impl<S: Scalar> Point<S> {
 
 impl<S: Scalar> Motor<S> {
     /// The identity motor.
-    #[inline(always)]
-    pub const fn identity() -> Self {
-        let o = S::ZERO;
-        Self { p1: [S::ONE, o, o, o], p2: [o, o, o, o] }
-    }
+    pub const IDENTITY: Self = Self { p1: [S::ONE, S::ZERO, S::ZERO, S::ZERO], p2: [S::ZERO; 4] };
 
     /// The motor `s + b·e_jk + c e0123 + m·e0i`.
     #[inline(always)]
