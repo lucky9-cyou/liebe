@@ -62,18 +62,22 @@ impl<S: Scalar> So3<S> {
         self.q
     }
 
-    /// The rotation matrix `R`.
+    /// The rotation matrix `R = I + 2w[u]× + 2[u]×²`, entry by entry.
+    ///
+    /// Products are taken against the doubled components `2x, 2y, 2z`, so no entry needs
+    /// its own factor of two.
     #[inline]
     pub fn matrix(&self) -> Mat3<S> {
         let [w, x, y, z] = self.q;
-        let (xx, yy, zz) = (x * x, y * y, z * z);
-        let (xy, xz, yz) = (x * y, x * z, y * z);
-        let (wx, wy, wz) = (w * x, w * y, w * z);
-        let (one, two) = (S::ONE, S::TWO);
+        let [x2, y2, z2] = [x + x, y + y, z + z];
+        let (xx, yy, zz) = (x * x2, y * y2, z * z2);
+        let (xy, xz, yz) = (x * y2, x * z2, y * z2);
+        let (wx, wy, wz) = (w * x2, w * y2, w * z2);
+        let one = S::ONE;
         Matrix([
-            [one - two * (yy + zz), two * (xy - wz), two * (xz + wy)],
-            [two * (xy + wz), one - two * (xx + zz), two * (yz - wx)],
-            [two * (xz - wy), two * (yz + wx), one - two * (xx + yy)],
+            [one - (yy + zz), xy - wz, xz + wy],
+            [xy + wz, one - (xx + zz), yz - wx],
+            [xz - wy, yz + wx, one - (xx + yy)],
         ])
     }
 
