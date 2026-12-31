@@ -7,6 +7,18 @@ use liebe::{Matrix, Scalar, Vector};
 use super::{ClosureError, Equation};
 use crate::global::binary_scale;
 
+/// Largest power of two no greater than the peak of a nonzero row.
+fn row_scale<S: Scalar>(peak: S) -> S {
+    let peak = peak.to_f64();
+    // Direct division needs no finite reciprocal. Rounding a subnormal
+    // peak up to MIN_POSITIVE can overflow the angular weight of a short rod.
+    if peak.is_subnormal() {
+        S::lit(binary_scale([peak / f64::MIN_POSITIVE]) * f64::MIN_POSITIVE)
+    } else {
+        S::lit(binary_scale([peak]))
+    }
+}
+
 /// Orthonormal rows spanning `C` and the minimum-norm solution of `C q̈ = −Ċ q̇`.
 #[derive(Debug)]
 pub(super) struct Basis<S, const N: usize> {
@@ -43,7 +55,7 @@ impl<S: Scalar, const N: usize> Row<S, N> {
     fn rescale_pivot(&mut self) -> usize {
         let column = (1..N)
             .fold(0, |k, j| if self.jacobian[j].abs() > self.jacobian[k].abs() { j } else { k });
-        let scale = S::lit(binary_scale([self.jacobian[column].abs().to_f64()]));
+        let scale = row_scale(self.jacobian[column].abs());
         self.jacobian = self.jacobian.map(|x| x / scale);
         self.rhs /= scale;
         self.slide *= scale;
@@ -74,7 +86,7 @@ impl<S: Scalar, const N: usize> Row<S, N> {
         for row in resolved() {
             // A binary scale preserves cancellations between rows. Dividing
             // curvature by a tiny loop length instead could overflow.
-            let magnitude = S::lit(binary_scale([row.jacobian.max_abs().to_f64()]));
+            let magnitude = row_scale(row.jacobian.max_abs());
             remaining.push(Self {
                 jacobian: row.jacobian.map(|x| x / magnitude),
                 rhs: -row.curvature / magnitude,

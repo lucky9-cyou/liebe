@@ -122,6 +122,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Projection handles a subnormal slide coefficient on a very short rod. Test the exact tangent projector against zero and unit blocks.
 - DLS applies relative tolerances without requiring the unscaled target or joint norm to fit. Regress zero and subnormal tolerances at large finite coordinates.
 - Scale extreme Lanczos starts before normalization. Regression tests check unit vectors, Ritz values and residuals over the full exponent range.
 - LM tests accepted and undamped step lengths with a scaled norm. Regression cases cover underflow and overflow in both precisions.

@@ -309,6 +309,32 @@ fn a_shallow_rod_angle_preserves_a_small_but_resolved_constraint() {
 }
 
 #[test]
+fn a_subnormal_rod_derivative_locks_the_slide_and_leaves_the_rotation_free() {
+    fn check<S: Scalar>(length: S, slope: S) {
+        let mut tree = Tree::new();
+        let x = Vec3::unit(0);
+        let axis = Vector([slope, S::ONE, S::ZERO]);
+        let slide = tree.add(None, Screw::prismatic(axis), Se3::IDENTITY).unwrap();
+        let home = Se3::from_translation(x * length);
+        let rotor = tree.add(None, Screw::revolute(x, Vec3::zeros()), home).unwrap();
+        let mut chain = ClosedChain::<_, 2>::new(&tree);
+        chain.add_rod(slide, Vec3::zeros(), rotor, Vec3::zeros(), length).unwrap();
+
+        // C = [−slope, 0] because rotation about the rod fixes its endpoint.
+        let q = Vector::zeros();
+        assert_eq!(chain.linearize(&q).unwrap()[0].jacobian(), Vector([-slope, S::ZERO]));
+        let spin = Vector::unit(1);
+        assert_eq!(chain.projector(&q), Ok(spin.outer(&spin)), "{length:?}, {slope:?}");
+    }
+
+    check(1e-300_f64, 1e-320);
+    // The PGA bivector stores half the twist, so two subnormal units
+    // are the smallest slope that survives the frame change.
+    check(f64::MIN_POSITIVE, f64::from_bits(2));
+    check(f32::MIN_POSITIVE, f32::from_bits(2));
+}
+
+#[test]
 fn dynamics_clones_reuse_independent_workspaces_after_an_open_loop() {
     let mechanism = perpendicular_slides(2.0);
     let inertias = [SpatialInertia::point(1.0, Vec3::zeros()); 2];
