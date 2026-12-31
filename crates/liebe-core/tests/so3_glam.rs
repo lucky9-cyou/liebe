@@ -4,11 +4,12 @@
 //! a few f32 ulps of the truth, which is a stronger statement than agreeing with glam.
 
 mod common;
+pub mod reference;
 
-use common::*;
 use glam::{DQuat, DVec3, Mat3 as GMat3, Quat, Vec3 as GVec3};
 use liebe_core::{LieGroup, Matrix, So3, Vector};
 use proptest::prelude::*;
+use reference::*;
 
 /// `k` f32 ulps at magnitude 1, as an f64.
 fn ulps32(k: f64) -> f64 {
@@ -58,19 +59,7 @@ proptest! {
     /// `‖u‖ ≥ 1e-6` (glam snaps smaller rotations to zero).
     #[test]
     fn log_f32(q in quaternion()) {
-        let q = if q[0] < 0.0 { q.map(|x| -x) } else { q };
-        let q32 = narrow(q);
-        let truth = So3::<f64>::from_quaternion(widen(q32)).log();
-        let ours = Vector(widen(So3::<f32>::from_quaternion(q32).log().0));
-        let scale = truth.norm().max(1e-30);
-        assert_close((ours - truth).0.map(|x| x / scale), [0.0; 3], ulps32(8.0));
-        if Vector(widen([q32[1], q32[2], q32[3]])).norm() >= 1e-6 {
-            let theirs = Vector(widen(quat(q32).to_scaled_axis().to_array()));
-            // At the half turn both axis signs are valid logarithms; glam keeps the sign of
-            // `u`, liebe makes the first nonzero component positive.
-            let theirs = if ours.dot(&theirs) < 0.0 { -theirs } else { theirs };
-            assert_close((ours - theirs).0.map(|x| x / scale), [0.0; 3], ulps32(16.0));
-        }
+        check_log(q);
     }
 
     /// f32 composition and action agree with glam and with the f64 truth.
@@ -137,4 +126,25 @@ proptest! {
 
 fn flat32(m: &liebe_core::Mat3<f32>) -> [f32; 9] {
     core::array::from_fn(|k| m[k / 3][k % 3])
+}
+
+fn check_log(q: [f64; 4]) {
+    let q = if q[0] < 0.0 { q.map(|x| -x) } else { q };
+    let q32 = narrow(q);
+    let truth = So3::<f64>::from_quaternion(widen(q32)).log();
+    let ours = Vector(widen(So3::<f32>::from_quaternion(q32).log().0));
+    let scale = truth.norm().max(1e-30);
+    assert_close((ours - truth).0.map(|x| x / scale), [0.0; 3], ulps32(8.0));
+    if Vector(widen([q32[1], q32[2], q32[3]])).norm() >= 1e-6 {
+        let theirs = Vector(widen(quat(q32).to_scaled_axis().to_array()));
+        // At the half turn both axis signs are valid logarithms; glam keeps the sign of
+        // `u`, liebe makes the first nonzero component positive.
+        let theirs = if ours.dot(&theirs) < 0.0 { -theirs } else { theirs };
+        assert_close((ours - theirs).0.map(|x| x / scale), [0.0; 3], ulps32(16.0));
+    }
+}
+
+#[test]
+fn log_f32_agrees_up_to_sign_at_negative_axis_half_turn() {
+    check_log([0.0, -1.0, 0.0, 0.0]);
 }

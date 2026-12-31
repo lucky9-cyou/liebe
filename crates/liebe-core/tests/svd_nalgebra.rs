@@ -4,10 +4,11 @@
 //! values are compared relative to `σ₁`, never relative to the small ones.
 
 mod common;
+pub mod reference;
 
-use common::*;
 use liebe_core::{Mat3, Matrix, Vector};
 use proptest::prelude::*;
+use reference::*;
 
 /// Matrices that stress an SVD: generic, rank 2/1/0, repeated singular values, and
 /// entries spanning twelve decades.

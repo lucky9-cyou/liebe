@@ -23,10 +23,6 @@ liebe-core = { workspace = true, features = ["alloc"] }
 [dev-dependencies]
 proptest.workspace = true
 serde_json.workspace = true
-# Differential tests (tests/*_nalgebra.rs, tests/so3_glam.rs). Exact pins: a reference
-# library changing its rounding must not move our baselines.
-nalgebra = "=0.34.2"
-glam = "=0.30.10"
 criterion = { version = "=0.8.2", default-features = false }
 
 [[bench]]

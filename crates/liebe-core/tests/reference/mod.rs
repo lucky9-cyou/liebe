@@ -1,11 +1,13 @@
 //! Conversions between liebe and the reference libraries, input strategies and tolerances.
-#![allow(dead_code)]
 
 use core::f64::consts::PI;
 
 use liebe_core::{Mat3, Matrix, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
+
+pub use crate::common::unit_axis;
+use crate::common::{nan_max, stress_angle};
 
 /// `k` units in the last place at magnitude 1, the unit every tolerance here is stated in.
 pub const fn ulps(k: f64) -> f64 {
@@ -17,6 +19,12 @@ pub const fn ulps(k: f64) -> f64 {
 pub fn assert_close<const N: usize>(a: [f64; N], b: [f64; N], tol: f64) {
     let err = (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, nan_max);
     assert!(err <= tol, "|a − b|∞ = {err:e} > {tol:e}\n  a = {a:?}\n  b = {b:?}");
+}
+
+/// Asserts `|a − b| ≤ tol · scale` component-wise.
+#[track_caller]
+pub fn assert_relative(a: Vec3<f64>, b: Vec3<f64>, scale: f64, tol: f64) {
+    assert_close((a - b).0.map(|x| x / scale), [0.0; 3], tol);
 }
 
 /// Asserts that two quaternions `[w, x, y, z]` are the same rotation: equal up to `q ≡ −q`.
@@ -85,31 +93,9 @@ pub fn left_jacobian_series(omega: &na::Vector3<f64>) -> na::Matrix3<f64> {
 
 // ---- Strategies ----------------------------------------------------------------------------
 
-/// A unit 3-vector (normalized from a cube).
-pub fn unit_axis() -> impl Strategy<Value = Vec3<f64>> {
-    proptest::array::uniform3(-1.0..=1.0f64)
-        .prop_map(Vector)
-        .prop_filter("nonzero", |v| v.norm() > 1e-3)
-        .prop_map(|v| v.normalized())
-}
-
-/// Angles that stress every branch: zero, tiny, both series switches of `liebe_core::series`
-/// (1e-4 and 0.1 in f64), the generic range, and the approach to `π`.
-pub fn stress_angle() -> impl Strategy<Value = f64> {
-    prop_oneof![
-        Just(0.0),
-        1e-12..1e-7,
-        9e-5..1.1e-4,
-        9e-2..1.1e-1,
-        0.0..PI,
-        (PI - 1e-6)..PI,
-        Just(PI),
-    ]
-}
-
 /// A rotation vector `θ · axis` with `θ` from [`stress_angle`].
 pub fn rotation_vector() -> impl Strategy<Value = Vec3<f64>> {
-    (unit_axis(), stress_angle()).prop_map(|(axis, theta)| axis * theta)
+    crate::common::rotation_vector(stress_angle())
 }
 
 /// Shrinks `ω` onto `θ ≤ π − 1e-9`, where `log` is single-valued, keeping its direction.
@@ -146,9 +132,4 @@ pub fn magnitude() -> impl Strategy<Value = f64> {
 /// A vector with direction uniform-ish and length from [`magnitude`].
 pub fn wide_vector() -> impl Strategy<Value = Vec3<f64>> {
     (unit_axis(), magnitude()).prop_map(|(axis, r)| axis * r)
-}
-
-/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
-pub fn nan_max(m: f64, x: f64) -> f64 {
-    if x.is_nan() || x > m { x } else { m }
 }

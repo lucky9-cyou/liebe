@@ -11,8 +11,8 @@
 //! (`x ∧ !x = e0123`), `*` geometric product where it closes on the types, and
 //! `motor * x` the sandwich `M x M̃`. Reflections are [`Reflect::reflect`].
 //!
-//! The expanded formulas are derived by `tools/derive_pga.py` and checked against a generic
-//! 16-component product in `tests/pga.rs`.
+//! `proofs/gen/pga.py` generates the full product tables checked by Lean. The expanded Rust
+//! formulas are tested against those tables and an independent 16-component product.
 
 mod motor;
 mod ops;

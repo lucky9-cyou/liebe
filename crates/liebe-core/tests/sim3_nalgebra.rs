@@ -4,11 +4,12 @@
 //! up to 10⁶), since absolute ulps are meaningless across twelve decades.
 
 mod common;
+pub mod reference;
 
-use common::*;
-use liebe_core::{LieGroup, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, Sim3, So3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
+use reference::*;
 
 /// A similarity transform with scale and translation spanning twelve decades.
 fn similarity() -> impl Strategy<Value = Sim3<f64>> {
@@ -23,12 +24,6 @@ fn na_similarity(g: &Sim3<f64>) -> na::Similarity3<f64> {
         unit_quaternion(g.rotation().quaternion()),
         g.scale(),
     )
-}
-
-/// Asserts `|a − b| ≤ tol · scale` component-wise.
-#[track_caller]
-fn assert_relative(a: Vec3<f64>, b: Vec3<f64>, scale: f64, tol: f64) {
-    assert_close((a - b).0.map(|x| x / scale), [0.0; 3], tol);
 }
 
 /// `[[σI + [ω]×, v], [0, 0]]`, the 4 × 4 matrix of `ζ = [v; ω; σ]` in `sim(3)`.
@@ -89,16 +84,7 @@ proptest! {
     /// reference itself is only good to `O(1 + |σ| + θ)` ulps; the tolerance scales with it.
     #[test]
     fn exp_matches_the_matrix_exponential(zeta in tangent()) {
-        let g = Sim3::exp(zeta);
-        let reference = algebra_matrix(&zeta).exp();
-        let s_r = mat(&reference.fixed_view::<3, 3>(0, 0).into_owned());
-        let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
-        let s = g.scale();
-        let norm = 1.0 + zeta[6].abs() + Vector([zeta[3], zeta[4], zeta[5]]).norm();
-        let tol = ulps(16.0) * norm;
-        assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * s.max(1.0));
-        let v_norm = Vector([zeta[0], zeta[1], zeta[2]]).norm();
-        assert_relative(g.translation(), t, v_norm * s.max(1.0), tol);
+        check_exponential(zeta);
     }
 
     /// f32 `exp` stays within a few f32 ulps of the f64 result, including across the
@@ -134,4 +120,23 @@ proptest! {
         assert_close(v_error, [0.0; 3], tol);
         assert_close([back[3], back[4], back[5], back[6]], [zeta[3], zeta[4], zeta[5], zeta[6]], tol);
     }
+}
+
+fn check_exponential(zeta: Vector<f64, 7>) {
+    let g = Sim3::exp(zeta);
+    let reference = algebra_matrix(&zeta).exp();
+    let s_r = mat(&reference.fixed_view::<3, 3>(0, 0).into_owned());
+    let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
+    let s = g.scale();
+    let norm = 1.0 + zeta[6].abs() + Vector([zeta[3], zeta[4], zeta[5]]).norm();
+    let tol = ulps(16.0) * norm;
+    assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * s.max(1.0));
+    let v_norm = Vector([zeta[0], zeta[1], zeta[2]]).norm();
+    assert_relative(g.translation(), t, v_norm * s.max(1.0), tol);
+}
+
+/// A large scale and a rotation parallel to the translation stress the Padé comparison.
+#[test]
+fn exponential_preserves_the_axis_of_a_large_similarity() {
+    check_exponential(Vector([0.0, 0.0, -1.0, 0.0, 0.0, -0.10766124951852045, 13.394739633044097]));
 }

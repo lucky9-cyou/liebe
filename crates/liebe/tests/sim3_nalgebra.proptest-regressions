@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 13bee6e4d376f859e9712346b38967efc57bae4c908cbd8a4034a484fcd93407 # shrinks to zeta = Vector([0.0, 0.0, -1.0, 0.0, 0.0, -0.10766124951852045, 13.394739633044097])

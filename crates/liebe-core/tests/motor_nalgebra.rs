@@ -2,11 +2,12 @@
 //! exponential.
 
 mod common;
+pub mod reference;
 
-use common::*;
 use liebe_core::{Bivector, Motor, Point, So3, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
+use reference::*;
 
 /// A unit motor and the same rigid motion in nalgebra.
 fn rigid_motion() -> impl Strategy<Value = (Motor<f64>, na::Isometry3<f64>)> {
@@ -19,12 +20,6 @@ fn rigid_motion() -> impl Strategy<Value = (Motor<f64>, na::Isometry3<f64>)> {
 /// `motor * p` on a Euclidean point, back in Cartesian coordinates.
 fn act(m: &Motor<f64>, p: Vec3<f64>) -> Vec3<f64> {
     (*m * Point::new(p[0], p[1], p[2])).xyz()
-}
-
-/// Asserts `|a − b| ≤ tol · scale` component-wise.
-#[track_caller]
-fn assert_relative(a: Vec3<f64>, b: Vec3<f64>, scale: f64, tol: f64) {
-    assert_close((a - b).0.map(|x| x / scale), [0.0; 3], tol);
 }
 
 /// `[[[ω]×, v], [0, 0]]`, the 4 × 4 matrix of `ξ = [v; ω]` in `se(3)`.

@@ -11,14 +11,10 @@ Before 1.0, a minor version bump may contain breaking changes.
 ### Added
 
 - Core geometry and rotation types have runnable examples. The Rust guide in the README runs as a doctest. Crate documentation now lists each feature, checked input and panic condition.
-
 - `Rot6D` and `Rot9D` are available at the roots of `liebe_core` and `liebe`.
-
 - The shared `liebe_core::numeric::central_difference` computes Jacobians in local coordinates. `check::max_jacobian_error` now propagates NaN.
-
 - `So3::try_from_quaternion`, `Se3::try_from_motor` and `Sim3::try_new` return `None` for invalid inputs. Quaternion normalization accepts finite nonzero values across the scalar range.
-
-- Checked spline queries: `CubicSpline::try_evaluate`/`try_sample`, `SplitSe3Spline::try_evaluate`/`try_sample` and `Knots::try_locate` return `None` outside the domain or for NaN in every build; the plain queries keep their debug-panic / release-clamp behaviour, now documented in one place in the `spline` module docs.
+- Checked spline queries: `CubicSpline::try_evaluate`/`try_sample`, `SplitSe3Spline::try_evaluate`/`try_sample` and `Knots::try_locate` return `None` outside the domain or for NaN in every build. The plain queries keep their debug-panic / release-clamp behaviour, now documented in one place in the `spline` module docs.
 - `IkProblem::solve_with(q0, &mut LevenbergMarquardt<_, L>)` runs IK on any linear-solver backend (e.g. `SparseLdlt`, `FaerCholesky` for large trees); `solve` keeps the dense default.
 - MIT license (`LICENSE`, `license = "MIT"` in every crate and the Python package).
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
@@ -36,67 +32,45 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe_solve::ik::General6R`: every inverse kinematics solution (up to 16) of an arm of six revolute joints in general position, by a parameter homotopy from a stored generic member in multiprojective coordinates; 48 paths per query, re-routed when a path fails or two collide, each solution verified against forward kinematics.
 - `liebe_core::cga` (feature `cga`, on by default; forwarded by `liebe`): 3D conformal geometric algebra `R(4,1)` on the null basis. Points, spheres (real and imaginary), planes, circles, lines, point pairs and OPNS spheres; `^` intersects, `&` joins through points, `!` dualizes; `cga::Motor` (translators, rotors), `cga::Similarity` (plus dilators) and general `cga::Versor` sandwiches; sphere inversion; point-pair, circle and sphere read-back; `cga::Local` for precision far from the origin. Explicit bridges: `From` for planes, lines and motors with PGA, `TryFrom<pga::Point>` (ideal points have no embedding), `Se3 → cga::Motor`, `Sim3 ↔ cga::Similarity`. CGA types are never re-exported at the crate root.
 - Lean: `R(4,1)` product table pinned by associativity, the bilinear form, the basis words and `I² = −1`; conformal points, translators and dilators proven; `cga_products`, `cga_sandwich` and `cga_geometry` oracle fixtures (72 cases) replayed bit-exactly by `tests/cga_oracle.rs`.
-
-### Changed
-
-- Python `rot.matrix_to_rot6d` → `rot.rot6d_from_matrix`, `pga.transform_*` → `pga.act_*`, `sim3.from_parts` / `se3.from_parts` → `new`, `pga.from_rotation_translation` → `pga.motor_new`, PyTorch `so3_exp` / `so3_log` → `so3_exp_matrix` / `so3_log_matrix`. NumPy SO(3) operations and `se3.act` use Rust batch kernels. `se3.act` now follows PGA rounding. Strided input and extreme quaternion scales are handled explicitly.
-
-- `Options` / `Summary` / `Termination` → `LmOptions` / `LmSummary` / `LmTermination`. Import `Loss` and LM options from `liebe_solve`, fitters from `fit`. `sparsity` → `pattern`, `GoalError` → `GoalResidual`, `IkProblem::target` → `pose`, `PositiveScalar::get` → `value`, `S2::get` → `direction`. `LinearSolver::factorizations` now includes dense solves. The solver uses `liebe` for all core types.
-
-- `CubicSpline::on` and `SplitSe3Spline::on` → `new(knots, …)`. `Knot` → `SegmentTime`, `count` → `point_count` and `segment_count`. `jacobians` → `pose_jacobians`, motion blocks → `velocity_jacobians` / `acceleration_jacobians`, `SplitLinearization.rotation` → `rotation_jacobians`. Split `velocity`, `acceleration`, `proper_acceleration`, `rotation()` → `linear_velocity`, `linear_acceleration`, `specific_force`, `attitude()`. Typed tracks and fitters preserve source and destination frames. Added `So3Spline`, `Se3Spline`, `Sim3Spline`, and `SplitSegment`.
-
-- `Chain::tree` → `to_tree`, `Tree::add` → `Result<JointId, TreeError>`, `JointId.0` → `index()`, `Screw.0` → `twist()`, `screw.transported(&g)` → `g * screw`. `Structure` → `StructureError`, `IkReport.converged` → `converged()`. `IkOptions` uses `translation_damping`, `rotation_damping`, `translation_tolerance`, `rotation_tolerance` and `step_tolerance`. `Tree::kinematics` shares body Jacobians with IK. `FramedChain` checks tip and base frames. In dynamics `Wrench` → `ExternalLoad`, `Spatial` → `Twist` or `Wrench`, `SpatialInertia::matrix` → `to_matrix`, `inertia.transported(&g)` → `g * inertia`.
-
-- `Transform<Src, Dst, G>` → `Transform<Dst, Src, G>` and `FrameTree::transform(src, dst)` → `transform(dst, src)`. `FrameId.0` → `index()`. Use `In<F, X>` for frame-tagged values. `Transform::ad` → `transport`. Separate `Twist` and `Wrench` with `power` and Jacobian transpose actions. A typed transform is now a `Manifold` with a source-frame tangent.
-
-- `DynTransform::try_then` → `next.try_mul(previous)`. Removed `Scalar::{tan, sinh, cosh}` and `Matrix::trace`.
-
-- `series` and quaternion kernels share their scalar and SIMD formulas through `Lanes`. `no_std` builds on FMA targets use ordinary multiply-add to avoid a recursive call.
-
-- Ignoring a returned PGA, pose or batch value now produces an `unused_must_use` warning.
-
-- `Sim3::project_se3()` → `Sim3::rigid_part()` to drop scale.
-
-- `So3::matrix()` and `Se3::matrix()` → `to_matrix()`. Added `Se3::from_matrix`, `Sim3::to_matrix` and Python `sim3.to_matrix`.
-
-- Public PGA storage fields → `from_array()` / `to_array()` and typed accessors. `Line::try_from_array` checks incidence. `Plane`, `Point` and `Motor` no longer implement `Default`.
-
-- `Motor::canonical(self)` and `align_hemisphere(self, …)` → shared `&self` receivers.
-
-- PGA `Point::direction(x, y, z)` → `Point::ideal(x, y, z)` for a point of weight zero.
-
-- PGA `Line::from_plucker` → `Line::try_from_plucker`. The orthogonality check now handles extreme scales and rejects non-finite inputs.
-
-- The `[S; 6]` input and output of `Bivector::from_twist` and `twist` → `Vector<S, 6>` in `[v; ω]` order.
-
-- `Motor::rotation()` → `Motor::quaternion()` for the Hamilton components `[w, x, y, z]`.
-
-- `Motor::from_rotation_translation(q, t)` → `Motor::new(rotation, translation)` with a typed `So3`.
-
-- `Se3::from_rotation_translation(r, t)` → `Se3::new(r, t)`. Both `Se3` and `Sim3` offer `from_rotation` and `from_translation`.
-
-- `LieGroup::identity()`, `Motor::identity()` and `Transform::identity()` → the associated constant `IDENTITY`.
-
-- Rust `liebe_solve::{Manifold, Tangent}` → `liebe_core::{Manifold, Tangent}`. Import `Manifold` for `boxplus` and `boxminus` on concrete groups. Implement it before implementing `LieGroup`.
-
-- Python `liebe.torch.se3_log` backward inverts the pose in closed form (`[[Rᵀ, −Rᵀp], [0, 1]]`) instead of a general `torch.linalg.inv`.
 - `kinematics::proximity`: signed distances between spheres and capsules with world-frame witnesses (`Contact`), and the `DistanceQuery` trait through which any collision library can plug in. `Contact::gradient` differentiates the distance for both poses, so queries supply no derivatives.
-- `liebe_solve::ik`: `Goal::separation` / `IkProblem::separation` keep two bodies (links, or `Anchor::World` for fixed obstacles) at least a margin apart with the hinge residual `max(0, margin − d)`; `GoalError::distance` reports the clearance.
+- `liebe_solve::ik`: `Goal::separation` / `IkProblem::separation` keep two bodies (links, or `Anchor::World` for fixed obstacles) at least a margin apart with the hinge residual `max(0, margin − d)`; `GoalResidual::distance` reports the clearance.
 - `liebe-solve` feature `parry`: `ParryPair` adapts `parry3d-f64` (pinned `=0.31.1`) shapes to `DistanceQuery`, with hand-written pose conversion (`to_parry`, `pose_from_parry`; glam's `[x, y, z, w]` vs liebe's `[w, x, y, z]`).
 
 ### Changed
 
-- `liebe_solve::ik::Goal` is no longer `Copy` (a separation goal holds a shared query), and its builders are no longer `const fn`.
+- Reference tests now live with `liebe-core` and share exact glam and nalgebra versions with the benchmarks. The Lean generators in `proofs/gen` replace the legacy PGA scripts.
+
+- Python `rot.matrix_to_rot6d` → `rot.rot6d_from_matrix`, `pga.transform_*` → `pga.act_*`, `sim3.from_parts` / `se3.from_parts` → `new`, `pga.from_rotation_translation` → `pga.motor_new`, PyTorch `so3_exp` / `so3_log` → `so3_exp_matrix` / `so3_log_matrix`. NumPy SO(3) operations and `se3.act` use Rust batch kernels. `se3.act` now follows PGA rounding. Strided input and extreme quaternion scales are handled explicitly.
+- `Options` / `Summary` / `Termination` → `LmOptions` / `LmSummary` / `LmTermination`. `ik::{Loss, Options}` → `liebe_solve::{Loss, LmOptions}`, root-level fitters → `liebe_solve::fit`. `sparsity` → `pattern`, `GoalError` → `GoalResidual`, `IkProblem::target` → `pose`, `PositiveScalar::get` → `value`, `S2::get` → `direction`. `LinearSolver::factorizations` now includes dense solves. The solver uses `liebe` for all core types.
+- `CubicSpline::on` and `SplitSe3Spline::on` → `new(knots, …)`. `Knot` → `SegmentTime`, `count` → `point_count` and `segment_count`. `jacobians` → `pose_jacobians`, motion blocks → `velocity_jacobians` / `acceleration_jacobians`, `SplitLinearization.rotation` → `rotation_jacobians`. Split `velocity`, `acceleration`, `proper_acceleration`, `rotation()` → `linear_velocity`, `linear_acceleration`, `specific_force`, `attitude()`. Typed tracks and fitters preserve source and destination frames. Added `So3Spline`, `Se3Spline`, `Sim3Spline`, and `SplitSegment`.
+- `Chain::tree` → `to_tree`, `Tree::add` → `Result<JointId, TreeError>`, `JointId.0` → `index()`, `Screw.0` → `twist()`, `screw.transported(&g)` → `g * screw`. `Structure` → `StructureError`, `IkReport.converged` → `converged()`. `damping_translation`, `damping_rotation`, `tolerance_translation`, `tolerance_rotation`, `tolerance_step` → `translation_damping`, `rotation_damping`, `translation_tolerance`, `rotation_tolerance`, `step_tolerance`. `Tree::kinematics` shares body Jacobians with IK. `FramedChain` checks tip and base frames. In dynamics `Wrench` → `ExternalLoad`, `Spatial` → `Twist` or `Wrench`, `SpatialInertia::matrix` → `to_matrix`, `inertia.transported(&g)` → `g * inertia`.
+- `Transform<Src, Dst, G>` → `Transform<Dst, Src, G>` and `FrameTree::transform(src, dst)` → `transform(dst, src)`. `FrameId.0` → `index()`. `frames::{Point, Plane, Line, Vec3}` → `In<F, X>`. `Twist<F, D>` → distinct typed motion and force vectors. `Transform::ad` → `transport`. Separate `Twist` and `Wrench` with `power` and Jacobian transpose actions. A typed transform is now a `Manifold` with a source-frame tangent.
+- `DynTransform::try_then` → `next.try_mul(previous)`. `Scalar::{tan, sinh, cosh}` and `Matrix::trace` → removed (no uses in the workspace).
+- `series` and quaternion kernels share their scalar and SIMD formulas through `Lanes`. `no_std` builds on FMA targets use ordinary multiply-add to avoid a recursive call.
+- Ignoring a returned PGA, pose or batch value now produces an `unused_must_use` warning.
+- `Sim3::project_se3()` → `Sim3::rigid_part()` to drop scale.
+- `So3::matrix()` and `Se3::matrix()` → `to_matrix()`. Added `Se3::from_matrix`, `Sim3::to_matrix` and Python `sim3.to_matrix`.
+- Public PGA storage fields → `from_array()` / `to_array()` and typed accessors. `Line::try_from_array` checks incidence. `Plane`, `Point` and `Motor` no longer implement `Default`.
+- `Motor::canonical(self)` and `align_hemisphere(self, …)` → shared `&self` receivers.
+- PGA `Point::direction(x, y, z)` → `Point::ideal(x, y, z)` for a point of weight zero.
+- PGA `Line::from_plucker` → `Line::try_from_plucker`. The orthogonality check now handles extreme scales and rejects non-finite inputs.
+- The `[S; 6]` input and output of `Bivector::from_twist` and `twist` → `Vector<S, 6>` in `[v; ω]` order.
+- `Motor::rotation()` → `Motor::quaternion()` for the Hamilton components `[w, x, y, z]`.
+- `Motor::from_rotation_translation(q, t)` → `Motor::new(rotation, translation)` with a typed `So3`.
+- `Se3::from_rotation_translation(r, t)` → `Se3::new(r, t)`. Both `Se3` and `Sim3` offer `from_rotation` and `from_translation`.
+- `LieGroup::identity()`, `Motor::identity()` and `Transform::identity()` → the associated constant `IDENTITY`.
+- Rust `liebe_solve::{Manifold, Tangent}` → `liebe_core::{Manifold, Tangent}`. Import `Manifold` for `boxplus` and `boxminus` on concrete groups. Implement it before implementing `LieGroup`.
+- Python `liebe.torch.se3_log` backward inverts the pose in closed form (`[[Rᵀ, −Rᵀp], [0, 1]]`) instead of a general `torch.linalg.inv`.
+- `liebe_solve::ik::Goal` as a `Copy` value → `Clone` with shared distance queries. Builders are now ordinary functions.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
+
 ### Fixed
 
 - The default solver `Pattern` now describes the empty graph. Its dimension and first offset are both zero.
-
 - Lean oracle generation now includes the Jacobian, half-turn and CGA cases together. The merged case list previously failed to compile.
-
 - `Scalar::sin_cos` is compiled once and never inlined, so every caller (scalar, batch, Python, rayon or serial) gets bit-identical results; LLVM fused `sin`/`cos` into `sincos` at some call sites but not others, and the two differ by up to 1 ulp.
 - `liebe-solve`: a `VarId` used with a different `Problem` now panics ("VarId used with a different problem") instead of silently reading the variable at the same position. Clones of a problem's `Values` accept its ids.
-- `Chain::tree` keeps the chain's joint limits: `Tree` joints now carry limits (`Tree::set_limits`, `Tree::limits`) and `IkProblem::new(&tree)` enforces them. Previously an IK problem built from `chain.tree()` ignored the limits. `Chain<S, 0>` is now a compile-time error instead of an underflow in `end_effector`.
+- `Chain::to_tree` keeps the chain's joint limits: `Tree` joints now carry limits (`Tree::set_limits`, `Tree::limits`) and `IkProblem::new(&tree)` enforces them. Previously an IK problem built from `chain.tree()` ignored the limits. `Chain<S, 0>` is now a compile-time error instead of an underflow in `end_effector`.
 - `Mat3::svd` (and so `Rot9D`) works for any representable `‖M‖`. Its squared column norms overflowed or underflowed at extreme scales (f32 `‖M‖ ≳ 1e19`), which skipped the Jacobi rotations and returned wrong singular values; `M` is now pre-scaled by an exact power of two.
 - `Sim3::log` and `Sim3::left_jacobian_inv` stay accurate at large log-scales (f32 up to σ ≈ 88, f64 up to σ ≈ 709). Cramer's rule on `W` overflowed `det W ~ e^{3σ}/σ³` and `sim3_w`'s closed form overflowed `σ·e^σ`, both turning the translation into NaN.
 - `Sim3::left_jacobian`/`left_jacobian_inv` no longer hang on a non-finite twist (the halving loop never terminated); they return a non-finite matrix.
@@ -106,8 +80,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `solve_multistart` no longer keeps a NaN first start, and `worst_error` reports NaN instead of hiding it.
 - `Chain::with_limits` and `IkProblem::limit` validate limits in release builds as well.
 - `liebe-solve`: Levenberg–Marquardt no longer reports a NaN gradient or cost as
-  converged. It now stops with the new non-converged `Termination::NonFinite`.
-- `liebe-solve`: `Termination::StepTolerance` is only reached after an accepted
+  converged. It now stops with the new non-converged `LmTermination::NonFinite`.
+- `liebe-solve`: `LmTermination::StepTolerance` is only reached after an accepted
   step. A run where every step is rejected used to stop as "converged" once the
   growing damping had shrunk the step; it now ends with `NoProgress`.
 - `liebe-solve`: `PositiveScalar ⊞` clamps to the normal range of its own scalar
@@ -121,7 +95,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe-solve`: `Problem::add_robust_factor` panics on a Huber or Cauchy scale
   that is not positive and finite (new `Loss::is_valid`). Previously `Cauchy(0)`
   turned into NaN and `Huber(k < 0)` into a negative cost mid-solve.
-- `liebe-solve`: `Options::initial_lambda = 0` (pure Gauss–Newton start) no longer
+- `liebe-solve`: `LmOptions::initial_lambda = 0` (pure Gauss–Newton start) no longer
   gets stuck. The damping update `λ ← λν` left λ at zero after a rejected step,
   so the solve ran until `MaxIterations`.
 - `liebe-solve`: a solve that reaches the minimum, where round-off rejects every further step, now ends with `CostTolerance` (converged) instead of `NoProgress`. Only the first rejection after an accepted step can signal this, so a wrong Jacobian still ends with `NoProgress`.
@@ -138,9 +112,9 @@ boundary corresponds to a runtime environment:
 
 | Crate | Environment | Features |
 | :--- | :--- | :--- |
-| `liebe-core` | `no_std`, no allocator, zero dependencies | `std` (default, implies `alloc`), `alloc`, `libm`, `simd` |
-| `liebe` | `no_std` + `alloc`; re-exports `liebe-core` at its root | `std` (default), `libm`, `simd` |
-| `liebe-solve` | `std` | `faer` |
+| `liebe-core` | `no_std`, no allocator, zero dependencies | `std` (default, implies `alloc`), `alloc`, `libm`, `simd`, `cga` (default) |
+| `liebe` | `no_std` + `alloc`; re-exports `liebe-core` at its root | `std` (default), `libm`, `simd`, `cga` (default) |
+| `liebe-solve` | `std` | `faer`, `parry` |
 
 ### Added
 
@@ -158,7 +132,7 @@ boundary corresponds to a runtime environment:
   - Closed-form `J_l`, `J_r` and their inverses, including Barfoot's `Q` for SE(3).
   - `log` stays accurate through θ = π. Sim(3) `exp`/`log` covers scales from 1e-6 to 1e6.
 - **Rotation representations for learning.** `Rot6D` (Gram–Schmidt) and `Rot9D` (SVD projection onto SO(3)), each with an analytic VJP. `Svd3` is a 3×3 one-sided Jacobi SVD.
-- **Typed coordinate frames.** `frames` declares frames with `frames!` and provides `In<F, X>` and `Transform<Src, Dst, G>`. Composing in the wrong order or mixing frames fails to compile, and the types add no runtime cost. With `alloc`, a runtime `FrameTree` is also available.
+- **Typed coordinate frames.** `frames` declares frames with `frames!` and provides `In<F, X>` and `Transform<Dst, Src, G>`. Composing in the wrong order or mixing frames fails to compile, and the types add no runtime cost. With `alloc`, a runtime `FrameTree` is also available.
 - **Batch kernels.** `batch` (needs `alloc`) provides structure-of-arrays kernels for SO(3) exp/log/compose, rotating points and transforming them by motors. The `simd` feature adds nightly `portable_simd` lanes. Element-wise results are bit-identical to the scalar types.
 
 #### `liebe`
@@ -181,7 +155,7 @@ boundary corresponds to a runtime environment:
 
 #### Python (`bindings/liebe-py`)
 
-- **Package.** An abi3 wheel for CPython ≥ 3.10, providing `liebe.so3`, `liebe.sim3`, `liebe.rot` and `liebe.pga`. The kernels are batched over NumPy arrays, broadcast, support both float32 and float64, and release the GIL.
+- **Package.** An abi3 wheel for CPython ≥ 3.10, providing `liebe.so3`, `liebe.se3`, `liebe.sim3`, `liebe.rot` and `liebe.pga`. The kernels are batched over NumPy arrays, broadcast, support both float32 and float64, and release the GIL.
 - **PyTorch.** `liebe.torch` wraps Rot6D, Rot9D and SO(3) exp/log as autograd functions whose backward passes are the analytic Rust VJPs. All of them pass `gradcheck`.
 
 #### Verification

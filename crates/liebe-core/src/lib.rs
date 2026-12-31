@@ -54,6 +54,10 @@ compile_error!("liebe-core needs the `std` or the `libm` feature for transcenden
 #[cfg(feature = "std")]
 extern crate std;
 
+// With both backends enabled, the scalar methods use std.
+#[cfg(all(feature = "std", feature = "libm"))]
+use libm as _;
+
 #[cfg(feature = "alloc")]
 extern crate alloc;
 

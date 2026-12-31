@@ -1,12 +1,13 @@
 //! `Rot6D` / `Rot9D` against reference projections built from nalgebra.
 
 mod common;
+pub mod reference;
 
-use common::*;
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{Mat3, Matrix};
 use nalgebra as na;
 use proptest::prelude::*;
+use reference::*;
 
 /// Classical Gram–Schmidt in nalgebra: `[b₁, b₂, b₁ × b₂]`.
 fn gram_schmidt(a1: na::Vector3<f64>, a2: na::Vector3<f64>) -> na::Matrix3<f64> {

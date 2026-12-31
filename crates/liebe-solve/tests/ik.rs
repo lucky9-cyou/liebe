@@ -1,9 +1,13 @@
 //! Optimization-based IK: random starts against the DLS solver, limits, redundancy, trees.
 
+#[path = "../../robots.rs"]
+pub mod robots;
+
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
-use liebe::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem};
 use liebe_solve::{LevenbergMarquardt, LmOptions, Loss, SparseLdlt};
+use robots::{arm7, ur5};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -11,38 +15,6 @@ const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
 
 fn translation(x: f64, y: f64, z: f64) -> Se3<f64> {
     Se3::new(So3::IDENTITY, v3(x, y, z))
-}
-
-/// The UR5 in its zero configuration (Lynch & Park, *Modern Robotics*, Example 4.5).
-fn ur5() -> Chain<f64, 6> {
-    let (w1, w2, l1, l2, h1, h2) = (0.109, 0.082, 0.425, 0.392, 0.089, 0.095);
-    let (y, z) = (v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
-    let screws = [
-        Screw::revolute(z, v3(0.0, 0.0, 0.0)),
-        Screw::revolute(y, v3(0.0, 0.0, h1)),
-        Screw::revolute(y, v3(l1, 0.0, h1)),
-        Screw::revolute(y, v3(l1 + l2, 0.0, h1)),
-        Screw::revolute(-z, v3(l1 + l2, w1, 0.0)),
-        Screw::revolute(y, v3(l1 + l2, 0.0, h1 - h2)),
-    ];
-    let r = So3::from_matrix(&Matrix([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]));
-    Chain::new(screws, Se3::new(r, v3(l1 + l2, w1 + w2, h1 - h2)))
-}
-
-/// A 7-DoF anthropomorphic arm: spherical shoulder, elbow, spherical wrist.
-fn arm7() -> Chain<f64, 7> {
-    let (x, y, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
-    let (shoulder, elbow, wrist) = (v3(0.0, 0.0, 0.3), v3(0.0, 0.0, 0.7), v3(0.0, 0.0, 1.1));
-    let screws = [
-        Screw::revolute(z, shoulder),
-        Screw::revolute(y, shoulder),
-        Screw::revolute(z, shoulder),
-        Screw::revolute(y, elbow),
-        Screw::revolute(z, wrist),
-        Screw::revolute(y, wrist),
-        Screw::revolute(x, wrist),
-    ];
-    Chain::new(screws, translation(0.0, 0.0, 1.2))
 }
 
 /// A deterministic stream of uniform samples, so the success rates below are reproducible.

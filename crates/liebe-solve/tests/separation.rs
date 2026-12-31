@@ -1,34 +1,18 @@
 //! Separation goals end to end: a 7-DoF arm reaches a target while its forearm keeps clear
 //! of an obstacle placed exactly where the unconstrained solution puts it.
 
+#[path = "../../robots.rs"]
+pub mod robots;
+
+use liebe::kinematics::Chain;
 use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair};
-use liebe::kinematics::{Chain, Screw};
-use liebe::{Se3, So3, Vec3, Vector};
+use liebe::{Se3, Vec3, Vector};
 use liebe_solve::LmOptions;
 use liebe_solve::ik::{Anchor, IkProblem, IkSolution};
+use robots::arm7;
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
-}
-
-fn translation(t: Vec3<f64>) -> Se3<f64> {
-    Se3::new(So3::IDENTITY, t)
-}
-
-/// A 7-DoF anthropomorphic arm: spherical shoulder, elbow, spherical wrist.
-fn arm7() -> Chain<f64, 7> {
-    let (x, y, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
-    let (shoulder, elbow, wrist) = (v3(0.0, 0.0, 0.3), v3(0.0, 0.0, 0.7), v3(0.0, 0.0, 1.1));
-    let screws = [
-        Screw::revolute(z, shoulder),
-        Screw::revolute(y, shoulder),
-        Screw::revolute(z, shoulder),
-        Screw::revolute(y, elbow),
-        Screw::revolute(z, wrist),
-        Screw::revolute(y, wrist),
-        Screw::revolute(x, wrist),
-    ];
-    Chain::new(screws, translation(v3(0.0, 0.0, 1.2)))
 }
 
 /// The link the elbow joint moves. The chain's intermediate links sit at the identity at
@@ -113,7 +97,7 @@ mod parry {
         avoid(|center| {
             let block = SharedShape::cuboid(0.03, 0.03, 0.03);
             ParryPair::new(capsule(forearm()), block)
-                .with_offsets(Se3::IDENTITY, translation(center))
+                .with_offsets(Se3::IDENTITY, Se3::from_translation(center))
         });
     }
 

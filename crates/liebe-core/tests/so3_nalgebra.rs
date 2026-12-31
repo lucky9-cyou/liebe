@@ -4,11 +4,12 @@
 //! so a handful of ulps covers honest differences; anything beyond is a real disagreement.
 
 mod common;
+pub mod reference;
 
-use common::*;
 use liebe_core::{LieGroup, LieJacobian, So3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
+use reference::*;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
