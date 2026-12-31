@@ -53,17 +53,24 @@ fn closest_point_on_the_unit_sphere_matches_radial_projection() {
     let cost = problem.cost();
     problem.add_constraint(sphere);
     assert_eq!(problem.cost(), cost);
-    // Exact for quadratics up to round-off amplified by 1/h.
-    assert!(max_jacobian_error(&sphere.into_factor(), problem.values(), 1e-5) < 1e-10);
+    // Centered differences of a quadratic are exact apart from rounding
+    // in the two three-term dot products and division by 2h.
+    let h = 1e-5;
+    assert!(
+        max_jacobian_error(&sphere.into_factor(), problem.values(), h) < 4.0 * f64::EPSILON / h
+    );
     let summary = AugmentedLagrangian::default().solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
     assert!(summary.inner.converged());
     assert!(summary.iterations > 1);
-    assert!(summary.violation < 1e-10);
+    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
     assert_eq!(summary.violation, sphere.residual(problem.values())[0].abs());
     assert_eq!(summary.initial_cost, cost);
     assert_eq!(summary.final_cost, problem.cost());
-    assert!((summary.final_cost - 2.0).abs() < 1e-10);
+    // The optimal multiplier is 2. Allow twice its first-order effect on cost.
+    assert!(
+        (summary.final_cost - 2.0).abs() < 4.0 * AlmOptions::<f64>::default().constraint_tolerance
+    );
     // The squared objective loses sensitivity to tangential errors below √ε.
     let error = (problem[x] - target.normalized()).norm();
     assert!(error < f64::EPSILON.sqrt(), "projection error = {error:e}");
@@ -85,11 +92,15 @@ fn projecting_a_point_near_the_center_requires_tangential_accuracy() {
     solver.inner.options.cost_tolerance = 4.0 * f64::EPSILON;
     let summary = solver.solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(summary.violation < 1e-10);
+    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
     let expected = 0.5 * (1.0 - target.norm()).powi(2);
-    assert!((summary.final_cost - expected).abs() < 1e-10);
+    // |λ*| = 1 − ‖target‖. Allow a second feasibility budget for tangential error.
+    assert!((summary.final_cost - expected).abs() < 2.0 * solver.options.constraint_tolerance);
     let error = (problem[x] - target.normalized()).norm();
-    assert!(error < 1e-6, "projection error = {error:e}");
+    // The gradient along the sphere changes by ‖target‖ per radian.
+    // Amplify the inner solver's √(4ε) cost resolution by this inverse curvature.
+    let tolerance = solver.inner.options.cost_tolerance.sqrt() / target.norm();
+    assert!(error < tolerance, "projection error = {error:e}");
 }
 
 #[test]
@@ -160,10 +171,12 @@ fn interleaved_constraints_couple_sparse_blocks_and_respect_fixed_variables() {
     };
     let summary = solver.solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(summary.violation < 1e-10);
+    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
     assert_eq!(problem[fixed][0], 1.0);
     for p in [x, y] {
-        assert!((problem[p] - Vector([1.0, -1.0])).norm() < 1e-10, "{:?}", problem[p]);
+        // The common ordinate is stationary in the free tangent direction.
+        let tolerance = solver.inner.options.gradient_tolerance;
+        assert!((problem[p] - Vector([1.0, -1.0])).norm() < tolerance, "{:?}", problem[p]);
     }
 }
 
@@ -271,7 +284,8 @@ proptest::proptest! {
         problem.add_constraint(Pin(x, Vector([target])));
         let summary = AugmentedLagrangian::default().solve(&mut problem);
         proptest::prop_assert!(summary.converged(), "{summary:?}");
-        proptest::prop_assert!((problem[x][0] - target).abs() < 1e-10);
+        let tolerance = AlmOptions::<f64>::default().constraint_tolerance;
+        proptest::prop_assert!((problem[x][0] - target).abs() <= tolerance);
     }
 }
 
@@ -285,7 +299,7 @@ fn multiplier_updates_reuse_progress_at_the_rounding_limit() {
     problem.add_constraint(Pin(x, Vector([0.0])));
     let summary = AugmentedLagrangian::default().solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(problem[x][0].abs() < 1e-10);
+    assert!(problem[x][0].abs() <= AlmOptions::default().constraint_tolerance);
 }
 
 /// `a x - b`, for testing independent changes of residual units.
@@ -503,4 +517,44 @@ fn penalty_growth_must_increase_the_penalty() {
     let mut solver = AugmentedLagrangian::<f64>::default();
     solver.options.penalty_growth = 1.0;
     let _ = solver.solve(&mut Problem::new());
+}
+
+#[test]
+fn a_scalar_pin_converges_within_five_multiplier_iterations() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([1.0_f64]));
+    problem.add_factor(Pin(x, Vector([1.0])).into_factor());
+    problem.add_constraint(Affine(x, 64.0, 0.0));
+    let summary = AugmentedLagrangian::default().solve(&mut problem);
+    // With μ = 10 the exact residual contracts by 1/(1 + 10 · 64²)
+    // per step. Three suffice in exact arithmetic, with two for LM rounding.
+    assert!(summary.converged() && summary.iterations <= 5, "{summary:?}");
+    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
+}
+
+#[test]
+fn a_scalar_pin_uses_the_signed_analytic_multiplier() {
+    for target in [-2.0_f64, 2.0] {
+        let mut problem = Problem::new();
+        let x = problem.add_variable(Vector([target]));
+        problem.add_factor(Pin(x, Vector([target])).into_factor());
+        problem.add_constraint(Pin(x, Vector([0.0])));
+        let mut solver = AugmentedLagrangian::default();
+        // μ = 3 gives exact dyadic Gauss–Newton steps, xₖ = target/4ᵏ.
+        solver.options.initial_penalty = 3.0;
+        solver.options.reduction_ratio = 0.5;
+        solver.options.max_iterations = 4;
+        solver.inner.options.initial_lambda = 0.0;
+        let summary = solver.solve(&mut problem);
+        assert_eq!(summary.termination, AlmTermination::MaxIterations);
+        assert!(summary.inner.converged());
+        // The fourth inner optimum satisfies (1 + μ)x₄ = target − λ₃.
+        // Compare the multiplier actually used with the geometric sum.
+        let multiplier = target - 4.0 * problem[x][0];
+        let expected = target * (1.0 - 1.0 / 64.0);
+        assert_eq!(multiplier, expected);
+        // Independently check the same shift in the augmented objective.
+        let shifted = problem[x][0] + expected / 3.0;
+        assert_eq!(summary.inner.final_cost, summary.final_cost + 1.5 * shifted.squared());
+    }
 }
