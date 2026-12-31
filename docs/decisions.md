@@ -187,6 +187,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - `Knots::try_new` 要求至少四个控制点、有限起点和正有限步长 `h`。在区间端点，平移样条的加速度权重为 `[1, −2, 1, 0]/h²` 或 `[0, 1, −2, 1]/h²`。用与基函数相同的运算顺序检查 `2·(1/h)²` 有限，避免静止样条也出现 `0 × ∞`。`new` 和 `covering` 沿用此条件。
 - 节点时间按当前精度计算为 `tᵢ = start + i·h`。节点可区分时，内部节点取右段的 `u = 0`，末节点取末段的 `u = 1`。用 `tᵢ ≤ t < tᵢ₊₁` 核对段号，避免时间原点很大时反算到相邻段。段内仍按均匀步长计算 `u = (t − start)/h − i`。
 - 累积样条的速度、加速度在机体系，控制点导数分别写作 `pose_jacobians()`、`velocity_jacobians()`、`acceleration_jacobians()`。分离样条的 `attitude()` 返回旋转样条，导数块用 `rotation_jacobians()`。角速度、角加速度在机体系，`linear_velocity()`、`linear_acceleration()` 在世界系，`specific_force(g) = Rᵀ(p̈ − g)` 在机体系。
+- 记 `Δpᵢ = pᵢ₊₁ − pᵢ`。分离样条的 `SplitSegment::linear_velocity` 求 `ṗ = Σᵢ (dB̃ᵢ₊₁/dt) Δpᵢ`，`linear_acceleration` 求 `p̈ = ((1 − u) Δ²p₀ + u Δ²p₁)/h²`。先取差分能消去共同平移。两者与拟合器都使用 `Weights` 保存的差分系数，控制点雅可比再展开为四个权重。`weighted_position` 按给定的 `Vector<S, 4>` 直接求和。若差分或加权溢出，将控制点乘以 `0.125/(1 + maxᵢ abs(wᵢ))` 重算，只替换非有限分量。这里 `wᵢ` 为差分系数，两项二阶差分展开后至多有八个带符号的控制点。
 - 两种拟合器的平滑项都用 `Knots::midpoints(m)` 在每段的 `m` 个局部中点 `u = (q + ½)/m` 上计算，`q = 0, …, m − 1`。因子直接使用段号和 `u`，避免加上大时间原点后把中点舍入到端点。每个加速度残差乘以 `√(weight·h/m)`。
 
 ## 批处理

@@ -327,6 +327,18 @@ def test_split_acceleration_requires_twice_the_inverse_squared_spacing(dtype, st
     np.testing.assert_array_equal(linear.sample.linear_acceleration, 0)
 
 
+@pytest.mark.parametrize(
+    ("dtype", "distance", "step"), [(np.float32, 1e4, 0.01), (np.float64, 2.0, 1.1e-154)]
+)
+def test_stationary_split_derivatives_vanish_at_every_batch_time(dtype, distance, step):
+    controls = np.tile([1, 0, 0, 0, distance, 0, 0], (4, 1)).astype(dtype)
+    path = spline.SplitSe3Spline(controls, step=step)
+    times = np.linspace(path.start, path.end, 11, dtype=dtype)
+    for sample in [path.sample(times), path.linearize(times).sample]:
+        np.testing.assert_array_equal(sample.linear_velocity, 0)
+        np.testing.assert_array_equal(sample.linear_acceleration, 0)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_alternating_quaternion_signs_follow_short_arcs_through_pi(dtype):
     angles = np.deg2rad([170, 175, 180, 185])

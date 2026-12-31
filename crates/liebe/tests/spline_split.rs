@@ -4,8 +4,8 @@
 mod difference;
 
 use liebe::numeric::central_difference;
-use liebe::spline::{CubicSpline, Knots, SplitSe3Spline};
-use liebe::{LieGroup, Manifold, Matrix, Se3, So3, Vec3, Vector, assert_close};
+use liebe::spline::{CubicSpline, Knots, SplitSe3Spline, SplitSegment};
+use liebe::{LieGroup, Manifold, Matrix, Scalar, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
 const EPS: f64 = f64::EPSILON;
@@ -81,6 +81,78 @@ fn acceleration_at_the_turning_knot_matches_differences() {
     let offset = 0.25 * EPS.cbrt() * spline.knots().step();
     for t in [0.5 - offset, 0.5, 0.5 + offset] {
         check_acceleration(&spline, t);
+    }
+}
+
+fn check_stationary<S: Scalar>(distance: S, step: S, time: S) {
+    let position = Vec3::unit(0) * distance;
+    let path = SplitSe3Spline::new(
+        Knots::new(S::ZERO, step, 4),
+        vec![So3::IDENTITY; 4],
+        vec![position; 4],
+    );
+    let gravity = Vec3::unit(2) * S::lit(-9.81);
+    for t in [time, S::ZERO, step] {
+        for sample in [path.sample(t), *path.linearize(t).sample()] {
+            assert_eq!(sample.linear_acceleration(), Vec3::zeros());
+            assert_eq!(sample.linear_velocity(), Vec3::zeros());
+            assert_eq!(sample.specific_force(gravity), -gravity);
+        }
+    }
+}
+
+#[test]
+fn arbitrary_weights_preserve_small_terms_that_round_out_of_derivative_stencils() {
+    let x = Vec3::<f64>::unit(0);
+    let positions = [0.0, 1.0, 2.0, 3.0].map(|k| x * k);
+    let segment = SplitSegment::from_points([So3::IDENTITY; 4], positions);
+    // Rounding hides this coefficient in 1 − 2δ, but Δ²p = 0 cannot account for 3δ.
+    let delta = f64::EPSILON / 8.0;
+    assert_eq!(segment.weighted_position(Vector([1.0, -2.0, 1.0, delta])), x * (3.0 * delta));
+
+    let zero = Vec3::zeros();
+    let segment = SplitSegment::from_points([So3::IDENTITY; 4], [zero, x, zero, zero]);
+    // Here 1 + δ rounds to 1 exactly.
+    assert_eq!(segment.weighted_position(Vector([1.0, delta, -1.0, 0.0])), x * delta);
+}
+
+#[test]
+fn stationary_single_precision_sensor_measures_only_gravity_far_from_the_origin() {
+    check_stationary(1e4_f32, 0.01, 0.001);
+}
+
+#[test]
+fn stationary_acceleration_is_zero_even_when_weight_times_position_overflows() {
+    check_stationary(2.0_f64, 1.1e-154, 0.0);
+}
+
+#[test]
+fn unrepresentable_control_differences_can_give_finite_derivatives() {
+    let distance = 0.75 * f64::MAX;
+    let positions = [-distance, distance, distance, -distance].map(|x| Vec3::unit(0) * x);
+    let knots = Knots::new(0.0, 4.0, 4);
+    let path = SplitSe3Spline::new(knots, vec![So3::IDENTITY; 4], positions.to_vec());
+    // At u = 1/2 the opposite first differences cancel and p̈ = −2 distance / h².
+    let sample = path.sample(2.0);
+    assert_eq!(sample.linear_velocity(), Vec3::zeros());
+    assert_eq!(sample.linear_acceleration(), Vec3::unit(0) * (-distance / 8.0));
+}
+
+#[test]
+fn equally_spaced_controls_give_zero_acceleration_throughout_the_segment() {
+    let knots = Knots::new(0.0_f32, 0.01, 4);
+    let displacement = Vec3::new(1.0, -0.5, 0.25);
+    let positions = [0.0, 1.0, 2.0, 3.0].map(|k| displacement * (1e4 + k));
+    let path = SplitSe3Spline::new(knots, vec![So3::IDENTITY; 4], positions.to_vec());
+    let velocity = displacement * (1.0 / knots.step());
+    for t in [0.0, 0.001, 0.003, 0.009, 0.01] {
+        let sample = path.sample(t);
+        assert_eq!(sample.linear_acceleration(), Vec3::zeros());
+        // The three quadratic basis weights sum to 1/h up to rounding.
+        assert!(
+            (sample.linear_velocity() - velocity).max_abs()
+                <= 4.0 * f32::EPSILON * velocity.max_abs()
+        );
     }
 }
 

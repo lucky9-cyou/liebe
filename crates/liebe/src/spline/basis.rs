@@ -1,6 +1,6 @@
 //! The uniform cumulative cubic B-spline basis (§5.1).
 
-use liebe_core::Scalar;
+use liebe_core::{Scalar, Vector};
 
 /// `B̃₁..₃(u)` with its first two derivatives in time, for `u ∈ [0, 1]`.
 ///
@@ -57,11 +57,12 @@ impl<S: Scalar> Basis<S> {
     /// With `B̃₀ ≡ 1`, `wₖ = B̃ₖ − B̃ₖ₊₁`: `w = (1 − B̃₁, B̃₁ − B̃₂, B̃₂ − B̃₃, B̃₃)`.
     #[inline(always)]
     pub fn weights(&self) -> Weights<S> {
-        let differences = |b: [S; 3], first: S| [first - b[0], b[0] - b[1], b[1] - b[2], b[2]];
+        let [a, b, c] = self.value;
+        let [start, _, end] = self.curvature;
         Weights {
-            position: differences(self.value, S::ONE),
-            velocity: differences(self.rate, S::ZERO),
-            acceleration: differences(self.curvature, S::ZERO),
+            position: [S::ONE - a, a - b, b - c, c],
+            first: Vector(self.rate),
+            second: Vector([-start, end]),
         }
     }
 }
@@ -70,13 +71,14 @@ impl<S: Scalar> Basis<S> {
 ///
 /// A Euclidean spline is the cumulative spline on the translation group, where
 /// `exp` is the identity, so it is linear in its control points:
-/// `p(t) = Σₖ wₖ(t) pₖ`.
+/// `p(t) = Σₖ wₖ(t) pₖ`. The derivatives act on first and second differences
+/// of the controls. Their accessors expand the coefficients for Jacobians.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Weights<S> {
     position: [S; 4],
-    velocity: [S; 4],
-    acceleration: [S; 4],
+    first: Vector<S, 3>,
+    second: Vector<S, 2>,
 }
 
 impl<S: Scalar> Weights<S> {
@@ -88,14 +90,28 @@ impl<S: Scalar> Weights<S> {
 
     /// `ṗ(t) = Σₖ velocity[k] pₖ`.
     #[inline]
-    pub const fn velocity(&self) -> [S; 4] {
-        self.velocity
+    pub fn velocity(&self) -> [S; 4] {
+        let Vector([a, b, c]) = self.first;
+        [-a, a - b, b - c, c]
     }
 
     /// `p̈(t) = Σₖ acceleration[k] pₖ`.
     #[inline]
-    pub const fn acceleration(&self) -> [S; 4] {
-        self.acceleration
+    pub fn acceleration(&self) -> [S; 4] {
+        let Vector([a, b]) = self.second;
+        [a, b - S::TWO * a, a - S::TWO * b, b]
+    }
+
+    /// Coefficients of `Δp₀, Δp₁, Δp₂` in `ṗ`.
+    #[inline]
+    pub(super) const fn first_difference_weights(&self) -> Vector<S, 3> {
+        self.first
+    }
+
+    /// Coefficients of `Δ²p₀, Δ²p₁` in `p̈`.
+    #[inline]
+    pub(super) const fn second_difference_weights(&self) -> Vector<S, 2> {
+        self.second
     }
 
     /// The weights at `u ∈ [0, 1]` for knot spacing `step`.

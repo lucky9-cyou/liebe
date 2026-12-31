@@ -8,6 +8,7 @@ use super::factors::{
 };
 use super::group::SplineGroup;
 use crate::check::max_jacobian_error;
+use crate::factor::Factor;
 use crate::problem::Problem;
 
 /// A deterministic tangent vector with entries in `(−scale, scale)`.
@@ -80,6 +81,23 @@ fn motion_factor_jacobians() {
         check_motion::<Se3<f64>, 6>(derivative);
         check_motion::<Sim3<f64>, 7>(derivative);
     }
+}
+
+#[test]
+fn stationary_split_factors_have_zero_inertial_residuals_at_a_large_offset() {
+    let mut problem = Problem::<f32>::new();
+    let window = SplitWindow {
+        rotations: core::array::from_fn(|_| problem.add_variable(So3::IDENTITY)),
+        positions: core::array::from_fn(|_| problem.add_variable(Vec3::new(1e4, 0.0, 0.0))),
+        u: 0.001 / 0.01,
+        step: 0.01,
+    };
+    let gravity = Vec3::new(0.0, 0.0, -9.81);
+    let accel =
+        Accelerometer { window, measured: -gravity, gravity, sqrt_information: Matrix::identity() };
+    let smooth = SplitSmoothness { window, scale: 1.0 };
+    assert_eq!(accel.residual(problem.values()), Vec3::zeros());
+    assert_eq!(smooth.residual(problem.values()), Vector::zeros());
 }
 
 #[test]

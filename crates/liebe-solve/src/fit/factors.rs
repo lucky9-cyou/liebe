@@ -156,7 +156,7 @@ impl<S: Scalar> Factor<S, 6> for SplitPose<S> {
     fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
         let w = &self.window;
         let segment = w.segment(x);
-        let position = segment.weighted_position(w.weights().position()) - self.translation;
+        let position = segment.position(&w.weights()) - self.translation;
         let attitude = (self.rotation_inverse * segment.attitude().evaluate(w.u)).log();
         self.sqrt_information * Vector::concat(position, attitude)
     }
@@ -220,8 +220,7 @@ impl<S: Scalar> Factor<S, 3> for Accelerometer<S> {
         let w = &self.window;
         let segment = w.segment(x);
         let attitude = segment.attitude().evaluate(w.u);
-        let force = attitude.inverse()
-            * (segment.weighted_position(w.weights().acceleration()) - self.gravity);
+        let force = attitude.inverse() * (segment.linear_acceleration(&w.weights()) - self.gravity);
         self.sqrt_information * (force - self.measured)
     }
 
@@ -231,15 +230,16 @@ impl<S: Scalar> Factor<S, 3> for Accelerometer<S> {
         let segment = w.segment(x);
         let linear = segment.attitude().linearize(w.u);
         let to_body = linear.pose().inverse();
-        let weights = w.weights().acceleration();
-        let force = to_body * (segment.weighted_position(weights) - self.gravity);
+        let weights = w.weights();
+        let force = to_body * (segment.linear_acceleration(&weights) - self.gravity);
+        let acceleration_weights = weights.acceleration();
         let to_body = to_body.to_matrix();
         for k in 0..4 {
             j.set(
                 w.rotations[k],
                 self.sqrt_information * force.skew() * linear.pose_jacobians()[k],
             );
-            j.set(w.positions[k], self.sqrt_information * to_body * weights[k]);
+            j.set(w.positions[k], self.sqrt_information * to_body * acceleration_weights[k]);
         }
     }
 }

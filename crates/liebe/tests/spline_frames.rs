@@ -73,10 +73,10 @@ fn split_segment_matches_cached_spline_at_knots_and_inside_segments() {
             local.angular().acceleration_jacobians(),
             linear.angular().acceleration_jacobians()
         );
-        let velocity: In<World, _> = window.weighted_position(local.weights().velocity());
+        let velocity: In<World, _> = window.linear_velocity(local.weights());
         assert_eq!(velocity, linear.sample().linear_velocity());
         assert_eq!(
-            window.weighted_position(local.weights().acceleration()),
+            window.linear_acceleration(local.weights()),
             linear.sample().linear_acceleration()
         );
         let omega: In<Imu, _> = window.sample(u, knots.step()).angular_velocity();

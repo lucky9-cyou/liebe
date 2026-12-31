@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use liebe_core::{LieGroup, Matrix, Scalar, Se3, So3, Tangent, Vec3};
+use liebe_core::{LieGroup, Matrix, Scalar, Se3, So3, Tangent, Vec3, Vector};
 
 use super::{
     ControlPoint, Knots, MotionLinearization, Sample, Segment, So3Spline, SplitAttitude, Weights,
@@ -249,21 +249,65 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
         &self.attitude
     }
 
-    /// `Σₖ wₖ pₖ` with the position, velocity or acceleration weights from [`Weights`].
+    /// `Σₖ wₖ pₖ` for arbitrary weights in control-point order.
+    ///
+    /// For time derivatives, use [`Self::linear_velocity`] and [`Self::linear_acceleration`]
+    /// to cancel any common world offset before applying the time scale.
     #[inline]
-    pub fn weighted_position(&self, weights: [S; 4]) -> A::Position {
-        A::Position::from_coordinates(self.combine(weights))
+    pub fn weighted_position(&self, weights: Vector<S, 4>) -> A::Position {
+        let Vector([a, b, c, d]) = weights;
+        let [p0, p1, p2, p3] = self.positions.map(|p| p.coordinates());
+        A::Position::from_coordinates(p0 * a + p1 * b + p2 * c + p3 * d)
+    }
+
+    /// World position `p = Σₖ wₖ pₖ` at the time specified by [`Weights::at`].
+    #[inline]
+    pub fn position(&self, weights: &Weights<S>) -> A::Position {
+        self.weighted_position(Vector(weights.position()))
+    }
+
+    /// World velocity `ṗ = Σᵢ (dB̃ᵢ₊₁/dt) Δpᵢ` with `Δpᵢ = pᵢ₊₁ − pᵢ`.
+    #[inline]
+    pub fn linear_velocity(&self, weights: &Weights<S>) -> A::Position {
+        self.derivative(weights.first_difference_weights(), |[left, middle, right], [a, b, c]| {
+            left * a + middle * b + right * c
+        })
+    }
+
+    /// World acceleration `p̈ = ((1 − u) Δ²p₀ + u Δ²p₁) / step²`.
+    #[inline]
+    pub fn linear_acceleration(&self, weights: &Weights<S>) -> A::Position {
+        self.derivative(weights.second_difference_weights(), |[left, middle, right], [a, b]| {
+            (middle - left) * a + (right - middle) * b
+        })
     }
 
     #[inline]
-    fn combine(&self, weights: [S; 4]) -> Vec3<S> {
-        (0..4).fold(Vec3::zeros(), |sum, k| sum + self.positions[k].coordinates() * weights[k])
+    fn derivative<const N: usize>(
+        &self,
+        weights: Vector<S, N>,
+        combine: impl Fn([Vec3<S>; 3], [S; N]) -> Vec3<S>,
+    ) -> A::Position {
+        let derivative = |scale| {
+            let [p0, p1, p2, p3] = self.positions.map(|p| p.coordinates() * scale);
+            combine([p1 - p0, p2 - p1, p3 - p2], weights.0)
+        };
+        let value = derivative(S::ONE);
+        if value.is_finite() {
+            return A::Position::from_coordinates(value);
+        }
+        // Four controls of opposite signs can overflow even before weighting.
+        // Reserve room for both second differences and their time scaling.
+        let scale = S::lit(0.125) / (S::ONE + weights.max_abs());
+        let restored =
+            value.zip_map(derivative(scale), |x, y| if x.is_finite() { x } else { y / scale });
+        A::Position::from_coordinates(restored)
     }
 
     /// `(R(u), Σₖ wₖ(u) pₖ)`.
     #[inline]
     pub fn evaluate(&self, u: S) -> A::Pose {
-        let position = self.combine(Weights::at(u, S::ONE).position());
+        let position = self.position(&Weights::at(u, S::ONE)).coordinates();
         A::Pose::from_group(Se3::new(self.attitude.evaluate(u).group(), position))
     }
 
@@ -288,12 +332,12 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
         SplitSample {
             pose: A::Pose::from_group(Se3::new(
                 angular.pose().group(),
-                self.combine(weights.position()),
+                self.position(&weights).coordinates(),
             )),
             angular_velocity: angular.velocity(),
             angular_acceleration: angular.acceleration(),
-            linear_velocity: self.weighted_position(weights.velocity()),
-            linear_acceleration: self.weighted_position(weights.acceleration()),
+            linear_velocity: self.linear_velocity(&weights),
+            linear_acceleration: self.linear_acceleration(&weights),
         }
     }
 }
