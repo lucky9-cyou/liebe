@@ -80,7 +80,12 @@ pub(crate) fn minimize(laplacian: &impl Quadratic, z: Lifted, stop: &Stopping) -
     let mut iterations = 0;
     let mut inner_iterations = 0;
     let mut stalled = 0;
-    while iterations < stop.iterations && point.gradient.norm() > stop.gradient && stalled < 10 {
+    while iterations < stop.iterations && stalled < 10 {
+        // An infinite norm passes a lower-bound test and poisons every CG step.
+        let gradient = point.gradient.norm();
+        if !point.cost.is_finite() || !gradient.is_finite() || gradient <= stop.gradient {
+            break;
+        }
         iterations += 1;
         let (step, hessian_step, count) = truncated_cg(laplacian, &point, radius, stop);
         inner_iterations += count;
@@ -92,7 +97,7 @@ pub(crate) fn minimize(laplacian: &impl Quadratic, z: Lifted, stop: &Stopping) -
         let cost_scale = if point.cost.abs() < 1.0 { 1.0 } else { point.cost.abs() };
         let negligible = predicted <= 1e3 * f64::EPSILON * cost_scale;
         let (rho, accept) = if negligible {
-            let better = candidate.gradient.norm() < point.gradient.norm();
+            let better = candidate.gradient.norm() < gradient;
             (if better { 1.0 } else { 0.0 }, better)
         } else {
             let rho = actual / predicted;
@@ -162,10 +167,13 @@ fn truncated_cg(
     let mut d = z.scaled(-1.0);
     let mut rz = r.dot(&z);
     let mut iterations = 0;
-    while iterations < stop.inner_iterations && rz != 0.0 {
+    while iterations < stop.inner_iterations && rz.is_finite() && rz != 0.0 {
         iterations += 1;
         let hd = point.hessian(laplacian, &d);
         let curvature = d.dot(&hd);
+        if !curvature.is_finite() {
+            break;
+        }
         let alpha = rz / curvature;
         let next_norm = || {
             eta.data.iter().zip(&d.data).map(|(e, di)| (e + alpha * di).powi(2)).sum::<f64>().sqrt()

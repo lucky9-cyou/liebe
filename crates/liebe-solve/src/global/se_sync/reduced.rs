@@ -5,12 +5,13 @@ use core::cell::RefCell;
 use liebe::{Se3, So3, Vec3};
 
 use super::super::lifted::{Connection, Lifted, Quadratic};
-use super::{PoseGraph, SeSyncError, Translation};
+use super::SeSyncError;
+use super::centered::{Centered, Offsets};
 use crate::{Block, Factorization, NormalMatrix, Pattern, ReusableLinearSolver};
 
 /// `Q = L + VᵀΩV − VᵀΩB (BᵀΩB)⁻¹ BᵀΩV`, with the column for `t₀` removed from `B`.
 pub(super) struct Reduced<'a, F> {
-    graph: &'a PoseGraph,
+    centered: &'a Centered<'a>,
     connection: Connection,
     // Products are sequential. Only the triangular solve workspace changes.
     workspace: RefCell<Workspace<F>>,
@@ -23,10 +24,11 @@ struct Workspace<F> {
 
 impl<'a, F: Factorization<f64>> Reduced<'a, F> {
     /// Factorizes `H = BᵀΩB` once, independent of both rotations and rank.
-    pub(super) fn new<L>(graph: &'a PoseGraph, solver: &'a mut L) -> Result<Self, SeSyncError>
+    pub(super) fn new<L>(centered: &'a Centered<'a>, solver: &'a mut L) -> Result<Self, SeSyncError>
     where
         L: ReusableLinearSolver<f64, Factor<'a> = F>,
     {
+        let graph = centered.graph;
         let n = graph.len() - 1;
         let couplings = graph
             .rotations
@@ -49,20 +51,20 @@ impl<'a, F: Factorization<f64>> Reduced<'a, F> {
         }
         let factor = solver.factorize(&h, &vec![0.0; n]).map_err(|_| SeSyncError::Singular)?;
         let workspace = RefCell::new(Workspace { factor, positions: Vec::new() });
-        Ok(Self { graph, connection: graph.rotations.laplacian(), workspace })
+        Ok(Self { centered, connection: graph.rotations.laplacian(), workspace })
     }
 
     /// `t = H⁻¹ BᵀΩVZ` at the rounded rotations, with `t₀ = 0`.
     pub(super) fn recover(&self, rotations: &[So3<f64>]) -> Vec<Se3<f64>> {
         let mut workspace = self.workspace.borrow_mut();
-        let positions = workspace.solve(self.graph, &Lifted::from_rotations(rotations));
-        let n = self.graph.len() - 1;
+        let positions = workspace.solve(self.centered, &Lifted::from_rotations(rotations));
+        let n = self.centered.graph.len() - 1;
         rotations
             .iter()
             .enumerate()
             .map(|(i, &r)| {
-                let t = Vec3::from_fn(|axis| position(&positions[axis * n..], i));
-                Se3::new(r, t)
+                let u = Vec3::from_fn(|axis| position(&positions[axis * n..], i));
+                Se3::new(r, self.centered.position(rotations, i, u))
             })
             .collect()
     }
@@ -73,16 +75,20 @@ impl<F: Factorization<f64>> Quadratic for Reduced<'_, F> {
     fn apply(&self, x: &Lifted) -> Lifted {
         let mut out = self.connection.apply(x);
         let mut workspace = self.workspace.borrow_mut();
-        let positions = workspace.solve(self.graph, x);
-        for (axis, column) in positions.chunks_exact((self.graph.len() - 1).max(1)).enumerate() {
-            for (edge, translation) in self.graph.edges() {
-                let predicted = translation.prediction(x, edge.from, axis);
+        let positions = workspace.solve(self.centered, x);
+        for (axis, column) in
+            positions.chunks_exact((self.centered.graph.len() - 1).max(1)).enumerate()
+        {
+            for (edge, offsets) in self.centered.edges() {
+                let predicted = offsets.prediction(x, edge.from, edge.to, axis);
                 let residual =
                     predicted - (position(column, edge.to) - position(column, edge.from));
-                let scaled = translation.offset * (translation.weight * residual);
-                let block = out.block_mut(edge.from);
-                for row in 0..3 {
-                    block[row * x.p + axis] += scaled[row];
+                for (i, a) in [(edge.from, offsets.from), (edge.to, offsets.to)] {
+                    let scaled = a * (offsets.weight * residual);
+                    let block = out.block_mut(i);
+                    for row in 0..3 {
+                        block[row * x.p + axis] += scaled[row];
+                    }
                 }
             }
         }
@@ -92,13 +98,13 @@ impl<F: Factorization<f64>> Quadratic for Reduced<'_, F> {
 
 impl<F: Factorization<f64>> Workspace<F> {
     /// Solves all `p` right-hand sides of `Ht = BᵀΩVX` together in column-major order.
-    fn solve(&mut self, graph: &PoseGraph, x: &Lifted) -> &[f64] {
+    fn solve(&mut self, centered: &Centered<'_>, x: &Lifted) -> &[f64] {
         let n = self.factor.dim();
         self.positions.resize(n * x.p, 0.0);
         for (axis, column) in self.positions.chunks_exact_mut(n.max(1)).enumerate() {
             column.fill(0.0);
-            for (edge, translation) in graph.edges() {
-                let rhs = translation.weight * translation.prediction(x, edge.from, axis);
+            for (edge, offsets) in centered.edges() {
+                let rhs = offsets.weight * offsets.prediction(x, edge.from, edge.to, axis);
                 if edge.from != 0 {
                     column[edge.from - 1] -= rhs;
                 }
@@ -112,11 +118,11 @@ impl<F: Factorization<f64>> Workspace<F> {
     }
 }
 
-impl Translation {
-    /// `(VX)ₑₖ = t̃ₑᵀ Xᵢ[:, k]` for `e = (i, j)`.
-    fn prediction(&self, x: &Lifted, from: usize, axis: usize) -> f64 {
-        let block = x.block(from);
-        self.offset.dot(&Vec3::from_fn(|row| block[row * x.p + axis]))
+impl Offsets {
+    /// `(VX)ₑₖ = aᵢᵀ Xᵢ[:, k] + aⱼᵀ Xⱼ[:, k]` for `e = (i, j)`.
+    fn prediction(&self, x: &Lifted, from: usize, to: usize, axis: usize) -> f64 {
+        let column = |i| Vec3::from_fn(|row| x.block(i)[row * x.p + axis]);
+        self.from.dot(&column(from)) + self.to.dot(&column(to))
     }
 }
 

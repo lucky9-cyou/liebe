@@ -280,3 +280,164 @@ fn rescaling_every_precision_preserves_a_negative_curvature_escape() {
         assert!(result.cost() / weight < 1e-17);
     }
 }
+
+#[test]
+fn weighting_precedes_squaring_even_at_extreme_translation_scales() {
+    for (kappa, tau, delta, cost) in [(1e-20, 1e308, 1e-162, 1e-16), (1.0, 1e-300, 1e160, 1e20)] {
+        let mut graph = PoseGraph::new(2);
+        graph.add(0, 1, Se3::IDENTITY, kappa, tau);
+        let poses = [Se3::IDENTITY, Se3::from_translation(Vec3::unit(0) * delta)];
+        let check = SeSync::default().certify(&graph, &poses).unwrap();
+        assert!(!check.certified(), "{check:?}");
+        // The decimal inputs and two multiplications each round once.
+        assert!((check.cost() / cost - 1.0).abs() < 8.0 * f64::EPSILON);
+        assert_eq!(check.cost(), graph.cost(&poses));
+    }
+}
+
+#[test]
+fn repeating_one_large_offset_cannot_create_a_positive_dual_bound() {
+    let mut graph = PoseGraph::new(2);
+    let pose = |x| Se3::from_translation(Vec3::unit(0) * x);
+    for _ in 0..100 {
+        graph.add(0, 1, pose(10_000.1), 1.0, 1.0);
+    }
+    let mut solver = SeSync::default();
+    let check = solver.certify(&graph, &[Se3::IDENTITY, pose(10_000.100_4)]).unwrap();
+    assert!(check.cost() > check.tolerance());
+    assert!(!check.certified(), "{check:?}");
+    assert_eq!(check.lower_bound(), 0.0);
+    let result = solver.solve(&graph).unwrap();
+    assert_eq!(result.certificate().lower_bound(), 0.0);
+    assert!(result.certified());
+    assert_eq!(result.cost(), 0.0);
+}
+
+#[test]
+fn dual_gap_fits_the_budget_even_when_the_objective_is_large() {
+    for offset in [1.0, 2.0, 11.0, 67.0, 1e3, 1e4, 1e5] {
+        let mut graph = PoseGraph::new(2);
+        let pose = |x| Se3::from_translation(Vec3::unit(0) * x);
+        graph.add(0, 1, Se3::IDENTITY, 1.0, 1.0);
+        graph.add(0, 1, pose(offset), 1.0, 1.0);
+        let check =
+            SeSync::default().certify(&graph, &[Se3::IDENTITY, pose(0.5 * offset)]).unwrap();
+        assert!(check.certified(), "{offset}: {check:?}");
+        assert!(check.gap() <= check.tolerance(), "{offset}: {check:?}");
+        assert!(check.lower_bound() <= 0.5 * offset * offset);
+    }
+}
+
+#[test]
+fn a_large_common_translation_cannot_certify_an_inconsistent_edge() {
+    let mut graph = PoseGraph::new(2);
+    let x = Vec3::unit(0);
+    graph.add(0, 1, Se3::from_translation(x), 1.0, 1.0);
+    // At this origin the unit offset rounds away if added before subtraction.
+    for origin in [0.0, 1e17] {
+        let poses = [Se3::from_translation(x * origin); 2];
+        let check = SeSync::default().certify(&graph, &poses).unwrap();
+        assert!(!check.certified());
+        assert_eq!(check.cost(), 1.0);
+        assert_eq!(graph.cost(&poses), 1.0);
+    }
+}
+
+#[test]
+fn a_large_observation_cannot_hide_the_error_at_either_endpoint() {
+    let pose = |x| Se3::from_translation(Vec3::unit(0) * x);
+    let mut graph = PoseGraph::new(2);
+    graph.add(0, 1, pose(1e17), 1.0, 1.0);
+    for poses in [[pose(1.0), pose(1e17)], [pose(-1e17), pose(1.0)]] {
+        assert_eq!(graph.cost(&poses), 1.0);
+        let check = SeSync::default().certify(&graph, &poses).unwrap();
+        assert!(!check.certified());
+    }
+}
+
+#[test]
+fn a_large_irreducible_cost_cannot_hide_a_position_error() {
+    let mut graph = PoseGraph::new(2);
+    for offset in [-1e7, 1e7] {
+        graph.add(0, 1, Se3::from_translation(Vec3::unit(0) * offset), 1.0, 1.0);
+    }
+    // The optimal x cost of 2e14 rounds away the y error of 2e−4.
+    let candidate = Se3::from_translation(Vec3::unit(1) * 0.01);
+    let check = SeSync::default().certify(&graph, &[Se3::IDENTITY, candidate]).unwrap();
+    assert!(2e-4 > check.tolerance());
+    assert!(!check.certified(), "{check:?}");
+}
+
+#[test]
+fn finite_weighted_error_survives_an_overflowing_endpoint_difference() {
+    let pose = |x| Se3::from_translation(Vec3::unit(0) * x);
+    let mut graph = PoseGraph::new(2);
+    graph.add(0, 1, pose(1e308), 1.0, 1e-308);
+    let cost = graph.cost(&[pose(-1e308), pose(1e308)]);
+    assert!((cost / 1e308 - 1.0).abs() < 4.0 * f64::EPSILON, "{cost}");
+}
+
+#[test]
+fn a_cyclic_axis_permutation_preserves_small_position_errors() {
+    // This exact unit quaternion maps (x, y, z) to (z, x, y).
+    let rotation = So3::from_quaternion([0.5; 4]);
+    let step = Vec3::new(1e17, 1.0, 0.0);
+    let mut graph = PoseGraph::new(2);
+    graph.add(0, 1, Se3::from_translation(step), 1.0, 1.0);
+    let poses = [Se3::from_rotation(rotation), Se3::new(rotation, Vec3::unit(1) * 1e17)];
+    assert_eq!(graph.cost(&poses), 1.0);
+    assert!(!SeSync::default().certify(&graph, &poses).unwrap().certified());
+}
+
+#[test]
+fn a_rounded_rotation_matrix_cannot_hide_a_long_baseline_error() {
+    // Equal scalar and z coefficients represent an exact quarter turn.
+    // Multiplying the rounded matrix by 2⁶⁰ instead moves x by 256 units.
+    let quarter_turn = So3::from_quaternion([1.0, 0.0, 0.0, 1.0]);
+    let baseline = 2.0_f64.powi(60);
+    let offset = Vec3::unit(0) * baseline;
+    let mut graph = PoseGraph::new(2);
+    let measurement = Se3::new(quarter_turn.inverse(), offset);
+    graph.add(0, 1, measurement, 1.0, 1.0);
+    let rounded = quarter_turn.to_matrix() * measurement.translation();
+    assert!(rounded[0].abs() > 1.0);
+    let poses = [Se3::from_rotation(quarter_turn), Se3::from_translation(rounded)];
+    let check = SeSync::default().certify(&graph, &poses).unwrap();
+    assert!(!check.certified(), "{check:?}");
+}
+
+#[test]
+fn a_finite_weighted_mean_can_span_opposite_extreme_offsets() {
+    let mut graph = PoseGraph::new(2);
+    for x in [-1e308, 1e308] {
+        graph.add(0, 1, Se3::from_translation(Vec3::unit(0) * x), 1.0, 1e-309);
+    }
+    let check = SeSync::default().certify(&graph, &[Se3::IDENTITY; 2]).unwrap();
+    // Subnormal precision and two weighted products per edge.
+    assert!((check.cost() / 2e307 - 1.0).abs() < 16.0 * f64::EPSILON);
+    assert!(!check.certified());
+}
+
+#[test]
+fn many_half_ulp_position_errors_cannot_vanish_after_a_dominant_loop() {
+    let n = 128;
+    let mut graph = PoseGraph::new(n);
+    let x = Vec3::unit(0) * 2.0_f64.powi(18);
+    for offset in [x, -x] {
+        graph.add(0, 1, Se3::from_translation(offset), 1.0, 1.0);
+    }
+    // Each subsequent edge contributes 2⁻¹⁶, half an ulp of the first pair's
+    // irreducible cost 2³⁷. Together they exceed the graph's full gap budget.
+    let mut poses = vec![Se3::IDENTITY; n];
+    for i in 2..n {
+        graph.add(i - 1, i, Se3::IDENTITY, 1.0, 1.0);
+        if i % 2 == 0 {
+            poses[i] = Se3::from_translation(Vec3::unit(1) * (1.0 / 256.0));
+        }
+    }
+    let check = SeSync::default().certify(&graph, &poses).unwrap();
+    let excess = (n - 2) as f64 * 2.0_f64.powi(-16);
+    assert!(excess > check.tolerance());
+    assert!(!check.certified(), "cost {}, gap {}", check.cost(), check.gap());
+    assert_eq!(check.cost(), 2.0_f64.powi(37) + excess);
+}

@@ -137,6 +137,86 @@ fn uniform_weight_scaling_preserves_trust_region_convergence() {
 }
 
 #[test]
+fn chordal_initialization_is_independent_of_the_precision_unit() {
+    let half_turn = So3::from_quaternion([0.0, 1.0, 0.0, 0.0]);
+    for scale in [-600, 600] {
+        let mut graph = RotationGraph::new(2);
+        graph.add(0, 1, half_turn, 2.0_f64.powi(scale));
+        assert_eq!(graph.chordal(), [So3::IDENTITY, half_turn]);
+    }
+}
+
+#[test]
+fn weighting_before_squaring_preserves_a_small_rotation_residual() {
+    let mut graph = RotationGraph::new(2);
+    graph.add(0, 1, So3::IDENTITY, 1e308);
+    let delta = So3::from_quaternion([1.0, 0.5e-162, 0.0, 0.0]);
+    let cost = graph.cost(&[So3::IDENTITY, delta]);
+    // Two off-diagonal entries of magnitude 1e−162 dominate.
+    assert!((cost / 2e-16 - 1.0).abs() < 8.0 * f64::EPSILON, "cost {cost}");
+}
+
+#[test]
+fn tiny_rotation_costs_accumulate_after_a_half_turn() {
+    let mut graph = RotationGraph::new(2);
+    let half_turn = So3::from_quaternion([0.0, 1.0, 0.0, 0.0]);
+    graph.add(0, 1, half_turn, 1.0);
+    // Each new edge adds exactly half an ulp to the leading cost of eight.
+    for _ in 0..64 {
+        graph.add(0, 1, half_turn, 2.0_f64.powi(-53));
+    }
+    assert_eq!(graph.cost(&[So3::IDENTITY; 2]), 8.0 + 2.0_f64.powi(-44));
+}
+
+#[test]
+fn identical_rotations_remain_exactly_anchored_after_projection() {
+    let mut graph = RotationGraph::new(2);
+    graph.add(0, 1, So3::IDENTITY, 1.0);
+    let solution = Shonan::default().solve(&graph);
+    assert_eq!(solution.rotations, [So3::IDENTITY; 2]);
+}
+
+#[test]
+fn the_final_shonan_certificate_uses_the_returned_rotations() {
+    let (_, graph) = problem(7, 4, 0.1, 1);
+    let mut solver = Shonan::default();
+    let solution = solver.solve(&graph);
+    assert_eq!(solution.certificate, solver.certify(&graph, &solution.rotations));
+}
+
+#[test]
+fn positive_shift_can_certify_a_nearby_nonstationary_point() {
+    let mut graph = RotationGraph::new(2);
+    graph.add(0, 1, So3::IDENTITY, 1.0);
+    let initial = [So3::IDENTITY, So3::exp(Vec3::unit(2) * 1e-3)];
+    let options = ShonanOptions { iterations: 0, ..ShonanOptions::default() };
+    let solution = Shonan::new(options).solve_from(&graph, &initial);
+    assert!(solution.certified());
+    assert!(solution.levels[0].gradient_norm > options.gradient_tolerance);
+    // The exact minimum is zero, so the entire cost is suboptimality.
+    assert!(solution.cost > 0.0 && solution.cost <= 6.0 * solution.certificate.tolerance);
+}
+
+#[test]
+fn negligible_edges_leave_a_finite_chordal_initialization() {
+    let mut graph = RotationGraph::new(3);
+    graph.add(0, 1, So3::IDENTITY, 1e100);
+    graph.add(1, 2, So3::IDENTITY, 1e-300);
+    assert_eq!(graph.chordal(), [So3::IDENTITY; 3]);
+}
+
+#[test]
+fn a_rounded_away_anchor_keeps_a_finite_chordal_start() {
+    let half_turn = So3::from_quaternion([0.0, 1.0, 0.0, 0.0]);
+    let mut graph = RotationGraph::new(3);
+    // The rounded degree at vertex 1 is exactly one, singularizing the
+    // anchored system. The second CG direction then has zero curvature.
+    graph.add(0, 1, half_turn, f64::EPSILON / 2.0);
+    graph.add(1, 2, So3::IDENTITY, 1.0);
+    assert!(graph.cost(&graph.chordal()).is_finite());
+}
+
+#[test]
 fn chordal_initialization_is_close_under_noise() {
     let (truth, graph) = problem(100, 200, 0.05, 2);
     let chordal = graph.chordal();

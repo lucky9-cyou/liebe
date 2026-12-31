@@ -68,18 +68,19 @@ impl ShonanOptions {
 ///
 /// `S = Q − Λ` uses the connection Laplacian plus any translation Schur
 /// complement and the block-diagonal multipliers `Λ`. Positive pivots for
-/// `S + ηI` establish the dual bound `tr Λ − 3nη`. A lifted certificate
+/// `S + ηI` establish the dual bound `tr Λ − 3nη` in exact arithmetic.
+/// The floating-point test is subject to roundoff. A lifted certificate
 /// applies to the relaxation. The final solution reports its own test after
 /// rounding to rotations and, for pose graphs, recovering the positions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Certificate {
-    /// `S + η I` factorized with positive pivots.
+    /// A positive-pivot test succeeded with a shift no greater than `η`.
     pub certified: bool,
     /// Lanczos estimate of `λ_min(S)`. A negative Ritz value reveals a direction
     /// of negative curvature at the next rank. Positive estimates cannot certify optimality.
     pub min_eigenvalue: f64,
-    /// The shift `η` used, in the units of the cost (`certificate_tolerance × κ_max`).
+    /// The shift budget `η`, in cost units (`certificate_tolerance × κ_max`).
     pub tolerance: f64,
 }
 
@@ -96,7 +97,7 @@ pub struct Level {
     pub iterations: usize,
     /// Total truncated-CG iterations across the trust-region steps at this rank.
     pub inner_iterations: usize,
-    /// Its certificate.
+    /// Its certificate, using the projected and anchored rotations at rank three.
     pub certificate: Certificate,
 }
 
@@ -115,19 +116,23 @@ pub struct ShonanSolution {
 }
 
 impl ShonanSolution {
-    /// `true` when the returned rotations are a proven global minimum.
+    /// Whether the returned rotations passed the numerical dual test.
+    ///
+    /// In exact arithmetic their cost is then within `3nη` of the global
+    /// minimum, where `η` is [`Certificate::tolerance`].
     pub const fn certified(&self) -> bool {
         self.certificate.certified
     }
 }
 
-/// Certifiably correct rotation averaging.
+/// Rotation averaging with a numerical certificate of suboptimality.
 ///
 /// Starting from the chordal initialization at rank 3, each level minimizes the chordal cost
-/// over `St(3, p)ⁿ` with a Riemannian trust region and checks the certificate. If it fails,
-/// the eigenvector of `λ_min(S) < 0` is a descent direction at rank `p + 1`, which the next
-/// level starts along. Once certified, the estimate is rounded to `SO(3)ⁿ`, refined locally,
-/// and certified again at rank 3 — that last certificate is the one reported.
+/// over `St(3, p)ⁿ` with a Riemannian trust region and checks the certificate.
+/// If the test fails and Lanczos finds negative curvature, the next level
+/// starts along that direction at rank `p + 1`, up to [`ShonanOptions::max_rank`].
+/// After rounding to `SO(3)ⁿ` and local refinement of any lifted result, the
+/// returned rotations undergo their own rank-three certificate test.
 ///
 /// Trust-region tests use `κ_max` as the unit of cost so that changing every
 /// weight by the same factor preserves their meaning. Level costs, gradients
@@ -183,7 +188,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         Self { options, solver }
     }
 
-    /// Solves `graph` globally from its chordal initialization.
+    /// Runs the staircase from the chordal initialization of `graph`.
     ///
     /// # Panics
     /// If the graph is not connected.
@@ -192,7 +197,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         self.solve_from(graph, &initial)
     }
 
-    /// Solves `graph` globally starting the staircase at `initial`.
+    /// Runs the staircase from `initial` and tests the returned rotations.
     ///
     /// # Panics
     /// If `initial.len() != graph.len()`.
@@ -209,11 +214,11 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         ShonanSolution { cost: graph.cost(&rotations), rotations, certificate, levels }
     }
 
-    /// Certifies `rotations` as a global minimum of `graph`'s chordal cost.
+    /// Tests a numerical bound on the chordal cost of `rotations`.
     ///
-    /// The rotations must be a critical point (the output of [`RotationGraph::refine`] or of a
-    /// converged local solver on the chordal cost); elsewhere the multipliers `Λ` are not
-    /// defined and the test is meaningless.
+    /// For any rotations, `Λᵢ = sym((LZ)ᵢ Zᵢᵀ)` gives `tr Λ = tr(ZᵀLZ)`.
+    /// A positive-definite `L − Λ + ηI` therefore bounds suboptimality by
+    /// `3nη`. This test can succeed away from a stationary point.
     ///
     /// # Panics
     /// If `rotations.len() != graph.len()`.
@@ -278,8 +283,13 @@ impl ShonanOptions {
         let mut levels = Vec::new();
         loop {
             let minimum = trust_region::minimize(laplacian, z, &stop);
+            // Even at rank three, projection and anchoring change the last
+            // bits. Test the actual rotations before reusing their certificate.
+            let rotations = (minimum.z.p == 3).then(|| round(&minimum.z));
+            let projected = rotations.as_deref().map(Lifted::from_rotations);
+            let candidate = projected.as_ref().unwrap_or(&minimum.z);
             let (certificate, direction) =
-                self.certify_lifted(graph, laplacian, &minimum.z, &mut factorizes);
+                self.certify_lifted(graph, laplacian, candidate, &mut factorizes);
             levels.push(Level {
                 rank: minimum.z.p,
                 cost: minimum.cost,
@@ -290,21 +300,18 @@ impl ShonanOptions {
             });
             let escape =
                 direction.filter(|_| !certificate.certified && minimum.z.p < self.max_rank);
-            match escape {
-                Some(v) => z = escape_saddle(laplacian, &minimum.z, &v),
-                None => {
-                    z = minimum.z;
-                    break;
-                }
+            if let Some(v) = escape {
+                z = escape_saddle(laplacian, candidate, &v);
+                continue;
             }
-        }
-        let mut rotations = round(&z);
-        if z.p > 3 {
+            if let Some(rotations) = rotations {
+                return (rotations, levels);
+            }
             // Reuse the graph factor at the standalone refinement tolerances.
             let refine = Self::default().stopping_with(graph, stop.preconditioner);
-            rotations = graph.refine_with(&rotations, laplacian, &refine);
+            let rotations = graph.refine_with(&round(candidate), laplacian, &refine);
+            return (rotations, levels);
         }
-        (rotations, levels)
     }
 
     /// The certificate of a critical point `z`, and the Lanczos direction of `λ_min(S)`

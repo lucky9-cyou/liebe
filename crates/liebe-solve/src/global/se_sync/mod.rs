@@ -5,16 +5,19 @@
 
 use core::fmt;
 
-use liebe::{Mat3, Se3, So3, Vec3};
+use liebe::linalg::compensated_dot;
+use liebe::{Mat3, Se3, So3, Vec3, Vector};
 
-use super::{Edge, Level, RotationGraph, ShonanOptions};
+use super::{Edge, Level, RotationGraph, ShonanOptions, compensated_sum};
 use crate::{ReusableLinearSolver, SparseLdlt};
 
+mod centered;
 mod certificate;
 mod reduced;
 #[cfg(test)]
 mod tests;
 
+use centered::Centered;
 use certificate::Dual;
 use reduced::Reduced;
 
@@ -85,21 +88,46 @@ impl PoseGraph {
     /// If `poses.len() != self.len()`.
     pub fn cost(&self, poses: &[Se3<f64>]) -> f64 {
         assert_eq!(poses.len(), self.len(), "one pose per node");
-        self.edges()
-            .map(|(edge, translation)| {
-                let (a, b) = (poses[edge.from], poses[edge.to]);
-                let rotation =
-                    (a.rotation() * edge.rotation).to_matrix() - b.rotation().to_matrix();
-                let position = a * translation.offset - b.translation();
-                edge.weight * rotation.iter().flatten().map(|x| x * x).sum::<f64>()
-                    + translation.weight * position.norm_squared()
-            })
-            .sum()
+        compensated_sum(self.edges().flat_map(|(edge, translation)| {
+            let (a, b) = (poses[edge.from], poses[edge.to]);
+            let residual = position_residual(
+                a.rotation(),
+                translation.offset,
+                a.translation(),
+                b.translation(),
+            );
+            let position = residual.0.into_iter().map(|d| d * (translation.weight * d));
+            edge.cost_terms(a.rotation(), b.rotation()).chain(position)
+        }))
     }
 
     fn edges(&self) -> impl ExactSizeIterator<Item = (&Edge, &Translation)> {
         self.rotations.edges().iter().zip(&self.translations)
     }
+}
+
+/// `Rᵢ t̃ + tᵢ − tⱼ`. Sum all five terms together so the rotation and the
+/// choice of world origin cannot round a small residual away separately.
+fn position_residual(
+    rotation: So3<f64>,
+    offset: Vec3<f64>,
+    from: Vec3<f64>,
+    to: Vec3<f64>,
+) -> Vec3<f64> {
+    let matrix = rotation.to_matrix();
+    let [x, y, z] = offset.0;
+    Vec3::from_fn(|i| {
+        let [a, b, c] = matrix[i];
+        let row = Vector([1.0, -1.0, a, b, c]);
+        let coordinates = Vector([from[i], to[i], x, y, z]);
+        let residual = compensated_dot(row, coordinates);
+        if residual.is_finite() {
+            residual
+        } else {
+            // Five finite terms of either sign fit after dividing by eight.
+            compensated_dot(row, coordinates * 0.125) * 8.0
+        }
+    })
 }
 
 /// An invalid SE-Sync problem or a numerical failure.
@@ -137,10 +165,13 @@ impl fmt::Display for SeSyncError {
 
 impl core::error::Error for SeSyncError {}
 
-/// A feasible pose cost and a lower bound from the shifted semidefinite dual.
+/// A feasible pose cost and a numerical bound from the shifted semidefinite dual.
 ///
 /// [`Self::gap`] bounds the possible improvement of these poses. Each certificate
 /// checks the actual positions too, including when supplied by another solver.
+/// The factorization and the bound are subject to floating-point roundoff.
+/// A large baseline or cost can exhaust the verification budget even when
+/// the computed residuals vanish. Always check [`Self::certified`].
 #[derive(Clone, Debug, PartialEq)]
 #[must_use]
 pub struct PoseCertificate {
@@ -224,7 +255,7 @@ impl SeSyncSolution {
         &self.certificate
     }
 
-    /// Every relaxation rank visited, before rounding.
+    /// Every relaxation rank visited, with costs before rounding.
     pub fn levels(&self) -> &[Level] {
         &self.levels
     }
@@ -317,9 +348,10 @@ impl<L: ReusableLinearSolver<f64>> SeSync<L> {
         if initial.iter().any(|r| !r.to_matrix().max_abs().is_finite()) {
             return Err(SeSyncError::NonFinite);
         }
-        let reduced = Reduced::new(graph, &mut self.translations)?;
-        let mut dual = Dual::new(graph, &mut self.verification);
-        let (mut rotations, levels) =
+        let centered = Centered::new(graph);
+        let reduced = Reduced::new(&centered, &mut self.translations)?;
+        let mut dual = Dual::new(&centered, &mut self.verification);
+        let (rotations, levels) =
             self.options.staircase(&graph.rotations, &reduced, initial, |lambda, shift| {
                 dual.positive(lambda, shift)
             });
@@ -330,8 +362,6 @@ impl<L: ReusableLinearSolver<f64>> SeSync<L> {
         }) {
             return Err(SeSyncError::NonFinite);
         }
-        // R₀⁻¹ R₀ can retain quaternion roundoff from the rank-three projection.
-        rotations[0] = So3::IDENTITY;
         let poses = reduced.recover(&rotations);
         let certificate = dual.certify(&reduced, &poses, self.options.certificate_tolerance)?;
         Ok(SeSyncSolution { poses, certificate, levels })
@@ -348,8 +378,9 @@ impl<L: ReusableLinearSolver<f64>> SeSync<L> {
         poses: &[Se3<f64>],
     ) -> Result<PoseCertificate, SeSyncError> {
         self.validate(graph, poses.len())?;
-        let reduced = Reduced::new(graph, &mut self.translations)?;
-        let dual = Dual::new(graph, &mut self.verification);
+        let centered = Centered::new(graph);
+        let reduced = Reduced::new(&centered, &mut self.translations)?;
+        let dual = Dual::new(&centered, &mut self.verification);
         dual.certify(&reduced, poses, self.options.certificate_tolerance)
     }
 

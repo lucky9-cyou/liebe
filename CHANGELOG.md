@@ -61,6 +61,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- SE-Sync and Shonan check the returned poses with a numerical gap budget. Regressions cover large shared translations, small weighted residuals, weak anchors and projection back to rotations.
 - URDF and MJCF trees retain joint geometry in link frames. Tests cover large origins, short fixed mounts, compound joints, reference angles and long chains.
 - Potential energy distinguishes a zero projection from underflow. Regressions include exactly cancelling forces and a small component across mixed scales.
 - ABA and generalized-alpha retain accelerations under common mass and load scaling. Tests reproduce the artificial residual inertia of coaxial sliders.

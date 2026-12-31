@@ -3,6 +3,7 @@
 use liebe::rot::Rot9D;
 use liebe::{LieGroup, Mat3, So3};
 
+use super::compensated_sum;
 use super::lifted::{Connection, Lifted, Quadratic};
 use super::shonan::ShonanOptions;
 use super::trust_region::{self, Stopping};
@@ -18,6 +19,14 @@ pub struct Edge {
     pub rotation: So3<f64>,
     /// Weight `κ > 0` of the term `κ ‖R_from R̃ − R_to‖²_F`.
     pub weight: f64,
+}
+
+impl Edge {
+    /// Terms of `κ ‖Rᵢ R̃ − Rⱼ‖²_F`. Weight before squaring to preserve tiny residuals.
+    pub(super) fn cost_terms(&self, from: So3<f64>, to: So3<f64>) -> impl Iterator<Item = f64> {
+        let residual = (from * self.rotation).to_matrix() - to.to_matrix();
+        residual.0.into_iter().flatten().map(|d| d * (self.weight * d))
+    }
 }
 
 /// A rotation-averaging problem: `n` unknown rotations and relative measurements.
@@ -76,25 +85,23 @@ impl RotationGraph {
     /// If `rotations.len() != self.len()`.
     pub fn cost(&self, rotations: &[So3<f64>]) -> f64 {
         assert_eq!(rotations.len(), self.len, "one rotation per node");
-        self.edges
-            .iter()
-            .map(|e| {
-                let d = (rotations[e.from] * e.rotation).to_matrix() - rotations[e.to].to_matrix();
-                e.weight * d.iter().flatten().map(|x| x * x).sum::<f64>()
-            })
-            .sum()
+        compensated_sum(
+            self.edges.iter().flat_map(|e| e.cost_terms(rotations[e.from], rotations[e.to])),
+        )
     }
 
     /// Chordal initialization (Martinec & Pajdla 2007): the linear least-squares solution
     /// of `Rᵢ R̃ₑ = Rⱼ` over all `3 × 3` matrices with `R₀ = I`, projected onto `SO(3)`
     /// block by block. Solved by preconditioned conjugate gradients on the connection
-    /// Laplacian, so it never forms or factors a matrix.
+    /// Laplacian. If roundoff makes the anchored operator singular, projects
+    /// the last iterate before the CG breakdown.
     ///
     /// # Panics
     /// If the graph is not connected (the gauge would not be fixed by `R₀`).
     pub fn chordal(&self) -> Vec<So3<f64>> {
         assert!(self.is_connected(), "chordal initialization needs a connected graph");
-        let laplacian = self.laplacian();
+        // A common precision must not be squared in the CG residual norm.
+        let laplacian = self.scaled_laplacian(self.weight_scale());
         let n = self.len;
         // Unknowns Zᵢ = Rᵢᵀ for i ≥ 1; the anchor Z₀ = I moves to the right-hand side.
         let mut anchor = Lifted::zeros(n, 3);
@@ -109,7 +116,11 @@ impl RotationGraph {
         let precondition = |r: &Lifted| {
             let mut z = r.clone();
             for (i, d) in laplacian.degree.iter().enumerate() {
-                z.block_mut(i).iter_mut().for_each(|x| *x /= d);
+                // A single node or underflow of every incident scaled weight
+                // leaves a zero row and residual. Keep that block zero.
+                if *d != 0.0 {
+                    z.block_mut(i).iter_mut().for_each(|x| *x /= d);
+                }
             }
             z
         };
@@ -121,7 +132,7 @@ impl RotationGraph {
     /// Locally minimizes the chordal cost from `initial` (Riemannian trust region on
     /// `SO(3)ⁿ`), with `R₀ = I` in the result. It uses the preconditioned truncated CG
     /// of [`Shonan`](super::Shonan) with default settings. From a poor start it can stop
-    /// at a non-global critical point. Shonan certifies the result or escapes.
+    /// at a non-global critical point. Shonan tests for optimality and can escape saddles.
     ///
     /// # Panics
     /// If `initial.len() != self.len()`.
@@ -146,9 +157,14 @@ impl RotationGraph {
     }
 
     pub(crate) fn laplacian(&self) -> Connection {
+        self.scaled_laplacian(1.0)
+    }
+
+    /// Connection Laplacian in cost units of `scale`.
+    fn scaled_laplacian(&self, scale: f64) -> Connection {
         Connection::new(
             self.len,
-            self.edges.iter().map(|e| (e.from, e.to, e.rotation.to_matrix(), e.weight)),
+            self.edges.iter().map(|e| (e.from, e.to, e.rotation.to_matrix(), e.weight / scale)),
         )
     }
 
@@ -185,7 +201,16 @@ impl RotationGraph {
 /// The rotations re-expressed so that `R₀ = I` (left gauge `Rᵢ ↦ R₀⁻¹ Rᵢ`).
 pub(crate) fn anchored(rotations: &[So3<f64>]) -> Vec<So3<f64>> {
     let gauge = rotations.first().map_or(So3::IDENTITY, |r| r.inverse());
-    rotations.iter().map(|r| gauge * *r).collect()
+    // A non-unit product scales translations when packed into an SE(3) motor.
+    rotations
+        .iter()
+        .enumerate()
+        .map(
+            |(i, &r)| {
+                if i == 0 { So3::IDENTITY } else { So3::from_quaternion((gauge * r).quaternion()) }
+            },
+        )
+        .collect()
 }
 
 /// `Bᵀ` of a `3 × 3` block stored row-major.
@@ -217,12 +242,24 @@ fn conjugate_gradient(
             break;
         }
         let ad = apply(&d);
-        let alpha = rz / d.dot(&ad);
+        // The anchor weight can round away in a larger diagonal sum.
+        let curvature = d.dot(&ad);
+        if curvature <= 0.0 || rz <= 0.0 {
+            break;
+        }
+        let alpha = rz / curvature;
+        if !alpha.is_finite() {
+            break;
+        }
         x.add_scaled(alpha, &d);
         r.add_scaled(-alpha, &ad);
         z = precondition(&r);
         let rz_next = r.dot(&z);
-        d = d.scaled(rz_next / rz);
+        let beta = rz_next / rz;
+        if !beta.is_finite() {
+            break;
+        }
+        d = d.scaled(beta);
         d.add_scaled(1.0, &z);
         rz = rz_next;
     }
