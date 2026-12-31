@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- An independent matrix exponential reference checks the coupled rigid-body RK-MK4 step with an off-center spring.
 - Paired NEES checks compare the invariant and ordinary filters with identical measurements across multiple seeds.
 - An independent reference checks lower-priority optimality in hierarchical IK in addition to preserving higher priorities.
 - `liebe_core::numeric::Distance` and `assert_close!` share componentwise comparisons between crates, including borrowed temporaries and nonfinite input tests.
