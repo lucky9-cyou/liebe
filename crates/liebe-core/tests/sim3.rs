@@ -344,3 +344,21 @@ fn f32_log_recovers_the_translation_at_large_log_scales() {
         assert!(err < 2e-4 * f64::from(sigma), "σ = {sigma}: {back:?}");
     }
 }
+
+#[test]
+fn inverse_translation_block_tracks_so3_near_a_full_turn() {
+    fn check<S: liebe_core::Scalar>() {
+        let gap = S::EPSILON.sqrt();
+        let omega = Vec3::new(S::ONE, S::ONE, S::ONE).normalized() * (S::TWO * S::PI - gap);
+        let mut zeta = Vector::zeros();
+        zeta.set_segment(3, &omega);
+        let reference = So3::left_jacobian_inv(omega);
+        let inverse = Sim3::left_jacobian_inv(zeta).block::<3, 3>(0, 0);
+        // At σ = 0 the two Jacobians agree. Their condition grows as 2π/gap.
+        let relative = (inverse - reference).max_abs() / reference.max_abs();
+        let bound = S::lit(16.) * S::EPSILON * S::TWO * S::PI / gap;
+        assert!(relative <= bound, "relative error {relative:?}, bound {bound:?}");
+    }
+    check::<f64>();
+    check::<f32>();
+}

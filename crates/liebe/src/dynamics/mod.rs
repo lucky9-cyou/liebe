@@ -43,7 +43,7 @@ use crate::{LieGroup, Mat3, Scalar, Se3, So3, Vec3};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RigidBody<S: Scalar> {
     inertia: Mat3<S>,
-    inertia_inv: Mat3<S>,
+    inertia_inv: Option<Mat3<S>>,
     mass: S,
 }
 
@@ -59,7 +59,7 @@ impl<S: Scalar> RigidBody<S> {
                 <= S::lit(64.0) * S::EPSILON * inertia.max_abs()
         );
         debug_assert!(mass > S::ZERO, "mass must be positive");
-        Self { inertia, inertia_inv: inverse(&inertia), mass }
+        Self { inertia, inertia_inv: inertia.try_inverse(), mass }
     }
 
     /// A body with principal moments `J = diag(j)` and mass `m`.
@@ -82,8 +82,19 @@ impl<S: Scalar> RigidBody<S> {
     }
 
     /// The body angular velocity `Ω = J⁻¹ Π`.
+    ///
+    /// If the inverse or the product overflows, solve `J Ω = Π` directly.
+    /// A failed solve returns NaN.
     pub fn angular_velocity(&self, state: &State<S>) -> Vec3<S> {
-        self.inertia_inv * state.angular_momentum
+        if let Some(inverse) = self.inertia_inv {
+            let omega = inverse * state.angular_momentum;
+            if omega.is_finite() {
+                return omega;
+            }
+        }
+        self.inertia
+            .solve(state.angular_momentum)
+            .unwrap_or_else(|| Vec3::from_fn(|_| S::lit(f64::NAN)))
     }
 
     /// The kinetic energy `½ Π·J⁻¹Π + ½ |p|²/m`.
@@ -230,14 +241,6 @@ pub trait Integrator<S: Scalar> {
         }
         last
     }
-}
-
-/// `M⁻¹` of an invertible 3×3 matrix, as the adjugate over the determinant.
-fn inverse<S: Scalar>(m: &Mat3<S>) -> Mat3<S> {
-    let (c0, c1, c2) = (m.column(0), m.column(1), m.column(2));
-    let rows = [c1.cross(&c2), c2.cross(&c0), c0.cross(&c1)];
-    let inv_det = S::ONE / c0.dot(&rows[0]);
-    crate::Matrix(rows.map(|r| (r * inv_det).0))
 }
 
 /// `R` composed with the rotation `exp(φ)`, `R · exp(φ)`.

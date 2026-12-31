@@ -142,7 +142,9 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
     fn log(&self) -> Vector<S, 7> {
         let omega = self.rotation.log();
         let sigma = self.scale.ln();
-        let v = solve(&w(sigma, omega), self.translation);
+        let v = translation_factor(sigma, omega)
+            .solve(self.translation)
+            .unwrap_or_else(|| Vector([S::lit(f64::NAN); 3]));
         Vector::concat(Vector::<S, 6>::concat(v, omega), Vector([sigma]))
     }
 
@@ -172,7 +174,8 @@ impl<S: Scalar> LieJacobian<7> for Sim3<S> {
     fn left_jacobian_inv(zeta: Vector<S, 7>) -> Matrix<S, 7, 7> {
         let (_, omega, _) = split(zeta);
         let Blocks { w, q, c, .. } = Blocks::left_jacobian(zeta);
-        let (w_inv, j_inv) = (inverse(&w), So3::left_jacobian_inv(omega));
+        let w_inv = w.try_inverse().unwrap_or_else(|| Matrix([[S::lit(f64::NAN); 3]; 3]));
+        let j_inv = So3::left_jacobian_inv(omega);
         Blocks { w: w_inv, q: -(w_inv * q * j_inv), c: -(w_inv * c), j: j_inv }.to_matrix()
     }
 }
@@ -331,33 +334,15 @@ const fn split<S: Scalar>(zeta: Vector<S, 7>) -> (Vec3<S>, Vec3<S>, S) {
 }
 
 /// `W(σ, ω) = A I + B [ω]× + C [ω]×²`.
+///
+/// On the principal branch `det W = A |φ(σ + iθ)|² > 0` (see [`sim3_w`]).
+/// [`Mat3::solve`] scales before forming the determinant, which grows as
+/// `e^{3σ}/σ³`, and avoids an extra removable singularity at `θ = 0`.
 #[inline(always)]
-fn w<S: Scalar>(sigma: S, omega: Vec3<S>) -> Mat3<S> {
+fn translation_factor<S: Scalar>(sigma: S, omega: Vec3<S>) -> Mat3<S> {
     let (a, b, c) = sim3_w(sigma, omega.norm());
     let k = omega.skew();
     Mat3::identity() * a + k * b + (k * k) * c
-}
-
-/// `W⁻¹ t`, with [`inverse`].
-#[inline(always)]
-fn solve<S: Scalar>(w: &Mat3<S>, t: Vec3<S>) -> Vec3<S> {
-    inverse(w) * t
-}
-
-/// `W⁻¹` by Cramer's rule on `W/m`, `m = max |Wᵢⱼ|`: the rows of `(W/m)⁻¹` are
-/// `(c₁ × c₂, c₂ × c₀, c₀ × c₁)/det(W/m)` for its columns `cᵢ`, and `W⁻¹ = (W/m)⁻¹/m`.
-///
-/// The structured inverse `W⁻¹ = a I + b [ω]× + c [ω]×²` would add another removable singularity
-/// at `θ = 0`; Cramer needs no branch and is well conditioned here, since
-/// `det W = A |φ(σ + iθ)|² > 0` for `θ ≤ π` (see [`sim3_w`]). Unscaled, though, `det W` grows
-/// like `e^{3σ}/σ³` and overflows long before `W` does (`σ ≈ 30` in `f32`, `≈ 236` in `f64`),
-/// which turned `W⁻¹` into zero; scaling by `m` keeps every entry of `W/m` at most one.
-#[inline(always)]
-fn inverse<S: Scalar>(w: &Mat3<S>) -> Mat3<S> {
-    let inv_m = S::ONE / w.max_abs();
-    let [c0, c1, c2] = (*w * inv_m).transpose().0.map(Vector);
-    let rows = [c1.cross(&c2), c2.cross(&c0), c0.cross(&c1)];
-    Matrix(rows.map(|r| r.0)) * (inv_m / c0.dot(&rows[0]))
 }
 
 #[cfg(test)]

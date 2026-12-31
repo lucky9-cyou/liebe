@@ -454,8 +454,8 @@ impl<S: Scalar> Mat3<S> {
     /// ```
     #[inline]
     pub fn try_inverse(&self) -> Option<Self> {
-        let (inverse, scale) = self.cramer_inverse()?;
-        let result = Self::from_fn(|i, j| inverse[i][j] * scale[j]);
+        let (adj, inv_det, scale) = self.cramer_inverse()?;
+        let result = Self::from_fn(|i, j| adj[i][j] * inv_det * scale[j]);
         result.max_abs().is_finite().then_some(result)
     }
 
@@ -472,7 +472,7 @@ impl<S: Scalar> Mat3<S> {
     /// ```
     #[inline]
     pub fn solve(&self, b: Vec3<S>) -> Option<Vec3<S>> {
-        let (mut inverse, scale) = self.cramer_inverse()?;
+        let (mut adj, inv_det, scale) = self.cramer_inverse()?;
         let rhs = Vec3::from_fn(|i| {
             let scaled = b[i] * scale[i];
             if scaled.is_finite() {
@@ -481,25 +481,36 @@ impl<S: Scalar> Mat3<S> {
             // |(D b)ᵢ| ≤ 6 max |x| since |(D A)ᵢⱼ| < 2. Transfer three
             // exponent bits to this column alone to preserve small equations.
             let factor = S::lit(8.0);
-            for row in &mut inverse.0 {
+            for row in &mut adj.0 {
                 row[i] *= factor;
             }
             (b[i] / factor) * scale[i]
         });
-        let x = inverse * rhs;
+        // Divide once per solution component. If det(B) x may be subnormal,
+        // divide the cofactors first so the numerators do not vanish.
+        let floor = S::MIN_POSITIVE * inv_det.abs();
+        let x = if rhs.iter().any(|v| *v != S::ZERO && v.abs() < floor) {
+            (adj * inv_det) * rhs
+        } else {
+            (adj * rhs) * inv_det
+        };
         if x.is_finite() {
             return Some(x);
         }
-        // Leave headroom for cancellation in an overflowing dot product.
+        // Divide the cofactors before retrying all rows at the same precision.
+        // Reserve extra headroom only for dot products that still overflow.
+        let inverse = adj * inv_det;
+        let direct = inverse * rhs;
         let reduced = inverse * (rhs * S::EPSILON);
-        let result = x.zip_map(reduced, |v, r| if v.is_finite() { v } else { r / S::EPSILON });
+        let result = direct.zip_map(reduced, |v, r| if v.is_finite() { v } else { r / S::EPSILON });
         result.is_finite().then_some(result)
     }
 
-    /// `((D A)⁻¹, diag D)` with columns `(b × c, c × a, a × b) / det(D A)`
-    /// for the rows `a, b, c` of `D A`. An unscaled determinant grows cubically.
+    /// `(adj B, 1 / det B, diag D)` for `B = D A`. The adjugate has columns
+    /// `(b × c, c × a, a × b)` for the rows `a, b, c` of `B`. An unscaled
+    /// determinant grows cubically.
     #[inline]
-    fn cramer_inverse(&self) -> Option<(Self, Vec3<S>)> {
+    fn cramer_inverse(&self) -> Option<(Self, S, Vec3<S>)> {
         let rows = self.0.map(Vector);
         let scale = Vector(rows.map(|row| row.inverse_binary_scale()));
         let [a, b, c] = core::array::from_fn(|i| rows[i] * scale[i]);
@@ -523,7 +534,7 @@ impl<S: Scalar> Mat3<S> {
                 return None;
             }
         }
-        Some((adj * (S::ONE / det), scale))
+        Some((adj, S::ONE / det, scale))
     }
 
     /// The axial vector of the antisymmetric part, inverse of [`Vec3::skew`].

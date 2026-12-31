@@ -248,3 +248,16 @@ fn cancellation_after_an_overflowing_partial_dot_product() {
     check::<f32>();
     check::<f64>();
 }
+
+#[test]
+fn tiny_numerators_do_not_erase_a_representable_solution() {
+    fn check<S: Scalar>() {
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let a = Mat3::diagonal(&Vector([tiny, S::ONE, S::ONE]));
+        // The last two Cramer numerators underflow before division.
+        let b = Vector([tiny, tiny, -tiny]);
+        assert_eq!(a.solve(b), Some(Vector([S::ONE, tiny, -tiny])));
+    }
+    check::<f32>();
+    check::<f64>();
+}

@@ -3,7 +3,7 @@
 use liebe::dynamics::{
     CrouchGrossman3, ExternalLoad, Free, Integrator, Lgvi, Loads, RigidBody, RkMk4, State,
 };
-use liebe::{LieGroup, Mat3, So3, Vec3};
+use liebe::{LieGroup, Mat3, Scalar, So3, Vec3};
 
 /// An asymmetric body with all three principal moments distinct.
 fn tumbler() -> RigidBody<f64> {
@@ -84,6 +84,94 @@ fn max(errors: &[f64]) -> f64 {
 }
 
 // ---- LGVI ---------------------------------------------------------------------------------
+
+#[test]
+fn angular_velocity_is_independent_of_the_inertia_scale() {
+    fn check<S: Scalar>() {
+        let axis = Vec3::unit(2);
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        for moment in [S::MIN_POSITIVE, S::ONE / S::MIN_POSITIVE, tiny] {
+            let body = RigidBody::new(Mat3::identity() * moment, S::ONE);
+            let state = State::spinning(So3::IDENTITY, axis * moment);
+            assert_eq!(body.angular_velocity(&state), axis);
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn angular_velocity_recovers_after_an_overflowing_inverse_product() {
+    fn check<S: Scalar>() {
+        let zero = S::ZERO;
+        let one = S::ONE;
+        let inertia =
+            liebe::Matrix([[one, one, zero], [one, S::TWO, zero], [zero, zero, S::lit(3.)]]);
+        let body = RigidBody::new(inertia, one);
+        // The first row of J⁻¹ gives 2 MAX − MAX.
+        let state = State::spinning(So3::IDENTITY, Vec3::new(S::MAX, S::MAX, zero));
+        assert_eq!(body.angular_velocity(&state), Vec3::new(S::MAX, zero, zero));
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn lgvi_free_spin_is_independent_of_the_inertia_scale() {
+    fn check<S: Scalar>() {
+        let axis = Vec3::unit(2);
+        // A spherical top satisfies sin θ = h |Π| / J = ½. Allow the Newton
+        // tolerance plus the rounding in quaternion normalization and log.
+        let expected = axis * (S::PI / S::lit(6.0));
+        for moment in [
+            S::MIN_POSITIVE.sqrt(),
+            S::ONE / S::MIN_POSITIVE.sqrt(),
+            S::MAX,
+            S::MIN_POSITIVE * S::EPSILON,
+        ] {
+            let body = RigidBody::new(Mat3::identity() * moment, S::ONE);
+            let state = State::spinning(So3::IDENTITY, axis * moment);
+            let step = Lgvi::default().step(&body, &Free, &state, S::HALF);
+            assert!(step.converged());
+            assert!((step.state.attitude.log() - expected).norm() <= S::lit(32.) * S::EPSILON);
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn lgvi_reports_a_singular_newton_matrix_without_applying_an_invalid_step() {
+    let body = RigidBody::new(Mat3::identity(), 1.0);
+    // With φ₀ = g/2 and |g|² = 2, the Newton matrix kills g.
+    let state = State::spinning(So3::IDENTITY, Vec3::new(1.0, 1.0, 0.0));
+    let step = Lgvi::default().step(&body, &Free, &state, 1.0);
+    assert!(!step.converged());
+    assert_eq!(step.iterations, 1);
+    assert_eq!(step.state, state);
+}
+
+#[test]
+fn lgvi_rejects_a_non_finite_torque_before_newton() {
+    let body = tumbler();
+    let state = tumbling();
+    let loads = |_: &So3<f64>, _: &Vec3<f64>| ExternalLoad::torque(Vec3::new(f64::NAN, 0., 0.));
+    let step = Lgvi::default().step(&body, &loads, &state, 0.1);
+    assert!(!step.converged());
+    assert_eq!(step.iterations, 0);
+    assert_eq!(step.state, state);
+}
+
+#[test]
+fn lgvi_keeps_the_initial_guess_with_a_zero_iteration_budget() {
+    let body = tumbler();
+    let state = State::spinning(So3::IDENTITY, Vec3::unit(0));
+    let integrator = Lgvi { max_iterations: 0, ..Lgvi::default() };
+    let step = integrator.step(&body, &Free, &state, 0.5);
+    assert!(!step.converged());
+    assert_eq!(step.iterations, 0);
+    assert_eq!(step.state.attitude, So3::from_quaternion([1., 0.25, 0., 0.]));
+}
 
 #[test]
 fn lgvi_solves_its_implicit_equation() {

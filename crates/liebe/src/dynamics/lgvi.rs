@@ -27,6 +27,10 @@ use super::{Integrator, Loads, RigidBody, State, Step};
 use crate::{LieGroup, Mat3, Scalar, So3, Vec3};
 
 /// The second-order Lie-group variational integrator.
+///
+/// A failed linear solve returns the input state with [`Step::converged`] false.
+/// At the iteration cap the step uses the last finite approximation and also
+/// reports non-convergence.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lgvi<S: Scalar> {
@@ -49,9 +53,26 @@ impl<S: Scalar> Integrator<S> for Lgvi<S> {
         let half_h = S::HALF * h;
         let now = loads.wrench(&state.attitude, &state.position);
 
-        let g = (state.angular_momentum + now.torque * half_h) * h;
-        let (phi, iterations, converged) = self.solve_cayley(&body.inertia(), &g);
-        let f = So3::from_quaternion([S::ONE, phi[0], phi[1], phi[2]]);
+        // G is homogeneous in (J, Π, τ). Protect h Π for subnormal moments
+        // and 2J for moments near the largest finite value.
+        let inertia = body.inertia();
+        let largest = inertia.max_abs();
+        let scale = if largest < S::MIN_POSITIVE {
+            S::ONE / S::MIN_POSITIVE
+        } else if largest > S::MAX * S::HALF {
+            S::HALF
+        } else {
+            S::ONE
+        };
+        let g = (state.angular_momentum * scale + now.torque * scale * half_h) * h;
+        let (phi, iterations, converged) = match self.solve_cayley(inertia * scale, g) {
+            Ok(solution) => solution,
+            Err(iterations) => return Step { state: *state, iterations, converged: false },
+        };
+        let [x, y, z] = phi.0;
+        let Some(f) = So3::try_from_quaternion([S::ONE, x, y, z]) else {
+            return Step { state: *state, iterations, converged: false };
+        };
 
         let attitude = state.attitude * f;
         let position =
@@ -70,30 +91,23 @@ impl<S: Scalar> Integrator<S> for Lgvi<S> {
 
 impl<S: Scalar> Lgvi<S> {
     /// Solves `G(φ) = 0` by Newton's method from the linearized guess `φ₀ = (2J)⁻¹ g`.
-    fn solve_cayley(&self, inertia: &Mat3<S>, g: &Vec3<S>) -> (Vec3<S>, u32, bool) {
-        let two_j = *inertia * S::TWO;
-        let mut phi = solve(&two_j, g);
+    fn solve_cayley(&self, inertia: Mat3<S>, g: Vec3<S>) -> Result<(Vec3<S>, u32, bool), u32> {
+        let two_j = inertia * S::TWO;
+        let mut phi = two_j.solve(g).ok_or(0_u32)?;
         for iteration in 1..=self.max_iterations {
             let g_dot_phi = g.dot(&phi);
-            let residual = *g + g.cross(&phi) + phi * g_dot_phi - two_j * phi;
-            let jacobian = g.skew() + Mat3::identity() * g_dot_phi + phi.outer(g) - two_j;
-            let delta = solve(&jacobian, &residual);
+            let residual = g + g.cross(&phi) + phi * g_dot_phi - two_j * phi;
+            let jacobian = g.skew() + Mat3::identity() * g_dot_phi + phi.outer(&g) - two_j;
+            let delta = jacobian.solve(residual).ok_or(iteration)?;
             phi -= delta;
-            if !delta.norm().is_finite() {
-                return (phi, iteration, false);
+            let (update, magnitude) = (delta.norm(), phi.norm());
+            if !update.is_finite() || !magnitude.is_finite() {
+                return Err(iteration);
             }
-            if delta.norm() <= self.tolerance * (S::ONE + phi.norm()) {
-                return (phi, iteration, true);
+            if update <= self.tolerance * (S::ONE + magnitude) {
+                return Ok((phi, iteration, true));
             }
         }
-        (phi, self.max_iterations, false)
+        Ok((phi, self.max_iterations, false))
     }
-}
-
-/// Solves `M x = b` for a 3×3 `M` by Cramer's rule on its columns.
-#[inline]
-fn solve<S: Scalar>(m: &Mat3<S>, b: &Vec3<S>) -> Vec3<S> {
-    let (c0, c1, c2) = (m.column(0), m.column(1), m.column(2));
-    let inv_det = S::ONE / c0.dot(&c1.cross(&c2));
-    Vec3::new(b.dot(&c1.cross(&c2)), c0.dot(&b.cross(&c2)), c0.dot(&c1.cross(b))) * inv_det
 }
