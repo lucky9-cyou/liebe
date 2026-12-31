@@ -32,13 +32,13 @@ pub struct Block<'a, S> {
 impl<S: Copy> Block<'_, S> {
     /// Number of rows.
     #[inline(always)]
-    pub fn rows(&self) -> usize {
+    pub const fn rows(&self) -> usize {
         self.values.len() / self.cols
     }
 
     /// Entry `(i, j)` of the block.
     #[inline(always)]
-    pub fn get(&self, i: usize, j: usize) -> S {
+    pub const fn get(&self, i: usize, j: usize) -> S {
         self.values[i * self.cols + j]
     }
 }
@@ -118,7 +118,7 @@ impl<S: Scalar> SymmetricMatrix<S> {
 
     /// The dimension `n`.
     #[inline(always)]
-    pub fn dim(&self) -> usize {
+    pub const fn dim(&self) -> usize {
         self.n
     }
 

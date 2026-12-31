@@ -118,7 +118,7 @@ impl<S: Scalar> PositiveScalar<S> {
 
     /// The value `ρ`.
     #[inline(always)]
-    pub fn get(self) -> S {
+    pub const fn get(self) -> S {
         self.0
     }
 }
@@ -169,7 +169,7 @@ impl<S: Scalar> S2<S> {
 
     /// The unit vector.
     #[inline(always)]
-    pub fn get(self) -> Vec3<S> {
+    pub const fn get(self) -> Vec3<S> {
         self.0
     }
 

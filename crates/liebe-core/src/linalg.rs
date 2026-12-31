@@ -9,11 +9,13 @@ use crate::Scalar;
 
 /// Column vector `[S; N]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 #[repr(transparent)]
 pub struct Vector<S, const N: usize>(pub [S; N]);
 
 /// Row-major `R × C` matrix, indexed `m[row][col]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 #[repr(transparent)]
 pub struct Matrix<S, const R: usize, const C: usize>(pub [[S; C]; R]);
 
@@ -31,7 +33,7 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
 
     /// The zero vector.
     #[inline(always)]
-    pub fn zeros() -> Self {
+    pub const fn zeros() -> Self {
         Self([S::ZERO; N])
     }
 
@@ -129,7 +131,7 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
 
     /// The zero matrix.
     #[inline(always)]
-    pub fn zeros() -> Self {
+    pub const fn zeros() -> Self {
         Self([[S::ZERO; C]; R])
     }
 

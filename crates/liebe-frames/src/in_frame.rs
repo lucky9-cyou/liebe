@@ -16,6 +16,7 @@ use crate::Frame;
 /// impls, and the algebra of `X` carries over untouched. `In<F, Vec3>` can be added to
 /// another `In<F, Vec3>` because `Vec3: Add`; homogeneous points cannot, because they don't
 /// implement `Add`. Mixing frames never type-checks.
+#[must_use]
 #[repr(transparent)]
 pub struct In<F: Frame, X> {
     value: X,

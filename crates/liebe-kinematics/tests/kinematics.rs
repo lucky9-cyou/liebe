@@ -6,7 +6,7 @@ use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use liebe_kinematics::{Chain, IkOptions, JointId, Kinematics, Screw, Tree};
 use proptest::prelude::*;
 
-fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
+const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
 }
 

@@ -42,12 +42,12 @@ impl<S: Scalar> Tree<S> {
     }
 
     /// Number of joints, which is also the length of `q`.
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.joints.len()
     }
 
     /// The tree has no joints.
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.joints.is_empty()
     }
 

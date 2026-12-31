@@ -15,11 +15,11 @@ fn ulps32(k: f64) -> f64 {
     k * f64::from(f32::EPSILON)
 }
 
-fn quat([w, x, y, z]: [f32; 4]) -> Quat {
+const fn quat([w, x, y, z]: [f32; 4]) -> Quat {
     Quat::from_xyzw(x, y, z, w)
 }
 
-fn dquat([w, x, y, z]: [f64; 4]) -> DQuat {
+const fn dquat([w, x, y, z]: [f64; 4]) -> DQuat {
     DQuat::from_xyzw(x, y, z, w)
 }
 
@@ -35,7 +35,7 @@ fn gwxyz(q: Quat) -> [f64; 4] {
     widen([q.w, q.x, q.y, q.z])
 }
 
-fn dwxyz(q: DQuat) -> [f64; 4] {
+const fn dwxyz(q: DQuat) -> [f64; 4] {
     [q.w, q.x, q.y, q.z]
 }
 

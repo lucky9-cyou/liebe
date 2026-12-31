@@ -160,7 +160,7 @@ fn sim3<S: Scalar>([w, x, y, z, tx, ty, tz, s]: [S; 8]) -> Sim3<S> {
 
 /// A similarity as `[w, x, y, z, tx, ty, tz, s]`.
 #[inline(always)]
-fn from_sim3<S: Scalar>(g: Sim3<S>) -> [S; 8] {
+const fn from_sim3<S: Scalar>(g: Sim3<S>) -> [S; 8] {
     let [w, x, y, z] = g.rotation().quaternion();
     let [tx, ty, tz] = g.translation().0;
     [w, x, y, z, tx, ty, tz, g.scale()]
@@ -168,13 +168,15 @@ fn from_sim3<S: Scalar>(g: Sim3<S>) -> [S; 8] {
 
 /// `[s, e23, e31, e12, e0123, e01, e02, e03]` as a motor.
 #[inline(always)]
-fn motor<S: Scalar>([s, b1, b2, b3, c, m1, m2, m3]: [S; 8]) -> Motor<S> {
+const fn motor<S: Scalar>([s, b1, b2, b3, c, m1, m2, m3]: [S; 8]) -> Motor<S> {
     Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }
 }
 
 /// A motor as `[s, e23, e31, e12, e0123, e01, e02, e03]`.
 #[inline(always)]
-fn from_motor<S: Scalar>(Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }: Motor<S>) -> [S; 8] {
+const fn from_motor<S: Scalar>(
+    Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }: Motor<S>,
+) -> [S; 8] {
     [s, b1, b2, b3, c, m1, m2, m3]
 }
 
@@ -188,7 +190,7 @@ fn line<S: Scalar>([dx, dy, dz, mx, my, mz]: [S; 6]) -> Line<S> {
 
 /// A line as `[d; m]`.
 #[inline(always)]
-fn from_line<S: Scalar>(l: Line<S>) -> [S; 6] {
+const fn from_line<S: Scalar>(l: Line<S>) -> [S; 6] {
     let ([dx, dy, dz], [mx, my, mz]) = (l.direction().0, l.moment().0);
     [dx, dy, dz, mx, my, mz]
 }

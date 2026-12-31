@@ -99,7 +99,7 @@ fn motors() {
     println!("  Study residuals  n² − 1 = {defect:+.1e},  β = {beta:+.1e}");
 }
 
-fn z_plane() -> Plane<f64> {
+const fn z_plane() -> Plane<f64> {
     Plane::new(0.0, 0.0, 1.0, 0.0)
 }
 

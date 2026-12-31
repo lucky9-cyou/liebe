@@ -22,12 +22,12 @@ fn reorder_sign(a: usize, b: usize) -> f64 {
     if swaps % 2 == 0 { 1.0 } else { -1.0 }
 }
 
-fn grade(blade: usize) -> u32 {
+const fn grade(blade: usize) -> u32 {
     blade.count_ones()
 }
 
 impl Mv {
-    fn zero() -> Self {
+    const fn zero() -> Self {
         Self([0.0; 16])
     }
 
@@ -90,13 +90,13 @@ impl Mv {
         Self(core::array::from_fn(|i| self.0[i] + rhs.0[i]))
     }
 
-    fn scalar(k: f64) -> Self {
+    const fn scalar(k: f64) -> Self {
         let mut out = Self::zero();
         out.0[0] = k;
         out
     }
 
-    fn pseudoscalar(k: f64) -> Self {
+    const fn pseudoscalar(k: f64) -> Self {
         let mut out = Self::zero();
         out.0[15] = k;
         out

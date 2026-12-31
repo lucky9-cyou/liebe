@@ -84,11 +84,11 @@ fn rigid(rotation: So3<f64>, translation: Vec3<f64>) -> Sim3<f64> {
     Sim3::new(rotation, translation, 1.0)
 }
 
-fn x() -> Vec3<f64> {
+const fn x() -> Vec3<f64> {
     Vec3::new(1.0, 0.0, 0.0)
 }
 
-fn z() -> Vec3<f64> {
+const fn z() -> Vec3<f64> {
     Vec3::new(0.0, 0.0, 1.0)
 }
 

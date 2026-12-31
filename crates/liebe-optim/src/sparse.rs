@@ -72,7 +72,7 @@ impl<S: Scalar> SparseSymmetric<S> {
 
     /// Stored (structural) nonzeros; independent of the values.
     #[inline]
-    pub fn nnz(&self) -> usize {
+    pub const fn nnz(&self) -> usize {
         self.values.len()
     }
 
@@ -96,7 +96,7 @@ impl<S: Scalar> SparseSymmetric<S> {
 
     /// The block structure.
     #[inline]
-    pub fn pattern(&self) -> &Pattern {
+    pub const fn pattern(&self) -> &Pattern {
         &self.pattern
     }
 
@@ -189,12 +189,12 @@ impl<S: Scalar> SparseLdlt<S> {
     }
 
     /// Factorizations performed so far.
-    pub fn factorizations(&self) -> Factorizations {
+    pub const fn factorizations(&self) -> Factorizations {
         self.count
     }
 
     /// Nonzeros of `L` (strictly lower part).
-    pub fn factor_nnz(&self) -> usize {
+    pub const fn factor_nnz(&self) -> usize {
         self.l_idx.len()
     }
 

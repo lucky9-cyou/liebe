@@ -75,7 +75,7 @@ pub struct Summary<S> {
 
 impl<S> Summary<S> {
     /// Whether one of the tolerances was met.
-    pub fn converged(&self) -> bool {
+    pub const fn converged(&self) -> bool {
         !matches!(self.termination, Termination::MaxIterations | Termination::NoProgress)
     }
 }
@@ -102,19 +102,19 @@ impl<S: Scalar> Default for LevenbergMarquardt<S> {
 
 impl<S: Scalar> LevenbergMarquardt<S> {
     /// A solver with the dense `L D Lᵀ` backend.
-    pub fn new(options: Options<S>) -> Self {
+    pub const fn new(options: Options<S>) -> Self {
         Self { options, solver: DenseLdlt::new() }
     }
 }
 
 impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     /// A solver with a custom linear backend, e.g. [`SparseLdlt`](crate::SparseLdlt).
-    pub fn with_solver(options: Options<S>, solver: L) -> Self {
+    pub const fn with_solver(options: Options<S>, solver: L) -> Self {
         Self { options, solver }
     }
 
     /// The linear backend, e.g. to read its factorization counts.
-    pub fn linear_solver(&self) -> &L {
+    pub const fn linear_solver(&self) -> &L {
         &self.solver
     }
 

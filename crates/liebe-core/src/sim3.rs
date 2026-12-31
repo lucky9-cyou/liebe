@@ -152,14 +152,14 @@ impl<S: Scalar> Mul<Vec3<S>> for Sim3<S> {
 
 /// `ζ ↦ (v, ω, σ)`.
 #[inline(always)]
-fn split<S: Scalar>(zeta: Vector<S, 7>) -> (Vec3<S>, Vec3<S>, S) {
+const fn split<S: Scalar>(zeta: Vector<S, 7>) -> (Vec3<S>, Vec3<S>, S) {
     let [vx, vy, vz, wx, wy, wz, sigma] = zeta.0;
     (Vector([vx, vy, vz]), Vector([wx, wy, wz]), sigma)
 }
 
 /// `(v, ω, σ) ↦ ζ`.
 #[inline(always)]
-fn join<S: Scalar>(v: Vec3<S>, omega: Vec3<S>, sigma: S) -> Vector<S, 7> {
+const fn join<S: Scalar>(v: Vec3<S>, omega: Vec3<S>, sigma: S) -> Vector<S, 7> {
     let ([vx, vy, vz], [wx, wy, wz]) = (v.0, omega.0);
     Vector([vx, vy, vz, wx, wy, wz, sigma])
 }

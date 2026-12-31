@@ -42,7 +42,7 @@ impl<S: Scalar + RealField> FaerCholesky<S> {
     }
 
     /// Factorizations performed so far.
-    pub fn factorizations(&self) -> Factorizations {
+    pub const fn factorizations(&self) -> Factorizations {
         self.count
     }
 

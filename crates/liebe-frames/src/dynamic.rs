@@ -18,6 +18,7 @@ pub struct FrameId(pub u32);
 
 /// A value `X` tagged with a runtime frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Framed<X> {
     /// The frame `value` is expressed in.
     pub frame: FrameId,
@@ -27,6 +28,7 @@ pub struct Framed<X> {
 
 /// A group element mapping `src` quantities to `dst`, frames checked at runtime.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct DynTransform<G> {
     /// Source frame.
     pub src: FrameId,

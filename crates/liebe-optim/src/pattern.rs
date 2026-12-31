@@ -50,7 +50,7 @@ impl Pattern {
 
     /// Number of variable blocks.
     #[inline]
-    pub fn blocks(&self) -> usize {
+    pub const fn blocks(&self) -> usize {
         self.above.len()
     }
 

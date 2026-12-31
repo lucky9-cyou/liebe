@@ -78,7 +78,7 @@ impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
 
     /// The first instant of the domain.
     #[inline]
-    pub fn start(&self) -> G::Scalar {
+    pub const fn start(&self) -> G::Scalar {
         self.start
     }
 
@@ -90,7 +90,7 @@ impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
 
     /// The knot spacing `Δt`.
     #[inline]
-    pub fn step(&self) -> G::Scalar {
+    pub const fn step(&self) -> G::Scalar {
         self.step
     }
 
@@ -143,7 +143,7 @@ impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
     }
 
     #[inline(always)]
-    fn segments(&self) -> usize {
+    const fn segments(&self) -> usize {
         self.points.len() - 3
     }
 }

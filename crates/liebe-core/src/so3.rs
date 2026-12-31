@@ -14,6 +14,7 @@ use crate::series::{
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 #[repr(transparent)]
 pub struct So3<S: Scalar> {
     q: [S; 4],
@@ -68,18 +69,22 @@ impl<S: Scalar> So3<S> {
         self.q
     }
 
-    /// The rotation matrix `R`.
+    /// The rotation matrix `R = I + 2w[u]× + 2[u]×²`, entry by entry.
+    ///
+    /// Products are taken against the doubled components `2x, 2y, 2z`, so no entry needs
+    /// its own factor of two.
     #[inline]
     pub fn matrix(&self) -> Mat3<S> {
         let [w, x, y, z] = self.q;
-        let (xx, yy, zz) = (x * x, y * y, z * z);
-        let (xy, xz, yz) = (x * y, x * z, y * z);
-        let (wx, wy, wz) = (w * x, w * y, w * z);
-        let (one, two) = (S::ONE, S::TWO);
+        let [x2, y2, z2] = [x + x, y + y, z + z];
+        let (xx, yy, zz) = (x * x2, y * y2, z * z2);
+        let (xy, xz, yz) = (x * y2, x * z2, y * z2);
+        let (wx, wy, wz) = (w * x2, w * y2, w * z2);
+        let one = S::ONE;
         Matrix([
-            [one - two * (yy + zz), two * (xy - wz), two * (xz + wy)],
-            [two * (xy + wz), one - two * (xx + zz), two * (yz - wx)],
-            [two * (xz - wy), two * (yz + wx), one - two * (xx + yy)],
+            [one - (yy + zz), xy - wz, xz + wy],
+            [xy + wz, one - (xx + zz), yz - wx],
+            [xz - wy, yz + wx, one - (xx + yy)],
         ])
     }
 
@@ -92,7 +97,7 @@ impl<S: Scalar> So3<S> {
 
     /// The vector part `u = [x, y, z]`.
     #[inline(always)]
-    fn axis_part(&self) -> Vec3<S> {
+    const fn axis_part(&self) -> Vec3<S> {
         let [_, x, y, z] = self.q;
         Vector([x, y, z])
     }
@@ -157,19 +162,21 @@ impl<S: Scalar> LieJacobian<3> for So3<S> {
     /// `J_l(ω) = I + (1 − cos θ)/θ² [ω]× + (θ − sin θ)/θ³ [ω]×²`.
     #[inline]
     fn left_jacobian(omega: Vec3<S>) -> Mat3<S> {
-        let theta = omega.norm();
-        let k = omega.skew();
-        Mat3::identity()
-            + k * one_minus_cos_over_sq(theta)
-            + (k * k) * theta_minus_sin_over_cube(theta)
+        let theta_sq = omega.norm_squared();
+        let theta = theta_sq.sqrt();
+        quadratic_in_skew(
+            &omega,
+            theta_sq,
+            one_minus_cos_over_sq(theta),
+            theta_minus_sin_over_cube(theta),
+        )
     }
 
     /// `J_l⁻¹(ω) = I − ½[ω]× + γ(θ) [ω]×²`, for `θ < 2π`.
     #[inline]
     fn left_jacobian_inv(omega: Vec3<S>) -> Mat3<S> {
-        let theta = omega.norm();
-        let k = omega.skew();
-        Mat3::identity() - k * S::HALF + (k * k) * jl_inv_gamma(theta)
+        let theta_sq = omega.norm_squared();
+        quadratic_in_skew(&omega, theta_sq, -S::HALF, jl_inv_gamma(theta_sq.sqrt()))
     }
 }
 
@@ -179,6 +186,16 @@ impl<S: Scalar> LieAlgebra<3> for So3<S> {
     fn ad(omega: Vec3<S>) -> Mat3<S> {
         omega.skew()
     }
+}
+
+/// `I + a [ω]× + b [ω]×²`, expanded through `[ω]×² = ωωᵀ − θ² I`.
+///
+/// Forming `[ω]×²` as a matrix product costs 27 multiply-adds and, for `f32`, lets the SLP
+/// vectorizer pack the 3-wide rows into shuffle-heavy SSE code; the outer product is 9.
+#[inline(always)]
+fn quadratic_in_skew<S: Scalar>(omega: &Vec3<S>, theta_sq: S, a: S, b: S) -> Mat3<S> {
+    let diagonal = S::ONE - b * theta_sq;
+    omega.outer(omega) * b + omega.skew() * a + Mat3::diagonal(&Vector([diagonal; 3]))
 }
 
 /// The Hamilton product `(w₁w₂ − u₁·u₂, w₁u₂ + w₂u₁ + u₁ × u₂)`.

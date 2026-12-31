@@ -147,7 +147,7 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// The current values.
-    pub fn values(&self) -> &Values<S> {
+    pub const fn values(&self) -> &Values<S> {
         &self.values
     }
 
@@ -163,7 +163,7 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// Stacked residual dimension.
-    pub(crate) fn residual_dim(&self) -> usize {
+    pub(crate) const fn residual_dim(&self) -> usize {
         self.residual_dim
     }
 
