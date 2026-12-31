@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- New `differential_ik`, `seven_srs` and `inekf` examples demonstrate task priority, swivel selection and invariant filtering. The rotation example uses the public operations throughout.
 - Python regressions check all plane and line coefficients, reject a zero quaternion in rotation comparisons and cover negative strides.
 - Compare weighted Karcher means against a Newton solve on the unit quaternion sphere.
 - An independent matrix exponential reference checks the coupled rigid-body RK-MK4 step with an off-center spring.

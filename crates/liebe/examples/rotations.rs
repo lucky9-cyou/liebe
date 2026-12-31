@@ -18,15 +18,16 @@ fn main() {
 /// shorter rotation about the opposite axis — and `exp ∘ log` is still the identity.
 fn exp_log_through_the_half_turn() {
     println!("exp/log about z, through the half turn");
-    println!("  {:>14}  {:>14}  {:>26}  {:>9}", "angle in", "angle out", "axis out", "roundtrip");
+    println!("  {:>14}  {:>14}  {:>14}  {:>9}", "angle in", "‖log R‖", "z · log R", "roundtrip");
     let z = Vec3::new(0.0, 0.0, 1.0);
     for angle in [0.0, 1e-9, PI / 2.0, PI - 1e-9, PI, PI + 0.25] {
         let r = So3::exp(z * angle);
         let omega = r.log();
         let theta = omega.norm();
-        let axis = if theta > 0.0 { omega * (1.0 / theta) } else { omega };
+        // The signed z component stays defined even at the identity.
+        let signed_angle = z.dot(&omega);
         let roundtrip = (So3::exp(omega).to_matrix() - r.to_matrix()).max_abs();
-        println!("  {angle:>14.10}  {theta:>14.10}  {}  {roundtrip:>9.1e}", vec3(axis));
+        println!("  {angle:>14.10}  {theta:>14.10}  {signed_angle:>14.10}  {roundtrip:>9.1e}");
     }
 }
 
@@ -81,8 +82,4 @@ fn orthogonality(r: &Mat3<f64>) -> f64 {
 
 fn geodesic(a: &Mat3<f64>, b: &Mat3<f64>) -> f64 {
     So3::from_matrix(&(a.transpose() * *b)).angle()
-}
-
-fn vec3(v: Vec3<f64>) -> String {
-    format!("({:+.4}, {:+.4}, {:+.4})", v[0], v[1], v[2])
 }
