@@ -5,6 +5,8 @@
 //! - [`Chain`]: a serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M`, sized at compile time;
 //!   pose, space and body Jacobians in one sweep, and damped least-squares IK.
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
+//! - [`analytic`]: closed-form IK from Paden–Kahan / IK-Geo subproblems, with up to eight
+//!   solutions for UR-type and spherical-wrist arms.
 //!
 //! No DH parameters, no Euler angles: every joint is one screw, and every query is a product
 //! of exponentials.
@@ -32,6 +34,7 @@
 
 extern crate alloc;
 
+pub mod analytic;
 mod chain;
 mod dense;
 mod ik;
