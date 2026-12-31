@@ -716,15 +716,15 @@ fn projected_inertia<S: Scalar>(mut u: Vector<S, 6>, mut d: S) -> Matrix<S, 6, 6
 
 /// `m (g·p)` avoids forming moments perpendicular to gravity.
 fn projected_moment<S: Scalar>(gravity: Vec3<S>, position: Vec3<S>, mass: S) -> S {
-    let projection = gravity.dot(&position);
-    if projection.abs() < S::MIN_POSITIVE && mass > S::ONE {
-        // Scale a tiny projection before it underflows, if the force fits.
-        let force = gravity * mass;
-        if force.iter().all(|g| g.is_finite()) {
-            return force.dot(&position);
-        }
+    // Only rescale tiny products. A zero from cancellation should stay zero.
+    if mass > S::ONE && gravity.map(S::abs).dot(&position.map(S::abs)) < S::MIN_POSITIVE {
+        // Scaling the smaller factor avoids overflow on unrelated axes.
+        let Vector([x, y, z]) = gravity.zip_map(position, |g, p| {
+            if g.abs() < p.abs() { (mass * g) * p } else { (mass * p) * g }
+        });
+        return x + y + z;
     }
-    mass * projection
+    mass * gravity.dot(&position)
 }
 
 /// Two six-term products set the roundoff scale for an articulated inertia projection.

@@ -249,6 +249,44 @@ fn potential_energy_survives_overflow_and_underflow_of_the_unit_mass_projection(
 }
 
 #[test]
+fn transverse_components_do_not_mask_an_underflowing_projection() {
+    let mut tree = Tree::<f64>::new();
+    let mass = 2.0_f64.powi(700);
+    let distance = 2.0_f64.powi(-500);
+    let offset = Se3::from_translation(Vector([distance, 0.0, mass]));
+    let _link = tree.add(None, Screw::prismatic(Vec3::unit(0)), offset).unwrap();
+    let point = SpatialInertia::point(mass, Vec3::zeros());
+    let model = Multibody::new(&tree, &[point], Vector([mass.recip(), mass, 0.0]));
+    // Only x contributes. Scaling either whole vector would overflow in y or z.
+    assert_eq!(model.potential_energy(&[0.0]), -distance);
+}
+
+#[test]
+fn an_equipotential_offset_stays_neutral_when_mass_weighting_overflows() {
+    let mut tree = Tree::<f64>::new();
+    let displacement = Vector([1.0, 1.0, 0.0]) * 2.0_f64.powi(500);
+    let offset = Se3::from_translation(displacement);
+    let _link = tree.add(None, Screw::prismatic(Vec3::unit(0)), offset).unwrap();
+    let point = SpatialInertia::point(2.0_f64.powi(700), Vec3::zeros());
+    let model = Multibody::new(&tree, &[point], Vector([1.0, -1.0, 0.0]));
+    // Both x and y would overflow separately. Their difference is exactly zero.
+    assert_eq!(model.potential_energy(&[0.0]), 0.0);
+    let robot = FloatingBase::new(model, point);
+    assert_eq!(robot.potential_energy((Transform::new(offset), &[0.0])), 0.0);
+}
+
+#[test]
+fn potential_energy_keeps_a_zero_projection_with_a_noninteger_mass() {
+    let mut tree = Tree::<f32>::new();
+    let offset = Se3::from_translation(Vector([7.0, 3.0, 0.0]));
+    let _link = tree.add(None, Screw::prismatic(Vec3::unit(0)), offset).unwrap();
+    let point = SpatialInertia::point(1.1, Vec3::zeros());
+    let model = Multibody::new(&tree, &[point], Vector([3.0, -7.0, 0.0]));
+    // 3·7 − 7·3 is exact before multiplying by the rounded mass.
+    assert_eq!(model.potential_energy(&[0.0]), 0.0);
+}
+
+#[test]
 fn potential_energy_is_zero_at_the_origin_even_when_both_projections_overflow() {
     let mut tree = Tree::<f64>::new();
     let x = Vec3::unit(0);
