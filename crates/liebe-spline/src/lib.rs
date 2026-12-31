@@ -13,6 +13,10 @@
 #![no_std]
 
 extern crate alloc;
+// Unit tests replay Lean oracle fixtures from disk.
+#[cfg(test)]
+#[macro_use]
+extern crate std;
 
 mod basis;
 mod cubic;

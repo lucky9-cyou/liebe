@@ -799,6 +799,7 @@ dependencies = [
  "libm",
  "nalgebra 0.35.0",
  "proptest",
+ "serde_json",
 ]
 
 [[package]]
@@ -843,6 +844,7 @@ version = "0.0.1"
 dependencies = [
  "liebe-core",
  "proptest",
+ "serde_json",
 ]
 
 [[package]]

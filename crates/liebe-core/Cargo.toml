@@ -20,6 +20,7 @@ criterion = { version = "0.8.2", default-features = false }
 glam = "0.34.4"
 nalgebra = "0.35.0"
 proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

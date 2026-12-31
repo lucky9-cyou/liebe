@@ -37,3 +37,31 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   `⟨G, dR⟩ = ⟨R V Ω Vᵀ, dM⟩`.
 - `Series.lean`: the small-angle Taylor coefficients in `series.rs` and §3.4, recomputed from
   exact rational power series (`γ` through its defining relation).
+
+## Oracle: locking Rust to the proofs
+
+Proving formulas does not stop the Rust code from drifting away from them after a refactor or
+a SIMD rewrite. `lake exe oracle` closes that gap: it evaluates, at exact `Rat`, the very
+definitions the theorems above are stated about (`MV.gp`, `MV.wedge`, `MV.join`,
+`MV.sandwich`, `MV.reflect`, `MV.normalized`, `Sim3.mul`/`act`/`inv`, `conj`,
+`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs`), and writes the
+results to `fixtures/*.json`.
+
+```bash
+cd proofs && lake exe oracle      # regenerates fixtures/; output is deterministic
+cargo test --workspace            # replays them (tests/oracle.rs, tests/pga.rs, spline basis)
+```
+
+- Inputs come from a fixed-seed LCG and are small dyadics (`k/4`), so they are exact in
+  `f64`. Where a theorem needs a rational square root (unit quaternions, normalization,
+  Gram–Schmidt), the inputs are Pythagorean integer tuples.
+- Every number is `["p/q", "d.ddd…e±x"]`: the exact rational and a 40-digit decimal that
+  `str::parse::<f64>` rounds correctly.
+- The oracle also checks itself while it runs: expected grades, theorem hypotheses (unit
+  motors, `m m⁻¹ = 1`, `R ∈ SO(3)`, Gram–Schmidt witnesses) and the reflection sign rules.
+  A failed check makes it exit nonzero.
+- CI reruns the oracle and fails if `fixtures/` changes, so fixtures can never go stale.
+- The Rust loader is `crates/liebe-core/tests/common/oracle.rs`. It is the single place
+  where Lean's multivector field order is mapped to blades. Tolerances are given in ulp of
+  the largest exact component, and are 0 ulp for polynomial formulas. Set
+  `LIEBE_ORACLE_REPORT=1` with `--nocapture` to print the measured error of every check.

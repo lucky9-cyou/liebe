@@ -576,3 +576,24 @@ fn se3_exp(v: Vec3<f64>, omega: Vec3<f64>) -> (impl Fn(Vec3<f64>) -> Vec3<f64>, 
     let rotation = move |x: Vec3<f64>| x + k * x * a + k * (k * x) * b;
     (rotation, v + k * v * b + k * (k * v) * c)
 }
+
+// ---- The reference algebra against the Lean oracle ------------------------------------------
+
+/// Every expanded formula above is checked against the 16-component reference algebra, so the
+/// reference itself is replayed against the Lean-proven product table (`pga_products`, from
+/// `lake exe oracle`). Inputs are small dyadics, so every product must be bit-exact.
+#[test]
+fn reference_algebra_matches_the_lean_oracle() {
+    use common::oracle::{blades_from_lean, blades_to_lean, load};
+
+    let lean = |m: Mv| blades_to_lean(m.0);
+    for c in &load("pga_products").cases {
+        let (a, b) = (Mv(blades_from_lean(c.input("a"))), Mv(blades_from_lean(c.input("b"))));
+        c.check("gp", lean(a.gp(b)), 0.0);
+        c.check("wedge", lean(a.outer(b)), 0.0);
+        c.check("join", lean(a.regressive(b)), 0.0);
+        c.check("reverse", lean(a.reverse()), 0.0);
+        c.check("involute", lean(a.involute()), 0.0);
+        c.check("rcomp", lean(a.complement()), 0.0);
+    }
+}

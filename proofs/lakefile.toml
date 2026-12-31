@@ -8,3 +8,9 @@ autoImplicit = false
 
 [[lean_lib]]
 name = "LiebeProofs"
+
+# `lake exe oracle` writes golden fixtures to `fixtures/` by evaluating the proven definitions
+# at `Rat`; `crates/liebe-core/tests/oracle.rs` replays them against the Rust code.
+[[lean_exe]]
+name = "oracle"
+root = "Oracle"

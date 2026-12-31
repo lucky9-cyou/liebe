@@ -1,8 +1,10 @@
 //! Shared test helpers. Include with `mod common;` from an integration test.
-#![allow(dead_code, unused_macros)]
+#![allow(dead_code, unused_imports, unused_macros)]
 
 use liebe_core::{Matrix, Scalar, Vector};
 use proptest::prelude::*;
+
+pub mod oracle;
 
 /// Asserts `‖a − b‖∞ ≤ tol` for scalars, [`Vector`]s or [`Matrix`]es.
 macro_rules! assert_close {

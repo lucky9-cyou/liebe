@@ -1,0 +1,507 @@
+import LiebeProofs
+
+/-! # `lake exe oracle`: golden fixtures from the proven definitions
+
+Every output below is computed by evaluating, at `Rat`, the very definitions the theorems in
+`LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
+`MV.normalized`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`, `Basis.cumulative`,
+`Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs`). Arithmetic is exact; inputs are
+deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
+representable in `f64`. `crates/liebe-core/tests/oracle.rs` replays every case.
+
+Output: `fixtures/<category>.json`. Each number is `["p/q", "d.ddd…e±x"]`: the exact rational
+and its value rounded half-up to 40 significant digits, which `str::parse::<f64>` rounds
+correctly. Arrays use the storage orders of `docs/decisions.md`; full multivectors use the
+field order of `Pga.MV`. -/
+
+open Liebe
+
+namespace Oracle
+
+/-! ## Exact numbers as JSON -/
+
+def digitCount (n : Nat) : Nat := (toString n).length
+
+/-- `r` rounded half-up to `sig` significant digits, as `d.ddd…e±x`. -/
+def decimal (r : Rat) (sig : Nat := 40) : String :=
+  if r == 0 then "0" else
+  let sign := if r < 0 then "-" else ""
+  let p : Nat := r.num.natAbs
+  let q : Nat := r.den
+  -- `10^e ≤ p/q < 10^(e+1)` with `e ∈ {e₀ − 1, e₀}`.
+  let e₀ : Int := (digitCount p : Int) - (digitCount q : Int)
+  let atLeast (e : Int) : Bool := if e ≥ 0 then p ≥ q * 10 ^ e.toNat else p * 10 ^ (-e).toNat ≥ q
+  let e := if atLeast e₀ then e₀ else e₀ - 1
+  let k : Int := (sig : Int) - 1 - e
+  let (num, den) := if k ≥ 0 then (p * 10 ^ k.toNat, q) else (p, q * 10 ^ (-k).toNat)
+  let m := (2 * num + den) / (2 * den)
+  let (m, e) := if m ≥ 10 ^ sig then (m / 10, e + 1) else (m, e)
+  let ds := toString m
+  s!"{sign}{ds.take 1}.{ds.drop 1}e{e}"
+
+def number (r : Rat) : String := s!"[\"{r.num}/{r.den}\", \"{decimal r}\"]"
+
+def array (xs : List Rat) : String := "[" ++ ", ".intercalate (xs.map number) ++ "]"
+
+/-- One test case: named input and output arrays, plus runtime sanity checks of the oracle
+itself (expected grades, theorem hypotheses), which must all hold. -/
+structure Case where
+  name : String
+  inputs : List (String × List Rat)
+  outputs : List (String × List Rat)
+  checks : List (String × Bool) := []
+
+def fields (kvs : List (String × List Rat)) : String :=
+  ", ".intercalate (kvs.map fun (k, v) => s!"\"{k}\": {array v}")
+
+def Case.json (c : Case) : String :=
+  s!"    \{\"name\": \"{c.name}\",\n     \"in\": \{{fields c.inputs}},\n     \"out\": \{{fields c.outputs}}}"
+
+def fixture (category description : String) (cases : List Case) : String :=
+  s!"\{\"category\": \"{category}\",\n \"description\": \"{description}\",\n \"cases\": [\n" ++
+    ",\n".intercalate (cases.map Case.json) ++ "\n]}\n"
+
+/-! ## Deterministic inputs -/
+
+abbrev Gen := StateM Nat
+
+/-- A 31-bit draw from a 64-bit LCG (Knuth's MMIX constants). -/
+def draw : Gen Nat := modifyGet fun s =>
+  let s' := (s * 6364136223846793005 + 1442695040888963407) % 2 ^ 64
+  (s' / 2 ^ 33, s')
+
+/-- A dyadic `k/4` with `k ∈ [−12, 12]`. -/
+def dyadic : Gen Rat := do
+  let n ← draw
+  return ((n % 25 : Nat) : Rat) / 4 - 3
+
+def dyadics (n : Nat) : Gen (List Rat) := (List.range n).mapM fun _ => dyadic
+
+/-- A nonzero dyadic. -/
+partial def nonzeroDyadic : Gen Rat := do
+  let x ← dyadic
+  if x == 0 then nonzeroDyadic else return x
+
+def choose {β : Type} [Inhabited β] (xs : List β) : Gen β := do
+  let n ← draw
+  return xs[n % xs.length]!
+
+def signed (x : Rat) : Gen Rat := do
+  let n ← draw
+  return if n % 2 == 0 then x else -x
+
+/-- Integer quaternions with integer norm, `(w, x, y, z, n)`: their unit quaternion `q/n` and
+rotation matrix are exact rationals. -/
+def pythagoreanQuaternions : List (List Rat × Rat) :=
+  [([1, 2, 2, 4], 5), ([2, 3, 6, 0], 7), ([1, 4, 8, 0], 9), ([2, 4, 5, 6], 9),
+   ([1, 2, 4, 10], 11), ([2, 5, 14, 0], 15), ([4, 4, 7, 0], 9), ([0, 3, 4, 12], 13)]
+
+/-- A random signed permutation of a Pythagorean quaternion, with its norm. -/
+def integerQuaternion : Gen (List Rat × Rat) := do
+  let (q, n) ← choose pythagoreanQuaternions
+  let k ← draw
+  let rotated := (q.drop (k % 4)) ++ (q.take (k % 4))
+  let q ← rotated.mapM signed
+  return (q, n)
+
+/-! ## PGA helpers in storage order -/
+
+open Pga.MV in
+def mvList (a : Pga.MV Rat) : List Rat :=
+  [a.s, a.e0, a.e1, a.e2, a.e3, a.e23, a.e31, a.e12, a.e01, a.e02, a.e03, a.e032, a.e013, a.e021,
+   a.e123, a.e0123]
+
+def mvOf (l : List Rat) : Pga.MV Rat :=
+  ⟨l[0]!, l[1]!, l[2]!, l[3]!, l[4]!, l[5]!, l[6]!, l[7]!, l[8]!, l[9]!, l[10]!, l[11]!, l[12]!,
+   l[13]!, l[14]!, l[15]!⟩
+
+def planeOf (l : List Rat) : Pga.MV Rat := Pga.MV.plane l[0]! l[1]! l[2]! l[3]!
+def lineOf (l : List Rat) : Pga.MV Rat := Pga.MV.line l[0]! l[1]! l[2]! l[3]! l[4]! l[5]!
+def pointOf (l : List Rat) : Pga.MV Rat := Pga.MV.point l[0]! l[1]! l[2]! l[3]!
+def motorOf (l : List Rat) : Pga.MV Rat :=
+  Pga.MV.motor l[0]! l[1]! l[2]! l[3]! l[4]! l[5]! l[6]! l[7]!
+
+def planeList (a : Pga.MV Rat) : List Rat := [a.e0, a.e1, a.e2, a.e3]
+def lineList (a : Pga.MV Rat) : List Rat := [a.e23, a.e31, a.e12, a.e01, a.e02, a.e03]
+def pointList (a : Pga.MV Rat) : List Rat := [a.e032, a.e013, a.e021, a.e123]
+def motorList (a : Pga.MV Rat) : List Rat := [a.s, a.e23, a.e31, a.e12, a.e0123, a.e01, a.e02, a.e03]
+
+/-- `a` has no components outside `keep` (by `mvList` index). -/
+def onlyIn (keep : List Nat) (a : Pga.MV Rat) : Bool :=
+  ((mvList a).zipIdx.all fun (x, i) => keep.contains i || x == 0)
+
+def planeIdx : List Nat := [1, 2, 3, 4]
+def lineIdx : List Nat := [5, 6, 7, 8, 9, 10]
+def pointIdx : List Nat := [11, 12, 13, 14]
+def evenIdx : List Nat := [0, 5, 6, 7, 8, 9, 10, 15]
+def pseudoIdx : List Nat := [15]
+
+/-- A simple line: the join of two dyadic points. -/
+def randomLine : Gen (List Rat) := do
+  let p ← dyadics 3
+  let q ← dyadics 3
+  return lineList (Pga.MV.join (Pga.MV.point p[0]! p[1]! p[2]! 1) (Pga.MV.point q[0]! q[1]! q[2]! 1))
+
+def randomPoint : Gen (List Rat) := do
+  let v ← dyadics 3
+  let w ← choose ([1, 1, 1/2, 2, 0, -1] : List Rat)
+  return v ++ [w]
+
+/-! ## Rotation matrices through the proven rotor action (`rotor_point`) -/
+
+/-- Row-major `R(q) = (rotor q) e_j (rotor q)~ / n²` on the direction basis. -/
+def rotationMatrix (q : List Rat) : Lie.M3 Rat :=
+  let r := Pga.MV.rotor q[0]! q[1]! q[2]! q[3]!
+  let n2 := q[0]! * q[0]! + q[1]! * q[1]! + q[2]! * q[2]! + q[3]! * q[3]!
+  let col (x y z : Rat) := pointList (Pga.MV.sandwich r (Pga.MV.point x y z 0))
+  let c₁ := col 1 0 0
+  let c₂ := col 0 1 0
+  let c₃ := col 0 0 1
+  ⟨c₁[0]! / n2, c₂[0]! / n2, c₃[0]! / n2,
+   c₁[1]! / n2, c₂[1]! / n2, c₃[1]! / n2,
+   c₁[2]! / n2, c₂[2]! / n2, c₃[2]! / n2⟩
+
+def m3List (a : Lie.M3 Rat) : List Rat :=
+  [a.a₁₁, a.a₁₂, a.a₁₃, a.a₂₁, a.a₂₂, a.a₂₃, a.a₃₁, a.a₃₂, a.a₃₃]
+
+def m3Of (l : List Rat) : Lie.M3 Rat :=
+  ⟨l[0]!, l[1]!, l[2]!, l[3]!, l[4]!, l[5]!, l[6]!, l[7]!, l[8]!⟩
+
+def v3List (v : Lie.V3 Rat) : List Rat := [v.x, v.y, v.z]
+def v3Of (l : List Rat) : Lie.V3 Rat := ⟨l[0]!, l[1]!, l[2]!⟩
+
+def isOrthogonal (r : Lie.M3 Rat) : Bool :=
+  m3List (r.transpose.mul r) == m3List Lie.M3.one && m3List r.cof == m3List r
+
+/-! ## Categories -/
+
+/-- Full 16-component products of random dyadic multivectors. -/
+def pgaProducts : Gen (List Case) := (List.range 24).mapM fun i => do
+  let a ← dyadics 16
+  let b ← dyadics 16
+  let (x, y) := (mvOf a, mvOf b)
+  return {
+    name := s!"products/{i}"
+    inputs := [("a", a), ("b", b)]
+    outputs := [("gp", mvList (x * y)), ("wedge", mvList (Pga.MV.wedge x y)),
+      ("join", mvList (Pga.MV.join x y)), ("reverse", mvList (Pga.MV.reverse x)),
+      ("involute", mvList (Pga.MV.involute x)), ("rcomp", mvList (Pga.MV.rcomp x))] }
+
+/-- Meet, join and dual on planes, lines and points. -/
+def pgaIncidence : Gen (List Case) := (List.range 24).mapM fun i => do
+  let p ← dyadics 4
+  let q ← dyadics 4
+  let l ← randomLine
+  let k ← randomLine
+  let x ← randomPoint
+  let y ← randomPoint
+  let (P, Q, L, K, X, Y) := (planeOf p, planeOf q, lineOf l, lineOf k, pointOf x, pointOf y)
+  let pq := Pga.MV.wedge P Q
+  let pl := Pga.MV.wedge P L
+  let lp := Pga.MV.wedge L P
+  let px := Pga.MV.wedge P X
+  let xp := Pga.MV.wedge X P
+  let lk := Pga.MV.wedge L K
+  let xy := Pga.MV.join X Y
+  let xl := Pga.MV.join X L
+  let lx := Pga.MV.join L X
+  return {
+    name := s!"incidence/{i}"
+    inputs := [("plane_p", p), ("plane_q", q), ("line_l", l), ("line_k", k), ("point_x", x),
+      ("point_y", y)]
+    outputs := [("p_meet_q", lineList pq), ("p_meet_l", pointList pl), ("l_meet_p", pointList lp),
+      ("p_meet_x", [px.e0123]), ("x_meet_p", [xp.e0123]), ("l_meet_k", [lk.e0123]),
+      ("x_join_y", lineList xy), ("x_join_l", planeList xl), ("l_join_x", planeList lx),
+      ("dual_p", pointList (Pga.MV.rcomp P)), ("dual_x", planeList (Pga.MV.rcomp X)),
+      ("dual_l", lineList (Pga.MV.rcomp L))]
+    checks := [("p∧q is a line", onlyIn lineIdx pq), ("p∧l is a point", onlyIn pointIdx pl),
+      ("l∧p is a point", onlyIn pointIdx lp), ("p∧x is a pseudoscalar", onlyIn pseudoIdx px),
+      ("x∧p is a pseudoscalar", onlyIn pseudoIdx xp), ("l∧k is a pseudoscalar", onlyIn pseudoIdx lk),
+      ("x∨y is a line", onlyIn lineIdx xy), ("x∨l is a plane", onlyIn planeIdx xl),
+      ("l∨x is a plane", onlyIn planeIdx lx)] }
+
+/-- Motor products, Study residuals, inverses and normalization. -/
+def pgaMotor : Gen (List Case) := (List.range 24).mapM fun i => do
+  let a ← dyadics 8
+  let b ← dyadics 8
+  let p ← dyadics 4
+  let q ← dyadics 4
+  let (M, N) := (motorOf a, motorOf b)
+  let mn := M * N
+  let mm := M * Pga.MV.reverse M
+  let n2 := mm.s
+  let inv := Pga.MV.smul (1 / n2) (Pga.MV.reverse M * (Pga.MV.scalar 1 - Pga.MV.smul (mm.e0123 / n2) Pga.MV.e0123'))
+  let pq := planeOf p * planeOf q
+  -- Normalization needs `r = 1/n₁` rational: take the rotor lane from a Pythagorean quaternion.
+  let (rq, n) ← integerQuaternion
+  let ideal ← dyadics 4
+  let raw := rq ++ ideal
+  let unit := Pga.MV.normalized raw[0]! raw[1]! raw[2]! raw[3]! raw[4]! raw[5]! raw[6]! raw[7]! (1 / n)
+  -- A rigid motion `T(u) R(q/n)` with `t = −2u`.
+  let t ← dyadics 3
+  let rigid := Pga.MV.translator (-t[0]! / 2) (-t[1]! / 2) (-t[2]! / 2) *
+    Pga.MV.rotor (rq[0]! / n) (rq[1]! / n) (rq[2]! / n) (rq[3]! / n)
+  return {
+    name := s!"motor/{i}"
+    inputs := [("m", a), ("n", b), ("plane_p", p), ("plane_q", q), ("raw", raw),
+      ("quaternion", rq.map (· / n)), ("translation", t)]
+    outputs := [("m_times_n", motorList mn), ("reverse_m", motorList (Pga.MV.reverse M)),
+      ("study_m", [mm.s - 1, mm.e0123 / 2]), ("inverse_m", motorList inv),
+      ("p_times_q", motorList pq), ("normalized_raw", motorList unit),
+      ("rigid", motorList rigid)]
+    checks := [("m n is even", onlyIn evenIdx mn), ("p q is even", onlyIn evenIdx pq),
+      ("m m⁻¹ = 1", mvList (M * inv) == mvList (Pga.MV.scalar 1)),
+      ("normalized is unit", mvList (unit * Pga.MV.reverse unit) == mvList (Pga.MV.scalar 1)),
+      ("rigid is unit", mvList (rigid * Pga.MV.reverse rigid) == mvList (Pga.MV.scalar 1))] }
+
+/-- The even sandwich `M X M̃` of general (non-unit) motors on every object type. -/
+def pgaSandwich : Gen (List Case) := (List.range 24).mapM fun i => do
+  let m ← dyadics 8
+  let p ← dyadics 4
+  let x ← randomPoint
+  let l ← randomLine
+  let b ← dyadics 6
+  let M := motorOf m
+  let sp := Pga.MV.sandwich M (planeOf p)
+  let sx := Pga.MV.sandwich M (pointOf x)
+  let sl := Pga.MV.sandwich M (lineOf l)
+  let sb := Pga.MV.sandwich M (lineOf b)
+  return {
+    name := s!"sandwich/{i}"
+    inputs := [("m", m), ("plane", p), ("point", x), ("line", l), ("bivector", b)]
+    outputs := [("plane", planeList sp), ("point", pointList sx), ("line", lineList sl),
+      ("bivector", lineList sb)]
+    checks := [("planes stay planes", onlyIn planeIdx sp), ("points stay points", onlyIn pointIdx sx),
+      ("lines stay lines", onlyIn lineIdx sl), ("bivectors stay bivectors", onlyIn lineIdx sb)] }
+
+/-- Reflections `R X̂ R⁻¹ = R X̂ R / ‖N‖²`, including the join sign flip. -/
+def pgaReflect : Gen (List Case) := (List.range 24).mapM fun i => do
+  let r ← dyadics 4
+  let n2 := r[1]! * r[1]! + r[2]! * r[2]! + r[3]! * r[3]!
+  let r := if n2 == 0 then [r[0]!, 1, r[2]!, r[3]!] else r
+  let n2 := r[1]! * r[1]! + r[2]! * r[2]! + r[3]! * r[3]!
+  let R := planeOf r
+  let reflect (x : Pga.MV Rat) := Pga.MV.smul (1 / n2) (Pga.MV.reflect R x)
+  let p ← dyadics 4
+  let x ← randomPoint
+  let y ← randomPoint
+  let l ← randomLine
+  let (X, Y) := (pointOf x, pointOf y)
+  let joinOfReflections := Pga.MV.join (reflect X) (reflect Y)
+  let reflectionOfJoin := reflect (Pga.MV.join X Y)
+  return {
+    name := s!"reflect/{i}"
+    inputs := [("mirror", r), ("plane", p), ("point_x", x), ("point_y", y), ("line", l)]
+    outputs := [("plane", planeList (reflect (planeOf p))), ("point_x", pointList (reflect X)),
+      ("line", lineList (reflect (lineOf l))), ("reflected_join", lineList reflectionOfJoin),
+      ("join_of_reflections", lineList joinOfReflections)]
+    checks := [("reflected points keep −w", (pointList (reflect X))[3]! == -x[3]!),
+      ("joins are negated", lineList reflectionOfJoin == (lineList joinOfReflections).map (-·))] }
+
+/-- Unit quaternions: rotation matrices, Hamilton products and the action on vectors. -/
+def so3 : Gen (List Case) := (List.range 24).mapM fun i => do
+  let (a, n) ← integerQuaternion
+  let (b, k) ← integerQuaternion
+  let v ← dyadics 3
+  let ab := Pga.MV.rotor a[0]! a[1]! a[2]! a[3]! * Pga.MV.rotor b[0]! b[1]! b[2]! b[3]!
+  -- The rotor lane `[s, e23, e31, e12]` is the quaternion `(w, −x, −y, −z)`.
+  let product := [ab.s, -ab.e23, -ab.e31, -ab.e12].map (· / (n * k))
+  let r := rotationMatrix a
+  return {
+    name := s!"so3/{i}"
+    inputs := [("a", a), ("b", b), ("vector", v)]
+    outputs := [("a_unit", a.map (· / n)), ("a_matrix", m3List r), ("a_times_b", product),
+      ("a_times_b_matrix", m3List (rotationMatrix product)), ("a_times_vector", v3List (r.app (v3Of v)))]
+    checks := [("R(a) ∈ SO(3)", isOrthogonal r),
+      ("R(ab) = R(a) R(b)", m3List (rotationMatrix product) == m3List (r.mul (rotationMatrix b)))] }
+
+/-- `Sim(3)` composition, action and inverse (`Lie.Sim3`). -/
+def sim3 : Gen (List Case) := (List.range 24).mapM fun i => do
+  let (qa, _) ← integerQuaternion
+  let (qb, _) ← integerQuaternion
+  let ta ← dyadics 3
+  let tb ← dyadics 3
+  let sa ← choose ([1/4, 1/2, 3/4, 1, 3/2, 2, 3] : List Rat)
+  let sb ← choose ([1/4, 1/2, 3/4, 1, 3/2, 2, 3] : List Rat)
+  let p ← dyadics 3
+  let g : Lie.Sim3 Rat := ⟨rotationMatrix qa, v3Of ta, sa⟩
+  let h : Lie.Sim3 Rat := ⟨rotationMatrix qb, v3Of tb, sb⟩
+  let gh := g.mul h
+  let gi := g.inv (1 / sa)
+  return {
+    name := s!"sim3/{i}"
+    inputs := [("a_quaternion", qa), ("a_translation", ta), ("a_scale", [sa]),
+      ("b_quaternion", qb), ("b_translation", tb), ("b_scale", [sb]), ("point", p)]
+    outputs := [("ab_rotation", m3List gh.R), ("ab_translation", v3List gh.t), ("ab_scale", [gh.s]),
+      ("a_point", v3List (g.act (v3Of p))), ("a_inverse_rotation", m3List gi.R),
+      ("a_inverse_translation", v3List gi.t), ("a_inverse_scale", [gi.s])]
+    checks := [("a⁻¹ a = 1", let e := gi.mul g; m3List e.R == m3List Lie.M3.one &&
+        v3List e.t == [0, 0, 0] && e.s == 1)] }
+
+/-- Adjoint matrices from the conjugation `Lie.conj` on basis tangents. Columns are
+`Ad eₖ` in the tangent order `[v; ω; σ]`. -/
+def adjointColumn (R : Lie.M3 Rat) (t : Lie.V3 Rat) (s : Rat) (e : List Rat) :
+    List Rat × Bool :=
+  let v := v3Of (e.take 3)
+  let ω := v3Of ((e.drop 3).take 3)
+  let σ := e.getD 6 0
+  let X : Lie.Gen Rat := ⟨Lie.M3.add (Lie.M3.skew ω) (Lie.M3.smul σ Lie.M3.one), v⟩
+  let Y := Lie.conj R t s (1 / s) X
+  let a := Y.A
+  -- `A' = [ω']× + σ' I`: equal diagonal, antisymmetric off-diagonal.
+  let shaped := a.a₁₁ == a.a₂₂ && a.a₂₂ == a.a₃₃ && a.a₁₂ == -a.a₂₁ && a.a₁₃ == -a.a₃₁ &&
+    a.a₂₃ == -a.a₃₂
+  (v3List Y.b ++ [a.a₃₂, a.a₁₃, a.a₂₁] ++ (if e.length == 7 then [a.a₁₁] else []), shaped)
+
+def transposeRows (cols : List (List Rat)) : List Rat :=
+  (List.range cols.length).flatMap fun i => cols.map fun c => c[i]!
+
+def basisVector (n k : Nat) : List Rat := (List.range n).map fun i => if i == k then 1 else 0
+
+def adjoint : Gen (List Case) := (List.range 16).mapM fun i => do
+  let (q, _) ← integerQuaternion
+  let t ← dyadics 3
+  let s ← choose ([1/2, 3/4, 3/2, 2] : List Rat)
+  let R := rotationMatrix q
+  let se3 := (List.range 6).map fun k => adjointColumn R (v3Of t) 1 (basisVector 6 k)
+  let sim3 := (List.range 7).map fun k => adjointColumn R (v3Of t) s (basisVector 7 k)
+  return {
+    name := s!"adjoint/{i}"
+    inputs := [("quaternion", q), ("translation", t), ("scale", [s])]
+    outputs := [("se3", transposeRows (se3.map (·.1))), ("sim3", transposeRows (sim3.map (·.1)))]
+    checks := [("se3 generators keep shape", se3.all (·.2)),
+      ("sim3 generators keep shape", sim3.all (·.2)),
+      ("se3 has no σ", se3.all fun c => (c.1.drop 3).length == 3)] }
+
+/-- The cumulative basis `B̃₁..₃(u)` and its first two `u`-derivatives (`Basis.jet`). -/
+def splineBasis : List Case :=
+  let us : List Rat := [0, 1/16, 1/8, 1/4, 3/8, 1/2, 5/8, 3/4, 7/8, 15/16, 1, 1/3, 2/3]
+  us.zipIdx.map fun (u, i) =>
+    let jets := [1, 2, 3].map fun (j : Fin 4) => Basis.jet (Basis.cumulative j) u
+    { name := s!"basis/{i}"
+      inputs := [("u", [u])]
+      outputs := [("value", jets.map (·.1)), ("du", jets.map (·.2.1)), ("du2", jets.map (·.2.2))] }
+
+/-- Exact rational square root, if `r` is a square. -/
+def ratSqrt? (r : Rat) : Option Rat :=
+  if r < 0 then none else
+  let p := r.num.natAbs
+  let q := r.den
+  let (sp, sq) := (Nat.sqrt p, Nat.sqrt q)
+  if sp * sp == p && sq * sq == q then some ((sp : Rat) / (sq : Rat)) else none
+
+/-- Integer vectors with integer norm, each with a perpendicular partner of integer norm. -/
+def orthogonalPairs : List (List Rat × List Rat) :=
+  [([2, 3, 6], [3, -6, 2]), ([2, 3, 6], [6, 2, -3]), ([1, 4, 8], [4, 7, -4]),
+   ([2, 6, 9], [6, 7, -6]), ([4, 4, 7], [1, -8, 4]), ([3, 4, 12], [4, -3, 0])]
+
+/-- `Rot6D` Gram–Schmidt (`Rot.gramSchmidt`) on inputs with rational norms. -/
+def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
+  let (a, p) ← choose orthogonalPairs
+  let flip ← signed 1
+  let a := a.map (flip * ·)
+  let α ← dyadic
+  let β ← nonzeroDyadic
+  let a₁ := v3Of a
+  let a₂ := (a₁.smul α).add ((v3Of p).smul β)
+  let n₁ := 1 / (ratSqrt? (Rot.dot a₁ a₁)).get!
+  let u₂ := Rot.residual (a₁.smul n₁) a₂
+  let n₂ := 1 / (ratSqrt? (Rot.dot u₂ u₂)).get!
+  let f := Rot.gramSchmidt a₁ a₂ n₁ n₂
+  return {
+    name := s!"rot6d/{i}"
+    inputs := [("a1", a), ("a2", v3List a₂)]
+    outputs := [("matrix", m3List f.matrix)]
+    checks := [("hypothesis h₁", n₁ * n₁ * Rot.dot a₁ a₁ == 1),
+      ("hypothesis h₂", n₂ * n₂ * Rot.dot u₂ u₂ == 1), ("det = 1", f.det == 1)] }
+
+/-- `Rot9D`: `M = R V Σ̃ Vᵀ` with exact rotations, the projection `R` and the gradient
+`Rot.gradient` for a dyadic upstream gradient `G`. -/
+def rot9d : Gen (List Case) := (List.range 16).mapM fun i => do
+  let (qr, _) ← integerQuaternion
+  let (qv, _) ← integerQuaternion
+  let σ ← choose ([[4, 2, 1], [3, 2, 1/2], [5/2, 3/2, 1], [2, 1, 1/4]] : List (List Rat))
+  let d ← choose ([1, -1] : List Rat)
+  let sigmas := [σ[0]!, σ[1]!, d * σ[2]!]
+  let g ← dyadics 9
+  let R := rotationMatrix qr
+  let V := rotationMatrix qv
+  let diagonal := Rot.M3.diag sigmas[0]! sigmas[1]! sigmas[2]!
+  let M := R.mul (V.mul (diagonal.mul V.transpose))
+  let w (i j : Nat) := 1 / (sigmas[i]! + sigmas[j]!)
+  let grad := Rot.gradient R V (m3Of g) (w 0 1) (w 0 2) (w 1 2)
+  return {
+    name := s!"rot9d/{i}"
+    inputs := [("matrix", m3List M), ("grad", g), ("signed_singular_values", sigmas)]
+    outputs := [("rotation", m3List R), ("gradient", m3List grad)]
+    checks := [("R ∈ SO(3)", isOrthogonal R), ("V ∈ SO(3)", isOrthogonal V)] }
+
+/-- Truncated series of `series.rs` at dyadic arguments below the `f64` switches, with the
+magnitude of the first omitted term as `bound`. -/
+def seriesCase (name : String) (coeffs : List Rat) (x : Rat) (scale : Rat) (bound : Rat) : Case :=
+  { name, inputs := [("x", [x])], outputs := [("value", [scale * Series.horner coeffs (x * x)]),
+      ("bound", [bound])] }
+
+def series : List Case :=
+  let low : List Rat := [0, 1/2^20, 3/2^18, 1/2^16, 5/2^17, 1/2^14]
+  let high : List Rat := [0, 1/2^12, 1/2^8, 3/2^7, 1/2^5, 1/2^4]
+  let pow (x : Rat) (n : Nat) : Rat := x ^ n
+  (low.zipIdx.map fun (θ, i) =>
+      seriesCase s!"sinc/{i}" Series.sincCoeffs θ 1 (pow θ 6 / 5040)) ++
+  (low.zipIdx.map fun (θ, i) =>
+    let s := Series.horner Series.sincCoeffs ((θ / 2) * (θ / 2))
+    { name := s!"one_minus_cos_over_sq/{i}", inputs := [("x", [θ])],
+      outputs := [("value", [s * s / 2]), ("bound", [pow θ 6 / 5040 / 64])] }) ++
+  (high.zipIdx.map fun (θ, i) =>
+      seriesCase s!"theta_minus_sin_over_cube/{i}" Series.thetaMinusSinCoeffs θ 1
+        (pow θ 8 / 39916800)) ++
+  (high.zipIdx.map fun (θ, i) =>
+      seriesCase s!"jl_inv_gamma/{i}" Series.jlInvGammaCoeffs θ 1 (pow θ 8 / 47900160)) ++
+  ((low.drop 1).zipIdx.map fun (y, i) =>
+    let x : Rat := 3/4
+    let r := y / x
+    { name := s!"atan2_over_y/{i}", inputs := [("y", [y]), ("x", [x])],
+      outputs := [("value", [Series.horner Series.atanOverRCoeffs (r * r) / x]),
+        ("bound", [pow r 6 / 7 / x])] }) ++
+  ((low ++ low.map (-·)).zipIdx.map fun (x, i) =>
+    { name := s!"exp_m1_over_x/{i}", inputs := [("x", [x])],
+      outputs := [("value", [Series.horner Series.expM1OverXCoeffs x]),
+        ("bound", [pow x 4 / 120])] })
+
+/-! ## Driver -/
+
+def run (gen : Gen (List Case)) (seed : Nat) : List Case := (gen.run seed).1
+
+def categories : List (String × String × List Case) :=
+  [("pga_products", "Full 16-component geometric, outer and regressive products (Pga.MV field order)",
+      run pgaProducts 1),
+   ("pga_incidence", "Meet, join and dual of planes, lines and points", run pgaIncidence 2),
+   ("pga_motor", "Motor products, Study residuals, inverses, normalization and rigid motions",
+      run pgaMotor 3),
+   ("pga_sandwich", "Even sandwiches M X M̃ of general motors", run pgaSandwich 4),
+   ("pga_reflect", "Reflections R X̂ R⁻¹ and the join sign flip", run pgaReflect 5),
+   ("so3", "Unit quaternions: matrices, Hamilton products, action", run so3 6),
+   ("sim3", "Sim(3) composition, action and inverse", run sim3 7),
+   ("adjoint", "SE(3) and Sim(3) adjoint matrices, row-major, tangent order [v; ω; σ]",
+      run adjoint 8),
+   ("spline_basis", "Cumulative cubic basis B̃₁..₃ and its u-derivatives", splineBasis),
+   ("rot6d", "Rot6D Gram–Schmidt on inputs with rational norms", run rot6d 9),
+   ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
+   ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series)]
+
+end Oracle
+
+open Oracle in
+def main (args : List String) : IO UInt32 := do
+  let dir := args.headD "fixtures"
+  IO.FS.createDirAll dir
+  let mut failures := 0
+  for (category, description, cases) in categories do
+    for c in cases do
+      for (what, ok) in c.checks do
+        unless ok do
+          IO.eprintln s!"oracle check failed: {c.name}: {what}"
+          failures := failures + 1
+    IO.FS.writeFile s!"{dir}/{category}.json" (fixture category description cases)
+    IO.println s!"{category}: {cases.length} cases"
+  return if failures == 0 then 0 else 1

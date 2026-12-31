@@ -187,6 +187,19 @@ theorem vjp (r v g dm : M3 α) (w₁₂ w₁₃ w₂₃ : α) :
     mat_ring
   rw [lhs, rhs, ha', vjp_core]
 
+/-- The design doc's gradient `∂L/∂M = R V Ω Vᵀ` with `Ω = solve(G'' − G''ᵀ)`,
+`G'' = VᵀRᵀGV`: the right-hand side of `vjp`, named so the oracle evaluates exactly it. -/
+def gradient (r v g : M3 α) (w₁₂ w₁₃ w₂₃ : α) : M3 α :=
+  let g'' := v.transpose.mul ((r.transpose.mul g).mul v)
+  r.mul (v.mul ((M3.solve (M3.sub g'' g''.transpose) w₁₂ w₁₃ w₂₃).mul v.transpose))
+
+/-- `vjp` stated with `gradient`: `⟨G, dR⟩ = ⟨gradient, dM⟩` for every `dM`. -/
+theorem vjp_gradient (r v g dm : M3 α) (w₁₂ w₁₃ w₂₃ : α) :
+    let a' := v.transpose.mul ((M3.sub (r.transpose.mul dm) (dm.transpose.mul r)).mul v)
+    let dR := r.mul (v.mul ((M3.solve a' w₁₂ w₁₃ w₂₃).mul v.transpose))
+    M3.inner g dR = M3.inner (gradient r v g w₁₂ w₁₃ w₂₃) dm :=
+  vjp r v g dm w₁₂ w₁₃ w₂₃
+
 /-! ### `dR` is the derivative of the polar factor -/
 
 theorem mul_one' (a : M3 α) : a.mul Lie.M3.one = a := by mat_ring
