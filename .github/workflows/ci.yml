@@ -19,6 +19,7 @@ jobs:
           LIEBE_ORACLE_COVERAGE=1 cargo test --workspace --all-features -- --show-output \
             | tee "$RUNNER_TEMP/replay.log" | grep -v '^oracle-checked '
           python3 proofs/check_replay.py < "$RUNNER_TEMP/replay.log"
+          python3 -B proofs/test_oracle_tolerances.py
           python3 -B proofs/test_check_replay.py < "$RUNNER_TEMP/replay.log"
       - name: test serial IK starts and homotopy paths
         run: cargo test -p liebe-solve --no-default-features

@@ -243,7 +243,7 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   The oracle reduces atan to `[0, 1/2]` and bounds π with Machin's formula.
 - CGA (`cga_products`, `cga_sandwich`, `cga_geometry`; 72 cases) evaluates `Cga.MV.gp`,
   `wedge`, `sandwich`, `dual` and `undual` on dyadic inputs; `tests/cga_oracle.rs` replays
-  products, outer products, joins, duals and sandwiches bit-exactly (0 ulp), and rotors,
+  products, outer products, joins, duals and sandwiches exactly (0 ulp), and rotors,
   dilators (rational `c + s = √k`) and composed similarities within 8–16 ulp (measured ≤ 5).
 - The Rust loader is `crates/liebe-core/tests/common/oracle.rs`. It is the single place
   where Lean's multivector field order is mapped to blades. Tolerances are given in ulp of
@@ -289,3 +289,75 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
 - `tests/oracle_f32.rs` replays the core fixtures in `f32` (each decimal rounded directly to
   `f32`), so the `f32` switches and the 12-term unit-disc sums are covered too. Cutting those
   sums to 6 terms fails it while the `f64` replay stays green.
+
+
+## Replay error budgets
+
+Run `python3 -B proofs/test_oracle_tolerances.py` from the repository root.
+It checks the assumptions below using the rational halves of the fixtures
+and the integer CGA table. It never reads errors measured by the Rust tests.
+
+### Exact dyadic products
+
+Write each input as `k/4`, with `|k| ≤ 12`. For each intermediate, clear
+its power-of-two denominator and bound the sum of the absolute numerators.
+This bounds every partial sum in any order. All the bounds below fit in
+24 significant bits, so even binary32 has no rounding error. The rational
+zero represents either sign of floating-point zero.
+
+| Calculation | Common denominator | Absolute numerator bound |
+| --- | ---: | ---: |
+| PGA products | 16 | `(16 + 2) · 12²` |
+| CGA even product and outer products of raw inputs | 16 | `16 · 12²` |
+| CGA sandwich of a sphere, circle or point pair | 64 | `10 · 16 · 12³` |
+| Join of two conformal points | 1024 | `2 · 432²` |
+| Translated conformal point | 2048 | `5 · 16 · 432 · 12²` |
+| Inner product from squared distance | 32 | `3 · 24²` |
+
+A fixed PGA output blade admits at most one right blade per left blade.
+The two extra terms cover adding the unit pair twice and subtracting it.
+For CGA, the sum of absolute coefficients in a kernel row is at most
+5 for even times vector, 10 for even times bivector or trivector and 16
+for the second product of a sandwich. Duality permutes signed coordinates.
+A conformal point satisfies `32 X = (8k, 32, k·k)`, with `k·k ≤ 432`.
+A translator has nonzero coordinates `(1, −t/2)` on the eighths grid.
+Rotations and dilations can involve non-dyadic inputs.
+
+### Similarity near a half turn
+
+Use the left Jacobian `J` and its inverse from the rational series. For
+`g = exp ζ = (R, t, s)`, write `J dζ = (a, b, h)`. The left perturbation
+`dg g⁻¹` gives
+
+```text
+dt = a − [t]× b + h t        dR = [b]× R        ds/s = h
+dζ = J⁻¹ (dt + [t]× b − h t, b, h).
+```
+
+For an output array `y`, derivative `D` and input weights `w`, use the
+componentwise condition number `κ = maxᵢ Σⱼ |Dᵢⱼ wⱼ| / maxᵢ |yᵢ|`.
+For the exponential take `w = |ζ|`. For the logarithm use
+`w = (|t|, 1, 1, 1, 1)` in the coordinates `(dt, b, h)`. This measures
+relative translation and scale errors and absolute angular errors.
+On these cases `κ ≤ 7/2` for both R and t, and `κ ≤ 5` for ζ.
+The test also checks `‖W‖∞ ‖W⁻¹‖∞ ≤ 4` and bounds cancellation in
+`Wv = Av + BKv + CK²v` by `7/2` in the same output norm. To recover the
+terms independently, use `A = ωᵀ W ω / θ²` and `BK = (W − Wᵀ)/2` for
+nonzero ω. At zero rotation only the first term remains.
+
+The logarithm is discontinuous at π. On negative-trace fixtures the largest
+diagonal entry determines Shepperd's pivot k. The test checks the pivot gap
+and that `4 qₖ q₀ = Rⱼᵢ − Rᵢⱼ` has the required sign with margin greater
+than `2⁻²⁴ (|Rⱼᵢ| + |Rᵢⱼ|)`. Rounding the reference matrix to either
+precision therefore preserves the hemisphere even just below the cut.
+
+The ulp budgets use a **first-order model**. Allocate one unit roundoff
+`u` per stage of equivalent input perturbation. For the exponential use
+two stages, coefficient evaluation and assembly. For the logarithm use
+three, reference-pose rounding, rotation recovery and the scaled solve.
+Since `u max|yᵢ| ≤ ulp(max|yᵢ|)`, adding one ulp for final and reference
+rounding gives `2 · 7/2 + 1 = 8` and `3 · 5 + 1 = 16`. The scale uses
+an exactly representable σ and a single exponential, budgeted at one ulp
+plus one for the reference. These stage allowances are regression targets.
+They leave platform math-library errors and higher-order terms to the
+numerical replay.
