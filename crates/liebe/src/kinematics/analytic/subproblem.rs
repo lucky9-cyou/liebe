@@ -56,6 +56,7 @@ pub fn rotate_both_onto<S: Scalar>(
     let base = k1 * alpha + k2 * beta;
     let angles = |x: Vec3<S>| (rotate_onto(k1, u1, x).0, rotate_onto(k2, u2, x).0);
     let gamma = gamma2.max(S::ZERO).sqrt();
+    // Tangent circles: `±γ` give the same point up to rounding, so report it once.
     if gamma <= tolerance::<S>() {
         return Solutions::one(angles(base), fit);
     }
@@ -111,6 +112,7 @@ fn harmonic<S: Scalar>(a: S, b: S, c: S) -> Solutions<S, 2> {
     let ratio = ratio.max(-S::ONE).min(S::ONE);
     let spread = (S::ONE - ratio.squared()).max(S::ZERO).sqrt().atan2(ratio);
     // At `c = ±ρ` the roots `φ ± spread` coincide: spread 0, or ±π, which is one angle too.
+    // `spread` is an angle, so the unit-scale `√ε` applies to it directly.
     if spread <= tolerance::<S>() || spread >= S::PI - tolerance::<S>() {
         return Solutions::one(wrap(phi + spread), fit);
     }
@@ -142,6 +144,12 @@ pub(crate) fn wrap<S: Scalar>(theta: S) -> S {
 }
 
 /// Relative tolerance for deciding exactness and coincident roots: `√ε`.
+///
+/// The subproblem inputs come out of forward kinematics with `O(ε)` rounding, so an exact
+/// configuration misses its equation by `O(ε)`; `√ε` leaves a wide margin above that while
+/// staying far below any geometric feature. Lengths are compared against `1 + ‖p‖`: absolute
+/// near the origin, where a relative test would demand impossible accuracy, and relative far
+/// from it. Angles are compared directly, since radians are already of unit scale.
 #[inline(always)]
 pub(crate) fn tolerance<S: Scalar>() -> S {
     S::EPSILON.sqrt()
