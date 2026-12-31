@@ -131,6 +131,7 @@ pub struct RobotModel<S: Scalar = f64> {
     name: String,
     tree: Tree<S>,
     joints: Vec<(String, JointLimits<S>)>,
+    joints_by_name: Vec<JointId>,
     links: BTreeMap<String, LinkFrame<S>>,
     inertias: Vec<SpatialInertia<S>>,
     base_inertia: SpatialInertia<S>,
@@ -142,10 +143,25 @@ impl<S: Scalar> RobotModel<S> {
             name,
             tree: Tree::new(),
             joints: Vec::new(),
+            joints_by_name: Vec::new(),
             links: BTreeMap::new(),
             inertias: Vec::new(),
             base_inertia: SpatialInertia::ZERO,
         }
+    }
+
+    /// Sort only joint IDs, keeping a single copy of each name in coordinate order.
+    fn finish(mut self) -> Result<Self, ModelError> {
+        let mut by_name: Vec<_> = self.tree.joints().collect();
+        by_name.sort_unstable_by_key(|&id| self.joint_name(id));
+        for &[left, right] in by_name.array_windows() {
+            let name = self.joint_name(left);
+            if name == self.joint_name(right) {
+                return Err(ModelError::new(format!("duplicate joint '{name}'")));
+            }
+        }
+        self.joints_by_name = by_name;
+        Ok(self)
     }
 
     /// The robot's model name.
@@ -158,9 +174,12 @@ impl<S: Scalar> RobotModel<S> {
         &self.tree
     }
 
-    /// The coordinate of a named moving joint. Fixed joints have no index.
+    /// The coordinate of a named moving joint in `O(log n)` name comparisons.
+    /// Fixed joints have no index.
     pub fn joint(&self, name: &str) -> Option<JointId> {
-        self.joints.iter().position(|(key, _)| key == name).and_then(|i| self.tree.joint(i))
+        let by_name = &self.joints_by_name;
+        let index = by_name.binary_search_by_key(&name, |&id| self.joint_name(id)).ok()?;
+        Some(by_name[index])
     }
 
     /// The name of a moving joint.
@@ -227,9 +246,6 @@ impl<S: Scalar> RobotModel<S> {
             return Err(ModelError::new(format!("offset of link '{name}' overflows")));
         }
         let frame = if let Some(joint) = joint {
-            if self.joint(&joint.name).is_some() {
-                return Err(ModelError::new(format!("duplicate joint '{}'", joint.name)));
-            }
             if joint.lower > joint.upper || joint.lower.is_nan() || joint.upper.is_nan() {
                 return Err(ModelError::new(format!("invalid limits for joint '{}'", joint.name)));
             }

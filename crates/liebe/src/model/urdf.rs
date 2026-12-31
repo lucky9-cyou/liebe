@@ -119,7 +119,7 @@ impl<S: Scalar> RobotModel<S> {
         if model.links.len() != links.len() {
             return Err(error(robot, "disconnected cycle"));
         }
-        Ok(model)
+        model.finish()
     }
 }
 

@@ -278,6 +278,27 @@ fn anonymous_joints_keep_order_and_generated_names_in_single_precision() {
 }
 
 #[test]
+fn joint_lookup_preserves_coordinate_order_for_explicit_and_generated_names() {
+    let source = document(
+        r#"<body><joint name="z"/><joint/><joint name="a"/></body>
+           <body><joint name="joint[10]"/></body>"#,
+    );
+    let model = RobotModel::<f64>::try_from_mjcf(&source).unwrap();
+    let names = ["z", "joint[1]", "a", "joint[10]"];
+    assert_eq!(model.tree().len(), names.len());
+    for (id, name) in model.tree().joints().zip(names) {
+        assert_eq!(model.joint(name), Some(id));
+        assert_eq!(model.joint_name(id), name);
+    }
+    assert_eq!(model.joint("joint[0]"), None);
+    assert_eq!(model.joint("joint[11]"), None);
+
+    let duplicate = source.replace("joint[10]", "joint[1]");
+    let error = RobotModel::<f64>::try_from_mjcf(&duplicate).unwrap_err();
+    assert!(error.to_string().contains("duplicate joint 'joint[1]'"));
+}
+
+#[test]
 fn euler_sequence_distinguishes_intrinsic_and_extrinsic_axes() {
     let x = So3::exp(Vec3::unit(0) * FRAC_PI_2);
     let y = So3::exp(Vec3::unit(1) * FRAC_PI_4);

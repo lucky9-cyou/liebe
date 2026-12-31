@@ -50,6 +50,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Imported models index joint names for binary search. Duplicate-name diagnostics now run after import and joint IDs keep their original order.
 - Shonan and `RotationGraph::refine` reuse a graph preconditioner and normalize trust-region arithmetic by edge weight. Complete `ShonanOptions` literals need `precondition` (true by default). `Level.inner_iterations` reports the work per rank.
 - `So3Batch::exp` now uses explicit SIMD chunks with scalar trigonometric functions. Throughput improved by 1.19–1.39× on the measured workloads with bitwise agreement.
 - The rotation benchmarks isolate stack copies in native Jacobian timings. Both input conventions are available to reproduce the difference without changing the math kernels.

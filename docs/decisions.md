@@ -140,6 +140,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - 独立的 `mjcf` feature 和 `urdf` 共用 XML 解析器。`RobotModel::try_from_mjcf` 以 `world` 为根，按 [MJCF](https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-joint) 的刚体深度优先顺序编号。同一刚体内的转动与滑动关节按声明顺序串联，中间关节使用零惯量，最后一个关节承载该刚体的惯量。局部关节运动 `exp(Aᵢ(qᵢ − refᵢ))` 的常量因子 `exp(−Aᵢ refᵢ)` 右乘到初始位姿上，限位仍对应绝对坐标 `qᵢ`。角度默认从度转到弧度，滑动量保持原单位。
 - MJCF 支持 `quat`、`axisangle`、`euler`、`xyaxes` 和 `zaxis`。欧拉轴小写表示随体旋转，大写表示绕父坐标轴旋转。`zaxis` 取从正 z 轴出发的最短旋转，精确反向时绕正 x 轴转半圈。`diaginertia` 与惯性系姿态配合使用，`fullinertia` 按 `xx yy zz xy xz yz` 指定质心处沿刚体坐标轴的张量。需要默认类、从几何体推算惯量、外部包含文件或其他未支持的物理语义时，导入返回 `ModelError`。
 - 零位姿 `Mᵢ = M_parent · parent_from_link`，空间螺旋轴 `Sᵢ = Ad_{Mᵢ} Aᵢ`。URDF 的 RPY 为 `R_z(yaw) R_y(pitch) R_x(roll)`。`Tree` 存位置限位，其余限位作为元数据读取。连续关节角度无界，固定关节不增加坐标。命名的固定连杆用 `LinkFrame` 保留相对最近活动连杆或世界的变换。
+- 活动关节按遍历顺序存储，名称索引仅对 `JointId` 排序，避免复制名称或改变动力学坐标顺序。导入结束时检查相邻重名项，建索引需要 `O(n log n)` 次名称比较，按名查询需要 `O(log n)` 次。URDF 拓扑检查另行覆盖固定关节的名称冲突。
 - 导入的 `Tree` 同时保留连杆系螺旋轴 `Aᵢ` 和相对最近活动父连杆的零位变换 `M_{λ,i}`。正运动学、体雅可比和 `Multibody::new` 直接使用 `T_{λ,i} = M_{λ,i} exp(Aᵢ qᵢ)`，避免从世界系反算时抹掉短力臂或生成虚假重力矩。世界系位姿和空间螺旋轴仍受绝对坐标的浮点精度限制。
 - 固定连杆的惯量累加到最近活动连杆，基座及其固定件单独保存在世界系。记累加坐标系为 `A`。先合成 `A_from_com = A_from_link · link_from_com`，再按 `G_A = Ad_{com_from_A}ᵀ G_com Ad_{com_from_A}` 换系，避免两次平行轴移位的大项相消时丢失质心惯量。缺少惯性信息的连杆按零惯量处理，调用 ABA 前须确保关节空间质量矩阵正定。导入器不读取网格、外观或碰撞几何。
 

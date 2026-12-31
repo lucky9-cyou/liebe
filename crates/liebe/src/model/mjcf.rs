@@ -89,7 +89,7 @@ impl<S: Scalar> RobotModel<S> {
             let bodies = node.children().rev().filter(|child| child.has_tag_name("body"));
             pending.extend(bodies.map(|body| (body, frame)));
         }
-        Ok(model)
+        model.finish()
     }
 }
 
