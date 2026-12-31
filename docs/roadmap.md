@@ -66,9 +66,10 @@
 | `nalgebra`、`glam` 互通 | 四个李群、向量与矩阵的无分配互转。外部群经 `TryFrom` 校验，标量在前的四元数和 `glam` 的 xyzw 存储按分量映射。 |
 | `liebe.frames` | Python 运行时坐标树用树内整数 ID 和双精度位姿，支持更新、查询及批量点变换。 |
 | `liebe.spline` | Python 以控制点精度计算 SO(3)、SE(3)、Sim(3) 和分离式 SE(3) 样条，支持批量采样及导数。 |
+| `liebe.kinematics` | Python 支持链和树的正运动学、雅可比、阻尼最小二乘 IK，以及 SP1 到 SP6、球腕、三平行轴和 SRS 解析解。 |
 
 ## 尚待解决
 
 | 方向 | 范围与前置条件 |
 | --- | --- |
-| 估计与接口 | Python 绑定扩展至运动学、优化 IK 和拟合 |
+| 估计与接口 | Python 绑定扩展至优化 IK 和拟合 |

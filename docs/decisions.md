@@ -150,13 +150,14 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 ### Python 输入策略
 
-[Python 绑定](../bindings/liebe-py/README.md)提供 `so3`、`se3`、`sim3`、`rot`、`pga`、`frames`、`spline` 和 `torch`。NumPy 的 `se3` 为 `[..., 7] = [w, x, y, z, tx, ty, tz]`，`sim3` 追加尺度 `s`。前导维广播，全部输入为 `float32` 时按该精度计算，其余情况使用 `float64`。
+[Python 绑定](../bindings/liebe-py/README.md)提供 `so3`、`se3`、`sim3`、`rot`、`pga`、`frames`、`spline`、`kinematics` 和 `torch`。NumPy 的 `se3` 为 `[..., 7] = [w, x, y, z, tx, ty, tz]`，`sim3` 追加尺度 `s`。前导维广播，全部输入为 `float32` 时按该精度计算，其余情况使用 `float64`。
 
 - `se3.new`、`sim3.new` 保留所给四元数分量，后者还检查正有限尺度。读取对应变换进行计算时，Rust 内核归一化有限非零四元数并检查平移。任一行无效都会使整批抛出 `ValueError`。原始 PGA motor 保留输入尺度，显式归一化用 `pga.normalize`。
 - SO(3) 的指数、对数、复合、逆和向量旋转，以及 `se3.act` 使用 Rust 批处理内核。`se3.act` 的舍入与 PGA 点夹乘的前三个分量一致，可能与标量 `Se3 * Vec3` 有末位差异。
 - `pga.motor_new` 构造刚体 motor，`pga.act_point`、`act_line`、`act_plane` 作用于对应对象。`rot.rot6d_from_matrix` 读取矩阵前两列。`liebe.torch.so3_exp_matrix`、`so3_log_matrix` 使用 `3 × 3` 旋转矩阵，`se3_exp`、`se3_log` 使用 `4 × 4` 齐次矩阵。
 - `frames.FrameTree` 使用树内整数 ID 和 `float64` 位姿，单次设置一条父子边。根无父边，跨树查询和修改根节点会抛出 `ValueError`。
 - `spline` 由控制点决定精度，时间、样条值、速度、加速度和右扰动雅可比沿用该精度。拒绝重合节点和步长平方倒数溢出。
+- `kinematics` 的链和树使用双精度，前向运动学与雅可比支持动态关节数。阻尼最小二乘按关节数分派至 1 到 40 的静态实现。
 
 ## 逆运动学与约束
 

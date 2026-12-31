@@ -3,7 +3,8 @@
 NumPy kernels for rotations, rigid motions, similarities, projective geometry and
 continuous rotation representations. A frame tree connects named coordinate
 systems. Cubic splines describe continuous trajectories with analytic
-derivatives. PyTorch wrappers provide first-order gradients.
+derivatives. Kinematic chains and trees support forward and inverse
+kinematics. PyTorch wrappers provide first-order gradients.
 
 ## Move points
 
@@ -115,6 +116,78 @@ increment is also on the right. For the split spline, `linearize(t)` includes
 `angular.acceleration_jacobians`. Each of `weights.position`, `weights.velocity`
 and `weights.acceleration` contains four coefficients. Multiplying a coefficient
 by `I₃` gives the corresponding world position Jacobian.
+
+## Move a robot arm
+
+`liebe.kinematics` uses `float64` and measures angles in radians. Supply each
+axis, point and zero-configuration pose in the **space frame**. This planar
+arm has two one-metre links. Its tip is at `[2, 0, 0]` when both angles are zero.
+
+```python
+import numpy as np
+from liebe.kinematics import Chain, Screw
+
+z = [0, 0, 1]
+arm = Chain(
+    [Screw.revolute(z, [0, 0, 0]), Screw.revolute(z, [1, 0, 0])],
+    [1, 0, 0, 0, 2, 0, 0],
+).with_limits([-2, -2], [2, 2])
+poses = arm.forward([[0, 0], [0.3, 0.9]])
+report = arm.solve_ik(poses[1], [0.1, 0.5])
+assert report.converged()
+np.testing.assert_allclose(report.q, [0.3, 0.9], atol=1e-9, rtol=0)
+
+tree = arm.to_tree()
+tip = arm.end_effector()
+state = tree.kinematics(tip, report.q)
+assert state.path == (0, 1)
+assert state.body_jacobian.shape == (6, 2)
+np.testing.assert_allclose(state.pose, poses[1], atol=1e-9, rtol=0)
+```
+
+A `Tree` can branch. Call `tree.add(parent, screw, home)` with `None` for a root.
+The returned zero-based joint index also selects its link. For `n` joints,
+`forward(q)` accepts `(..., n)` and returns `(..., 7)` on a chain or
+`(..., n, 7)` on a tree. Jacobians take one configuration. Their columns
+are twists `[v, ω]` in the space frame (`Ṫ T⁻¹`) or body frame (`T⁻¹ Ṫ`).
+A tree reports only the columns along `state.path`.
+
+`Chain.solve_ik` uses damped least squares for 1–40 joints. It projects a
+copy of the starting coordinates into the limits and reports the final
+configuration even if convergence fails. Forward kinematics and Jacobians
+accept arbitrary joint counts.
+
+### Analytic inverse kinematics
+
+`ThreeParallel` and `SphericalWrist` solve six-revolute-joint arms ignoring
+limits. Check `solutions.fit` for `Fit.EXACT` or `Fit.LEAST_SQUARES` before
+using `solutions.angles`. Each row holds one branch. The six geometric
+subproblems, `rotate_onto` through `rotate_pairs_into_planes`, use the same
+layout, including one column for a single angle.
+
+For a seven-axis arm with spherical shoulder and wrist, specify the elbow
+swivel `psi`. The solver takes its limits from the chain. An unreachable
+pose returns an empty angle array of shape `(0, 7)`.
+
+```python
+import numpy as np
+from liebe.kinematics import Chain, Screw, SevenSrs
+
+y, z = np.eye(3)[1:]
+joints = [
+    Screw.revolute(k, h * z)
+    for k, h in zip([z, y, z, y, z, y, z], [0, 0, 0, 0.4, 0.8, 0.8, 0.8])
+]
+q = np.array([0.2, -0.6, 0.1, 1.0, -0.5, 0.4, 0.2])
+arm = Chain(joints, [1, 0, 0, 0, 0, 0, 0.9]).with_limits(q - 0.1, q + 0.1)
+target = arm.forward(q)
+solver = SevenSrs(arm)
+psi = solver.psi(q)
+assert psi is not None
+assert any(lo <= psi <= hi for lo, hi in solver.feasible_psi(target))
+solutions = solver.solve_with_limits(target, psi)
+np.testing.assert_allclose(solutions.angles, q[None], atol=1e-12, rtol=0)
+```
 
 ## Differentiate a rotation loss
 

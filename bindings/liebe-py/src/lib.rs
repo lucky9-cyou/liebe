@@ -1,9 +1,10 @@
-//! NumPy kernels for 3D geometry and PyTorch derivatives, exposed through PyO3.
+//! Python bindings for 3D geometry, trajectories and robot kinematics.
 //!
 //! The public Python modules `liebe.so3`, `liebe.se3`, `liebe.sim3`, `liebe.rot` and
 //! `liebe.pga` broadcast batch dimensions, promote dtypes and copy to C order as needed.
 //! `liebe.frames.FrameTree` stores relative rigid motions in double precision.
 //! `liebe.spline` evaluates trajectories and differentiates them with respect to their controls.
+//! `liebe.kinematics` exposes space-frame screw models, Jacobians and inverse kinematics.
 //! The [Python guide](https://github.com/lucky9-cyou/liebe/blob/main/bindings/liebe-py/README.md)
 //! also covers automatic differentiation with `liebe.torch`.
 //!
@@ -12,7 +13,7 @@
 //! | Build setting | Effect |
 //! | --- | --- |
 //! | `liebe-core/std` | Always on. Enables the Rust batch kernels. |
-//! | `liebe/std` | Always on. Enables continuous-time splines. |
+//! | `liebe/std` | Always on. Enables continuous-time splines and robot kinematics. |
 //! | `pyo3/abi3-py310` | One extension for CPython 3.10 and later. |
 //! | `pyo3/extension-module` | Enabled by maturin when building wheels. |
 //!
@@ -44,6 +45,7 @@
 
 mod batch;
 mod frames;
+mod kinematics;
 mod knots;
 mod spline;
 
@@ -254,6 +256,7 @@ kernels! {
 fn _liebe(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register(module)?;
     submodule(module, "_frames", frames::register)?;
+    submodule(module, "_kinematics", kinematics::register)?;
     submodule(module, "_spline", spline::register)
 }
 

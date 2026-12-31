@@ -10,6 +10,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _frames_native as _frames
+from . import _kinematics_native as _kinematics
 from . import _spline_native as _spline
 
 F = TypeVar("F", np.float32, np.float64)
