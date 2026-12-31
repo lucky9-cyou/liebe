@@ -231,24 +231,27 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     where
         G: LieGroup<D>,
     {
-        // Climb both sides to their common ancestor, accumulating `ᵃⁿᶜᵉˢᵗᵒʳT_side`.
-        let (mut a, mut up_a) = (src, G::identity());
-        let (mut b, mut up_b) = (dst, G::identity());
-        let (mut depth_a, mut depth_b) = (self.node(a)?.depth, self.node(b)?.depth);
-        while a != b {
-            let climb_a = depth_a >= depth_b;
-            let (frame, up, depth) = if climb_a {
-                (&mut a, &mut up_a, &mut depth_a)
-            } else {
-                (&mut b, &mut up_b, &mut depth_b)
-            };
-            let node = self.node(*frame)?;
-            let parent = node.parent.ok_or(FrameError::Disconnected { src, dst })?;
-            *up = node.to_parent * *up;
-            *frame = parent;
-            *depth -= 1;
+        // Climb the deeper side until both meet at the lowest common ancestor.
+        let (mut from_src, mut from_dst) = (self.climber(src)?, self.climber(dst)?);
+        while from_src.frame != from_dst.frame {
+            let deeper =
+                if from_src.depth >= from_dst.depth { &mut from_src } else { &mut from_dst };
+            deeper.step(self).ok_or(FrameError::Disconnected { src, dst })?;
         }
-        Ok(DynTransform { src, dst, value: up_b.inverse() * up_a })
+        // ᵈˢᵗT_src = (ᵃⁿᶜT_dst)⁻¹ · ᵃⁿᶜT_src
+        Ok(DynTransform {
+            src,
+            dst,
+            value: from_dst.ancestor_from_start.inverse() * from_src.ancestor_from_start,
+        })
+    }
+
+    fn climber<const D: usize>(&self, frame: FrameId) -> Result<Climber<G>, FrameError>
+    where
+        G: LieGroup<D>,
+    {
+        let depth = self.node(frame)?.depth;
+        Ok(Climber { frame, depth, ancestor_from_start: G::identity() })
     }
 
     fn node(&self, frame: FrameId) -> Result<&Node<G>, FrameError> {
@@ -262,5 +265,23 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
 
     fn id(index: usize) -> FrameId {
         FrameId(u32::try_from(index).expect("more than u32::MAX frames"))
+    }
+}
+
+/// A walk from a starting frame towards the root, tracking `ᶠʳᵃᵐᵉT_start`.
+struct Climber<G> {
+    frame: FrameId,
+    depth: u32,
+    ancestor_from_start: G,
+}
+
+impl<G: Copy + Mul<Output = G>> Climber<G> {
+    /// Moves one level up; `None` at a root.
+    fn step(&mut self, tree: &FrameTree<G>) -> Option<()> {
+        let node = &tree.nodes[self.frame.0 as usize];
+        self.frame = node.parent?;
+        self.depth -= 1;
+        self.ancestor_from_start = node.to_parent * self.ancestor_from_start;
+        Some(())
     }
 }
