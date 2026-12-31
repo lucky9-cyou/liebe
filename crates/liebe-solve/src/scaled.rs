@@ -1,11 +1,11 @@
-//! Binary scaling for the products in the Brown–Conrady polynomial.
+//! Binary scaling for expressions whose intermediate values can exceed the scalar range.
 
 use core::ops::{Add, Div, Mul};
 
 use liebe::Scalar;
 
-/// Brown–Conrady products and sums, either directly in `S` or with a separate exponent.
-pub(super) trait Arithmetic<S>:
+/// Products and sums, either directly in `S` or with a separate exponent.
+pub(crate) trait Arithmetic<S>:
     Copy + From<S> + Add<Output = Self> + Mul<Output = Self> + Div<Output = Self>
 {
     fn value(self) -> S;
@@ -20,9 +20,9 @@ impl<S: Scalar> Arithmetic<S> for S {
 
 /// `m Bⁿ`, where `B = 1 / MIN_POSITIVE`. Keeping `1/√B ≤ |m| ≤ √B` leaves room
 /// for either a product or a quotient. The exponent stays separate until the
-/// final pixel or derivative, even when the normalized ray itself overflows.
+/// final result, e.g. a camera derivative or a ratio of traces.
 #[derive(Clone, Copy)]
-pub(super) struct Scaled<S> {
+pub(crate) struct Scaled<S> {
     m: S,
     n: i32,
 }
@@ -35,6 +35,18 @@ impl<S: Scalar> From<S> for Scaled<S> {
 }
 
 impl<S: Scalar> Scaled<S> {
+    /// Tests the scaled quantity before it can underflow on conversion.
+    #[inline]
+    pub(crate) fn is_zero(self) -> bool {
+        self.m == S::ZERO
+    }
+
+    /// A finite mantissa distinguishes a large value from invalid input.
+    #[inline]
+    pub(crate) fn is_finite(self) -> bool {
+        self.m.is_finite()
+    }
+
     #[inline]
     fn normalize(m: S, n: i32) -> Self {
         let bound = S::MIN_POSITIVE.sqrt();

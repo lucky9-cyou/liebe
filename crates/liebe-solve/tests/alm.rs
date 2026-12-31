@@ -350,3 +350,55 @@ fn starting_penalty_uses_robust_weights_and_excludes_fixed_columns() {
     let mu = 4.0 * solver.options.initial_penalty;
     assert_eq!(summary.inner.initial_cost, 3.5 + 0.5 * mu);
 }
+
+#[test]
+fn a_finite_penalty_survives_overflow_of_the_objective_trace() {
+    fn check<S: Scalar>(a: S) {
+        let mut problem = Problem::new();
+        // tr(JᵀJ) = 16a² overflows, but μ = 10a² and each Hᵢᵢ = 11a² fit.
+        for _ in 0..16 {
+            let x = problem.add_variable(Vector([S::ZERO]));
+            problem.add_factor(Affine(x, a, S::ZERO).into_factor());
+            problem.add_constraint(Pin(x, Vector([S::ZERO])));
+        }
+        let summary = AugmentedLagrangian::default().solve(&mut problem);
+        assert!(summary.converged(), "{summary:?}");
+        assert_eq!(summary.inner.initial_cost, S::ZERO);
+    }
+
+    check(2.0_f32.powi(62));
+    check(2.0_f64.powi(510));
+    assert_eq!(starting_penalty(16, 2.0_f64.powi(510), 1.0, 10.0), 10.0 * 2.0_f64.powi(1020));
+}
+
+/// F = 0 and ‖c‖ = 1 at the start, so the first augmented cost is exactly μ/2.
+fn starting_penalty(count: usize, objective: f64, constraint: f64, floor: f64) -> f64 {
+    let mut problem = Problem::new();
+    for i in 0..count {
+        let x = problem.add_variable(Vector([0.0]));
+        problem.add_factor(Affine(x, objective, 0.0).into_factor());
+        problem.add_constraint(Affine(x, constraint, f64::from(i == 0)));
+    }
+    let mut solver = AugmentedLagrangian::default();
+    solver.options.initial_penalty = floor;
+    solver.options.max_iterations = 1;
+    solver.inner.options.max_iterations = 0;
+    2.0 * solver.solve(&mut problem).inner.initial_cost
+}
+
+#[test]
+fn the_ratio_survives_overflow_or_underflow_of_both_traces() {
+    for (count, c) in [(1, f64::from_bits(1)), (1, 2.0_f64.powi(-600)), (64, 2.0_f64.powi(509))] {
+        assert_eq!(starting_penalty(count, 2.0 * c, c, 10.0), 40.0);
+    }
+}
+
+#[test]
+fn a_small_floor_can_make_an_overflowing_ratio_representable() {
+    assert_eq!(starting_penalty(1, 1.0, 2.0_f64.powi(-512), 0.25), 2.0_f64.powi(1022));
+}
+
+#[test]
+fn an_unrepresentable_starting_penalty_keeps_the_finite_floor() {
+    assert_eq!(starting_penalty(1, 2.0_f64.powi(510), 0.5, 10.0), 10.0);
+}

@@ -34,6 +34,8 @@ class AlmOptions(NamedTuple):
 
     The starting penalty is at least ``initial_penalty``. It scales with the
     ratio of objective to equality curvature on the free coordinates.
+    If the equality curvature is zero or the penalty would overflow, the
+    solver uses ``initial_penalty`` directly.
     Increase the penalty tenfold when the largest absolute constraint
     component exceeds ``reduction_ratio`` times its previous value.
     """

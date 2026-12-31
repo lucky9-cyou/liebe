@@ -55,7 +55,8 @@ pub struct AlmOptions<S> {
     /// Feasibility threshold on `‖c(x)‖∞`, positive and finite.
     pub constraint_tolerance: S,
     /// Positive finite floor for `μ`. Multiplied by the ratio of objective to
-    /// constraint curvature when that ratio exceeds one at the starting point.
+    /// constraint curvature when that ratio exceeds one at the starting point
+    /// and the resulting penalty is representable.
     pub initial_penalty: S,
     /// Fraction in `(0, 1)`. Multiply `μ` by ten when violation exceeds this fraction of its previous value.
     pub reduction_ratio: S,
@@ -118,7 +119,8 @@ impl<S> AlmSummary<S> {
 ///
 /// At the initial point the penalty is `initial_penalty · max(1, tr(JᵀWJ) / tr(CᵀC))`.
 /// Here `J` and `C` are the objective and equality Jacobians on free variables,
-/// and `W` contains the robust loss weights. If `C = 0`, use the floor directly.
+/// and `W` contains the robust loss weights. Use the floor directly when `C = 0`
+/// or the scaled penalty would overflow. Non-finite Jacobians still fail the solve.
 /// The feasibility threshold always applies to the original constraint units.
 ///
 /// With only hard equalities, the first inner solve minimizes the norm of
@@ -178,10 +180,9 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
         assert!(o.initial_penalty > S::ZERO && o.initial_penalty.is_finite());
         assert!(o.reduction_ratio > S::ZERO && o.reduction_ratio < S::ONE);
 
-        let (initial_cost, scale) = problem.initial_cost_and_scale();
+        let (initial_cost, mut mu) = problem.initial_cost_and_penalty(o.initial_penalty);
         let mut lambda = vec![S::ZERO; problem.constraint_dim()];
         let mut c = vec![S::ZERO; lambda.len()];
-        let mut mu = o.initial_penalty * scale;
         let mut previous = violation(problem, &mut c);
         let mut iterations = 0;
         // Only the first pure feasibility solve has residuals exactly c(x).

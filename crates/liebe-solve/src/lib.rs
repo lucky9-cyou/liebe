@@ -74,6 +74,7 @@ mod manifold;
 pub mod parry;
 mod pattern;
 mod problem;
+mod scaled;
 mod sparse;
 mod values;
 

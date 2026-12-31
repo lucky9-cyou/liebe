@@ -80,6 +80,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- ALM computes its curvature ratio without overflowing either trace. A 32-variable regression keeps a finite penalty near the upper scalar limit.
 - Hierarchical least squares no longer reports an unbounded direction when cancelling rows leave a rounding residual.
 - `Mat3::solve` and Sim3 inverse blocks retain small minors near rank one. Regressions include gaps just above the determinant threshold.
 - General6R now returns the documented positive representative of an exact half-turn.

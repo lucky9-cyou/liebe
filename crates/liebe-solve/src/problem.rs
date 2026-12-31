@@ -14,6 +14,7 @@ use crate::factor::{Factor, Jacobians, Keys};
 use crate::linear::{Block, NormalMatrix};
 use crate::loss::{Loss, total_cost};
 use crate::pattern::Pattern;
+use crate::scaled::{Arithmetic, Scaled};
 use crate::values::{Key, Values, VarId};
 
 /// The role of a residual in the optimization problem.
@@ -301,40 +302,46 @@ impl<S: Scalar> Problem<S> {
         Layout { columns, starts }
     }
 
-    /// Objective cost and `max(1, tr(JᵀWJ) / tr(CᵀC))` over free variables.
-    pub(crate) fn initial_cost_and_scale(&self) -> (S, S) {
+    /// Objective cost and `μ₀ max(1, tr(JᵀWJ) / tr(CᵀC))` over free variables.
+    pub(crate) fn initial_cost_and_penalty(&self, floor: S) -> (S, S) {
         let mut residuals = vec![S::ZERO; self.objective_dim];
         let cost = self.objective(&self.values, &mut residuals);
         if self.constraints.is_empty() || self.factors.is_empty() {
-            return (cost, S::ONE);
+            return (cost, floor);
         }
 
-        // Only the diagonal sum is needed, so no matrix or symbolic analysis.
+        // The individual diagonal entries can fit while their sum overflows.
+        // Keep both traces scaled until after division and multiplication by μ₀.
         let mut buffer = self.jacobian_buffer();
-        let mut trace = |e: &Entry<S>, weight: S| {
+        let zero = Scaled::from(S::ZERO);
+        let mut trace = |e: &Entry<S>| {
             let blocks = e.jacobians(&self.values, &mut buffer);
-            let mut total = S::ZERO;
+            let mut total = zero;
             for (&key, offset) in e.keys.iter().zip(e.offsets.windows(2)) {
-                if !self.fixed.contains(&key) {
-                    let j = &blocks[offset[0]..offset[1]];
-                    total += weight * dot(j, j);
+                if self.fixed.contains(&key) {
+                    continue;
+                }
+                for &j in &blocks[offset[0]..offset[1]] {
+                    let j = Scaled::from(j);
+                    total = total + j * j;
                 }
             }
             total
         };
-        let objective = self.factors.iter().fold(S::ZERO, |sum, e| {
+        let objective = self.factors.iter().fold(zero, |sum, e| {
             let r = &residuals[e.residual.clone()];
-            sum + trace(e, e.loss.weight(dot(r, r)))
+            sum + Scaled::from(e.loss.weight(dot(r, r))) * trace(e)
         });
-        let constraints = self.constraints.iter().fold(S::ZERO, |sum, e| sum + trace(e, S::ONE));
-        let scale = if !objective.is_finite() || !constraints.is_finite() {
-            objective + constraints
-        } else if constraints == S::ZERO || objective <= constraints {
-            S::ONE
+        let constraints = self.constraints.iter().fold(zero, |sum, e| sum + trace(e));
+        let mu = if !objective.is_finite() || !constraints.is_finite() {
+            S::lit(f64::NAN)
+        } else if constraints.is_zero() {
+            floor
         } else {
-            objective / constraints
+            let scaled = (Scaled::from(floor) * (objective / constraints)).value();
+            if scaled < floor || scaled > S::MAX { floor } else { scaled }
         };
-        (cost, scale)
+        (cost, mu)
     }
 
     /// Stacks `c(x)` in constraint insertion order.

@@ -27,8 +27,6 @@
 //! # Ok::<(), CameraError>(())
 //! ```
 
-mod scaled;
-
 use core::fmt;
 
 use liebe::kinematics::task::point_jacobian;
@@ -36,7 +34,7 @@ use liebe::linalg::compensated_dot;
 use liebe::spline::ControlPoint;
 use liebe::{Manifold, Matrix, Scalar, Se3, Vec3, Vector};
 
-use self::scaled::{Arithmetic, Scaled};
+use crate::scaled::{Arithmetic, Scaled};
 use crate::{Factor, Jacobians, Keys, PositiveScalar, Values, VarId};
 
 /// Why a camera, an observation or a projection is invalid.
