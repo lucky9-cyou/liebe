@@ -212,11 +212,14 @@ impl<S: Scalar> Blocks<S> {
 /// Halvings `k` that bring `|σ + iθ|²` (`modulus_sq`) to at most `¼`. `ad_ζ` has spectral radius
 /// `|σ + iθ|` on the rotation-scale blocks and enters the translation blocks linearly, so this
 /// bounds every Taylor term.
+///
+/// A non-finite `modulus_sq` takes no halvings (it would never shrink): the Taylor sum of a
+/// non-finite `ζ` is already non-finite, so the Jacobian comes out NaN or infinite, not stuck.
 #[inline(always)]
 fn halvings<S: Scalar>(mut modulus_sq: S) -> u32 {
     let quarter = S::lit(0.25);
     let mut k = 0;
-    while modulus_sq > quarter {
+    while modulus_sq > quarter && modulus_sq.is_finite() {
         modulus_sq *= quarter;
         k += 1;
     }

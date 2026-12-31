@@ -22,6 +22,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 
+- `Sim3::left_jacobian`/`left_jacobian_inv` no longer hang on a non-finite twist (the halving loop never terminated); they return a non-finite matrix.
 - `Matrix::max_abs` returns NaN when an entry is NaN; it used to skip NaN entries and report a finite maximum.
 - Sim3 spline fitting used central-difference Jacobians that broke near θ = π (error ~4e5); it now uses the analytic Jacobians.
 - The joint-limit chart could round a joint past its upper limit (about 1% of intervals); NaN no longer turns into a bound.

@@ -318,3 +318,15 @@ fn f32_left_jacobian_tracks_f64_over_its_scale_range() {
         }
     }
 }
+
+/// A non-finite twist used to spin forever in the halving loop; it must return, non-finite.
+#[test]
+fn left_jacobian_of_a_non_finite_twist_returns_non_finite() {
+    for bad in [f64::INFINITY, f64::NAN] {
+        let zeta = Vector([0.1, 0.2, 0.3, 0.1, -0.2, 0.3, bad]);
+        assert!(Sim3::left_jacobian(zeta).iter().flatten().any(|x| !x.is_finite()));
+        assert!(Sim3::left_jacobian_inv(zeta).iter().flatten().any(|x| !x.is_finite()));
+    }
+    let zeta = Vector([0.1f32, 0.2, 0.3, f32::INFINITY, -0.2, 0.3, 0.5]);
+    assert!(Sim3::left_jacobian(zeta).iter().flatten().any(|x| !x.is_finite()));
+}
