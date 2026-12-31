@@ -35,7 +35,7 @@
 ### 0.3 工作节奏
 
 - **一次只做一件事。** 一个提交只解决一个问题，提交前跑完 §3 的全部门禁。
-- **每次提交前，按 §4.7 的审美自查清单逐条过一遍自己的 diff。**
+- **每次提交前，按 §4.8 的审美自查清单逐条过一遍自己的 diff。**
 - **每改一个公开 API**，同步改它的文档、CHANGELOG、Python 绑定（如果有）和示例。
 
 ---
@@ -45,7 +45,7 @@
 ```bash
 git clone git@github.com:lucky9-cyou/liebe.git && cd liebe
 source /workspace/yanglin/.toolchain-env.sh     # Rust nightly + Lean(elan)，带 USTC 镜像
-cargo test --workspace --all-features           # 当前约 530 个测试，必须全绿
+cargo test --workspace --all-features           # 记录通过数，必须全绿
 cargo run -p liebe --example rotations          # 另有 pga_geometry / frames / spline / similarity
 ```
 
@@ -78,7 +78,7 @@ cargo run -p liebe --example rotations          # 另有 pga_geometry / frames /
 | `liebe` | no_std + alloc；根部重新导出 `liebe_core::*` | `spline`（累积三次李群 B 样条、`SplitSe3Spline`）、`kinematics`（PoE 链和树、DLS IK、`analytic` 解析 IK：SP1–SP6、UR 系、球形腕）、`dynamics`（LGVI/RK-MK4/CG3 刚体积分器；`multibody`：RNEA/CRBA/ABA/质心动量） |
 | `liebe-solve` | std；`faer`、`parry` 可选 | `manifold`、`problem`、`lm`（LM、鲁棒核）、`sparse`/`faer_cholesky`、`fit`（SplineFitter、IMU）、`ik`（优化 IK、限位、解析初值、避障 `Goal::separation`、`General6R` 通用 6R 全部逆解）、`homotopy`（同伦延拓）、`global`（chordal、Shonan 加证书）、`parry`（外部碰撞库适配器） |
 | `bindings/liebe-py` | PyO3 abi3 | `liebe.so3`/`se3`/`sim3`/`rot`/`pga`，以及 `liebe.torch` 的 autograd |
-| `proofs/` | Lean 4，无 Mathlib、无公理 | Tier 1 代数、Tier 2 导数、`lake exe oracle` 生成有理数 fixture，由 Rust 逐条对拍（f64 和 f32 都有） |
+| `proofs/` | Lean 4，无 Mathlib、无项目公理 | Tier 1 代数、Tier 2 导数、`lake exe oracle` 生成有理数 fixture，由 Rust 逐条对拍（f64 和 f32 都有） |
 
 所有开发分支都已合并进 `main`，包括 CGA（`liebe_core::cga`，受 `cga` feature 控制，默认开启）。
 
@@ -100,8 +100,17 @@ cargo build -p liebe-core --no-default-features --features libm
 cargo build -p liebe      --no-default-features --features libm
 cargo bench --workspace --no-run
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-for e in rotations pga_geometry frames spline similarity; do cargo run -q -p liebe --example $e >/dev/null || echo "FAIL $e"; done
-(cd proofs && lake build && lake exe oracle) && git diff --exit-code -- proofs/fixtures
+for e in rotations pga_geometry frames spline similarity differential_ik seven_srs inekf; do
+    cargo run -q -p liebe --example "$e" >/dev/null || exit 1
+done
+(cd proofs && lake build && lake env lean CheckAxioms.lean && lake exe oracle)
+git diff --exit-code -- proofs/fixtures
+test -z "$(git status --porcelain -- proofs/fixtures)"
+# 与 CI 同步检查每个精度、每个接口的对拍覆盖和容差前提
+replay=$(mktemp)
+LIEBE_ORACLE_COVERAGE=1 cargo test --workspace --all-features -- --show-output > "$replay"
+python3 -B proofs/check_replay.py < "$replay"
+python3 -B -m unittest discover -s proofs < "$replay"
 # Python（venv 路径换成你自己的）：
 VIRTUAL_ENV=$V $V/bin/maturin build --release -m bindings/liebe-py/Cargo.toml -o /tmp/dist
 $V/bin/pip install --force-reinstall --no-deps /tmp/dist/*.whl

@@ -79,6 +79,8 @@ jobs:
         with:
           lake-package-directory: proofs
           use-mathlib-cache: false
+      - name: check theorem dependencies
+        run: lake env lean CheckAxioms.lean
       - name: oracle fixtures are up to date
         run: |
           lake exe oracle "$RUNNER_TEMP/fixtures"

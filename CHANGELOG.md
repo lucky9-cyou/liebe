@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- CI checks the transitive axiom dependencies of Lean theorems and rejects project axioms.
 - Exact checks cover the conditioning assumptions of near-half-turn similarity fixtures and the bit budgets for exact single-precision PGA and CGA comparisons.
 - Lean two-link spatial dynamics fixtures exercise inverse and forward dynamics, the composite mass matrix and inverse dynamics derivatives.
 - Lean spline matrices provide independent values, body velocities, accelerations and control Jacobians for replay in both precisions.
