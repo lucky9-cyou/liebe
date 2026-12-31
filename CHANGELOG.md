@@ -17,6 +17,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
 - `liebe::dynamics`: rigid-body integrators on `SO(3) × ℝ³` behind one `Integrator` trait — `Lgvi` (Lee–Leok–McClamroch Lie-group variational integrator, second order; spatial angular momentum and symmetry momentum maps conserved to round-off, energy error bounded), `RkMk4` (fourth-order Runge–Kutta–Munthe-Kaas) and `CrouchGrossman3`; configuration-dependent `Loads` (torque in the body frame, force in the world frame). About 70 ns per LGVI step.
+- `liebe_core::align`: weighted Kabsch (`Alignment::rotation`), rigid Umeyama (`rigid` → `Se3`) and similarity Umeyama (`similarity` → `Sim3`) from paired point slices, with reflections excluded and degenerate (coincident or collinear) inputs reported as `AlignError`; the weighted group barycenter `mean` on any `LieGroup` (the Karcher mean on `SO(3)`, left-equivariant on every group) and its closed-form initializer `chordal_mean`. No allocation, no_std.
 
 ### Changed
 

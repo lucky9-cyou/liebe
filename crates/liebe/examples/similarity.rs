@@ -3,7 +3,8 @@
 //!
 //! Run with `cargo run -p liebe --example similarity`.
 
-use liebe::{LieGroup, Mat3, Sim3, So3, Vec3, Vector};
+use liebe::align::Alignment;
+use liebe::{LieGroup, Sim3, So3, Vec3, Vector};
 
 fn main() {
     // Ground truth: a helix. The "reconstruction" lives in its own frame, at 1/2.5 the
@@ -25,7 +26,9 @@ fn main() {
         .map(|(k, &p)| reconstruction_from_world * p + noise(k) * 1e-3)
         .collect();
 
-    let world_from_reconstruction = umeyama(&reconstruction, &truth);
+    let world_from_reconstruction = Alignment::new(&reconstruction, &truth, None)
+        .and_then(|alignment| alignment.similarity())
+        .expect("a helix is not degenerate");
     let expected = reconstruction_from_world.inverse();
     let error = world_from_reconstruction.boxminus(&expected);
     let rms = (reconstruction
@@ -51,29 +54,6 @@ fn main() {
     let roundtrip = Sim3::exp(zeta).boxminus(&world_from_reconstruction).norm();
     println!("\n  log → ζ = {}", vector(zeta));
     println!("  ‖exp(log g) ⊟ g‖       {roundtrip:.1e}");
-}
-
-/// Least-squares `g` minimizing `Σ ‖g · src_k − dst_k‖²` (Umeyama, 1991).
-fn umeyama(src: &[Vec3<f64>], dst: &[Vec3<f64>]) -> Sim3<f64> {
-    let n = src.len() as f64;
-    let mean =
-        |points: &[Vec3<f64>]| points.iter().fold(Vec3::zeros(), |acc, &p| acc + p) * (1.0 / n);
-    let (mu_src, mu_dst) = (mean(src), mean(dst));
-
-    let covariance = src
-        .iter()
-        .zip(dst)
-        .fold(Mat3::zeros(), |acc, (&p, &q)| acc + (q - mu_dst).outer(&(p - mu_src)))
-        * (1.0 / n);
-    let variance = src.iter().map(|&p| (p - mu_src).norm_squared()).sum::<f64>() / n;
-
-    let svd = covariance.svd();
-    let d = (svd.u * svd.v.transpose()).determinant().signum();
-    let correction = Mat3::diagonal(&Vector([1.0, 1.0, d]));
-    let rotation = So3::from_matrix(&(svd.u * correction * svd.v.transpose()));
-    let scale = (svd.sigma[0] + svd.sigma[1] + d * svd.sigma[2]) / variance;
-    let translation = mu_dst - (rotation * mu_src) * scale;
-    Sim3::new(rotation, translation, scale)
 }
 
 /// Deterministic, roughly uniform noise in `[−1, 1]³`.
