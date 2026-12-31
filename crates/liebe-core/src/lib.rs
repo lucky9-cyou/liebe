@@ -7,6 +7,9 @@
 //! Conventions are fixed in `docs/decisions.md`; read it before touching the math.
 #![no_std]
 
+#[cfg(not(any(feature = "std", feature = "libm")))]
+compile_error!("liebe-core needs the `std` or the `libm` feature for transcendental functions");
+
 #[cfg(feature = "std")]
 extern crate std;
 
