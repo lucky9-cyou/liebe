@@ -11,14 +11,20 @@
 //! | `w (p − p*)` | `w R v_j q'`, where `v_j` is the linear part of `J_b,j` |
 //! | `w log(R*⁻¹ R)` | `w J_r⁻¹(e) ω_j q'`, where `ω_j` is the angular part |
 //! | `w (q − q̄)` | `w q'` |
+//! | `w max(0, m − d)` | `−w (g_a · J_b,j^a q' + g_b · J_b,j^b q')`, with `g = ∂d/∂ξ` from the contact |
+//!
+//! A separation factor sees two branches; joints they share (the common ancestors) get the
+//! sum of both contributions.
 
 use std::boxed::Box;
 use std::rc::Rc;
 
+use liebe::kinematics::proximity::Contact;
 use liebe::kinematics::{JointId, Tree};
 use liebe_core::{LieGroup, LieJacobian, Matrix, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
+use super::goal::{Anchor, Query};
 use crate::{Factor, Jacobians, Key, Keys, Values, VarId};
 
 /// A joint variable: its chart coordinate `φ`.
@@ -41,26 +47,35 @@ impl<S: Scalar> Model<S> {
     }
 }
 
-/// The joints that move one link, root first.
+/// The joints that move one link, root first; no joints for the world.
 pub(crate) struct Branch<S: Scalar> {
     model: Rc<Model<S>>,
-    link: JointId,
+    link: Option<JointId>,
     path: Box<[JointId]>,
 }
 
 impl<S: Scalar> Branch<S> {
     pub(crate) fn new(model: Rc<Model<S>>, link: JointId) -> Self {
         let path = model.tree.path(link).into();
-        Self { model, link, path }
+        Self { model, link: Some(link), path }
     }
 
-    /// The link pose `T = exp(S₁q₁) ⋯ exp(S_k q_k) M`.
+    /// The branch of a link, or the empty branch of the world.
+    pub(crate) fn of(model: Rc<Model<S>>, anchor: Anchor) -> Self {
+        match anchor {
+            Anchor::Link(link) => Self::new(model, link),
+            Anchor::World => Self { model, link: None, path: Box::new([]) },
+        }
+    }
+
+    /// The link pose `T = exp(S₁q₁) ⋯ exp(S_k q_k) M`; the identity for the world.
     pub(crate) fn pose(&self, x: &Values<S>) -> Se3<S> {
+        let Some(link) = self.link else { return Se3::IDENTITY };
         let tree = &self.model.tree;
         let prefix = self.path.iter().fold(Se3::IDENTITY, |prefix, &j| {
             prefix * tree.screw(j).motion(self.model.joint(x, j).0)
         });
-        prefix * tree.home(self.link)
+        prefix * tree.home(link)
     }
 
     /// Calls `f(variable, J_b,j q'_j)` for every joint on the branch.
@@ -176,6 +191,66 @@ impl<S: Scalar> Factor<S, 3> for OrientationFactor<S> {
             j.set(variable, column_matrix(dlog * column.segment::<3>(3) * self.weight));
         });
     }
+}
+
+/// `w max(0, m − d)`: keeps two bodies' shapes at least `m` apart.
+pub(crate) struct SeparationFactor<S: Scalar> {
+    pub(crate) a: Branch<S>,
+    pub(crate) b: Branch<S>,
+    pub(crate) query: Query<S>,
+    pub(crate) margin: S,
+    pub(crate) weight: S,
+}
+
+impl<S: Scalar> SeparationFactor<S> {
+    /// The contact if it is within the margin, with the two poses.
+    fn contact(&self, x: &Values<S>) -> (Se3<S>, Se3<S>, Option<Contact<S>>) {
+        let (pa, pb) = (self.a.pose(x), self.b.pose(x));
+        let contact = self.query.0.query(&pa, &pb, self.margin);
+        (pa, pb, contact)
+    }
+}
+
+/// The variables of both branches, each once: all of `a`'s, then `b`'s past their shared
+/// ancestors.
+pub(crate) struct PairKeys<'a, S: Scalar>(&'a Branch<S>, &'a Branch<S>);
+
+impl<S: Scalar> Keys for PairKeys<'_, S> {
+    fn for_each_key(self, mut f: impl FnMut(Key)) {
+        let (a, b) = (self.0, self.1);
+        let shared = a.path.iter().zip(&b.path).take_while(|(i, j)| i == j).count();
+        a.path.iter().chain(&b.path[shared..]).for_each(|j| f(a.model.variables[j.0].key()));
+    }
+}
+
+impl<S: Scalar> Factor<S, 1> for SeparationFactor<S> {
+    fn keys(&self) -> impl Keys {
+        PairKeys(&self.a, &self.b)
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
+        let gap = self.contact(x).2.map_or(S::ZERO, |c| hinge(self.margin - c.distance));
+        Vector([gap * self.weight])
+    }
+
+    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
+        let (pa, pb, Some(contact)) = self.contact(x) else { return };
+        if hinge(self.margin - contact.distance) == S::ZERO {
+            return;
+        }
+        let [ga, gb] = contact.gradient(&pa, &pb);
+        for (branch, pose, g) in [(&self.a, &pa, ga), (&self.b, &pb, gb)] {
+            branch.for_each_column(x, pose, |variable, column| {
+                j.add(variable, Matrix([[-self.weight * g.dot(&column)]]));
+            });
+        }
+    }
+}
+
+/// `max(0, x)`, but NaN stays NaN instead of passing for "satisfied".
+#[inline(always)]
+fn hinge<S: Scalar>(x: S) -> S {
+    if x <= S::ZERO { S::ZERO } else { x }
 }
 
 /// `w (q_j − q̄_j)`, pulling one joint towards its rest value.

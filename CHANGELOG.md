@@ -28,6 +28,13 @@ Before 1.0, a minor version bump may contain breaking changes.
 ### Changed
 
 - Python `liebe.torch.se3_log` backward inverts the pose in closed form (`[[Rᵀ, −Rᵀp], [0, 1]]`) instead of a general `torch.linalg.inv`.
+- `kinematics::proximity`: signed distances between spheres and capsules with world-frame witnesses (`Contact`), and the `DistanceQuery` trait through which any collision library can plug in. `Contact::gradient` differentiates the distance for both poses, so queries supply no derivatives.
+- `liebe_solve::ik`: `Goal::separation` / `IkProblem::separation` keep two bodies (links, or `Anchor::World` for fixed obstacles) at least a margin apart with the hinge residual `max(0, margin − d)`; `GoalError::distance` reports the clearance.
+- `liebe-solve` feature `parry`: `ParryPair` adapts `parry3d-f64` (pinned `=0.31.1`) shapes to `DistanceQuery`, with hand-written pose conversion (`to_parry`, `pose_from_parry`; glam's `[x, y, z, w]` vs liebe's `[w, x, y, z]`).
+
+### Changed
+
+- `liebe_solve::ik::Goal` is no longer `Copy` (a separation goal holds a shared query), and its builders are no longer `const fn`.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 

@@ -110,4 +110,23 @@ impl<S: Scalar, const R: usize> Jacobians<'_, S, R> {
         let (rows, _) = self.blocks[start..start + R * D].as_chunks_mut::<D>();
         rows.copy_from_slice(&block.0);
     }
+
+    /// Adds to `∂r/∂δ` for the variable `id`, for factors that reach one variable along
+    /// several paths (the blocks start at zero).
+    ///
+    /// # Panics
+    /// If `id` is not one of the factor's keys.
+    #[inline]
+    pub(crate) fn add<M, const D: usize>(&mut self, id: VarId<M>, block: Matrix<S, R, D>)
+    where
+        M: Manifold<Scalar = S, Tangent = Vector<S, D>>,
+    {
+        let k =
+            self.keys.iter().position(|&key| key == id.key()).expect("not a key of this factor");
+        let start = self.offsets[k];
+        let (rows, _) = self.blocks[start..start + R * D].as_chunks_mut::<D>();
+        for (row, added) in rows.iter_mut().zip(&block.0) {
+            row.iter_mut().zip(added).for_each(|(x, &a)| *x += a);
+        }
+    }
 }
