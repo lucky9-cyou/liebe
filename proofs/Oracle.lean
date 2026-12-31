@@ -756,22 +756,15 @@ def sim3W : List Case :=
   let N := 120
   points.zipIdx.map fun ((σ, θ), i) =>
     let θ2 := θ * θ
-    let (a, b, c) := Exp.wCoeffs σ θ2 N
+    let ⟨a, b, c⟩ := Exp.wVector σ θ N
     let term (n : Nat) : Rat × Rat × Rat :=
       let k := Exp.kpow θ2 σ n
-      let w := 1 / (Series.factorial (n + 1) : Rat)
+      let w := Series.exp (n + 1)
       (absQ (w * k.p), absQ (w * k.q), absQ (w * k.r))
-    -- A majorant of the coefficient magnitudes: with `M = max(|σ|, θ, 1)`, the recurrence of
-    -- `KPoly.mul` by `(σ, 1, 0)` gives `|pₙ| ≤ Mⁿ`, `|qₙ₊₁| ≤ |pₙ| + M|qₙ| + M²|rₙ|` and
-    -- `|rₙ₊₁| ≤ |qₙ| + M|rₙ|`; its terms over `(n + 1)!` shrink by at least half from `N` on,
-    -- so twice the term at `N` bounds the tail of all three sums.
-    let M := [absQ σ, θ, 1].foldl max 0
-    let majorant : Nat → Rat × Rat × Rat := fun n =>
-      (List.range n).foldl (fun (m : Rat × Rat × Rat) k =>
-        (M ^ (k + 1), M ^ k + M * m.2.1 + M * M * m.2.2, m.2.1 + M * m.2.2)) (1, 0, 0)
-    let size (n : Nat) := let (x, y, z) := majorant n; (x + y + z) / (Series.factorial (n + 1) : Rat)
+    -- `wCoeffs_tail` applies at every subsequent order, including θ = 0.
+    let M := max 1 (max σ.abs θ.abs)
+    let size := Exp.wSize M
     let tailBound := 2 * size N
-    let tail : Rat × Rat × Rat := (tailBound, tailBound, tailBound)
     let decreasing := (List.range 4).all fun j => 2 * size (N + j + 1) ≤ size (N + j)
     let inside := σ * σ + θ2 < 1
     -- Rust: `A = exp_m1_over_x(σ)`, a closed form with `κ ≈ 1` (or its 4-term series).
@@ -787,10 +780,11 @@ def sim3W : List Case :=
       else (ratio ((absQ σ * (s * absQ sinc + absQ a) + s * θ2 * absQ cosc) / z2) b,
             ratio ((s * absQ σ * absQ cosc + absQ a + s * absQ sinc) / z2) c, 0, 0)
     { name := s!"sim3_w/{i}", inputs := [("sigma", [σ]), ("theta", [θ])],
-      outputs := [("abc", [a, b, c]), ("bound", [tail.1, tail.2.1, tail.2.2]),
+      outputs := [("abc", [a, b, c]), ("bound", [tailBound, tailBound, tailBound]),
         ("truncation", [0, tb, tc]), ("condition", [1, κb, κc])],
-      checks := [("tail decreases", decreasing),
-        ("bound is far below f64", tail.1 + tail.2.1 + tail.2.2 < 1 / 10 ^ 40)] }
+      checks := [("coefficient tail hypothesis", 2 * (M * M + M) ≤ (N + 2 : Nat)),
+        ("tail decreases", decreasing),
+        ("bound is far below f64", 3 * tailBound < 1 / 10 ^ 40)] }
 
 /-- The motor exponential of a twist `ξ = [v; ω]`, `B = −½ (v·e0i + ω·e_jk)`, as the series
 `Exp.expSeries` of the proven geometric product. Rotation angles `‖ω‖ < π`, so the

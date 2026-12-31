@@ -124,6 +124,31 @@ private theorem add_term {w y x a b : Rat} (hy : y.abs ≤ a) (hx : x.abs ≤ b)
   rw [Rat.abs_of_nonneg hw] at *
   grind
 
+/-- Factorial series whose scalar majorant contracts by at least half after N terms. -/
+private theorem factorial_tail (s p : Nat → V3 Rat) (m : Nat → Rat) {N : Nat}
+    (step : ∀ n, s (n + 1) = (s n).add ((p n).smul (Series.exp (n + 1))))
+    (power : ∀ n, bounded (p n) (m n))
+    (halve : ∀ n, N ≤ n → 2 * (Series.exp (n + 2) * m (n + 1)) ≤ Series.exp (n + 1) * m n)
+    (k : Nat) :
+    bounded ((s (N + k)).sub (s N)) (2 * (Series.exp (N + 1) * m N)) := by
+  induction k generalizing N with
+  | zero =>
+    have hn := Rat.mul_nonneg (weight_nonneg (N + 1)) (Rat.le_trans Rat.abs_nonneg (power N).1)
+    simp [bounded, V3.sub, Rat.sub_self]
+    grind
+  | succ k ih =>
+    have hy := ih (N := N + 1) (fun n h => halve n (by omega))
+    have hx := power N
+    have hr := halve N (Nat.le_refl _)
+    have hw := weight_nonneg (N + 1)
+    rw [show N + (k + 1) = N + 1 + k by omega]
+    have split (u : V3 Rat) : u.sub (s N) =
+        (u.sub (s (N + 1))).add ((p N).smul (Series.exp (N + 1))) := by
+      rw [step]
+      lin_ring
+    rw [split]
+    exact ⟨add_term hy.1 hx.1 hw hr, add_term hy.2.1 hx.2.1 hw hr, add_term hy.2.2 hx.2.2 hw hr⟩
+
 /-- Twice the first omitted scalar majorant after including degree N. -/
 def expBound (M : Rat) (N : Nat) : Rat := 2 * (Series.exp (N + 1) * M ^ (N + 1))
 
@@ -131,25 +156,105 @@ def expBound (M : Rat) (N : Nat) : Rat := 2 * (Series.exp (N + 1) * M ^ (N + 1))
 theorem genExp_tail {X : Gen Rat} {M : Rat} {N : Nat} (h : dominates X M)
     (hN : 2 * M ≤ (N + 2 : Nat)) (k : Nat) (j : Fin 4) :
     bounded ((column (genExp X (N + k)) j).sub (column (genExp X N) j)) (expBound M N) := by
-  induction k generalizing N with
-  | zero =>
-    have hn := Rat.mul_nonneg (weight_nonneg (N + 1)) (Rat.pow_nonneg (n := N + 1) h.1)
-    simp [bounded, V3.sub, expBound, Rat.sub_self]
+  refine factorial_tail (fun n => column (genExp X n) j) (fun n => column (positivePower X n) j)
+    (fun n => M ^ (n + 1)) (fun n => column_step X n j) (power_bound h j) ?_ k
+  intro n hn
+  exact ratio h.1 (Rat.le_trans hN (Rat.natCast_le_natCast.mpr (by omega)))
+
+/-! ## Individual coefficients of W
+
+The matrix bound alone cannot control the coefficients when K vanishes.
+Replace each entry of the recurrence for (σI + K)ⁿ by a magnitude bound. -/
+
+private def wMajorant (M : Rat) : Nat → KPoly Rat
+  | 0 => ⟨1, 0, 0⟩
+  | n + 1 =>
+    let a := wMajorant M n
+    ⟨M * a.p, a.p + M * a.q + M * M * a.r, a.q + M * a.r⟩
+
+private theorem product_bound {a b A B : Rat} (ha : a.abs ≤ A) (hb : b.abs ≤ B) :
+    (a * b).abs ≤ A * B :=
+  Rat.le_trans (abs_mul _ _) (Rat.le_trans (Rat.mul_le_mul_of_nonneg_right ha Rat.abs_nonneg)
+    (Rat.mul_le_mul_of_nonneg_left hb (Rat.le_trans Rat.abs_nonneg ha)))
+
+private theorem w_power_bound {σ θ M : Rat} (hs : σ.abs ≤ M) (ht : θ.abs ≤ M) (n : Nat) :
+    let k := kpow (θ * θ) σ n
+    let a := wMajorant M n
+    k.p.abs ≤ a.p ∧ k.q.abs ≤ a.q ∧ k.r.abs ≤ a.r := by
+  induction n with
+  | zero => simp only [kpow, wMajorant]; decide +kernel
+  | succ n ih =>
+    obtain ⟨hp, hq, hr⟩ := ih
+    let k := kpow (θ * θ) σ n
+    have := product_bound hp hs
+    have := product_bound hq hs
+    have := product_bound hr hs
+    have := product_bound (product_bound ht ht) hr
+    have := abs_add k.p (k.q * σ)
+    have := abs_add (k.p + k.q * σ) (-(θ * θ * k.r))
+    have := abs_add k.q (k.r * σ)
+    simp only [kpow, wMajorant, KPoly.mul, Rat.mul_one, Rat.mul_zero, Rat.zero_add,
+      Rat.abs_neg] at *
     grind
-  | succ k ih =>
-    have next : 2 * M ≤ (↑(N + 1 + 2 : Nat) : Rat) :=
-      Rat.le_trans hN (Rat.natCast_le_natCast.mpr (by omega))
-    have hy := ih next
-    have hx := power_bound h j N
-    have hr : expBound M (N + 1) ≤ Series.exp (N + 1) * M ^ (N + 1) := ratio h.1 hN
-    have hw := weight_nonneg (N + 1)
-    rw [show N + (k + 1) = N + 1 + k by omega]
-    have split (u : V3 Rat) : u.sub (column (genExp X N) j) =
-        (u.sub (column (genExp X (N + 1)) j)).add
-          ((column (positivePower X N) j).smul (Series.exp (N + 1))) := by
-      rw [column_step]
-      lin_ring
-    rw [split]
-    exact ⟨add_term hy.1 hx.1 hw hr, add_term hy.2.1 hx.2.1 hw hr, add_term hy.2.2 hx.2.2 hw hr⟩
+
+private def wMass (M : Rat) (n : Nat) : Rat :=
+  let a := wMajorant M n
+  a.p + a.q + a.r
+
+/-- Majorant of each coefficient of (σI + K)ⁿ/(n+1)!. -/
+def wSize (M : Rat) (n : Nat) : Rat := Series.exp (n + 1) * wMass M n
+
+private theorem majorant_nonneg {M : Rat} (hM : 1 ≤ M) (n : Nat) :
+    let a := wMajorant M n
+    0 ≤ a.p ∧ 0 ≤ a.q ∧ 0 ≤ a.r := by
+  have hz : (0 : Rat).abs ≤ M := by rw [Rat.abs_zero]; grind
+  obtain ⟨hp, hq, hr⟩ := w_power_bound hz hz n
+  exact ⟨Rat.le_trans Rat.abs_nonneg hp, Rat.le_trans Rat.abs_nonneg hq, Rat.le_trans Rat.abs_nonneg hr⟩
+
+/-- The three column sums are M+1, M+1 and M²+M. The factorial supplies n+2. -/
+theorem wSize_ratio {M : Rat} {n : Nat} (hM : 1 ≤ M) (h : 2 * (M * M + M) ≤ (n + 2 : Nat)) :
+    2 * wSize M (n + 1) ≤ wSize M n := by
+  obtain ⟨hp, hq, hr⟩ := majorant_nonneg hM n
+  have hs : 0 ≤ wMass M n := Rat.add_nonneg (Rat.add_nonneg hp hq) hr
+  have step : wMass M (n + 1) ≤ (M * M + M) * wMass M n := by
+    have hm : 1 ≤ M * M := by
+      have := Rat.mul_le_mul_of_nonneg_right hM (show 0 ≤ M by grind)
+      grind
+    have := Rat.mul_le_mul_of_nonneg_right hm (Rat.add_nonneg hp hq)
+    simp only [wMass, wMajorant]
+    grind
+  have := Rat.mul_le_mul_of_nonneg_left step (weight_nonneg (n + 2))
+  have := Rat.mul_le_mul_of_nonneg_right
+    (Rat.mul_le_mul_of_nonneg_left h (weight_nonneg (n + 2))) hs
+  unfold wSize
+  rw [← weight_step (n + 1)]
+  grind
+
+/-- The three coefficients in the basis I, K, K². -/
+def wVector (σ θ : Rat) (n : Nat) : V3 Rat :=
+  let (a, b, c) := wCoeffs σ (θ * θ) n
+  ⟨a, b, c⟩
+
+private def wPower (σ θ : Rat) (n : Nat) : V3 Rat :=
+  let p := kpow (θ * θ) σ n
+  ⟨p.p, p.q, p.r⟩
+
+private theorem w_step (σ θ : Rat) (n : Nat) :
+    wVector σ θ (n + 1) = (wVector σ θ n).add ((wPower σ θ n).smul (Series.exp (n + 1))) := by
+  simp [wVector, wPower, wCoeffs, List.range_succ, V3.add, V3.smul, Series.exp]
+
+/-- After N terms of W, twice the first omitted majorant bounds the change in
+each of A, B and C for every finite continuation of the series. -/
+theorem wCoeffs_tail {M σ θ : Rat} {N : Nat} (hM : 1 ≤ M) (hs : σ.abs ≤ M) (ht : θ.abs ≤ M)
+    (hN : 2 * (M * M + M) ≤ (N + 2 : Nat)) (k : Nat) :
+    bounded ((wVector σ θ (N + k)).sub (wVector σ θ N)) (2 * wSize M N) := by
+  refine factorial_tail (wVector σ θ) (wPower σ θ) (wMass M) (w_step σ θ) ?_ ?_ k
+  · intro n
+    obtain ⟨hp, hq, hr⟩ := majorant_nonneg hM n
+    have := w_power_bound hs ht n
+    simp only [bounded, wMass, wPower]
+    grind
+  · intro n hn
+    exact wSize_ratio hM (Rat.le_trans hN (Rat.natCast_le_natCast.mpr (by omega)))
 
 end Liebe.Exp
