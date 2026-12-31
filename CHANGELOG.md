@@ -54,6 +54,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Read `ShonanSolution`, `Level` and `Certificate` through same-named accessors. Rotations and levels are borrowed slices.
 - `SevenSrs` and `SevenOffset` joint solutions `[S; 7]` → `Vector<S, 7>`. `feasible_psi` now returns `Intervals` of `Interval` values and hides storage capacity.
 - The generated conformal algebra kernel now passes the same Clippy rules as handwritten code.
 - Scalar constants now specify Sim3 translation and Jacobian series lengths without relying on storage size.

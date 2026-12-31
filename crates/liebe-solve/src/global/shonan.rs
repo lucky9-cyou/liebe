@@ -72,56 +72,143 @@ impl ShonanOptions {
 /// The floating-point test is subject to roundoff. A lifted certificate
 /// applies to the relaxation. The final solution reports its own test after
 /// rounding to rotations and, for pose graphs, recovering the positions.
+///
+/// Only the numerical test can set the certification flag.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::global::Certificate;
+///
+/// fn force_success(certificate: &mut Certificate) {
+///     certificate.certified = true;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Certificate {
-    /// A positive-pivot test succeeded with a shift no greater than `η`.
-    pub certified: bool,
+    certified: bool,
+    min_eigenvalue: f64,
+    tolerance: f64,
+}
+
+impl Certificate {
+    /// Whether the positive-pivot test succeeded with a shift no greater than `η`.
+    pub const fn certified(&self) -> bool {
+        self.certified
+    }
+
     /// Lanczos estimate of `λ_min(S)`. A negative Ritz value reveals a direction
     /// of negative curvature at the next rank. Positive estimates cannot certify optimality.
-    pub min_eigenvalue: f64,
+    pub const fn min_eigenvalue(&self) -> f64 {
+        self.min_eigenvalue
+    }
+
     /// The shift budget `η`, in cost units (`certificate_tolerance × κ_max`).
-    pub tolerance: f64,
+    pub const fn tolerance(&self) -> f64 {
+        self.tolerance
+    }
 }
 
 /// One rung of the staircase.
+///
+/// Each level retains the certificate computed for its own rank.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::global::{Certificate, Level};
+///
+/// fn replace_test(level: &mut Level, other: Certificate) {
+///     level.certificate = other;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Level {
+    rank: usize,
+    cost: f64,
+    gradient_norm: f64,
+    iterations: usize,
+    inner_iterations: usize,
+    certificate: Certificate,
+}
+
+impl Level {
     /// Relaxation rank `p` (`Zᵢ ∈ St(3, p)`).
-    pub rank: usize,
+    pub const fn rank(&self) -> usize {
+        self.rank
+    }
+
     /// Lifted objective at this rank, including any translation residuals.
-    pub cost: f64,
-    /// `‖grad f‖_F` there.
-    pub gradient_norm: f64,
+    pub const fn cost(&self) -> f64 {
+        self.cost
+    }
+
+    /// Riemannian gradient norm `‖grad f‖_F` at this rank.
+    pub const fn gradient_norm(&self) -> f64 {
+        self.gradient_norm
+    }
+
     /// Trust-region iterations spent at this rank.
-    pub iterations: usize,
+    pub const fn iterations(&self) -> usize {
+        self.iterations
+    }
+
     /// Total truncated-CG iterations across the trust-region steps at this rank.
-    pub inner_iterations: usize,
-    /// Its certificate, using the projected and anchored rotations at rank three.
-    pub certificate: Certificate,
+    pub const fn inner_iterations(&self) -> usize {
+        self.inner_iterations
+    }
+
+    /// Certificate at this rank, using the projected and anchored rotations at rank three.
+    pub const fn certificate(&self) -> Certificate {
+        self.certificate
+    }
 }
 
 /// The result of [`Shonan::solve`].
+///
+/// The cost and certificate describe the returned rotations.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::global::ShonanSolution;
+///
+/// fn discard_rotations(solution: &mut ShonanSolution) {
+///     solution.rotations.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[must_use]
 pub struct ShonanSolution {
-    /// The rotations, with `R₀ = I`.
-    pub rotations: Vec<So3<f64>>,
-    /// Their chordal cost.
-    pub cost: f64,
-    /// Certificate of `rotations` themselves (at rank 3, after rounding and refinement).
-    pub certificate: Certificate,
-    /// Every rank visited, in order.
-    pub levels: Vec<Level>,
+    rotations: Vec<So3<f64>>,
+    cost: f64,
+    certificate: Certificate,
+    levels: Vec<Level>,
 }
 
 impl ShonanSolution {
+    /// Rotations in node order with `R₀ = I`.
+    pub const fn rotations(&self) -> &[So3<f64>] {
+        self.rotations.as_slice()
+    }
+
+    /// Chordal cost of the returned rotations.
+    pub const fn cost(&self) -> f64 {
+        self.cost
+    }
+
+    /// Rank-three certificate of the returned rotations after rounding and any refinement.
+    pub const fn certificate(&self) -> Certificate {
+        self.certificate
+    }
+
+    /// Every rank visited, in order.
+    pub const fn levels(&self) -> &[Level] {
+        self.levels.as_slice()
+    }
+
     /// Whether the returned rotations passed the numerical dual test.
     ///
     /// In exact arithmetic their cost is then within `3nη` of the global
     /// minimum, where `η` is [`Certificate::tolerance`].
     pub const fn certified(&self) -> bool {
-        self.certificate.certified
+        self.certificate.certified()
     }
 }
 
@@ -160,7 +247,7 @@ impl ShonanSolution {
 ///     let options = ShonanOptions { precondition, ..ShonanOptions::default() };
 ///     let solution = Shonan::new(options).solve_from(&graph, &initial);
 ///     assert!(solution.certified());
-///     assert!(solution.levels[0].inner_iterations > 0);
+///     assert!(solution.levels()[0].inner_iterations() > 0);
 /// }
 /// ```
 #[derive(Clone, Debug)]

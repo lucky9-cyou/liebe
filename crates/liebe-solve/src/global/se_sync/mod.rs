@@ -356,9 +356,9 @@ impl<L: ReusableLinearSolver<f64>> SeSync<L> {
                 dual.positive(lambda, shift)
             });
         if levels.iter().any(|level| {
-            !level.cost.is_finite()
-                || !level.gradient_norm.is_finite()
-                || !level.certificate.min_eigenvalue.is_finite()
+            !level.cost().is_finite()
+                || !level.gradient_norm().is_finite()
+                || !level.certificate().min_eigenvalue().is_finite()
         }) {
             return Err(SeSyncError::NonFinite);
         }

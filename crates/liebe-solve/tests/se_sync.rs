@@ -131,8 +131,8 @@ fn staircase_escapes_a_half_turn_critical_point() {
     graph.add(0, 1, measured, 1.0, 1.0);
     let initial = [So3::IDENTITY; 2];
     let result = SeSync::default().solve_from(&graph, &initial).unwrap();
-    assert!(!result.levels()[0].certificate.certified);
-    assert!(result.levels()[0].certificate.min_eigenvalue < -1.0);
+    assert!(!result.levels()[0].certificate().certified());
+    assert!(result.levels()[0].certificate().min_eigenvalue() < -1.0);
     assert!(result.levels().len() > 1);
     assert!(result.certified(), "{:?}", result.levels());
     assert!(result.cost() < 1e-18);
@@ -150,7 +150,7 @@ fn a_certified_relaxation_does_not_certify_rounded_reflections() {
     }
     let mut solver = SeSync::default();
     let result = solver.solve_from(&graph, &[So3::IDENTITY; 2]).unwrap();
-    assert!(result.levels().last().unwrap().certificate.certified, "{:?}", result.levels());
+    assert!(result.levels().last().unwrap().certificate().certified(), "{:?}", result.levels());
     assert!(!result.certified());
     assert!(!solver.certify(&graph, result.poses()).unwrap().certified());
     let lower = result.certificate().lower_bound();
@@ -248,8 +248,8 @@ fn a_positive_ritz_estimate_alone_cannot_certify_a_saddle() {
     }
     let mut solver = SeSync::new(ShonanOptions { lanczos_basis: 1, ..ShonanOptions::default() });
     let result = solver.solve_from(&graph, &[So3::IDENTITY; 16]).unwrap();
-    assert!(result.levels()[0].certificate.min_eigenvalue > 0.0);
-    assert!(!result.levels()[0].certificate.certified);
+    assert!(result.levels()[0].certificate().min_eigenvalue() > 0.0);
+    assert!(!result.levels()[0].certificate().certified());
     assert!(!result.certified());
 }
 
@@ -276,7 +276,7 @@ fn rescaling_every_precision_preserves_a_negative_curvature_escape() {
         let initial = [So3::IDENTITY; 8];
         let result = SeSync::default().solve_from(&graph, &initial).unwrap();
         assert!(result.certified(), "weight {weight}: {:?}", result.levels());
-        assert!(result.levels()[0].certificate.min_eigenvalue < -weight);
+        assert!(result.levels()[0].certificate().min_eigenvalue() < -weight);
         assert!(result.cost() / weight < 1e-17);
     }
 }

@@ -5,7 +5,7 @@ mod common;
 use common::{Between, Rng, angle_between};
 use liebe::{LieGroup, So3, Vec3};
 use liebe_solve::global::{
-    RotationGraph, Shonan, ShonanOptions, smallest_eigenpair, symmetric_eigen,
+    Level, RotationGraph, Shonan, ShonanOptions, smallest_eigenpair, symmetric_eigen,
 };
 use liebe_solve::{LevenbergMarquardt, Problem};
 
@@ -44,9 +44,9 @@ fn identity(n: usize) -> Vec<So3<f64>> {
 fn exact_measurements_are_recovered_and_certified() {
     let (truth, graph) = problem(30, 40, 0.0, 1);
     let solution = Shonan::default().solve(&graph);
-    assert!(solution.certified(), "{:?}", solution.levels);
-    assert!(solution.cost < 1e-16, "cost {}", solution.cost);
-    assert!(max_error(&truth, &solution.rotations) < 1e-9);
+    assert!(solution.certified(), "{:?}", solution.levels());
+    assert!(solution.cost() < 1e-16, "cost {}", solution.cost());
+    assert!(max_error(&truth, solution.rotations()) < 1e-9);
 }
 
 #[test]
@@ -65,11 +65,11 @@ fn weighted_hub_recovers_known_rotations_from_a_perturbed_start() {
     let options = ShonanOptions { gradient_tolerance: 1e-13, ..ShonanOptions::default() };
     let solution = Shonan::new(options).solve_from(&graph, &initial);
     assert!(solution.certified());
-    assert!(solution.levels[0].inner_iterations > 0);
+    assert!(solution.levels()[0].inner_iterations() > 0);
     // Each leaf gradient has norm 2√2 κ |sin θ|. Anchoring at leaf 0
     // combines at most two such errors, with κ ≥ 1.
     let target = options.gradient_tolerance * 8.0 * (n as f64).sqrt();
-    assert!(max_error(&truth, &solution.rotations) < target);
+    assert!(max_error(&truth, solution.rotations()) < target);
 }
 
 #[test]
@@ -86,10 +86,10 @@ fn weak_edges_do_not_amplify_gauge_roundoff_into_a_stalled_step() {
             graph.add(1, 2, So3::IDENTITY, weight);
         }
         let solution = Shonan::new(options).solve_from(&graph, &initial);
-        let level = solution.levels[0];
+        let level = solution.levels()[0];
         // With n = 4 and κ_max = 1 the gradient target is 2 times the tolerance.
         let target = 2.0 * options.gradient_tolerance;
-        assert!(level.gradient_norm <= target, "connected={connected}, κ={weight:e}: {level:?}");
+        assert!(level.gradient_norm() <= target, "connected={connected}, κ={weight:e}: {level:?}");
         assert!(solution.certified());
         let local = graph.refine(&initial);
         assert!(angle_between(local[0] * measurement, local[1]) <= target);
@@ -108,29 +108,32 @@ fn uniform_weight_scaling_preserves_trust_region_convergence() {
                 graph.add(0, 1, So3::IDENTITY, weight);
                 graph.add(1, 2, So3::IDENTITY, weight);
                 let solution = Shonan::new(options).solve_from(&graph, &initial);
-                let level = solution.levels[0];
+                let level = solution.levels()[0];
                 let target = options.gradient_tolerance * 3.0_f64.sqrt();
                 assert!(
-                    level.gradient_norm / weight <= target,
+                    level.gradient_norm() / weight <= target,
                     "κ={weight:e}, θ={theta}, precondition={precondition}, {level:?}"
                 );
                 assert!(solution.certified());
-                assert_eq!(solution.certificate.tolerance, options.certificate_tolerance * weight);
+                assert_eq!(
+                    solution.certificate().tolerance(),
+                    options.certificate_tolerance * weight
+                );
                 // The identity measurements give an independent zero-cost solution.
-                assert!(solution.rotations.iter().all(|r| r.angle() <= target));
+                assert!(solution.rotations().iter().all(|r| r.angle() <= target));
                 level
             };
             let unit = solve(1.0);
             for weight in [1e-14, 1e-10, 1e14] {
-                solve(weight);
+                assert_eq!(solve(weight).rank(), unit.rank());
             }
             // Binary rescaling is exact, including the entire iteration history.
             for weight in [2.0_f64.powi(-500), 2.0_f64.powi(500)] {
                 let scaled = solve(weight);
-                assert_eq!(scaled.iterations, unit.iterations);
-                assert_eq!(scaled.inner_iterations, unit.inner_iterations);
-                assert_eq!(scaled.cost / weight, unit.cost);
-                assert_eq!(scaled.gradient_norm / weight, unit.gradient_norm);
+                assert_eq!(scaled.iterations(), unit.iterations());
+                assert_eq!(scaled.inner_iterations(), unit.inner_iterations());
+                assert_eq!(scaled.cost() / weight, unit.cost());
+                assert_eq!(scaled.gradient_norm() / weight, unit.gradient_norm());
             }
         }
     }
@@ -173,7 +176,7 @@ fn identical_rotations_remain_exactly_anchored_after_projection() {
     let mut graph = RotationGraph::new(2);
     graph.add(0, 1, So3::IDENTITY, 1.0);
     let solution = Shonan::default().solve(&graph);
-    assert_eq!(solution.rotations, [So3::IDENTITY; 2]);
+    assert_eq!(solution.rotations(), [So3::IDENTITY; 2]);
 }
 
 #[test]
@@ -181,7 +184,10 @@ fn the_final_shonan_certificate_uses_the_returned_rotations() {
     let (_, graph) = problem(7, 4, 0.1, 1);
     let mut solver = Shonan::default();
     let solution = solver.solve(&graph);
-    assert_eq!(solution.certificate, solver.certify(&graph, &solution.rotations));
+    assert_eq!(solution.levels()[0].rank(), 3);
+    assert_eq!(solution.cost(), graph.cost(solution.rotations()));
+    assert_eq!(solution.certificate(), solver.certify(&graph, solution.rotations()));
+    assert_eq!(solution.certified(), solution.certificate().certified());
 }
 
 #[test]
@@ -192,9 +198,9 @@ fn positive_shift_can_certify_a_nearby_nonstationary_point() {
     let options = ShonanOptions { iterations: 0, ..ShonanOptions::default() };
     let solution = Shonan::new(options).solve_from(&graph, &initial);
     assert!(solution.certified());
-    assert!(solution.levels[0].gradient_norm > options.gradient_tolerance);
+    assert!(solution.levels()[0].gradient_norm() > options.gradient_tolerance);
     // The exact minimum is zero, so the entire cost is suboptimality.
-    assert!(solution.cost > 0.0 && solution.cost <= 6.0 * solution.certificate.tolerance);
+    assert!(solution.cost() > 0.0 && solution.cost() <= 6.0 * solution.certificate().tolerance());
 }
 
 #[test]
@@ -229,10 +235,10 @@ fn noisy_problems_are_solved_and_certified() {
     for seed in 3..8 {
         let (truth, graph) = problem(80, 160, 0.1, seed);
         let solution = Shonan::default().solve(&graph);
-        assert!(solution.certified(), "seed {seed}: {:?}", solution.levels);
-        assert!(max_error(&truth, &solution.rotations) < 0.3);
+        assert!(solution.certified(), "seed {seed}: {:?}", solution.levels());
+        assert!(max_error(&truth, solution.rotations()) < 0.3);
         // Global: no lower cost than a local refinement of the truth.
-        assert!(solution.cost <= graph.cost(&graph.refine(&truth)) * (1.0 + 1e-9));
+        assert!(solution.cost() <= graph.cost(&graph.refine(&truth)) * (1.0 + 1e-9));
     }
 }
 
@@ -246,12 +252,12 @@ fn local_minima_are_detected_and_escaped() {
         let local = graph.refine(&identity(graph.len()));
         let mut shonan = Shonan::default();
         let global = shonan.solve_from(&graph, &identity(graph.len()));
-        assert!(global.certified(), "seed {seed}: {:?}", global.levels);
-        if graph.cost(&local) > global.cost * (1.0 + 1e-6) + 1e-9 {
+        assert!(global.certified(), "seed {seed}: {:?}", global.levels());
+        if graph.cost(&local) > global.cost() * (1.0 + 1e-6) + 1e-9 {
             let certificate = shonan.certify(&graph, &local);
-            assert!(!certificate.certified, "seed {seed}: a non-global minimum was certified");
+            assert!(!certificate.certified(), "seed {seed}: a non-global minimum was certified");
             assert!(
-                certificate.min_eigenvalue < -certificate.tolerance,
+                certificate.min_eigenvalue() < -certificate.tolerance(),
                 "seed {seed}: {certificate:?}"
             );
             found += 1;
@@ -281,9 +287,9 @@ fn levenberg_marquardt_from_identity_can_fail_where_shonan_certifies() {
         let lm: Vec<So3<f64>> = ids.iter().map(|&id| lm_problem[id]).collect();
         let solution = Shonan::default().solve_from(&graph, &identity(graph.len()));
         assert!(solution.certified(), "seed {seed}");
-        assert!(solution.cost <= graph.cost(&lm) * (1.0 + 1e-9), "seed {seed}");
+        assert!(solution.cost() <= graph.cost(&lm) * (1.0 + 1e-9), "seed {seed}");
         // Trapped: far from the truth *and* clearly worse than the certified optimum.
-        if max_error(&truth, &lm) > 1.0 && graph.cost(&lm) > 1.5 * solution.cost {
+        if max_error(&truth, &lm) > 1.0 && graph.cost(&lm) > 1.5 * solution.cost() {
             failures += 1;
         }
     }
@@ -297,7 +303,7 @@ fn certificate_tolerance_is_reported_in_cost_units() {
     let mut shonan =
         Shonan::new(ShonanOptions { certificate_tolerance: 1e-6, ..ShonanOptions::default() });
     let solution = shonan.solve(&graph);
-    assert!((solution.certificate.tolerance - 4e-6).abs() < 1e-18);
+    assert!((solution.certificate().tolerance() - 4e-6).abs() < 1e-18);
 }
 
 // ---- Eigen solvers ------------------------------------------------------------------------
@@ -419,16 +425,16 @@ fn preconditioning_reduces_cg_work_at_the_same_certified_ring_minimum() {
         .solve_from(&graph, &initial);
     let accelerated = Shonan::default().solve_from(&graph, &initial);
     assert!(plain.certified() && accelerated.certified());
-    assert_eq!(plain.certificate.tolerance, accelerated.certificate.tolerance);
-    assert_eq!(plain.levels.len(), 1);
-    assert_eq!(accelerated.levels.len(), 1);
+    assert_eq!(plain.certificate().tolerance(), accelerated.certificate().tolerance());
+    assert_eq!(plain.levels().len(), 1);
+    assert_eq!(accelerated.levels().len(), 1);
     // A sum of two terms per vertex, independently rounded in each run.
-    let budget = 4.0 * graph.len() as f64 * f64::EPSILON * plain.cost;
-    assert!((plain.cost - accelerated.cost).abs() <= budget);
-    let (before, after) = (plain.levels[0], accelerated.levels[0]);
-    assert!(after.inner_iterations < before.inner_iterations, "{before:?} → {after:?}");
+    let budget = 4.0 * graph.len() as f64 * f64::EPSILON * plain.cost();
+    assert!((plain.cost() - accelerated.cost()).abs() <= budget);
+    let (before, after) = (plain.levels()[0], accelerated.levels()[0]);
+    assert!(after.inner_iterations() < before.inner_iterations(), "{before:?} → {after:?}");
     let target = ShonanOptions::default().gradient_tolerance * (graph.len() as f64).sqrt();
-    assert!(after.gradient_norm <= target, "{after:?}");
+    assert!(after.gradient_norm() <= target, "{after:?}");
 }
 
 #[cfg(feature = "faer")]
@@ -454,17 +460,17 @@ fn shonan_scaling() {
             let start = std::time::Instant::now();
             let solution = scaling_solver(options).solve_from(&graph, &chordal);
             let total = start.elapsed();
-            let iterations: usize = solution.levels.iter().map(|level| level.iterations).sum();
-            let inner: usize = solution.levels.iter().map(|level| level.inner_iterations).sum();
+            let iterations: usize = solution.levels().iter().map(Level::iterations).sum();
+            let inner: usize = solution.levels().iter().map(Level::inner_iterations).sum();
             println!(
                 "n = {n:>6} {}: precondition {precondition}, chordal {chordal_time:.2?}, \
                  shonan {total:.2?}, certified {}, ranks {:?}, iterations {iterations}, \
                  CG {inner}, cost {:.12e}, λ_min ≈ {:.1e}",
                 if long { "small world" } else { "ring       " },
                 solution.certified(),
-                solution.levels.iter().map(|l| l.rank).collect::<Vec<_>>(),
-                solution.cost,
-                solution.certificate.min_eigenvalue,
+                solution.levels().iter().map(Level::rank).collect::<Vec<_>>(),
+                solution.cost(),
+                solution.certificate().min_eigenvalue(),
             );
         }
     }
