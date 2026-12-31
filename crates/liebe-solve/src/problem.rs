@@ -110,7 +110,11 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// Holds `id` at its current value (e.g. to fix the gauge).
+    ///
+    /// # Panics
+    /// If `id` belongs to a different problem.
     pub fn fix<M>(&mut self, id: VarId<M>) {
+        self.values.check(id.key());
         self.fixed.insert(id.key());
     }
 
@@ -122,8 +126,8 @@ impl<S: Scalar> Problem<S> {
     /// Adds a factor with a robust kernel.
     ///
     /// # Panics
-    /// If the factor lists a variable twice, or if the loss scale `k` is not
-    /// positive and finite (see [`Loss::is_valid`]).
+    /// If the factor lists a variable twice or one from a different problem, or if the loss
+    /// scale `k` is not positive and finite (see [`Loss::is_valid`]).
     pub fn add_robust_factor<F: Factor<S, R>, const R: usize>(&mut self, factor: F, loss: Loss<S>) {
         assert!(loss.is_valid(), "robust loss scale must be positive and finite: {loss:?}");
         let mut keys = Vec::new();
@@ -205,7 +209,8 @@ impl<S: Scalar> Problem<S> {
             .map(|(bucket, (len, width))| {
                 (0..len)
                     .map(|slot| {
-                        (!self.fixed.contains(&Key { bucket, slot })).then(|| {
+                        let key = Key { owner: self.values.owner(), bucket, slot };
+                        (!self.fixed.contains(&key)).then(|| {
                             starts.push(dim);
                             dim += width;
                             dim - width

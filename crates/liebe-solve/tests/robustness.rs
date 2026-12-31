@@ -218,3 +218,33 @@ fn f64_defaults_are_unchanged() {
     let o = liebe_solve::Options::<f64>::default();
     assert_eq!((o.gradient_tolerance, o.step_tolerance, o.cost_tolerance), (1e-10, 1e-10, 1e-12));
 }
+
+/// A `VarId` only stored its bucket and slot, so an id from one problem silently read the
+/// variable at the same position of another.
+#[test]
+#[should_panic(expected = "VarId used with a different problem")]
+fn a_var_id_from_another_problem_is_rejected_on_read() {
+    let mut first = Problem::<f64>::new();
+    let id = first.add_variable(Vector([1.0, 2.0]));
+    let mut second = Problem::<f64>::new();
+    second.add_variable(Vector([3.0, 4.0]));
+    let _ = second.values()[id];
+}
+
+#[test]
+#[should_panic(expected = "VarId used with a different problem")]
+fn a_var_id_from_another_problem_is_rejected_by_fix() {
+    let mut first = Problem::<f64>::new();
+    let id = first.add_variable(Vector([1.0]));
+    let mut second = Problem::<f64>::new();
+    second.add_variable(Vector([3.0]));
+    second.fix(id);
+}
+
+#[test]
+fn a_cloned_problem_accepts_the_original_ids() {
+    let mut problem = Problem::<f64>::new();
+    let id = problem.add_variable(Vector([1.0, 2.0]));
+    let copy = problem.values().clone();
+    assert_eq!(copy[id], Vector([1.0, 2.0]));
+}

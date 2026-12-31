@@ -211,8 +211,8 @@ fn rotation_pose_graph_is_identical_dense_and_sparse() {
         (problem, ids)
     };
 
-    let (mut dense, ids) = build();
-    let (mut sparse, _) = build();
+    let (mut dense, dense_ids) = build();
+    let (mut sparse, sparse_ids) = build();
     let dense_summary = LevenbergMarquardt::default().solve(&mut dense);
     let mut solver = LevenbergMarquardt::with_solver(Options::default(), SparseLdlt::new());
     let sparse_summary = solver.solve(&mut sparse);
@@ -220,8 +220,8 @@ fn rotation_pose_graph_is_identical_dense_and_sparse() {
     assert!(dense_summary.converged(), "{dense_summary:?}");
     assert_eq!(dense_summary.iterations, sparse_summary.iterations);
     assert!((dense_summary.final_cost - sparse_summary.final_cost).abs() < 1e-12);
-    for &id in &ids {
-        assert!(angle_between(dense[id], sparse[id]) < 1e-10);
+    for (&d, &s) in dense_ids.iter().zip(&sparse_ids) {
+        assert!(angle_between(dense[d], sparse[s]) < 1e-10);
     }
     let count = solver.linear_solver().factorizations();
     assert_eq!(count.symbolic, 1);
