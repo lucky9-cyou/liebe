@@ -122,8 +122,10 @@ impl<S: Scalar> Problem<S> {
     /// Adds a factor with a robust kernel.
     ///
     /// # Panics
-    /// If the factor lists a variable twice.
+    /// If the factor lists a variable twice, or if the loss scale `k` is not
+    /// positive and finite (see [`Loss::is_valid`]).
     pub fn add_robust_factor<F: Factor<S, R>, const R: usize>(&mut self, factor: F, loss: Loss<S>) {
+        assert!(loss.is_valid(), "robust loss scale must be positive and finite: {loss:?}");
         let mut keys = Vec::new();
         factor.keys().for_each_key(|key| keys.push(key));
         let unique: HashSet<_> = keys.iter().collect();

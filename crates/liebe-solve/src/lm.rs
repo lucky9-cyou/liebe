@@ -23,7 +23,9 @@ pub struct Options<S> {
     pub max_iterations: usize,
     /// Stop when `‖∇F‖∞` falls below this.
     pub gradient_tolerance: S,
-    /// Stop when `‖δ‖` falls below this.
+    /// Stop when an accepted step has `‖δ‖` below this. `δ` lives in the tangent
+    /// spaces of the variables, so the tolerance is absolute in those units: a
+    /// manifold has no ambient norm `‖x‖` to scale it by, as Ceres does.
     pub step_tolerance: S,
     /// Stop when an accepted step lowers the cost by less than this fraction.
     pub cost_tolerance: S,
@@ -31,13 +33,15 @@ pub struct Options<S> {
     pub initial_lambda: S,
 }
 
+/// Tolerances depend on the precision: the `f64` values are far below what
+/// `f32` rounding allows (its ε is 1.2e-7), so an `f32` solve could never meet them.
 impl<S: Scalar> Default for Options<S> {
     fn default() -> Self {
         Self {
             max_iterations: 100,
-            gradient_tolerance: S::lit(1e-10),
-            step_tolerance: S::lit(1e-10),
-            cost_tolerance: S::lit(1e-12),
+            gradient_tolerance: by_precision(1e-10, 1e-5),
+            step_tolerance: by_precision(1e-10, 1e-5),
+            cost_tolerance: by_precision(1e-12, 1e-6),
             initial_lambda: S::lit(1e-4),
         }
     }
@@ -48,14 +52,16 @@ impl<S: Scalar> Default for Options<S> {
 pub enum Termination {
     /// `‖∇F‖∞` is below the gradient tolerance.
     GradientTolerance,
-    /// The step is below the step tolerance.
+    /// An accepted step is below the step tolerance.
     StepTolerance,
     /// The relative cost decrease is below the cost tolerance.
     CostTolerance,
     /// The iteration limit was reached.
     MaxIterations,
-    /// The damping overflowed or the cost is not finite.
+    /// The damping overflowed without finding an acceptable step.
     NoProgress,
+    /// The cost or the gradient at the current values is not finite.
+    NonFinite,
 }
 
 /// Outcome of a solve.
@@ -76,15 +82,39 @@ pub struct Summary<S> {
 impl<S> Summary<S> {
     /// Whether one of the tolerances was met.
     pub const fn converged(&self) -> bool {
-        !matches!(self.termination, Termination::MaxIterations | Termination::NoProgress)
+        !matches!(
+            self.termination,
+            Termination::MaxIterations | Termination::NoProgress | Termination::NonFinite
+        )
     }
 }
 
-/// Bounds on the Marquardt scaling `D = diag H`, as in Ceres.
+/// Lower bound on the Marquardt scaling `D = diag H`, as in Ceres.
 const MIN_DIAGONAL: f64 = 1e-6;
-const MAX_DIAGONAL: f64 = 1e32;
-/// Damping beyond which the step is negligible.
-const MAX_LAMBDA: f64 = 1e32;
+
+/// Upper bound on `D`, as in Ceres for `f64`. For `f32` it is lowered so that
+/// `λ D ≤ max_lambda · max_diagonal = 1e32` stays finite (`f32::MAX ≈ 3.4e38`).
+fn max_diagonal<S: Scalar>() -> S {
+    by_precision(1e32, 1e16)
+}
+
+/// Damping beyond which the step is negligible; bounded like [`max_diagonal`].
+fn max_lambda<S: Scalar>() -> S {
+    by_precision(1e32, 1e16)
+}
+
+/// Nielsen's failure update `λ ← λν`, `ν ← 2ν`. `λ` is floored at `ε` first:
+/// starting from `λ = 0` (pure Gauss–Newton) the product would stay `0` forever.
+#[inline]
+fn raise<S: Scalar>(lambda: S, nu: S) -> (S, S) {
+    (lambda.max(S::EPSILON) * nu, nu * S::TWO)
+}
+
+/// `double` for `f64`, `single` for `f32` (the only two `Scalar` types).
+#[inline]
+fn by_precision<S: Scalar>(double: f64, single: f64) -> S {
+    S::lit(if S::EPSILON.to_f64() < 1e-10 { double } else { single })
+}
 
 /// The Levenberg–Marquardt solver, generic over its linear solver.
 #[derive(Clone, Debug)]
@@ -140,7 +170,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let (mut iterations, mut successful_steps) = (0, 0);
 
         let termination = loop {
-            if !cost.is_finite() || lambda > S::lit(MAX_LAMBDA) {
+            // Checked first: `max_abs` below skips NaN and would report convergence.
+            if !cost.is_finite() || !b.iter().all(|x| x.is_finite()) {
+                break Termination::NonFinite;
+            }
+            if lambda > max_lambda::<S>() {
                 break Termination::NoProgress;
             }
             if max_abs(&b) <= o.gradient_tolerance {
@@ -152,14 +186,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             iterations += 1;
 
             for (i, d) in damping.iter_mut().enumerate() {
-                *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(S::lit(MAX_DIAGONAL));
+                *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(max_diagonal());
             }
             if self.solver.solve(&h, &damping, &b, &mut delta).is_err() {
-                (lambda, nu) = (lambda * nu, nu * S::TWO);
+                (lambda, nu) = raise(lambda, nu);
                 continue;
-            }
-            if norm(&delta) <= o.step_tolerance {
-                break Termination::StepTolerance;
             }
 
             trial.retract_all(&problem.values, &delta, layout.columns());
@@ -181,6 +212,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 successful_steps += 1;
                 let shrink = S::ONE - (S::TWO * gain - S::ONE) * (S::TWO * gain - S::ONE).squared();
                 (lambda, nu) = (lambda * shrink.max(S::ONE / S::lit(3.0)), S::TWO);
+                // Only an accepted step can show convergence: after rejections λ alone
+                // shrinks δ, so a tiny rejected step says nothing about the minimum.
+                if norm(&delta) <= o.step_tolerance {
+                    break Termination::StepTolerance;
+                }
                 if decrease <= o.cost_tolerance * (cost + decrease) {
                     break Termination::CostTolerance;
                 }
@@ -193,7 +229,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                     &mut b,
                 );
             } else {
-                (lambda, nu) = (lambda * nu, nu * S::TWO);
+                (lambda, nu) = raise(lambda, nu);
             }
         };
 

@@ -127,12 +127,20 @@ impl<S: Scalar> Manifold for PositiveScalar<S> {
     type Scalar = S;
     type Tangent = Vector<S, 1>;
 
-    /// `ρ eᵟ`, kept inside the normal `f32` range so that a huge step cannot
-    /// underflow to `0` or overflow to `∞` (both types share these bounds).
+    /// `ρ eᵟ`, kept inside the normal range of `S` so that a huge step cannot
+    /// underflow to `0` or overflow to `∞`. A NaN step stays NaN, so the solver
+    /// sees a non-finite trial and rejects it rather than a silently valid value.
     #[inline]
     fn boxplus(&self, delta: Vector<S, 1>) -> Self {
-        let (lo, hi) = (S::lit(f32::MIN_POSITIVE.into()), S::lit(f32::MAX.into()));
-        Self((self.0 * delta[0].exp()).max(lo).min(hi))
+        let rho = self.0 * delta[0].exp();
+        // Comparisons are false for NaN, which therefore falls through unchanged.
+        Self(if rho < S::MIN_POSITIVE {
+            S::MIN_POSITIVE
+        } else if rho > S::MAX {
+            S::MAX
+        } else {
+            rho
+        })
     }
 
     #[inline]
@@ -189,11 +197,16 @@ impl<S: Scalar> Manifold for S2<S> {
     type Tangent = Vector<S, 2>;
 
     /// `exp_x(v) = cos‖v‖ x + (sin‖v‖/‖v‖) v` with `v = B(x) δ`.
+    ///
+    /// The result is unit up to rounding and is renormalized without a check: a
+    /// non-finite step yields NaN (as for [`Vector`]) instead of panicking, so the
+    /// solver rejects that trial through its gain ratio.
     #[inline]
     fn boxplus(&self, delta: Vector<S, 2>) -> Self {
         let v = self.basis() * delta;
         let theta = v.norm();
-        Self::new(self.0 * theta.cos() + v * sinc(theta))
+        let w = self.0 * theta.cos() + v * sinc(theta);
+        Self(w * (S::ONE / w.norm()))
     }
 
     /// `B(y)ᵀ log_y(x)` with `log_y(x) = θ u/‖u‖`, `u = x − (y·x) y`, `θ = atan2(‖u‖, y·x)`.
@@ -203,15 +216,12 @@ impl<S: Scalar> Manifold for S2<S> {
         let cos = y.dot(&x);
         let u = x - y * cos;
         let sin = u.norm();
-        let log = if cos >= S::ZERO {
-            u * atan2_over_y(sin, cos)
-        } else if sin > S::EPSILON {
-            u * (sin.atan2(cos) / sin)
-        } else {
-            // Antipodal: every direction is a shortest geodesic; take the first basis vector.
+        if sin == S::ZERO && cos < S::ZERO {
+            // Exactly antipodal, the cut locus: every direction is a shortest geodesic,
+            // so take the first basis vector. Any `sin > 0` has a well-defined direction.
             return Vector([S::PI, S::ZERO]);
-        };
-        other.basis().transpose() * log
+        }
+        other.basis().transpose() * (u * atan2_over_y(sin, cos))
     }
 }
 

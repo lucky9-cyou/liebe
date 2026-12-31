@@ -15,6 +15,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `kinematics::analytic`: IK-Geo subproblems SP5 (`rotate_three_onto`) and SP6 (`rotate_pairs_into_planes`), and `real_roots` for quartics by root isolation with safeguarded Newton (accurate on repeated roots).
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
+- `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
 
 ### Changed
 
@@ -24,6 +25,25 @@ Before 1.0, a minor version bump may contain breaking changes.
 - The joint-limit chart could round a joint past its upper limit (about 1% of intervals); NaN no longer turns into a bound.
 - `solve_multistart` no longer keeps a NaN first start, and `worst_error` reports NaN instead of hiding it.
 - `Chain::with_limits` and `IkProblem::limit` validate limits in release builds as well.
+- `liebe-solve`: Levenberg–Marquardt no longer reports a NaN gradient or cost as
+  converged. It now stops with the new non-converged `Termination::NonFinite`.
+- `liebe-solve`: `Termination::StepTolerance` is only reached after an accepted
+  step. A run where every step is rejected used to stop as "converged" once the
+  growing damping had shrunk the step; it now ends with `NoProgress`.
+- `liebe-solve`: `PositiveScalar ⊞` clamps to the normal range of its own scalar
+  type instead of the `f32` range, so `f64` values outside `[1e-38, 3e38]` survive
+  a zero step. A NaN step now stays NaN instead of becoming the lower bound.
+- `liebe-solve`: `S2 ⊞` returns NaN on a non-finite step instead of panicking, so
+  one bad linear solve no longer aborts the whole optimization.
+- `liebe-solve`: the default LM tolerances and damping bounds depend on the scalar
+  type. With `f32`, the old `f64` values could never be met, and `λ·D` could
+  overflow. The `f64` defaults are unchanged.
+- `liebe-solve`: `Problem::add_robust_factor` panics on a Huber or Cauchy scale
+  that is not positive and finite (new `Loss::is_valid`). Previously `Cauchy(0)`
+  turned into NaN and `Huber(k < 0)` into a negative cost mid-solve.
+- `liebe-solve`: `Options::initial_lambda = 0` (pure Gauss–Newton start) no longer
+  gets stuck. The damping update `λ ← λν` left λ at zero after a rejected step,
+  so the solve ran until `MaxIterations`.
 
 ## [0.1.0] - TBD
 
