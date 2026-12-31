@@ -2,7 +2,8 @@
 
 The layout is :mod:`liebe.sim3` without the scale. Tangent vectors are twists
 ``[v; ω]`` (translation first) under the right perturbation
-``exp(ξ + δ) ≈ exp(ξ) · exp(J_r δ)``. Quaternions are normalized on input.
+``exp(ξ + δ) ≈ exp(ξ) · exp(J_r δ)``. Native operations normalize quaternions.
+``new`` and ``rotation`` preserve the supplied components.
 """
 
 from __future__ import annotations

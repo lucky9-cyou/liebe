@@ -90,7 +90,20 @@ def test_wheel_stubs_match_native_kernels():
     assert set(declared) == {name for name in dir(_liebe) if not name.startswith("_")}
     for name, node in declared.items():
         native = inspect.signature(getattr(_liebe, name))
-        assert list(native.parameters) == [arg.arg for arg in node.args.posonlyargs]
+        assert not node.args.posonlyargs
+        assert list(native.parameters) == [arg.arg for arg in node.args.args]
+        assert all(
+            parameter.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+            for parameter in native.parameters.values()
+        )
+
+
+def test_native_keyword_arguments():
+    omega = np.array([0.0, 0.0, 0.3])
+    q = _liebe.so3_exp(omega=omega)
+    assert np.array_equal(q, _liebe.so3_exp(omega))
+    r = _liebe.so3_exp(omega=np.array([0.1, 0.0, 0.0]))
+    assert np.array_equal(_liebe.so3_compose(b=r, a=q), _liebe.so3_compose(q, r))
 
 
 def test_parallel_path_matches_serial(rng):

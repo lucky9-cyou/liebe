@@ -69,7 +69,8 @@ results back to the input device.
 `se3.new` and `sim3.new` pack the supplied components. Kernels normalize finite
 nonzero quaternions when computing rotations, even at `np.finfo(dtype).max` or
 `np.finfo(dtype).smallest_subnormal`. A zero or nonfinite quaternion in any
-row raises `ValueError` for the batch. Invalid trailing shapes and nonpositive
+row raises `ValueError` for the batch. Native SE(3) and Sim(3) operations
+require finite translations. Invalid trailing shapes and nonpositive
 or nonfinite similarity scales also raise `ValueError`.
 
 NumPy kernels broadcast leading dimensions and compute in `float32` when every input
