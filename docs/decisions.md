@@ -126,6 +126,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 - `Vector::max_abs`、`Matrix::max_abs` 和迭代器上的 `linalg::max_abs` 返回最大绝对分量，空输入取零。有 NaN 时返回 NaN，即使同时出现无穷大。`Vector::is_finite` 要求每个分量都有限。
 - `Vector::norm` 直接对点积开方。`scaled_norm` 先逐分量除以最大绝对分量，最后恢复尺度，适合平方会溢出或下溢的向量。全零和非有限输入直接返回最大绝对分量。
+- `Vector::normalized` 与三个关节构造器 `Screw::revolute`、`prismatic`、`helical` 接受任意有限非零方向。平方范数是正规数时直接乘以模长的倒数，其他情况先逐分量除以最大绝对分量。这样即使模长超出浮点范围，也能保留单位方向。
 
 ### 线性求解
 

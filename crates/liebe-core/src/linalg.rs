@@ -221,10 +221,17 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
         S::ONE / power_of_two_near(max_abs(self.iter().copied().chain([S::MIN_POSITIVE])))
     }
 
-    /// `self / ‖self‖`.
+    /// `self / ‖self‖` for any finite nonzero vector, even if the norm overflows.
     #[inline(always)]
     pub fn normalized(&self) -> Self {
-        *self * (S::ONE / self.norm())
+        let squared = self.norm_squared();
+        if (S::MIN_POSITIVE..=S::MAX).contains(&squared) {
+            return *self * (S::ONE / squared.sqrt());
+        }
+        // Keep the largest component at ±1 even if its reciprocal would overflow.
+        let scale = self.max_abs();
+        let scaled = self.map(|x| x / scale);
+        scaled * (S::ONE / scaled.norm())
     }
 
     /// `self rhsᵀ`.

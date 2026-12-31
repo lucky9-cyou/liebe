@@ -319,3 +319,16 @@ fn unit_norm_allows_only_roundoff_in_the_squared_length() {
     check::<f32>();
     check::<f64>();
 }
+
+#[test]
+fn normalization_returns_a_unit_direction_even_if_the_norm_is_unrepresentable() {
+    fn check<S: Scalar>() {
+        let least = S::MIN_POSITIVE * S::EPSILON;
+        let unit = S::ONE / S::TWO.sqrt();
+        for s in [least, least.sqrt() * S::lit(1.25), S::MAX] {
+            assert_eq!(Vector([s, -s]).normalized(), Vector([unit, -unit]));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}

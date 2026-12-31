@@ -16,19 +16,19 @@ use liebe_core::{Bivector, Line, Scalar, Se3, Vec3, Vector};
 pub struct Screw<S: Scalar>(Vector<S, 6>);
 
 impl<S: Scalar> Screw<S> {
-    /// A revolute joint turning about `axis` (any nonzero length) through `point`.
+    /// A revolute joint turning about any finite nonzero `axis` through `point`.
     #[inline]
     pub fn revolute(axis: Vec3<S>, point: Vec3<S>) -> Self {
         Self::helical(axis, point, S::ZERO)
     }
 
-    /// A prismatic joint sliding along `axis` (any nonzero length).
+    /// A prismatic joint sliding along any finite nonzero `axis`.
     #[inline]
     pub fn prismatic(axis: Vec3<S>) -> Self {
         Self::new(axis.normalized(), Vec3::zeros())
     }
 
-    /// A helical joint about `axis` through `point`, advancing `pitch` per radian.
+    /// A helical joint about a finite nonzero `axis` through `point`, advancing `pitch` per radian.
     #[inline]
     pub fn helical(axis: Vec3<S>, point: Vec3<S>, pitch: S) -> Self {
         let omega = axis.normalized();

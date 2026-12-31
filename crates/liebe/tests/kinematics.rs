@@ -147,6 +147,24 @@ proptest! {
 }
 
 #[test]
+fn joint_twists_ignore_the_length_of_a_finite_nonzero_axis() {
+    fn check<S: liebe::Scalar>(large: S) {
+        let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+        for scale in [large, S::MAX, S::ONE / large, S::MIN_POSITIVE * S::EPSILON] {
+            let axis = x * scale;
+            let slide = Screw::prismatic(axis);
+            let hinge = Screw::revolute(axis, y);
+            let helix = Screw::helical(axis, y, S::HALF);
+            assert_eq!((slide.v(), slide.omega()), (x, Vec3::zeros()));
+            assert_eq!((hinge.v(), hinge.omega()), (-z, x));
+            assert_eq!((helix.v(), helix.omega()), (x * S::HALF - z, x));
+        }
+    }
+    check(1e200_f64);
+    check(1e30_f32);
+}
+
+#[test]
 fn prismatic_and_helical_joints_move_as_their_screws_say() {
     let slide = Chain::new([Screw::prismatic(v3(0.0, 0.0, 3.0))], Se3::IDENTITY);
     assert!((slide.forward(&Vector([0.25])).translation() - v3(0.0, 0.0, 0.25)).norm() < 1e-15);
