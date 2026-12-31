@@ -13,7 +13,7 @@ if os.environ.get("LIEBE_REQUIRE_TORCH"):
 else:
     torch = pytest.importorskip("torch")
 
-from liebe import so3  # noqa: E402
+from liebe import se3, so3  # noqa: E402
 from liebe import torch as lt  # noqa: E402
 
 
@@ -37,6 +37,30 @@ def test_so3_exp_gradcheck():
 def test_so3_log_gradcheck_on_the_group():
     """``so3_log``'s gradient is defined along ``SO(3)``, so perturb through a 6D chart."""
     assert torch.autograd.gradcheck(lambda a: lt.so3_log(lt.rot6d_to_matrix(a)), (double(4, 6),))
+
+
+def test_se3_exp_gradcheck():
+    assert torch.autograd.gradcheck(lt.se3_exp, (double(4, 6),))
+
+
+def homogeneous(a: torch.Tensor) -> torch.Tensor:
+    """A chart onto ``SE(3)``: 6D rotation ``a[..., :6]`` and translation ``a[..., 6:]``."""
+    top = torch.cat((lt.rot6d_to_matrix(a[..., :6]), a[..., 6:, None]), dim=-1)
+    bottom = torch.zeros_like(top[..., :1, :])
+    bottom[..., 0, 3] = 1.0
+    return torch.cat((top, bottom), dim=-2)
+
+
+def test_se3_log_gradcheck_on_the_group():
+    """``se3_log``'s gradient is defined along ``SE(3)``, so perturb through a chart."""
+    assert torch.autograd.gradcheck(lambda a: lt.se3_log(homogeneous(a)), (double(4, 9),))
+
+
+def test_se3_forward_matches_numpy():
+    xi = double(8, 6)
+    expected = se3.to_matrix(se3.exp(xi.detach().numpy()))
+    assert np.allclose(lt.se3_exp(xi).detach().numpy(), expected)
+    assert np.allclose(lt.se3_log(lt.se3_exp(xi)).detach().numpy(), se3.log(se3.exp(xi.detach().numpy())))
 
 
 def test_forward_matches_numpy():

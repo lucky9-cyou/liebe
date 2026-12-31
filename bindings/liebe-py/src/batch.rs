@@ -22,14 +22,20 @@ pub type Tail = &'static [usize];
 pub const VEC3: Tail = &[3];
 /// `[..., 4]`: unit quaternions `[w, x, y, z]`.
 pub const QUAT: Tail = &[4];
-/// `[..., 6]`: 6D rotations `[a₁; a₂]`.
+/// `[..., 6]`: 6D rotations `[a₁; a₂]` and `se3` twists `[v; ω]`.
 pub const VEC6: Tail = &[6];
 /// `[..., 7]`: `sim3` tangents `[v; ω; σ]`.
 pub const VEC7: Tail = &[7];
+/// `[..., 7]`: rigid motions `[w, x, y, z, tx, ty, tz]`.
+pub const SE3: Tail = &[7];
 /// `[..., 8]`: similarities `[w, x, y, z, tx, ty, tz, s]`.
 pub const SIM3: Tail = &[8];
 /// `[..., 3, 3]`: row-major matrices.
 pub const MAT3: Tail = &[3, 3];
+/// `[..., 4, 4]`: row-major homogeneous matrices.
+pub const MAT4: Tail = &[4, 4];
+/// `[..., 6, 6]`: row-major adjoints and Jacobians on `[v; ω]`.
+pub const MAT6: Tail = &[6, 6];
 /// `[..., 4]`: PGA planes `[d, a, b, c]` and points `[x, y, z, w]`.
 pub const PGA4: Tail = &[4];
 /// `[..., 6]`: PGA lines `[d; m]` and twists `[v; ω]`.

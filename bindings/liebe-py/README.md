@@ -25,6 +25,8 @@ loss.backward()                                  # gradients from the Rust VJPs
 | :--- | :--- | :--- |
 | Rotation | `[..., 4]` | quaternion `[w, x, y, z]`, normalized on input |
 | Rotation vector | `[..., 3]` | `ω = θ·axis` |
+| Rigid motion | `[..., 7]` | `[w, x, y, z, tx, ty, tz]`, `p ↦ Rp + t` (`sim3` without the scale) |
+| Homogeneous matrix | `[..., 4, 4]` | `[[R, t], [0, 1]]`, row-major |
 | Similarity | `[..., 8]` | `[w, x, y, z, tx, ty, tz, s]`, `p ↦ sRp + t`, `s > 0` |
 | `sim3` tangent | `[..., 7]` | `[v; ω; σ]`, `σ = ln s` |
 | Matrix | `[..., 3, 3]` | row-major |
@@ -33,7 +35,8 @@ loss.backward()                                  # gradients from the Rust VJPs
 | PGA point | `[..., 4]` | homogeneous `[x, y, z, w]`, `w = 0` for directions |
 | PGA line | `[..., 6]` | `[d; m]`: direction `[e23, e31, e12]`, moment `[e01, e02, e03]`, `d · m = 0` |
 | PGA motor | `[..., 8]` | `[s, e23, e31, e12, e0123, e01, e02, e03]`, used as given (see `pga.normalize`) |
-| Twist | `[..., 6]` | `[v; ω]`; `pga.exp` gives the motor of `exp([ξ]^)` |
+| Twist | `[..., 6]` | `[v; ω]`; `se3.exp` and `pga.exp` give the motion of `exp([ξ]^)` |
+| `se3` Jacobian, adjoint | `[..., 6, 6]` | row-major on `[v; ω]`, right perturbation |
 
 Inputs of any float dtype are accepted: `float32` stays `float32`, everything else
 computes in `float64`. Non-contiguous inputs are copied once. Kernels release the GIL
