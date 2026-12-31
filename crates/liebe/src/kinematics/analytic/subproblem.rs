@@ -32,6 +32,11 @@ pub fn rotate_onto<S: Scalar>(k: Vec3<S>, p1: Vec3<S>, p2: Vec3<S>) -> (S, Fit) 
 /// `k₁·x = k₁·p₁`, `k₂·x = k₂·p₂` fix `α, β`, and the sphere fixes `γ`. Circles that miss each
 /// other give the least-squares point `γ = 0`. Only directions matter, so `p₁` and `p₂` are
 /// normalized first; unequal lengths make the result least-squares.
+///
+/// # Panics
+///
+/// In debug builds, if `k₁ ∥ k₂`. Release builds skip the check; parallel axes, or `p₁ = 0`
+/// or `p₂ = 0`, then give NaN angles.
 #[inline]
 pub fn rotate_both_onto<S: Scalar>(
     k1: Vec3<S>,

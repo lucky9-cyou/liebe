@@ -36,6 +36,11 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     }
 
     /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, if some `lower[i] > upper[i]`. Release builds accept the empty range,
+    /// and [`clamp`](Self::clamp) and IK results for that joint are then unspecified.
     pub fn with_limits(self, lower: Vector<S, N>, upper: Vector<S, N>) -> Self {
         debug_assert!((0..N).all(|i| lower[i] <= upper[i]), "empty joint range");
         Self { lower, upper, ..self }
