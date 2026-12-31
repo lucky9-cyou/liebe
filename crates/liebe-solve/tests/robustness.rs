@@ -1,10 +1,10 @@
 //! Regressions for solver edge cases found by the numerics review: non-finite
 //! inputs, steps that are never accepted, and precision-dependent defaults.
 
-use liebe::{Manifold, Matrix, Scalar, Vec3, Vector};
+use liebe::{Manifold, Matrix, Scalar, Vec3, Vector, assert_close};
 use liebe_solve::{
-    Factor, Jacobians, Keys, LevenbergMarquardt, LmTermination, Loss, PositiveScalar, Problem, S2,
-    Values, VarId,
+    Factor, Jacobians, Keys, LevenbergMarquardt, LinearSolver, LmTermination, Loss, PositiveScalar,
+    Problem, S2, Values, VarId,
 };
 
 /// `r = x − target`, with a Jacobian supplied by the test (possibly wrong).
@@ -139,10 +139,12 @@ fn sphere_boxminus_keeps_the_direction_next_to_the_antipode() {
     assert_eq!(antipode.boxminus(&y).norm(), core::f64::consts::PI);
 }
 
-/// `r = x² − 2`: a nonlinear residual whose gradient at the root is only as
-/// small as `f32` rounding allows (about 1e-7), far above the `f64` tolerance.
+/// `r = a ((b x)² − 2)`. Scaling x and r independently keeps JᵀJ and r²
+/// representable even when the square of the first step is out of range.
 struct Square<S> {
     x: VarId<Vector<S, 1>>,
+    a: S,
+    b: S,
 }
 
 impl<S: Scalar> Factor<S, 1> for Square<S> {
@@ -151,12 +153,13 @@ impl<S: Scalar> Factor<S, 1> for Square<S> {
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
-        let v = x[self.x][0];
-        Vector([v * v - S::TWO])
+        let z = self.b * x[self.x][0];
+        Vector([self.a * (z * z - S::TWO)])
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<S, 1>) {
-        j.set(self.x, Matrix([[S::TWO * x[self.x][0]]]));
+        let z = self.b * x[self.x][0];
+        j.set(self.x, Matrix([[S::TWO * self.a * self.b * z]]));
     }
 }
 
@@ -166,10 +169,53 @@ impl<S: Scalar> Factor<S, 1> for Square<S> {
 fn f32_solve_converges_with_default_options() {
     let mut problem = Problem::<f32>::new();
     let x = problem.add_variable(Vector([3.0_f32]));
-    problem.add_factor(Square { x });
+    problem.add_factor(Square { x, a: 1.0, b: 1.0 });
     let summary = LevenbergMarquardt::default().solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
     assert!((problem[x][0] - core::f32::consts::SQRT_2).abs() < 4.0 * f32::EPSILON);
+}
+
+/// In double precision the first step is 5e−191. Its square rounds to zero
+/// while the gradient at the trial point is still 7.5e109.
+#[test]
+fn a_nonzero_step_cannot_meet_zero_tolerance_when_its_square_underflows() {
+    fn check<S: Scalar>(start: S, a: S) {
+        let mut problem = Problem::new();
+        let x = problem.add_variable(Vector([start]));
+        let b = S::ONE / start;
+        problem.add_factor(Square { x, a, b });
+        let mut solver = LevenbergMarquardt::default();
+        solver.options.max_iterations = 1;
+        solver.options.step_tolerance = S::ZERO;
+        let summary = solver.solve(&mut problem);
+        assert_eq!(summary.successful_steps(), 1);
+        // z = 1 − (1² − 2)/2. Allow rounding in the products, solve and retraction.
+        assert_close!((b * problem[x][0]).to_f64(), 1.5, 8.0 * S::EPSILON.to_f64());
+        assert_eq!(summary.termination(), LmTermination::MaxIterations, "{summary:?}");
+    }
+    check(1e-25_f32, 1e-8);
+    check(1e-190_f64, 1e-40);
+}
+
+/// λD = 25H keeps the damped step's square finite. The undamped step
+/// x₀/2 also meets the tolerance, but its square overflows.
+#[test]
+fn an_undamped_step_can_meet_tolerance_when_its_square_overflows() {
+    fn check<S: Scalar>(start: S) {
+        let mut problem = Problem::new();
+        let x = problem.add_variable(Vector([start]));
+        problem.add_factor(Square { x, a: start * S::lit(1e-15), b: S::ONE / start });
+        let mut solver = LevenbergMarquardt::default();
+        solver.options.max_iterations = 1;
+        solver.options.gradient_tolerance = S::ZERO;
+        solver.options.initial_lambda = S::lit(1e-22);
+        solver.options.step_tolerance = start;
+        let summary = solver.solve(&mut problem);
+        assert_eq!(solver.linear_solver().factorizations().numeric, 2);
+        assert_eq!(summary.termination(), LmTermination::StepTolerance, "{summary:?}");
+    }
+    check(1e20_f32);
+    check(1e155_f64);
 }
 
 /// The `f64` damping bounds overflowed `λ D` in `f32`, so an `f32` solve with no
@@ -190,7 +236,7 @@ fn zero_initial_damping_recovers_after_a_rejected_step() {
     let mut problem = Problem::<f64>::new();
     // Near the extremum of x² − 2 the Gauss–Newton step overshoots to x ≈ 100.
     let x = problem.add_variable(Vector([0.01]));
-    problem.add_factor(Square { x });
+    problem.add_factor(Square { x, a: 1.0, b: 1.0 });
     let options = liebe_solve::LmOptions { initial_lambda: 0.0, ..Default::default() };
     let summary = LevenbergMarquardt::new(options).solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");

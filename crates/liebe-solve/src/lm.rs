@@ -12,7 +12,7 @@
 //! symbolic analysis then), and every iteration only refills its values.
 
 use liebe::Scalar;
-use liebe::linalg::max_abs;
+use liebe::linalg::{max_abs, scaled_norm};
 
 use crate::alm::Penalty;
 use crate::linear::{DenseLdlt, LinearSolver, NormalMatrix};
@@ -298,7 +298,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 if feasible(&residuals) {
                     break LmTermination::CostTolerance;
                 }
-                if feasibility.is_none() && norm(&delta) <= o.step_tolerance {
+                if feasibility.is_none() && scaled_norm(delta.iter().copied()) <= o.step_tolerance {
                     Some(LmTermination::StepTolerance)
                 } else if decrease <= cost_limit {
                     Some(LmTermination::CostTolerance)
@@ -358,7 +358,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             }
         }
         if reason == LmTermination::StepTolerance {
-            norm(delta) <= self.options.step_tolerance
+            scaled_norm(delta.iter().copied()) <= self.options.step_tolerance
         } else {
             predicted_decrease(delta, b, damping).abs() <= cost_limit
         }
@@ -374,9 +374,4 @@ fn predicted_decrease<S: Scalar>(delta: &[S], b: &[S], damping: &[S]) -> S {
             .zip(b)
             .zip(damping)
             .fold(S::ZERO, |acc, ((&x, &bi), &di)| acc + x * (bi + di * x))
-}
-
-#[inline]
-fn norm<S: Scalar>(v: &[S]) -> S {
-    v.iter().fold(S::ZERO, |acc, &x| x.mul_add(x, acc)).sqrt()
 }
