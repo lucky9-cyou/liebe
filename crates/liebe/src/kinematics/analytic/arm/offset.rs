@@ -111,7 +111,7 @@ impl<S: Scalar> SevenOffset<S> {
         let rotation = target.rotation() * tip_from_wrist.rotation();
         let reach = *target * (tip_from_wrist * self.wrist) - self.shoulder.centre;
         let p = rotation.inverse() * reach;
-        for bend in self.elbow.bends(reach.norm(), elbow) {
+        for bend in self.elbow.bends(reach.norm(), elbow, S::EPSILON) {
             let bend = fourth.round_to_bound(bend);
             let r = self.elbow.wrist_reach(bend);
             for branch in self.wrists(p, r, wrist) {

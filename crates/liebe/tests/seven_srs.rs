@@ -387,3 +387,78 @@ fn an_axial_fold_cannot_admit_the_opposite_swivel_in_a_tight_joint_box() {
     let (lo, hi) = intervals.get(0).unwrap();
     assert!(lo <= psi && psi <= hi);
 }
+
+#[test]
+fn a_straight_elbow_has_one_bend_for_each_pair_of_spherical_branches() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    for q in [
+        Vector([0.2, -0.2, 0.2, 0.0, -0.5, 0.4, 0.2]),
+        Vector([
+            -0.864854155947675,
+            2.8459191338887484,
+            2.911622802730948,
+            0.0,
+            -3.069157814262528,
+            3.1087030644272966,
+            0.18575989518743485,
+        ]),
+    ] {
+        let target = arm.forward(&q);
+        let roots = solver.solve(&target, solver.psi(&q).unwrap());
+        assert_eq!(roots.len(), 4);
+        for root in roots {
+            assert_eq!(root[3], 0.0);
+            // FK, the centre reconstruction and two spherical decompositions.
+            let residual = (arm.forward(&Vector(root)).inverse() * target).log();
+            assert!(residual.norm() < 256.0 * f64::EPSILON);
+        }
+    }
+}
+
+#[test]
+fn resolvable_bends_near_extension_still_supply_both_branches() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    // Equal links give relative reach loss 1 − cos(q₄/2) ≈ 32ε.
+    let q = Vector([0.2, -0.2, 0.2, 16.0 * f64::EPSILON.sqrt(), -0.5, 0.4, 0.2]);
+    let target = arm.forward(&q);
+    let roots = solver.solve(&target, solver.psi(&q).unwrap());
+    assert_eq!(roots.len(), 8);
+    assert!(roots.iter().any(|root| root[3] < 0.0));
+    assert!(roots.iter().any(|root| root[3] > 0.0));
+}
+
+#[test]
+fn limits_can_distinguish_bends_that_merge_in_an_unbounded_solve() {
+    fn check<S: Scalar>(bend: f64, margin: f64) {
+        let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+        let shoulder = z * S::lit(0.3);
+        let elbow = z * S::lit(0.7);
+        let wrist = z * S::lit(1.1);
+        let arm = Chain::new(
+            [
+                Screw::revolute(z, shoulder),
+                Screw::revolute(y, shoulder),
+                Screw::revolute(z, shoulder),
+                Screw::revolute(y, elbow),
+                Screw::revolute(z, wrist),
+                Screw::revolute(y, wrist),
+                Screw::revolute(x, wrist),
+            ],
+            Se3::from_translation(z * S::lit(1.2)),
+        );
+        let solver = SevenSrs::new(&arm).unwrap();
+        let q = Vector([0.2, 0.4, FRAC_PI_2, bend, -0.5, 0.4, 0.2].map(S::lit));
+        let target = arm.forward(&q);
+        let psi = solver.psi(&q).unwrap();
+        let margin = Vector([S::lit(margin); 7]);
+        let limits = (q - margin, q + margin);
+        assert_eq!(solver.solve_with_limits(&target, psi, limits).len(), 1);
+        let ranges = solver.feasible_psi(&target, limits);
+        assert!(ranges.iter().any(|(lo, hi)| lo <= psi && psi <= hi));
+    }
+    check::<f32>(0.002, 0.001);
+    check::<f64>(1e-7, 4e-8);
+    check::<f64>(6e-8, 4e-8);
+}

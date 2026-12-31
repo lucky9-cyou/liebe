@@ -388,12 +388,20 @@ class SevenSrs:
         return self._native.psi(_vector(q, 7, "q"))
 
     def solve(self, target: ArrayLike, psi: float) -> Solutions:
-        """Up to eight exact branches ignoring limits, empty when unreachable."""
+        """Up to eight exact branches ignoring limits, empty when unreachable.
+
+        Elbow bends merge within relative distance 8ε of either reach
+        extremum. Outside this band the two bends can still be close.
+        """
         roots = self._native.solve(_vector(target, 7, "target"), _scalar(psi, "psi"), False)
         return _solutions(roots, 7)
 
     def solve_with_limits(self, target: ArrayLike, psi: float) -> Solutions:
-        """One exact representative per feasible branch within the chain's joint limits."""
+        """One exact representative per feasible branch within the chain's joint limits.
+
+        If a joint has less than one full turn available, keep distinct bends
+        near extension or folding as the limits may distinguish them.
+        """
         roots = self._native.solve(_vector(target, 7, "target"), _scalar(psi, "psi"), True)
         return _solutions(roots, 7)
 

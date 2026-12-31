@@ -99,6 +99,9 @@ impl<S: Scalar> SevenSrs<S> {
     ///
     /// The set is empty for an unreachable pose or undefined swivel. At a spherical
     /// singularity one representative of each continuous family is returned.
+    /// Elbow bends merge within relative distance `8ε` of either reach
+    /// extremum. Outside this band they can still be close, since their
+    /// separation grows with the square root of the gap.
     pub fn solve(&self, target: &Se3<S>, psi: S) -> Solutions<[S; 7], 8> {
         let infinity = Vector([S::lit(f64::INFINITY); 7]);
         self.solve_with_limits(target, psi, (-infinity, infinity))
@@ -108,6 +111,9 @@ impl<S: Scalar> SevenSrs<S> {
     ///
     /// Pass [`Chain::limits`] to use a chain's limits. One admissible representative per
     /// branch is selected modulo full turns, including at a spherical singularity.
+    /// A joint interval shorter than one full turn keeps distinct numerical
+    /// bends near an extremum. A joint limit can distinguish them even if an
+    /// unbounded solve would report a double root.
     pub fn solve_with_limits(
         &self,
         target: &Se3<S>,
@@ -175,8 +181,13 @@ impl<S: Scalar> SevenSrs<S> {
 
     /// The rotation of `G = target M⁻¹` and the reach `G w − s`.
     fn target_geometry(&self, target: &Se3<S>) -> (So3<S>, Vec3<S>) {
-        let g = *target * self.chain.home().inverse();
-        (g.rotation(), g * self.wrist.centre - self.shoulder.centre)
+        // Form the short tool offset first. Applying G directly to the full
+        // wrist centre can cancel two long rotated vectors at extension.
+        let tool_from_base = self.chain.home().inverse();
+        let wrist_in_tool = tool_from_base * self.wrist.centre;
+        let rotation = target.rotation() * tool_from_base.rotation();
+        let reach = target.translation() - self.shoulder.centre + target.rotation() * wrist_in_tool;
+        (rotation, reach)
     }
 
     /// `Q(ψ) = R(u, ψ)Q₀` and `P(ψ) = R₄⁻¹ Q(ψ)⁻¹ R_G`.
@@ -190,7 +201,11 @@ impl<S: Scalar> SevenSrs<S> {
         let bound = |i| Limit { lo: limits.0[i], hi: limits.1[i] };
         let shoulder_limits = [0, 1, 2].map(bound);
         let wrist_limits = [4, 5, 6].map(bound);
-        for q4 in self.elbow.bends(direction.norm(), bound(3)) {
+        // Even a tiny difference in bend can decide whether one of the
+        // outer joints is feasible. Keep both branches under restrictions.
+        let full_turns = (0..7).all(|i| limits.1[i] - limits.0[i] >= S::TWO * S::PI);
+        let resolution = if full_turns { S::lit(8.0) * S::EPSILON } else { S::ZERO };
+        for q4 in self.elbow.bends(direction.norm(), bound(3), resolution) {
             let turn = So3::from_axis_angle(self.elbow.hinge, q4);
             let reach = self.elbow.reach(q4);
             let local = reach.normalized();
@@ -323,7 +338,7 @@ impl<S: Scalar> Elbow<S> {
     }
 
     /// SP3 written in half angles, so nearly folded arms retain the small reach directly.
-    pub(super) fn bends(&self, distance: S, limit: Limit<S>) -> Solutions<S, 2> {
+    pub(super) fn bends(&self, distance: S, limit: Limit<S>, resolution: S) -> Solutions<S, 2> {
         let k = self.hinge;
         let height = k.dot(&self.lower);
         let radius = self.lower - k * height;
@@ -339,11 +354,11 @@ impl<S: Scalar> Elbow<S> {
             return Solutions::new(Fit::Exact);
         }
         let phase = rotate_onto(k, radius, self.upper).0;
-        // Do not snap nearly straight elbows over the whole reach error budget.
-        // At an extremum the angular uncertainty scales with the square root of the error.
-        let spread = if distance >= max - S::EPSILON * max {
+        // Two point actions and a norm can lose several ulps of reach.
+        // A double root then splits by O(√ε) even at a straight elbow.
+        let spread = if max - distance <= resolution * max {
             S::ZERO
-        } else if distance <= min + S::EPSILON * min {
+        } else if distance - min <= resolution * min {
             S::PI
         } else {
             let sin = ((max - distance) * (max + distance)).sqrt();
@@ -359,14 +374,16 @@ impl<S: Scalar> Elbow<S> {
                 break;
             }
         }
-        // If rounding pushed the roots outside the limits, test the endpoints
-        // in reach space. A locked elbow at full extension is especially sensitive.
+        // Rounding at a double root can move both bends out of the box.
+        // When reach cannot distinguish the endpoints, the midpoint minimizes
+        // the worst angular error. Check it in reach space as well.
         if bends.is_empty() && limit.lo <= limit.hi {
-            for edge in [limit.lo, limit.hi] {
-                if edge.is_finite() && (self.reach(edge).norm() - distance).abs() <= precision {
-                    bends.push(edge);
-                    break;
-                }
+            let fits = |q: S| q.is_finite() && (self.reach(q).norm() - distance).abs() <= precision;
+            if fits(limit.lo) {
+                let mid = limit.lo + (limit.hi - limit.lo) * S::HALF;
+                bends.push(if fits(limit.hi) && fits(mid) { mid } else { limit.lo });
+            } else if fits(limit.hi) {
+                bends.push(limit.hi);
             }
         }
         bends
