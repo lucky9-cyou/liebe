@@ -141,8 +141,8 @@ fn problems_sharing_a_tree_keep_independent_limits() {
     let fixed = free.clone().limit(joint, 0.5, 0.5);
     assert_eq!(Arc::strong_count(&tree), 3);
     let solve = |problem: &IkProblem<_>| problem.solve(&[0.0; 5], &LmOptions::default());
-    assert_eq!(solve(&fixed).q[joint.index()], 0.5);
-    assert_eq!(solve(&free).q[joint.index()], 0.0);
+    assert_eq!(solve(&fixed).q()[joint.index()], 0.5);
+    assert_eq!(solve(&free).q()[joint.index()], 0.0);
 }
 
 // ---- Separation ----------------------------------------------------------------------------

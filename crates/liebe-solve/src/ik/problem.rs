@@ -41,9 +41,9 @@ use crate::{
 ///     .position(tip, Vec3::new(1.0, 1.0, 0.0), 1.0)
 ///     .solve(&[0.0, 0.5], &LmOptions::default());
 ///
-/// assert!(solution.summary.converged());
-/// assert!(solution.residuals[0].translation.unwrap() < 1e-9);
-/// assert!(solution.q[1] >= 0.0);
+/// assert!(solution.summary().converged());
+/// assert!(solution.residuals()[0].translation.unwrap() < 1e-9);
+/// assert!(solution.q()[1] >= 0.0);
 /// ```
 #[derive(Clone, Debug)]
 pub struct IkProblem<S: Scalar> {
@@ -54,14 +54,38 @@ pub struct IkProblem<S: Scalar> {
 }
 
 /// The joint values an [`IkProblem`] found, with the solver summary and per-goal residuals.
+///
+/// All three describe the same final configuration.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::ik::IkSolution;
+///
+/// fn reset_joint(solution: &mut IkSolution<f64>) {
+///     solution.q[0] = 0.0;
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::ik::IkSolution;
+///
+/// fn discard_residuals(solution: &mut IkSolution<f64>) {
+///     solution.residuals.clear();
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::{ik::IkSolution, LmSummary};
+///
+/// fn replace_summary(solution: &mut IkSolution<f64>, other: LmSummary<f64>) {
+///     solution.summary = other;
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct IkSolution<S: Scalar, Report = LmSummary<S>> {
-    /// Joint values, always inside the limits.
-    pub q: Vec<S>,
-    /// The solver summary, [`LmSummary`] or [`AlmSummary`] for a constrained solve.
-    pub summary: Report,
-    /// Unweighted residuals for goals and hard constraints in insertion order.
-    pub residuals: Vec<GoalResidual<S>>,
+    q: Vec<S>,
+    summary: Report,
+    residuals: Vec<GoalResidual<S>>,
 }
 
 impl<S: Scalar> IkProblem<S> {
@@ -330,7 +354,7 @@ impl<S: Scalar> IkProblem<S> {
             .enumerate()
             .map(|(i, q0)| (i, self.solve(q0.as_ref(), options)))
             .min_by(|(i, a), (j, b)| {
-                compare_cost(a.summary.final_cost, b.summary.final_cost).then(i.cmp(j))
+                compare_cost(a.summary().final_cost, b.summary().final_cost).then(i.cmp(j))
             })
             .expect("at least one start")
             .1
@@ -418,6 +442,26 @@ impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
 }
 
 impl<S: Scalar, Report> IkSolution<S, Report> {
+    /// Final joint coordinates in tree order, subject to the problem's limits.
+    pub const fn q(&self) -> &[S] {
+        self.q.as_slice()
+    }
+
+    /// Consumes the solution and returns its joint coordinates without copying them.
+    pub fn into_q(self) -> Vec<S> {
+        self.q
+    }
+
+    /// The solver summary, [`LmSummary`] or [`AlmSummary`] for a constrained solve.
+    pub const fn summary(&self) -> &Report {
+        &self.summary
+    }
+
+    /// Unweighted residuals for goals and hard constraints in insertion order.
+    pub const fn residuals(&self) -> &[GoalResidual<S>] {
+        self.residuals.as_slice()
+    }
+
     /// The joint values as a fixed-size vector, for a [`Chain`] with `N` joints.
     ///
     /// # Panics

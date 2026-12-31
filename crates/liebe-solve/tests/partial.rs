@@ -27,7 +27,7 @@ fn weighted_pose_and_partial_goals_distinguish_log_translation_from_world_displa
         (Goal::orientation(tip, target.rotation()), 4.5 * PI * PI),
     ] {
         let problem = IkProblem::from(&arm).goal(goal.weights(2.0, 3.0));
-        let cost = problem.solve(&[0.0], &options).summary.initial_cost;
+        let cost = problem.solve(&[0.0], &options).summary().initial_cost;
         // A few ulps for the logarithm, weighting and squared norm.
         assert!((cost - expected).abs() <= 8.0 * f64::EPSILON * expected);
     }
@@ -47,8 +47,8 @@ fn partial_goals_report_lengths_even_when_their_squares_are_out_of_range() {
             .axis(tip, target, z, weight)
             .on_line(tip, Vec3::zeros(), Line::through(target, z), weight)
             .solve(&[0.0], &LmOptions::default());
-        assert!(solution.summary.converged(), "{solution:?}");
-        for r in solution.residuals {
+        assert!(solution.summary().converged(), "{solution:?}");
+        for r in solution.residuals() {
             assert_eq!(r.translation, Some(5.0 * length));
         }
     }
@@ -66,8 +66,8 @@ fn angular_goals_report_tiny_turns_in_radians() {
         .axis(tip, Vec3::zeros(), rotation * z, 1.0)
         .look_at(tip, z, rotation * z, 1.0)
         .solve(&[0.0], &LmOptions::default());
-    assert!(solution.summary.converged(), "{solution:?}");
-    for r in solution.residuals {
+    assert!(solution.summary().converged(), "{solution:?}");
+    for r in solution.residuals() {
         assert_eq!(r.rotation, Some(angle));
     }
 }
@@ -82,11 +82,11 @@ fn axis_locks_position_and_direction_but_leaves_roll_free() {
     let [a, b] = [-0.8, 0.8].map(|roll| {
         let start = [0.2, -0.6, 0.4, 1.2, roll, 0.12, -0.07];
         let solution = problem.solve(&start, &LmOptions::default());
-        assert!(solution.summary.converged());
+        assert!(solution.summary().converged());
         let pose = arm.forward(&solution.joints());
         assert!((pose.translation() - target.translation()).norm() < TOLERANCE);
         assert!((pose.rotation() * Vec3::unit(2) - axis).norm() < TOLERANCE);
-        assert!(solution.residuals[0].rotation.unwrap() < TOLERANCE);
+        assert!(solution.residuals()[0].rotation.unwrap() < TOLERANCE);
         pose.rotation()
     });
     assert!((a.inverse() * b).angle() > 1.0);
@@ -103,7 +103,7 @@ fn axis_can_align_an_arbitrary_tool_direction() {
         .goal(goal.weights(2.0, 0.7))
         .solve(&[0.3, -0.7, 0.3, 1.3, -0.5, 0.3, 0.3], &LmOptions::default());
     let pose = arm.forward(&solution.joints());
-    assert!(solution.summary.converged());
+    assert!(solution.summary().converged());
     assert!((pose.translation() - target.translation()).norm() < TOLERANCE);
     assert!((pose.rotation() * local - axis).norm() < TOLERANCE);
 }
@@ -118,10 +118,10 @@ fn look_at_tracks_the_bearing_from_the_moving_origin() {
         .solve(&START, &LmOptions::default());
     let pose = arm.forward(&solution.joints());
     let bearing = (point - pose.translation()).normalized();
-    assert!(solution.summary.converged());
+    assert!(solution.summary().converged());
     assert!((pose.rotation() * local.normalized() - bearing).norm() < TOLERANCE);
-    assert!(solution.residuals[0].rotation.unwrap() < TOLERANCE);
-    assert_eq!(solution.residuals[0].translation, None);
+    assert!(solution.residuals()[0].rotation.unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals()[0].translation, None);
 }
 
 #[test]
@@ -134,10 +134,10 @@ fn displaced_tool_point_reaches_a_world_line() {
         .on_line(arm.end_effector(), local, Line::through(point, axis), 1.0)
         .solve(&START, &LmOptions::default());
     let placed = arm.forward(&solution.joints()) * local;
-    assert!(solution.summary.converged());
+    assert!(solution.summary().converged());
     assert!((placed - point).cross(&axis.normalized()).norm() < TOLERANCE);
-    assert!(solution.residuals[0].translation.unwrap() < TOLERANCE);
-    assert_eq!(solution.residuals[0].rotation, None);
+    assert!(solution.residuals()[0].translation.unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals()[0].rotation, None);
 }
 
 #[test]
@@ -149,10 +149,10 @@ fn displaced_tool_point_reaches_a_world_plane() {
         .on_plane(arm.end_effector(), local, plane, 1.0)
         .solve(&START, &LmOptions::default());
     let placed = arm.forward(&solution.joints()) * local;
-    assert!(solution.summary.converged());
+    assert!(solution.summary().converged());
     assert!((placed[2] - 0.7).abs() < TOLERANCE);
-    assert!(solution.residuals[0].translation.unwrap() < TOLERANCE);
-    assert_eq!(solution.residuals[0].rotation, None);
+    assert!(solution.residuals()[0].translation.unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals()[0].rotation, None);
 }
 
 #[test]
@@ -163,9 +163,9 @@ fn reversed_directions_cost_a_half_turn_and_can_turn_around() {
     let z = Vec3::unit(2);
     for goal in [Goal::axis(tip, Vec3::zeros(), -z), Goal::look_at(tip, z, -z)] {
         let solution = IkProblem::from(&arm).goal(goal).solve(&[0.0], &LmOptions::default());
-        assert_eq!(solution.summary.initial_cost, 0.5 * PI * PI);
-        assert!(solution.summary.converged());
-        assert!((solution.q[0].abs() - PI).abs() < TOLERANCE);
+        assert_eq!(solution.summary().initial_cost, 0.5 * PI * PI);
+        assert!(solution.summary().converged());
+        assert!((solution.q()[0].abs() - PI).abs() < TOLERANCE);
     }
 }
 
@@ -182,7 +182,7 @@ fn undefined_geometric_targets_do_not_report_success() {
     ];
     for goal in goals {
         let solution = IkProblem::from(&arm).goal(goal).solve(&[0.0], &LmOptions::default());
-        assert_eq!(solution.summary.termination, LmTermination::NonFinite);
+        assert_eq!(solution.summary().termination, LmTermination::NonFinite);
         let (t, r) = solution.worst_residual();
         assert!(t.is_nan() || r.is_nan());
     }

@@ -18,7 +18,7 @@ fn an_equality_overrides_the_prior_inside_joint_limits() {
         .constraint(Goal::position(chain.end_effector(), AXIS * 0.5))
         .prior(&[-0.5], 1.0)
         .solve_constrained(&[2.0], &mut AugmentedLagrangian::default());
-    assert!(solution.summary.converged(), "{solution:?}");
+    assert!(solution.summary().converged(), "{solution:?}");
     assert!((solution.joints::<1>()[0] - 0.5).abs() < 1e-10);
     assert!(solution.worst_residual().0 < 1e-10);
 }
@@ -33,9 +33,9 @@ fn a_fixed_joint_cannot_falsely_satisfy_an_impossible_goal() {
         .limit(tip, 0.0, 0.0)
         .constraint(Goal::position(tip, AXIS * 0.5))
         .solve_constrained(&[0.0], &mut solver);
-    assert!(!solution.summary.converged());
-    assert_eq!(solution.summary.violation, 0.5);
-    assert_eq!(solution.q, [0.0]);
+    assert!(!solution.summary().converged());
+    assert_eq!(solution.summary().violation, 0.5);
+    assert_eq!(solution.q(), [0.0]);
 }
 
 #[test]

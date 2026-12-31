@@ -68,14 +68,14 @@ fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> T
         let problem = IkProblem::from(chain).pose(chain.end_effector(), target, 1.0);
 
         let single = problem.solve(&starts[0], &options());
-        assert!(inside(&single.q), "optimization IK left the joint limits");
+        assert!(inside(single.q()), "optimization IK left the joint limits");
         if reached(single.worst_residual()) {
             tally.single += 1;
-            tally.single_iterations += single.summary.iterations;
+            tally.single_iterations += single.summary().iterations;
         }
 
         let best = problem.solve_multistart(&starts, &options());
-        assert!(inside(&best.q), "optimization IK left the joint limits");
+        assert!(inside(best.q()), "optimization IK left the joint limits");
         if reached(best.worst_residual()) {
             tally.multistart += 1;
             let (t, r) = best.worst_residual();
@@ -155,7 +155,7 @@ fn a_prior_selects_the_redundant_solution_closest_to_rest() {
         .solve(&[0.0; 7], &options());
     let (t, r) = solution.worst_residual();
     assert!(Vector([t, r]).max_abs() < 1e-8, "pose residual {t:e}, {r:e}");
-    let distance: f64 = solution.q.iter().zip(&rest).map(|(a, b)| (a - b).abs()).sum();
+    let distance: f64 = solution.q().iter().zip(&rest).map(|(a, b)| (a - b).abs()).sum();
     assert!(distance < 1e-9, "the prior picks the rest configuration itself, off by {distance:e}");
 }
 
@@ -169,11 +169,11 @@ fn wide_joint_limits_preserve_feasible_seeds_and_steps() {
     {
         let problem = IkProblem::from(&slider).limit(joint, a, b);
         let idle = problem.solve(&[1.0], &options());
-        assert!(idle.summary.converged());
-        assert_eq!(idle.q, [1.0]);
+        assert!(idle.summary().converged());
+        assert_eq!(idle.q(), [1.0]);
         let moved = problem.position(joint, x, 1.0).solve(&[0.0], &options());
-        assert!(moved.summary.converged());
-        assert!((moved.q[0] - 1.0).abs() <= options().gradient_tolerance);
+        assert!(moved.summary().converged());
+        assert!((moved.q()[0] - 1.0).abs() <= options().gradient_tolerance);
     }
 }
 
@@ -186,7 +186,7 @@ fn a_target_outside_the_limits_stops_at_the_limit() {
     let solution = IkProblem::from(&arm)
         .position(arm.end_effector(), target.translation(), 1.0)
         .solve(&q, &options());
-    assert!(solution.q[2] >= -0.5, "elbow at {}", solution.q[2]);
+    assert!(solution.q()[2] >= -0.5, "elbow at {}", solution.q()[2]);
 }
 
 /// A toy hand: two wrist joints, then five fingers of one abduction and three flexion joints.
@@ -219,7 +219,7 @@ fn tree_and_chain_pose_goals_preserve_the_same_limits() {
     let chain = IkProblem::from(&arm).pose(tip, target, 1.0).solve(&start, &budget);
     let tree = IkProblem::from(&tree).pose(tip, target, 1.0).solve(&start, &budget);
     assert_eq!(tree, chain);
-    assert!(tree.q.iter().all(|q| q.abs() <= 0.5));
+    assert!(tree.q().iter().all(|q| q.abs() <= 0.5));
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn a_hand_reaches_five_fingertip_targets_at_once() {
     let solution = problem.prior(&rest, 1e-5).solve(&rest, &budget);
     let (t, _) = solution.worst_residual();
     assert!(t < 1e-7, "worst fingertip residual {t:e}");
-    assert_eq!(solution.residuals.len(), 5);
+    assert_eq!(solution.residuals().len(), 5);
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let squared = goals(Loss::Squared).solve(&rest, &options());
     let huber = goals(Loss::Huber(1e-3)).solve(&rest, &options());
     let worst = |s: &liebe_solve::ik::IkSolution<f64>| {
-        liebe::linalg::max_abs(s.residuals[..4].iter().map(|r| r.translation.unwrap()))
+        liebe::linalg::max_abs(s.residuals()[..4].iter().map(|r| r.translation.unwrap()))
     };
     assert!(worst(&huber) < worst(&squared), "{} vs {}", worst(&huber), worst(&squared));
 }
@@ -273,8 +273,8 @@ fn orientation_goals_leave_position_free() {
     let solution = IkProblem::from(&arm)
         .orientation(arm.end_effector(), target, 1.0)
         .solve(&[0.3; 6], &options());
-    assert!(solution.residuals[0].rotation.unwrap() < 1e-9);
-    assert_eq!(solution.residuals[0].translation, None);
+    assert!(solution.residuals()[0].rotation.unwrap() < 1e-9);
+    assert_eq!(solution.residuals()[0].translation, None);
 }
 
 /// How analytic seeds compare with random starts on one arm.
@@ -349,6 +349,21 @@ fn pendulum() -> Chain<f64, 1> {
     Chain::new([Screw::revolute(z, Vec3::zeros())], translation(1.0, 0.0, 0.0))
 }
 
+#[test]
+fn ik_diagnostics_describe_the_joint_values_transferred_to_the_caller() {
+    let arm = pendulum();
+    let solution = IkProblem::from(&arm)
+        .position(arm.end_effector(), Vec3::zeros(), 1.0)
+        .solve(&[0.0], &options());
+    let distance = arm.forward(&solution.joints()).translation().norm();
+    assert_eq!(solution.residuals()[0].translation, Some(distance));
+    assert_eq!(solution.summary().final_cost, 0.5 * distance * distance);
+    let buffer = solution.q().as_ptr();
+    let q = solution.into_q();
+    assert_eq!(q.as_ptr(), buffer);
+    assert_eq!(q, [0.0]);
+}
+
 /// Recorded by the numerics review: with these limits `lower + (upper − lower)` rounds above
 /// `upper`, so a joint folded at the upper limit came back 2 ulp outside it.
 #[test]
@@ -359,7 +374,7 @@ fn a_joint_pushed_past_its_upper_limit_stays_inside_it() {
     let solution = IkProblem::from(&arm)
         .position(arm.end_effector(), Vec3::new(past.cos(), past.sin(), 0.0), 1.0)
         .solve(&[upper], &options());
-    assert!((lower..=upper).contains(&solution.q[0]), "q = {:?}", solution.q);
+    assert!((lower..=upper).contains(&solution.q()[0]), "q = {:?}", solution.q());
 }
 
 #[test]
@@ -375,7 +390,7 @@ fn multistart_ties_keep_the_first_start() {
     let problem = IkProblem::from(&pendulum());
     let starts = (0..64).map(|i| [f64::from(i) - 31.0]);
     let solution = problem.solve_multistart(starts, &options());
-    assert_eq!(solution.q, [-31.0]);
+    assert_eq!(solution.q(), [-31.0]);
 }
 
 #[test]
@@ -383,8 +398,8 @@ fn multistart_keeps_the_first_start_if_all_costs_are_nan() {
     let arm = pendulum();
     let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
     let solution = problem.solve_multistart([[f64::NAN], [-f64::NAN]], &options());
-    assert!(solution.summary.final_cost.is_nan());
-    assert_eq!(solution.q[0].to_bits(), f64::NAN.to_bits());
+    assert!(solution.summary().final_cost.is_nan());
+    assert_eq!(solution.q()[0].to_bits(), f64::NAN.to_bits());
 }
 
 #[test]
@@ -409,7 +424,7 @@ fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
             let expected = starts
                 .iter()
                 .map(|q| problem.solve(q, &options()))
-                .reduce(|a, b| if b.summary.final_cost < a.summary.final_cost { b } else { a })
+                .reduce(|a, b| if b.summary().final_cost < a.summary().final_cost { b } else { a })
                 .unwrap();
             serial += clock.elapsed();
             let clock = Instant::now();
@@ -418,11 +433,11 @@ fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
 
             assert_eq!(actual, expected);
             let bits = |solution: &liebe_solve::ik::IkSolution<f64>| {
-                let goal = solution.residuals[0];
+                let goal = solution.residuals()[0];
                 (
                     solution.joints::<6>().0.map(f64::to_bits),
-                    solution.summary.initial_cost.to_bits(),
-                    solution.summary.final_cost.to_bits(),
+                    solution.summary().initial_cost.to_bits(),
+                    solution.summary().final_cost.to_bits(),
                     goal.translation.map(f64::to_bits),
                     goal.rotation.map(f64::to_bits),
                 )
@@ -443,7 +458,7 @@ fn multistart_ignores_a_start_that_diverges_to_nan() {
     let arm = pendulum();
     let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
     let solution = problem.solve_multistart([[f64::NAN], [0.0]], &options());
-    assert!(solution.q[0].is_finite(), "q = {:?}", solution.q);
+    assert!(solution.q()[0].is_finite(), "q = {:?}", solution.q());
     let (translation, _) = solution.worst_residual();
     assert!(translation < 1e-9, "worst translation residual {translation}");
 }
@@ -480,7 +495,7 @@ fn a_problem_built_from_the_chain_tree_keeps_the_limits() {
     let solution = IkProblem::new(&arm.to_tree())
         .position(arm.end_effector(), target.translation(), 1.0)
         .solve(&q, &options());
-    assert!(solution.q[2] >= -0.5, "elbow at {}", solution.q[2]);
+    assert!(solution.q()[2] >= -0.5, "elbow at {}", solution.q()[2]);
 }
 
 /// `solve` was hardwired to the dense solver; `solve_with` takes any backend and agrees.
@@ -496,8 +511,8 @@ fn ik_can_run_on_a_sparse_linear_solver() {
     let dense = problem.solve(&[0.0; 22], &options);
     let mut lm = LevenbergMarquardt::with_solver(options, SparseLdlt::new());
     let sparse = problem.solve_with(&[0.0; 22], &mut lm);
-    assert_eq!(dense.summary.termination, sparse.summary.termination);
-    for (d, s) in dense.q.iter().zip(&sparse.q) {
+    assert_eq!(dense.summary().termination, sparse.summary().termination);
+    for (d, s) in dense.q().iter().zip(sparse.q()) {
         assert!((d - s).abs() < 1e-8, "{d} vs {s}");
     }
 }

@@ -322,7 +322,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
             problem = problem.limit(joint, value, value);
         }
         let solution = problem.solve_constrained(&q0.0, solver);
-        if !solution.summary.converged() {
+        if !solution.summary().converged() {
             return Err(ClosureError::OpenLoop);
         }
         Ok(solution.joints())

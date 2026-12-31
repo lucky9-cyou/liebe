@@ -24,7 +24,7 @@ fn fixing_the_optimized_last_joint_recovers_the_lm_solution() {
         // On this metre-scale arm the pose budget is ten times the f64
         // LM step tolerance. Inverting the wrist can amplify it in q.
         assert!(translation < 1e-9 && rotation < 1e-9);
-        let q = Vector::from_fn(|i| solution.q[i]);
+        let q = solution.joints();
         let roots = solver.solve_with_limits(&target, q[6], arm.limits());
         assert!(roots.iter().any(|joints| (joints - q).norm() < ANGLE_TOLERANCE));
     }

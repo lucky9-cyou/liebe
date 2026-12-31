@@ -54,6 +54,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `IkSolution` exposes `q()`, `summary()` and `residuals()` by reference. `into_q()` moves out the joint vector. Python properties are unchanged.
 - `AlmOptions.penalty_growth` configures the increase in penalty between outer iterations in Rust and Python. It defaults to ten.
 - `Tree::set_limits` returns a checked result. Tree kinematics now visits each body column and reads the corresponding joint position in one callback.
 - IK solves share an immutable tree and compute the position and derivative of each reflected coordinate together.

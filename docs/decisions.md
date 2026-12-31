@@ -257,7 +257,8 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - `IkProblem` 在关节区间内原样使用坐标。超出限位一个区间宽度以内时按越界距离反射，跨多个周期时分别对坐标和下界取模后相减，避免大坐标吞掉小偏移。仅周期计算用双精度，防止单精度中间量溢出。双精度周期溢出时先按二分之一缩放。关节值和雅可比斜率取同一反射分支。
 - `IkProblem` 与 `ClosedChain` 在构造时取得树的快照，重复求解和各起点用 `Arc<Tree<S>>` 共享它。已有快照可直接传给 `IkProblem::from`。每次更新坐标 `φ` 时同时计算关节值 `q(φ)` 和斜率 `dq/dφ`，所有因子读取同一份结果。间距目标在两端位姿相同时为残差和雅可比复用最近一次距离查询，每个起点独立保存。
 - `IkProblem::solve_multistart` 启用 `rayon` 时并行求解，关闭时顺序求解。非 NaN 代价优先，再按代价从小到大、输入序号从小到大选解，全为 NaN 时保留第一个结果。起点元素须满足 `Send`，距离查询须满足 `Send + Sync`。
-- Rust 和 Python 的 `IkSolution.residuals` 按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。向量残差用 `scaled_norm` 计算长度，避免平方溢出或下溢改变报告值。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
+- Rust 的 `IkSolution` 用 `q()`、`residuals()` 和 `summary()` 只读借出同一解的关节坐标、残差和求解报告。需要接管关节向量时，`into_q()` 消耗结果并移交原缓冲区。Python 保留 `q`、`residuals` 和 `summary` 属性。
+- 两种接口都按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。向量残差用 `scaled_norm` 计算长度，避免平方溢出或下溢改变报告值。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
 - 可选的 `liebe_solve::parry` 适配器用 `parry_pose` 导出位姿，用 `se3_from_parry` 和 `vec3_from_parry` 导入位姿和向量。转换时在 `[w, x, y, z]` 和 `[x, y, z, w]` 之间重排四元数分量。
 - `Goal` 的权重乘在残差上，代价按权重平方缩放。`Problem::add_constraint` 登记必须为零的 `Constraint`。IK 用 `constraint` 配合 `solve_constrained`，例如以双手相对位姿为硬约束，箱子位姿为软目标。约束权重须正且有限，影响可行性判定的尺度，不能使用鲁棒核。普通 `LevenbergMarquardt::solve` 对含硬约束的问题会 panic。
 - `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。报告的 `final_cost` 为原始目标，`violation` 为约束违反量。

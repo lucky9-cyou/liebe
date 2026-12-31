@@ -29,10 +29,10 @@ fn both_hands_track_a_box_without_changing_the_grasp() {
             .pose(left, target * left_from_box.inverse(), 1.0)
             .relative(left, right, left_from_right, 1.0)
             .solve(&q, &options);
-        assert!(solution.summary.converged());
-        assert!(solution.residuals[1].translation.unwrap() < 1e-9);
-        assert!(solution.residuals[1].rotation.unwrap() < 1e-9);
-        q = solution.q;
+        assert!(solution.summary().converged());
+        assert!(solution.residuals()[1].translation.unwrap() < 1e-9);
+        assert!(solution.residuals()[1].rotation.unwrap() < 1e-9);
+        q = solution.into_q();
         let hands = tree.forward(&q);
         for (hand, grip) in [(left, left_from_box), (right, right_from_box)] {
             let actual = hands[hand.index()] * grip;
@@ -85,10 +85,10 @@ fn multistart_matches_serial_for_mixed_geometric_goals() {
     let expected = starts
         .iter()
         .map(|start| problem.solve(start, &options))
-        .min_by(|a, b| a.summary.final_cost.total_cmp(&b.summary.final_cost))
+        .min_by(|a, b| a.summary().final_cost.total_cmp(&b.summary().final_cost))
         .unwrap();
     let actual = problem.solve_multistart(starts, &options);
-    assert!(actual.summary.converged());
+    assert!(actual.summary().converged());
     assert_eq!(actual, expected);
     assert_eq!(
         actual.joints::<14>().0.map(f64::to_bits),

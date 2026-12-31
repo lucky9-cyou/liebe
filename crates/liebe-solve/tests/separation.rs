@@ -34,7 +34,7 @@ fn starts() -> Vec<[f64; 7]> {
 }
 
 fn forearm_pose(arm: &Chain<f64, 7>, solution: &IkSolution<f64>) -> Se3<f64> {
-    arm.to_tree().forward(&solution.q)[FOREARM]
+    arm.to_tree().forward(solution.q())[FOREARM]
 }
 
 /// Solves without the obstacle, builds it around the free solution's forearm midpoint
@@ -62,7 +62,7 @@ fn avoid<Q: DistanceQuery<f64> + Send + Sync + 'static>(obstacle: impl Fn(Vec3<f
     let (translation, rotation) = constrained.worst_residual();
     assert!(translation < 1e-6 && rotation < 1e-6, "{constrained:?}");
     assert!(distance(&constrained) >= MARGIN - 1e-6, "clearance {}", distance(&constrained));
-    let reported = constrained.residuals[1].distance.unwrap();
+    let reported = constrained.residuals()[1].distance.unwrap();
     assert!((reported - distance(&constrained)).abs() < 1e-12);
 }
 

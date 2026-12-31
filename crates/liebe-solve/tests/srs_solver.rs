@@ -29,7 +29,7 @@ fn analytic_swivel_recovers_the_configuration_chosen_by_lm() {
         let solution = problem.solve(&start, &Default::default());
         let (translation, rotation) = solution.worst_residual();
         assert!(translation < 1e-9 && rotation < 1e-9);
-        let q = Vector::from_fn(|i| solution.q[i]);
+        let q = solution.joints();
         assert!(recovered(&solver, &target, q));
     }
 }

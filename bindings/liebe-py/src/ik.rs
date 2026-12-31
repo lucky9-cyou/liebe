@@ -366,15 +366,16 @@ fn outer_summary(summary: AlmSummary<f64>) -> OuterSummary {
 type GoalResidual = (Option<f64>, Option<f64>, Option<f64>);
 type Solution<'py, Report> = (Bound<'py, PyArray1<f64>>, Report, Vec<GoalResidual>, (f64, f64));
 
-fn report<'py, S, R>(
+fn report<'py, S: Copy, R>(
     py: Python<'py>,
     solution: IkSolution<f64, S>,
-    summary: impl FnOnce(S) -> R,
+    convert_summary: impl FnOnce(S) -> R,
 ) -> Solution<'py, R> {
+    let summary = convert_summary(*solution.summary());
     let worst = solution.worst_residual();
     let residuals =
-        solution.residuals.iter().map(|r| (r.translation, r.rotation, r.distance)).collect();
-    (solution.q.into_pyarray(py), summary(solution.summary), residuals, worst)
+        solution.residuals().iter().map(|r| (r.translation, r.rotation, r.distance)).collect();
+    (solution.into_q().into_pyarray(py), summary, residuals, worst)
 }
 
 /// Closed-form starts moved by whole turns into the chain's joint ranges when possible.

@@ -87,8 +87,8 @@ fn four_bar_assembles_from_one_actuator_and_solves_inverse_kinematics() {
         .ik()
         .position(coupler, target, 1.0)
         .solve_constrained(&q.0, &mut AugmentedLagrangian::default());
-    assert!(result.summary.converged(), "{:?}", result.summary);
-    assert!(result.summary.violation < 1e-10);
+    assert!(result.summary().converged(), "{:?}", result.summary());
+    assert!(result.summary().violation < 1e-10);
     assert!((result.joints::<3>() - DRIVE * 0.25).norm() < 1e-9);
 }
 
@@ -219,7 +219,7 @@ fn ankle_assembly_inverse_and_rate_maps_agree_with_rod_geometry() {
         .ik()
         .orientation(foot, pose, 1.0)
         .solve_constrained(&[0.0; 4], &mut AugmentedLagrangian::default());
-    assert!(result.summary.converged(), "{:?}", result.summary);
+    assert!(result.summary().converged(), "{:?}", result.summary());
     assert!((result.joints::<4>() - q).norm() < 1e-9);
     let t = ankle.actuation(&q, [roll, foot]).unwrap();
     let numeric = central_difference(|delta| coordinates(angles + delta), H);
@@ -263,7 +263,7 @@ fn a_weld_and_a_scaled_relative_goal_give_identical_solutions() {
     let relative = IkProblem::new(&tree)
         .constraint(Goal::relative(a, b, a_from_b).weights(0.5, 1.0))
         .solve_constrained(&start.0, &mut solver);
-    assert!(relative.summary.converged());
+    assert!(relative.summary().converged());
     assert_eq!(chain.ik().solve_constrained(&start.0, &mut solver), relative);
     assert_eq!(chain.assemble_with(&start, [], &mut solver).unwrap(), relative.joints());
 }
@@ -455,8 +455,8 @@ fn rod_length_residual_stays_finite_across_scales() {
         let mechanism = perpendicular_slides(length);
         let solution =
             mechanism.ik().solve_constrained(&[0.0; 2], &mut AugmentedLagrangian::default());
-        assert!(solution.summary.converged(), "{solution:?}");
-        assert_eq!(solution.residuals[0].translation, Some(0.0));
+        assert!(solution.summary().converged(), "{solution:?}");
+        assert_eq!(solution.residuals()[0].translation, Some(0.0));
     }
 }
 
@@ -546,8 +546,8 @@ fn a_weld_reports_the_unscaled_gap_across_length_units() {
         let gap = length * 1e-20;
         let solution =
             chain.ik().solve_constrained(&[0.0, gap], &mut AugmentedLagrangian::default());
-        assert!(solution.summary.converged(), "{solution:?}");
-        assert_eq!(solution.residuals[0].translation, Some(gap));
+        assert!(solution.summary().converged(), "{solution:?}");
+        assert_eq!(solution.residuals()[0].translation, Some(gap));
     }
 }
 
@@ -635,8 +635,8 @@ fn a_small_gradient_does_not_hide_a_dead_centre_gap_in_constrained_ik() {
     let mut solver = AugmentedLagrangian::default();
     let solution =
         linkage.ik().limit(crank, t, t).solve_constrained(&[t, -t + 0.05, t + 0.05], &mut solver);
-    assert!(solution.summary.converged(), "{:?}", solution.summary);
-    assert!(solution.summary.violation <= solver.options.constraint_tolerance);
+    assert!(solution.summary().converged(), "{:?}", solution.summary());
+    assert!(solution.summary().violation <= solver.options.constraint_tolerance);
 }
 
 #[test]
