@@ -76,7 +76,7 @@ impl<S: Scalar> Branch<S> {
     }
 
     /// Calls `f(variable, J_b,j q'_j)` for every joint on the branch.
-    fn for_each_column(
+    pub(super) fn for_each_column(
         &self,
         x: &Values<S>,
         mut f: impl FnMut(VarId<Coordinate<S>>, Vector<S, 6>),
@@ -264,7 +264,7 @@ impl<S: Scalar> SeparationFactor<S> {
 
 /// The variables of both branches, each once: all of `a`'s, then `b`'s past their shared
 /// ancestors.
-pub(crate) struct PairKeys<'a, S: Scalar>(&'a Branch<S>, &'a Branch<S>);
+pub(crate) struct PairKeys<'a, S: Scalar>(pub(super) &'a Branch<S>, pub(super) &'a Branch<S>);
 
 impl<S: Scalar> Keys for PairKeys<'_, S> {
     fn for_each_key(self, mut f: impl FnMut(Key)) {

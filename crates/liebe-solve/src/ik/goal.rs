@@ -44,6 +44,7 @@ impl From<JointId> for Anchor {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Target<S: Scalar> {
     Pose(JointId, Se3<S>),
+    Join(JointId, JointId, super::closed::Connection<S>),
     Position(JointId, Vec3<S>),
     Orientation(JointId, So3<S>),
     Axis { link: JointId, local: Vec3<S>, point: Vec3<S>, axis: Vec3<S> },
@@ -175,7 +176,7 @@ impl<S: Scalar> Goal<S> {
         Self { term: Term::Objective(loss), ..self }
     }
 
-    const fn new(target: Target<S>) -> Self {
+    pub(super) const fn new(target: Target<S>) -> Self {
         Self {
             target,
             translation_weight: S::ONE,
@@ -209,6 +210,7 @@ impl<S: Scalar> Target<S> {
             | Self::OnLine(link, _, _)
             | Self::OnPlane(link, _, _) => (Some(*link), None),
             Self::Relative { a, b, .. } => (Some(*a), Some(*b)),
+            Self::Join(a, b, _) => (Some(*a), Some(*b)),
             Self::Separation { a, b, .. } => (link(*a), link(*b)),
         };
         first.into_iter().chain(second)
@@ -255,6 +257,10 @@ impl<S: Scalar> Target<S> {
                 let (Vector([distance]), _) = task::on_plane(&poses[link.index()], *local, *plane);
                 GoalResidual { translation: Some(distance.abs()), ..none }
             }
+            Self::Join(a, b, connection) => GoalResidual {
+                translation: Some(connection.error(&poses[a.index()], &poses[b.index()])),
+                ..none
+            },
             Self::Separation { a, b, query, .. } => {
                 let at = |anchor: &Anchor| match anchor {
                     Anchor::World => Se3::IDENTITY,

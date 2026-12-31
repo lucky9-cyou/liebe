@@ -409,6 +409,7 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &G
             },
             goal.term,
         ),
+        Target::Join(a, b, connection) => connection.add(problem, branch(a), branch(b)),
         Target::Separation { a, b, query, margin } => problem.add_term(
             SeparationFactor {
                 a: Branch::of(model.clone(), a),

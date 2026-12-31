@@ -26,6 +26,7 @@
 //! combines the body Jacobian with `J_r⁻¹` and the joint chart slope.
 
 mod chart;
+pub mod closed;
 mod factors;
 mod framed;
 mod general;
