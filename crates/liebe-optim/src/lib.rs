@@ -8,6 +8,7 @@
 //!   [`DenseLdlt`] (default, small problems), [`SparseLdlt`] (block-sparse,
 //!   no dependencies) or, with the `faer` feature, `FaerCholesky` (AMD
 //!   ordering). The block [`Pattern`] of `H` is computed once per solve.
+//! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
 //!
 //! ```
 //! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
@@ -39,6 +40,7 @@ pub mod check;
 mod factor;
 #[cfg(feature = "faer")]
 mod faer_cholesky;
+pub mod fit;
 mod linear;
 mod lm;
 mod loss;
@@ -51,6 +53,7 @@ mod values;
 pub use factor::{Factor, Jacobians, Keys};
 #[cfg(feature = "faer")]
 pub use faer_cholesky::FaerCholesky;
+pub use fit::{SplineFitter, SplineGroup, SplitSe3Fitter};
 pub use linear::{
     Block, DenseLdlt, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite,
     SymmetricMatrix,

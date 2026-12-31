@@ -2,9 +2,10 @@
 
 use alloc::vec::Vec;
 
-use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Matrix, Scalar, Vector};
+use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Vector};
 
-use crate::basis::Basis;
+use crate::knots::{Knot, Knots};
+use crate::segment::{Linearization, MotionLinearization, Sample, Segment};
 
 /// A `C²` trajectory `T(t)` on the Lie group `G`.
 ///
@@ -26,41 +27,9 @@ use crate::basis::Basis;
 /// motor needs no alignment: the logarithm already picks the short way round.
 #[derive(Clone, Debug)]
 pub struct CubicSpline<G: LieGroup<DOF>, const DOF: usize> {
-    start: G::Scalar,
-    step: G::Scalar,
+    knots: Knots<G::Scalar>,
     points: Vec<G>,
     increments: Vec<Vector<G::Scalar, DOF>>,
-}
-
-/// Pose, body velocity `ξ_b = (T⁻¹Ṫ)^∨` and body acceleration `ξ̇_b` at one instant.
-#[derive(Clone, Copy, Debug)]
-pub struct Sample<G: LieGroup<DOF>, const DOF: usize> {
-    /// `T(t)`.
-    pub pose: G,
-    /// `ξ_b(t)`.
-    pub velocity: Vector<G::Scalar, DOF>,
-    /// `ξ̇_b(t)`.
-    pub acceleration: Vector<G::Scalar, DOF>,
-}
-
-/// The pose at one instant with its Jacobians under right perturbation.
-///
-/// Perturbing the control points as `Tₖ ↦ Tₖ·exp(δₖ)` moves the pose to
-/// `T·exp(Σₖ jacobians[k] δ_{first+k})` to first order.
-#[derive(Clone, Copy, Debug)]
-pub struct Linearization<G: LieGroup<DOF>, const DOF: usize> {
-    /// `T(t)`.
-    pub pose: G,
-    /// Index of the first of the four control points `T(t)` depends on.
-    pub first: usize,
-    /// `∂T/∂δ_{first+k}` for `k = 0..4`.
-    pub jacobians: [Matrix<G::Scalar, DOF, DOF>; 4],
-}
-
-/// The segment holding `t` and the parameter `u ∈ [0, 1]` inside it.
-struct Knot<S> {
-    segment: usize,
-    u: S,
 }
 
 impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
@@ -70,28 +39,42 @@ impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
     ///
     /// If there are fewer than four control points or `step` is not positive.
     pub fn new(start: G::Scalar, step: G::Scalar, points: Vec<G>) -> Self {
-        assert!(points.len() >= 4, "a cubic spline needs at least four control points");
-        assert!(step > G::Scalar::ZERO, "knot spacing must be positive");
+        Self::on(Knots::new(start, step, points.len()), points)
+    }
+
+    /// The spline on `knots` through `points`.
+    ///
+    /// # Panics
+    ///
+    /// If `points.len()` differs from `knots.count()`.
+    pub fn on(knots: Knots<G::Scalar>, points: Vec<G>) -> Self {
+        assert_eq!(points.len(), knots.count(), "one control point per knot");
         let increments = points.windows(2).map(|pair| pair[1].boxminus(&pair[0])).collect();
-        Self { start, step, points, increments }
+        Self { knots, points, increments }
+    }
+
+    /// The knot vector.
+    #[inline]
+    pub const fn knots(&self) -> Knots<G::Scalar> {
+        self.knots
     }
 
     /// The first instant of the domain.
     #[inline]
     pub const fn start(&self) -> G::Scalar {
-        self.start
+        self.knots.start()
     }
 
     /// The last instant of the domain, `start + (n − 3)·step`.
     #[inline]
     pub fn end(&self) -> G::Scalar {
-        self.start + self.step * G::Scalar::lit(self.segments() as f64)
+        self.knots.end()
     }
 
     /// The knot spacing `Δt`.
     #[inline]
     pub const fn step(&self) -> G::Scalar {
-        self.step
+        self.knots.step()
     }
 
     /// The control points.
@@ -111,107 +94,47 @@ impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
         }
     }
 
+    /// The segment holding `t` and the parameter inside it.
+    #[inline]
+    pub fn segment(&self, t: G::Scalar) -> (Segment<G, DOF>, G::Scalar) {
+        let Knot { segment, u } = self.knots.locate(t);
+        let omegas =
+            [self.increments[segment], self.increments[segment + 1], self.increments[segment + 2]];
+        (Segment::from_increments(segment, self.points[segment], omegas), u)
+    }
+
     /// `T(t)`.
     #[inline]
     pub fn evaluate(&self, t: G::Scalar) -> G {
-        let Knot { segment, u } = self.locate(t);
-        let basis = Basis::at(u, self.step);
-        let omegas = self.omegas(segment);
-        (0..3).fold(self.points[segment], |pose, j| pose * G::exp(omegas[j] * basis.value[j]))
-    }
-
-    /// Segment containing `t` (clamped to the domain).
-    #[inline(always)]
-    fn locate(&self, t: G::Scalar) -> Knot<G::Scalar> {
-        debug_assert!(
-            t >= self.start && t <= self.end(),
-            "t = {t:?} outside [{:?}, {:?}]",
-            self.start,
-            self.end()
-        );
-        let s = ((t - self.start) / self.step).max(G::Scalar::ZERO);
-        // The saturating cast floors non-negative values; `min` keeps `t = end` in the last segment.
-        let segment = (s.to_f64() as usize).min(self.segments() - 1);
-        let u = (s - G::Scalar::lit(segment as f64)).min(G::Scalar::ONE);
-        Knot { segment, u }
-    }
-
-    /// The increments `Ω₁, Ω₂, Ω₃` of `segment`.
-    #[inline(always)]
-    fn omegas(&self, segment: usize) -> [Vector<G::Scalar, DOF>; 3] {
-        [self.increments[segment], self.increments[segment + 1], self.increments[segment + 2]]
-    }
-
-    #[inline(always)]
-    const fn segments(&self) -> usize {
-        self.points.len() - 3
+        let (segment, u) = self.segment(t);
+        segment.evaluate(u)
     }
 }
 
 impl<G: LieAlgebra<DOF>, const DOF: usize> CubicSpline<G, DOF> {
-    /// Pose, body velocity and body acceleration at `t`.
-    ///
-    /// With `Aⱼ = exp(B̃ⱼΩⱼ)`, `ηⱼ = B̃ⱼ'Ωⱼ` and `η̇ⱼ = B̃ⱼ''Ωⱼ`, starting from zero:
-    ///
-    /// ```text
-    /// ξ⁽ʲ⁾ = Ad(Aⱼ⁻¹) ξ⁽ʲ⁻¹⁾ + ηⱼ
-    /// ξ̇⁽ʲ⁾ = Ad(Aⱼ⁻¹) ξ̇⁽ʲ⁻¹⁾ + η̇ⱼ + ad(ξ⁽ʲ⁾) ηⱼ
-    /// ```
+    /// Pose, body velocity and body acceleration at `t`; see [`Segment::sample`].
     #[inline]
     pub fn sample(&self, t: G::Scalar) -> Sample<G, DOF> {
-        let Knot { segment, u } = self.locate(t);
-        let basis = Basis::at(u, self.step);
-        let omegas = self.omegas(segment);
-        let mut sample = Sample {
-            pose: self.points[segment],
-            velocity: Vector::zeros(),
-            acceleration: Vector::zeros(),
-        };
-        for j in 0..3 {
-            let omega = omegas[j];
-            let a = G::exp(omega * basis.value[j]);
-            let (eta, eta_dot) = (omega * basis.rate[j], omega * basis.curvature[j]);
-            let transport = a.inverse().adjoint();
-            sample.velocity = transport * sample.velocity + eta;
-            sample.acceleration =
-                transport * sample.acceleration + eta_dot + G::ad(sample.velocity) * eta;
-            sample.pose = sample.pose * a;
-        }
-        sample
+        let (segment, u) = self.segment(t);
+        segment.sample(u, self.step())
     }
 }
 
 impl<G: LieJacobian<DOF>, const DOF: usize> CubicSpline<G, DOF> {
-    /// `T(t)` and its Jacobians with respect to the four control points it depends on.
-    ///
-    /// With suffix transports `Pⱼ = Ad((Aⱼ₊₁⋯A₃)⁻¹)` and `Dⱼ = B̃ⱼ Pⱼ J_r(B̃ⱼΩⱼ)`, and
-    /// since `Ωⱼ` moves by `J_r⁻¹(Ωⱼ)δ` under its head and by `−J_l⁻¹(Ωⱼ)δ` under its tail:
-    ///
-    /// ```text
-    /// ∂T/∂δ₀ = P₀ − D₁J_l⁻¹(Ω₁)
-    /// ∂T/∂δⱼ = DⱼJ_r⁻¹(Ωⱼ) − Dⱼ₊₁J_l⁻¹(Ωⱼ₊₁)    (j = 1, 2)
-    /// ∂T/∂δ₃ = D₃J_r⁻¹(Ω₃)
-    /// ```
+    /// `T(t)` and its control-point Jacobians; see [`Segment::linearize`].
+    #[inline]
     pub fn linearize(&self, t: G::Scalar) -> Linearization<G, DOF> {
-        let Knot { segment, u } = self.locate(t);
-        let basis = Basis::at(u, self.step);
-        let omegas = self.omegas(segment);
-        let scaled: [_; 3] = core::array::from_fn(|j| omegas[j] * basis.value[j]);
-        let a = scaled.map(G::exp);
+        let (segment, u) = self.segment(t);
+        segment.linearize(u)
+    }
+}
 
-        let mut transports = [Matrix::identity(); 4];
-        for j in (0..3).rev() {
-            transports[j] = transports[j + 1] * a[j].inverse().adjoint();
-        }
-
-        let mut jacobians = [transports[0], Matrix::zeros(), Matrix::zeros(), Matrix::zeros()];
-        for j in 0..3 {
-            let d = transports[j + 1] * G::right_jacobian(scaled[j]) * basis.value[j];
-            jacobians[j] -= d * G::left_jacobian_inv(omegas[j]);
-            jacobians[j + 1] += d * G::right_jacobian_inv(omegas[j]);
-        }
-
-        let pose = a.iter().fold(self.points[segment], |pose, &a| pose * a);
-        Linearization { pose, first: segment, jacobians }
+impl<G: LieAlgebra<DOF> + LieJacobian<DOF>, const DOF: usize> CubicSpline<G, DOF> {
+    /// Body velocity and acceleration at `t` with their control-point Jacobians;
+    /// see [`Segment::linearize_motion`].
+    #[inline]
+    pub fn linearize_motion(&self, t: G::Scalar) -> MotionLinearization<G, DOF> {
+        let (segment, u) = self.segment(t);
+        segment.linearize_motion(u, self.step())
     }
 }

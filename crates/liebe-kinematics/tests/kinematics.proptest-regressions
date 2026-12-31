@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e048b3b9cb5d2b363ae01be4fd081a09ff52e7a1228727eef5d4d1773b428c13 # shrinks to q = Vector([0.0, 1.2585988558394816, 0.501924879443343, -0.7193925769412262, -1.044950558262769, 0.0]), noise = Vector([0.37704645363973005, 0.0, -0.3758028371077612, 0.17571071418759635, 0.0, 0.0])
