@@ -4,9 +4,9 @@
 pub mod robots;
 
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
-use liebe::{LieGroup, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem};
-use liebe_solve::{LevenbergMarquardt, LmOptions, Loss, SparseLdlt};
+use liebe_solve::{LevenbergMarquardt, LmOptions, LmTermination, Loss, SparseLdlt};
 use robots::{arm7, ur5};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
@@ -400,6 +400,55 @@ fn multistart_keeps_the_first_start_if_all_costs_are_nan() {
     let solution = problem.solve_multistart([[f64::NAN], [-f64::NAN]], &options());
     assert!(solution.summary().final_cost.is_nan());
     assert_eq!(solution.q()[0].to_bits(), f64::NAN.to_bits());
+}
+
+/// With orthogonal slides and λ = 1, LM moves halfway to (6, −1) before reflection.
+/// Starting at x = 4 is closer but overshoots the limit and folds back to x = 3.
+/// The two middle starts tie at x = 4. Their input order selects y = 1/2 over −5/2.
+#[test]
+fn multistart_replays_the_winning_step_bit_for_bit() {
+    fn result<S: Scalar>() -> [S; 5] {
+        let slides = [0, 1].map(|i| Screw::prismatic(Vec3::<S>::unit(i)));
+        let arm = Chain::new(slides, Se3::IDENTITY)
+            .with_limits(Vector([S::ZERO, S::lit(-8.0)]), Vector([S::lit(4.0), S::lit(8.0)]));
+        let target = Vec3::new(S::lit(6.0), -S::ONE, S::ZERO);
+        let problem = IkProblem::from(&arm).position(arm.end_effector(), target, S::ONE);
+        let starts = [[4.0, 2.0], [2.0, 2.0], [2.0, -4.0], [0.0, 2.0]].map(|q| q.map(S::lit));
+        let options =
+            LmOptions { max_iterations: 1, initial_lambda: S::ONE, ..LmOptions::default() };
+        let solution = problem.solve_multistart(starts, &options);
+        let [x, y] = solution.joints::<2>().0;
+        let summary = solution.summary();
+        assert_eq!(summary.termination, LmTermination::MaxIterations);
+        assert_eq!((summary.iterations, summary.successful_steps), (1, 1));
+        let [error] = solution.residuals() else { panic!("one position goal") };
+        assert_eq!(error.rotation, None);
+        assert_eq!(error.distance, None);
+        [x, y, summary.initial_cost, summary.final_cost, error.translation.unwrap()]
+    }
+
+    // The winning residual goes from (−4, 3) to (−2, 3/2). All five numbers
+    // (4, 1/2, 25/2, 25/8, 5/2) are exact in both precisions on every platform.
+    let replay = || {
+        assert_eq!(
+            result::<f32>().map(f32::to_bits),
+            [0x4080_0000, 0x3f00_0000, 0x4148_0000, 0x4048_0000, 0x4020_0000]
+        );
+        assert_eq!(
+            result::<f64>().map(f64::to_bits),
+            [
+                0x4010_0000_0000_0000,
+                0x3fe0_0000_0000_0000,
+                0x4029_0000_0000_0000,
+                0x4009_0000_0000_0000,
+                0x4004_0000_0000_0000,
+            ]
+        );
+    };
+    #[cfg(feature = "rayon")]
+    rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap().install(replay);
+    #[cfg(not(feature = "rayon"))]
+    replay();
 }
 
 #[test]

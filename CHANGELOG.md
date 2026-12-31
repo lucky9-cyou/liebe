@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- CI runs `cargo test -p liebe-solve --no-default-features`. Frozen reference bits check the actual serial and parallel multistart paths.
 - Two scalar pin regressions check ALM's five-iteration budget and signed multiplier against the analytic solution.
 - `So3::normalized` and `Sim3::normalized` restore a unit rotor. Python exposes `so3.normalize` and `sim3.normalize`. Coefficient order remains `[w, x, y, z]`.
 - Use `linalg::Cholesky` and `linalg::PivotedLdlt` for fixed-size systems. Filtering, kinematics and dynamics share these factorizations.

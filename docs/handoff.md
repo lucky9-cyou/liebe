@@ -95,6 +95,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-features
 cargo test -p liebe-solve                                               # 不开 faer
+cargo test -p liebe-solve --no-default-features                         # 串行多起点与同伦路径
 cargo build -p liebe-core --no-default-features --features libm
 cargo build -p liebe      --no-default-features --features libm
 cargo bench --workspace --no-run
