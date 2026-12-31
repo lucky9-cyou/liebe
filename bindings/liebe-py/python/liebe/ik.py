@@ -32,6 +32,8 @@ _Array = NDArray[np.float64]
 class AlmOptions(NamedTuple):
     """Augmented Lagrangian controls for hard equalities.
 
+    The starting penalty is at least ``initial_penalty``. It scales with the
+    ratio of objective to equality curvature on the free coordinates.
     Increase the penalty tenfold when the largest absolute constraint
     component exceeds ``reduction_ratio`` times its previous value.
     """

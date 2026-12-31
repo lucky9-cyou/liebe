@@ -245,6 +245,15 @@ def test_hard_relative_pose_preserves_spacing_despite_conflicting_soft_goals():
     assert result.summary.inner.final_cost > result.summary.final_cost
 
 
+def test_stiff_goal_reaches_a_hard_position_with_half_the_default_outer_budget():
+    chain = Chain([Screw.prismatic(X)], IDENTITY)
+    problem = ik.IkProblem(chain).position(0, 5 * X, 1e6).constraint(ik.Goal.position(0, X))
+    outer = ik.AlmOptions(max_iterations=ik.AlmOptions().max_iterations // 2)
+    result = problem.solve_constrained([0], outer=outer)
+    assert result.summary.converged()
+    np.testing.assert_allclose(result.q, [1.0], rtol=0, atol=outer.constraint_tolerance)
+
+
 def test_infeasible_constraints_keep_their_violation_in_the_outer_report():
     chain = Chain([Screw.prismatic(X)], IDENTITY)
     problem = ik.IkProblem(chain).limit(0, 0, 0).constraint(ik.Goal.position(0, X))

@@ -54,7 +54,8 @@ pub struct AlmOptions<S> {
     pub max_iterations: usize,
     /// Feasibility threshold on `‖c(x)‖∞`, positive and finite.
     pub constraint_tolerance: S,
-    /// First penalty `μ`, positive and finite.
+    /// Positive finite floor for `μ`. Multiplied by the ratio of objective to
+    /// constraint curvature when that ratio exceeds one at the starting point.
     pub initial_penalty: S,
     /// Fraction in `(0, 1)`. Multiply `μ` by ten when violation exceeds this fraction of its previous value.
     pub reduction_ratio: S,
@@ -115,6 +116,11 @@ impl<S> AlmSummary<S> {
 /// adds only the constant `‖λ‖²/(2μ)` to the augmented Lagrangian. The shift
 /// leaves the constraint Jacobians and the sparse block pattern unchanged.
 ///
+/// At the initial point the penalty is `initial_penalty · max(1, tr(JᵀWJ) / tr(CᵀC))`.
+/// Here `J` and `C` are the objective and equality Jacobians on free variables,
+/// and `W` contains the robust loss weights. If `C = 0`, use the floor directly.
+/// The feasibility threshold always applies to the original constraint units.
+///
 /// With only hard equalities, the first inner solve minimizes the norm of
 /// their unshifted residuals. It checks feasibility directly before using
 /// step or gradient tolerances, since near a singularity the gradient can
@@ -172,10 +178,10 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
         assert!(o.initial_penalty > S::ZERO && o.initial_penalty.is_finite());
         assert!(o.reduction_ratio > S::ZERO && o.reduction_ratio < S::ONE);
 
-        let initial_cost = problem.cost();
+        let (initial_cost, scale) = problem.initial_cost_and_scale();
         let mut lambda = vec![S::ZERO; problem.constraint_dim()];
         let mut c = vec![S::ZERO; lambda.len()];
-        let mut mu = o.initial_penalty;
+        let mut mu = o.initial_penalty * scale;
         let mut previous = violation(problem, &mut c);
         let mut iterations = 0;
         // Only the first pure feasibility solve has residuals exactly c(x).

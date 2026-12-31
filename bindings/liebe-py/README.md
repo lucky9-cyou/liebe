@@ -305,9 +305,12 @@ alignment, look-at targets and local points on PGA lines or planes.
 capsules. Use `None` for the world anchor. A soft goal accepts
 `.weights(translation, rotation)` and `.loss(("huber", scale))` or
 `.loss(("cauchy", scale))`. Weights multiply residuals before the loss.
-Hard goals require positive weights and squared loss. `solution.errors`
-lists unweighted measurements in insertion order. Check those values even
-when `solution.summary.converged()` is true, as goals may conflict.
+Hard goals require positive weights and squared loss. `AlmOptions.initial_penalty`
+sets the minimum penalty. The solver raises it by the ratio of the squared
+objective and equality Jacobian norms when this ratio exceeds one. Feasibility
+is measured in the weighted goal units. `solution.errors` lists unweighted
+measurements in insertion order. Check those values even when
+`solution.summary.converged()` is true, as goals may conflict.
 
 ## Differentiate a rotation loss
 

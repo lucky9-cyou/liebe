@@ -287,3 +287,66 @@ fn multiplier_updates_reuse_progress_at_the_rounding_limit() {
     assert!(summary.converged(), "{summary:?}");
     assert!(problem[x][0].abs() < 1e-10);
 }
+
+/// `a x - b`, for testing independent changes of residual units.
+struct Affine<S>(VarId<Vector<S, 1>>, S, S);
+
+impl<S: Scalar> Constraint<S, 1> for Affine<S> {
+    fn keys(&self) -> impl Keys {
+        self.0
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
+        Vector([self.1 * x[self.0][0] - self.2])
+    }
+
+    fn jacobians(&self, _: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
+        j.set(self.0, Matrix([[self.1]]));
+    }
+}
+
+#[test]
+fn stiff_objective_reaches_feasibility_before_the_outer_budget() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0_f64]));
+    problem.add_factor(Affine(x, 1e6, 1e12).into_factor());
+    problem.add_constraint(Pin(x, Vector([-3.0])));
+    let mut solver = AugmentedLagrangian::default();
+    let summary = solver.solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!((problem[x][0] + 3.0).abs() <= solver.options.constraint_tolerance);
+}
+
+#[test]
+fn changing_residual_units_does_not_consume_the_outer_budget() {
+    for (objective, constraint) in [(1.0_f64, 1.0), (1e6, 1.0), (1.0, 1e-8)] {
+        let mut problem = Problem::new();
+        let x = problem.add_variable(Vector([0.0]));
+        problem.add_factor(Affine(x, objective, 5.0 * objective).into_factor());
+        problem.add_constraint(Affine(x, constraint, constraint));
+        let mut solver = AugmentedLagrangian::default();
+        solver.options.max_iterations /= 2;
+        let summary = solver.solve(&mut problem);
+        assert!(summary.converged(), "{objective}/{constraint}: {summary:?}");
+        assert!(summary.violation <= solver.options.constraint_tolerance);
+    }
+}
+
+#[test]
+fn starting_penalty_uses_robust_weights_and_excludes_fixed_columns() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0_f64]));
+    let fixed = problem.add_variable(Vector([0.0]));
+    problem.fix(fixed);
+    problem.add_robust_factor(Affine(x, 4.0, 4.0).into_factor(), Loss::Huber(1.0));
+    problem.add_factor(Affine(fixed, 1e6, 0.0).into_factor());
+    problem.add_constraint(Pin(x, Vector([1.0])));
+    problem.add_constraint(Affine(fixed, 1e3, 0.0));
+
+    let mut solver = AugmentedLagrangian::default();
+    solver.options.max_iterations = 1;
+    let summary = solver.solve(&mut problem);
+    // Huber weight 1/4 gives JᵀWJ = 4 and CᵀC = 1. The initial violation is one.
+    let mu = 4.0 * solver.options.initial_penalty;
+    assert_eq!(summary.inner.initial_cost, 3.5 + 0.5 * mu);
+}

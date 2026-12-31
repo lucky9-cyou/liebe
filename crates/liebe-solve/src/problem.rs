@@ -58,6 +58,15 @@ struct Entry<S> {
     loss: Loss<S>,
 }
 
+impl<S: Scalar> Entry<S> {
+    fn jacobians<'a>(&self, x: &Values<S>, buffer: &'a mut [S]) -> &'a [S] {
+        let blocks = &mut buffer[..self.offsets[self.keys.len()]];
+        blocks.fill(S::ZERO);
+        self.factor.jacobians(x, &self.keys, &self.offsets, blocks);
+        blocks
+    }
+}
+
 trait ErasedFactor<S> {
     fn residual(&self, x: &Values<S>, out: &mut [S]);
     fn jacobians(&self, x: &Values<S>, keys: &[Key], offsets: &[usize], out: &mut [S]);
@@ -237,12 +246,17 @@ impl<S: Scalar> Problem<S> {
         self.objective_dim + self.constraint_dim
     }
 
+    /// One buffer reused for all factors and constraints.
+    fn jacobian_buffer(&self) -> Vec<S> {
+        let len = self.entries().map(|e| e.offsets[e.keys.len()]).max().unwrap_or(0);
+        vec![S::ZERO; len]
+    }
+
     /// Buffers large enough for every factor's linearization.
     pub(crate) fn workspace(&self) -> Workspace<S> {
-        let jacobians = self.entries().map(|e| e.offsets[e.offsets.len() - 1]).max();
         let width = self.values.buckets().map(|(_, width)| width).max();
         Workspace {
-            jacobians: vec![S::ZERO; jacobians.unwrap_or(0)],
+            jacobians: self.jacobian_buffer(),
             product: vec![S::ZERO; width.unwrap_or(0).pow(2)],
         }
     }
@@ -285,6 +299,42 @@ impl<S: Scalar> Problem<S> {
             .collect();
         starts.push(dim);
         Layout { columns, starts }
+    }
+
+    /// Objective cost and `max(1, tr(JᵀWJ) / tr(CᵀC))` over free variables.
+    pub(crate) fn initial_cost_and_scale(&self) -> (S, S) {
+        let mut residuals = vec![S::ZERO; self.objective_dim];
+        let cost = self.objective(&self.values, &mut residuals);
+        if self.constraints.is_empty() || self.factors.is_empty() {
+            return (cost, S::ONE);
+        }
+
+        // Only the diagonal sum is needed, so no matrix or symbolic analysis.
+        let mut buffer = self.jacobian_buffer();
+        let mut trace = |e: &Entry<S>, weight: S| {
+            let blocks = e.jacobians(&self.values, &mut buffer);
+            let mut total = S::ZERO;
+            for (&key, offset) in e.keys.iter().zip(e.offsets.windows(2)) {
+                if !self.fixed.contains(&key) {
+                    let j = &blocks[offset[0]..offset[1]];
+                    total += weight * dot(j, j);
+                }
+            }
+            total
+        };
+        let objective = self.factors.iter().fold(S::ZERO, |sum, e| {
+            let r = &residuals[e.residual.clone()];
+            sum + trace(e, e.loss.weight(dot(r, r)))
+        });
+        let constraints = self.constraints.iter().fold(S::ZERO, |sum, e| sum + trace(e, S::ONE));
+        let scale = if !objective.is_finite() || !constraints.is_finite() {
+            objective + constraints
+        } else if constraints == S::ZERO || objective <= constraints {
+            S::ONE
+        } else {
+            objective / constraints
+        };
+        (cost, scale)
     }
 
     /// Stacks `c(x)` in constraint insertion order.
@@ -337,9 +387,7 @@ impl<S: Scalar> Problem<S> {
         });
         let equalities = self.constraints.iter().map(|e| (e, &c[e.residual.clone()], mu));
         for (e, r, w) in objective.chain(equalities) {
-            let jacobians = &mut workspace.jacobians[..e.offsets[e.offsets.len() - 1]];
-            jacobians.fill(S::ZERO);
-            e.factor.jacobians(x, &e.keys, &e.offsets, jacobians);
+            let jacobians = e.jacobians(x, &mut workspace.jacobians);
 
             let block = |k: usize| &jacobians[e.offsets[k]..e.offsets[k + 1]];
 
