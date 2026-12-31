@@ -27,3 +27,11 @@ needless_range_loop = "allow"
 
 [profile.test]
 opt-level = 1
+
+# Speed first. Panics still unwind so tests and benches report them normally.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[profile.bench]
+inherits = "release"
