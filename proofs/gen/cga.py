@@ -17,7 +17,6 @@ Run from `proofs/`:
 """
 
 import sys
-from fractions import Fraction
 from functools import lru_cache
 
 # Generators, in canonical order: 0..2 = e1..e3, 3 = e0, 4 = ei.
@@ -154,17 +153,6 @@ def involute_sign(k):
     return -1 if GRADE[k] % 2 else 1
 
 
-def times_pseudo(right_inverse):
-    """Linear map x ↦ x I⁻¹ (or x I): {k: [(j, c)]} with result_k = Σ c x_j."""
-    # I² = −1, so I⁻¹ = −I.
-    factor = -1 if right_inverse else 1
-    out = {k: [] for k in range(N)}
-    for j in range(N):
-        for k, c in GP[j][PSEUDO].items():
-            out[k].append((j, factor * c))
-    return out
-
-
 # ---- index sets ---------------------------------------------------------------------------
 
 G = {g: [k for k in range(N) if GRADE[k] == g] for g in range(6)}
@@ -188,10 +176,20 @@ def bilinear(a_idx, b_idx, o_idx, table):
 # ---- Rust ---------------------------------------------------------------------------------
 
 
-def rust_sum(terms, a="a", b="b"):
+def dual_permutation(g, inverse):
+    """Signed permutation for right multiplication by I⁻¹ = −I or I on grade g."""
+    out = {}
+    for i, j in enumerate(G[g]):
+        ((k, c),) = GP[j][PSEUDO].items()
+        assert abs(c) == 1
+        out[k] = (i, -c if inverse else c)
+    return [out[k] for k in G[5 - g]]
+
+
+def rust_sum(terms):
     parts = []
     for c, i, j in terms:
-        mono = f"{a}[{i}] * {b}[{j}]" if b is not None else f"{a}[{i}]"
+        mono = f"a[{i}] * b[{j}]"
         if abs(c) == 1:
             parts.append(("+ " if c > 0 else "- ") + mono)
         else:
@@ -241,8 +239,6 @@ def emit_rust():
     w("//! even elements are `[s; grade 2; grade 4]` and odd ones `[grade 1; grade 3; e1230i]`.")
     w("//! `tests/cga.rs` checks every kernel against an independent orthonormal-basis product.")
     w("")
-    w("#![allow(clippy::all, clippy::pedantic, clippy::nursery)]")
-    w("")
     w("use crate::Scalar;")
     w("")
     for name, doc, a_idx, b_idx, o_idx, table in KERNELS:
@@ -250,36 +246,34 @@ def emit_rust():
         assert not any(isinstance(k, tuple) for k in terms if terms[k]) or name.endswith(("_0", "_1", "_2", "_3")), name
         w(f"/// {doc}")
         w("#[inline]")
-        w(f"pub(crate) fn {name}<S: Scalar>(a: &[S; {len(a_idx)}], b: &[S; {len(b_idx)}]) -> [S; {len(o_idx)}] {{")
+        w(f"pub(super) fn {name}<S: Scalar>(a: &[S; {len(a_idx)}], b: &[S; {len(b_idx)}]) -> [S; {len(o_idx)}] {{")
         w("    [")
         for o in range(len(o_idx)):
             w(f"        {rust_sum(terms[o])},")
         w("    ]")
         w("}")
         w("")
-    for inverse, g in DUALS:
-        h = 5 - g
-        name = f"{'dual' if inverse else 'undual'}_{g}"
-        m = times_pseudo(inverse)
-        w(f"/// `x {'I⁻¹' if inverse else 'I'}` of a grade-{g} element (grade {h}).")
+
+    def permutation(name, doc, entries):
+        # Each minus sign calls Scalar's non-const Neg implementation.
+        qualifier = "const " if all(sign == 1 for _, sign in entries) else ""
+        n = len(entries)
+        w(f"/// {doc}")
         w("#[inline]")
-        w(f"pub(crate) fn {name}<S: Scalar>(a: &[S; {len(G[g])}]) -> [S; {len(G[h])}] {{")
+        w(f"pub(super) {qualifier}fn {name}<S: Scalar>(a: &[S; {n}]) -> [S; {n}] {{")
         w("    [")
-        for k in G[h]:
-            terms = [(c, G[g].index(j), None) for j, c in m[k] if j in G[g]]
-            w(f"        {rust_sum(terms, b=None)},")
+        for i, sign in entries:
+            w(f"        {'' if sign > 0 else '-'}a[{i}],")
         w("    ]")
         w("}")
+
+    for inverse, g in DUALS:
+        name = f"{'dual' if inverse else 'undual'}_{g}"
+        doc = f"`x {'I⁻¹' if inverse else 'I'}` of a grade-{g} element (grade {5 - g})."
+        permutation(name, doc, dual_permutation(g, inverse))
         w("")
-    rev = [reverse_sign(k) for k in EVEN]
-    w("/// Reversion of an even element: grade 2 changes sign.")
-    w("#[inline]")
-    w("pub(crate) fn reverse_even<S: Scalar>(a: &[S; 16]) -> [S; 16] {")
-    w("    [")
-    for i, s in enumerate(rev):
-        w(f"        {'' if s > 0 else '-'}a[{i}],")
-    w("    ]")
-    w("}")
+    permutation("reverse_even", "Reversion of an even element: grade 2 changes sign.",
+                [(i, reverse_sign(k)) for i, k in enumerate(EVEN)])
     return "\n".join(out) + "\n"
 
 

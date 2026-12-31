@@ -7,13 +7,11 @@
 //! even elements are `[s; grade 2; grade 4]` and odd ones `[grade 1; grade 3; e1230i]`.
 //! `tests/cga.rs` checks every kernel against an independent orthonormal-basis product.
 
-#![allow(clippy::all, clippy::pedantic, clippy::nursery)]
-
 use crate::Scalar;
 
 /// Outer product of two vectors (grade 2).
 #[inline]
-pub(crate) fn wedge_1_1<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> [S; 10] {
+pub(super) fn wedge_1_1<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> [S; 10] {
     [
         a[1] * b[2] - a[2] * b[1],
         -a[0] * b[2] + a[2] * b[0],
@@ -30,7 +28,7 @@ pub(crate) fn wedge_1_1<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> [S; 10] {
 
 /// Outer product of a bivector and a vector (grade 3).
 #[inline]
-pub(crate) fn wedge_2_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 10] {
+pub(super) fn wedge_2_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 10] {
     [
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
         a[0] * b[4] - a[4] * b[2] + a[5] * b[1],
@@ -47,7 +45,7 @@ pub(crate) fn wedge_2_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 10] {
 
 /// Outer product of a trivector and a vector (grade 4).
 #[inline]
-pub(crate) fn wedge_3_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 5] {
+pub(super) fn wedge_3_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 5] {
     [
         -a[0] * b[3] + a[4] * b[0] + a[5] * b[1] + a[6] * b[2],
         a[0] * b[4] - a[1] * b[0] - a[2] * b[1] - a[3] * b[2],
@@ -59,7 +57,7 @@ pub(crate) fn wedge_3_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 5] {
 
 /// Geometric product of two even elements.
 #[inline]
-pub(crate) fn even_even<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 16] {
+pub(super) fn even_even<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 16] {
     [
         a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] - a[4] * b[7] - a[5] * b[8] - a[6] * b[9] - a[7] * b[4] - a[8] * b[5] - a[9] * b[6] + a[10] * b[10] + a[11] * b[12] + a[12] * b[11] - a[13] * b[13] - a[14] * b[14] - a[15] * b[15],
         a[0] * b[1] + a[1] * b[0] - a[2] * b[3] + a[3] * b[2] - a[4] * b[11] - a[5] * b[9] + a[6] * b[8] - a[7] * b[12] - a[8] * b[6] + a[9] * b[5] + a[10] * b[13] - a[11] * b[4] - a[12] * b[7] + a[13] * b[10] - a[14] * b[15] + a[15] * b[14],
@@ -82,7 +80,7 @@ pub(crate) fn even_even<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 16] {
 
 /// Geometric product of an even element and a vector (odd layout).
 #[inline]
-pub(crate) fn even_vector<S: Scalar>(a: &[S; 16], b: &[S; 5]) -> [S; 16] {
+pub(super) fn even_vector<S: Scalar>(a: &[S; 16], b: &[S; 5]) -> [S; 16] {
     [
         a[0] * b[0] - a[2] * b[2] + a[3] * b[1] - a[4] * b[3] + a[7] * b[4],
         a[0] * b[1] + a[1] * b[2] - a[3] * b[0] - a[5] * b[3] + a[8] * b[4],
@@ -105,7 +103,7 @@ pub(crate) fn even_vector<S: Scalar>(a: &[S; 16], b: &[S; 5]) -> [S; 16] {
 
 /// Geometric product of an even element and a bivector (even layout).
 #[inline]
-pub(crate) fn even_bivector<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 16] {
+pub(super) fn even_bivector<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 16] {
     [
         -a[1] * b[0] - a[2] * b[1] - a[3] * b[2] - a[4] * b[6] - a[5] * b[7] - a[6] * b[8] - a[7] * b[3] - a[8] * b[4] - a[9] * b[5] + a[10] * b[9],
         a[0] * b[0] - a[2] * b[2] + a[3] * b[1] - a[5] * b[8] + a[6] * b[7] - a[8] * b[5] + a[9] * b[4] - a[11] * b[3] - a[12] * b[6] + a[13] * b[9],
@@ -128,7 +126,7 @@ pub(crate) fn even_bivector<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 16] {
 
 /// Geometric product of an even element and a trivector (odd layout).
 #[inline]
-pub(crate) fn even_trivector<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 16] {
+pub(super) fn even_trivector<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 16] {
     [
         -a[1] * b[0] + a[5] * b[6] - a[6] * b[5] - a[8] * b[3] + a[9] * b[2] + a[10] * b[7] - a[11] * b[1] + a[12] * b[4] - a[14] * b[9] + a[15] * b[8],
         -a[2] * b[0] - a[4] * b[6] + a[6] * b[4] + a[7] * b[3] - a[9] * b[1] + a[10] * b[8] - a[11] * b[2] + a[12] * b[5] + a[13] * b[9] - a[15] * b[7],
@@ -151,7 +149,7 @@ pub(crate) fn even_trivector<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 16] {
 
 /// Grade-1 part of an odd element times an even one.
 #[inline]
-pub(crate) fn odd_even_1<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 5] {
+pub(super) fn odd_even_1<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 5] {
     [
         a[0] * b[0] - a[1] * b[3] + a[2] * b[2] + a[3] * b[4] - a[4] * b[7] - a[5] * b[1] + a[6] * b[11] + a[7] * b[9] - a[8] * b[8] - a[9] * b[12] - a[10] * b[6] + a[11] * b[5] + a[12] * b[10] - a[13] * b[15] + a[14] * b[14] - a[15] * b[13],
         a[0] * b[3] + a[1] * b[0] - a[2] * b[1] + a[3] * b[5] - a[4] * b[8] - a[5] * b[2] - a[6] * b[9] + a[7] * b[11] + a[8] * b[7] + a[9] * b[6] - a[10] * b[12] - a[11] * b[4] + a[12] * b[15] + a[13] * b[10] - a[14] * b[13] - a[15] * b[14],
@@ -163,7 +161,7 @@ pub(crate) fn odd_even_1<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 5] {
 
 /// Grade-2 part of the product of two even elements.
 #[inline]
-pub(crate) fn even_even_2<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 10] {
+pub(super) fn even_even_2<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 10] {
     [
         a[0] * b[1] + a[1] * b[0] - a[2] * b[3] + a[3] * b[2] - a[4] * b[11] - a[5] * b[9] + a[6] * b[8] - a[7] * b[12] - a[8] * b[6] + a[9] * b[5] + a[10] * b[13] - a[11] * b[4] - a[12] * b[7] + a[13] * b[10] - a[14] * b[15] + a[15] * b[14],
         a[0] * b[2] + a[1] * b[3] + a[2] * b[0] - a[3] * b[1] + a[4] * b[9] - a[5] * b[11] - a[6] * b[7] + a[7] * b[6] - a[8] * b[12] - a[9] * b[4] + a[10] * b[14] - a[11] * b[5] - a[12] * b[8] + a[13] * b[15] + a[14] * b[10] - a[15] * b[13],
@@ -180,7 +178,7 @@ pub(crate) fn even_even_2<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 10] {
 
 /// Grade-3 part of an odd element times an even one.
 #[inline]
-pub(crate) fn odd_even_3<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 10] {
+pub(super) fn odd_even_3<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 10] {
     [
         a[0] * b[1] + a[1] * b[2] + a[2] * b[3] + a[3] * b[12] - a[4] * b[11] + a[5] * b[0] - a[6] * b[7] - a[7] * b[8] - a[8] * b[9] + a[9] * b[4] + a[10] * b[5] + a[11] * b[6] + a[12] * b[13] + a[13] * b[14] + a[14] * b[15] + a[15] * b[10],
         a[0] * b[12] + a[1] * b[6] - a[2] * b[5] + a[4] * b[1] - a[4] * b[13] + a[5] * b[4] + a[6] * b[0] - a[6] * b[10] - a[7] * b[3] + a[7] * b[15] + a[8] * b[2] - a[8] * b[14] + a[12] * b[12] + a[13] * b[6] - a[14] * b[5] + a[15] * b[4],
@@ -197,7 +195,7 @@ pub(crate) fn odd_even_3<S: Scalar>(a: &[S; 16], b: &[S; 16]) -> [S; 10] {
 
 /// Geometric product of two vectors (even layout).
 #[inline]
-pub(crate) fn vector_vector<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> [S; 16] {
+pub(super) fn vector_vector<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> [S; 16] {
     [
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2] - a[3] * b[4] - a[4] * b[3],
         a[1] * b[2] - a[2] * b[1],
@@ -220,7 +218,7 @@ pub(crate) fn vector_vector<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> [S; 16] {
 
 /// Grade-1 part of an even element times a vector.
 #[inline]
-pub(crate) fn even_vector_1<S: Scalar>(a: &[S; 16], b: &[S; 5]) -> [S; 5] {
+pub(super) fn even_vector_1<S: Scalar>(a: &[S; 16], b: &[S; 5]) -> [S; 5] {
     [
         a[0] * b[0] - a[2] * b[2] + a[3] * b[1] - a[4] * b[3] + a[7] * b[4],
         a[0] * b[1] + a[1] * b[2] - a[3] * b[0] - a[5] * b[3] + a[8] * b[4],
@@ -232,7 +230,7 @@ pub(crate) fn even_vector_1<S: Scalar>(a: &[S; 16], b: &[S; 5]) -> [S; 5] {
 
 /// Geometric product of a trivector and a vector (even layout).
 #[inline]
-pub(crate) fn trivector_vector<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 16] {
+pub(super) fn trivector_vector<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 16] {
     [
         S::ZERO,
         a[0] * b[0] - a[1] * b[3] - a[4] * b[4],
@@ -255,7 +253,7 @@ pub(crate) fn trivector_vector<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 16] {
 
 /// Grade-1 part of an even element times a trivector.
 #[inline]
-pub(crate) fn even_trivector_1<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 5] {
+pub(super) fn even_trivector_1<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 5] {
     [
         -a[1] * b[0] + a[5] * b[6] - a[6] * b[5] - a[8] * b[3] + a[9] * b[2] + a[10] * b[7] - a[11] * b[1] + a[12] * b[4] - a[14] * b[9] + a[15] * b[8],
         -a[2] * b[0] - a[4] * b[6] + a[6] * b[4] + a[7] * b[3] - a[9] * b[1] + a[10] * b[8] - a[11] * b[2] + a[12] * b[5] + a[13] * b[9] - a[15] * b[7],
@@ -267,7 +265,7 @@ pub(crate) fn even_trivector_1<S: Scalar>(a: &[S; 16], b: &[S; 10]) -> [S; 5] {
 
 /// Grade-1 part of a bivector times a vector.
 #[inline]
-pub(crate) fn bivector_vector_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 5] {
+pub(super) fn bivector_vector_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 5] {
     [
         -a[1] * b[2] + a[2] * b[1] - a[3] * b[3] + a[6] * b[4],
         a[0] * b[2] - a[2] * b[0] - a[4] * b[3] + a[7] * b[4],
@@ -279,7 +277,7 @@ pub(crate) fn bivector_vector_1<S: Scalar>(a: &[S; 10], b: &[S; 5]) -> [S; 5] {
 
 /// Grade-1 part of a vector times a bivector: the left contraction.
 #[inline]
-pub(crate) fn vector_bivector_1<S: Scalar>(a: &[S; 5], b: &[S; 10]) -> [S; 5] {
+pub(super) fn vector_bivector_1<S: Scalar>(a: &[S; 5], b: &[S; 10]) -> [S; 5] {
     [
         -a[1] * b[2] + a[2] * b[1] + a[3] * b[3] - a[4] * b[6],
         a[0] * b[2] - a[2] * b[0] + a[3] * b[4] - a[4] * b[7],
@@ -291,7 +289,7 @@ pub(crate) fn vector_bivector_1<S: Scalar>(a: &[S; 5], b: &[S; 10]) -> [S; 5] {
 
 /// Grade-2 part of a vector times a trivector: the left contraction.
 #[inline]
-pub(crate) fn vector_trivector_2<S: Scalar>(a: &[S; 5], b: &[S; 10]) -> [S; 10] {
+pub(super) fn vector_trivector_2<S: Scalar>(a: &[S; 5], b: &[S; 10]) -> [S; 10] {
     [
         a[0] * b[0] - a[3] * b[1] - a[4] * b[4],
         a[1] * b[0] - a[3] * b[2] - a[4] * b[5],
@@ -308,7 +306,7 @@ pub(crate) fn vector_trivector_2<S: Scalar>(a: &[S; 5], b: &[S; 10]) -> [S; 10] 
 
 /// Scalar part of the product of two bivectors.
 #[inline]
-pub(crate) fn bivector_bivector_0<S: Scalar>(a: &[S; 10], b: &[S; 10]) -> [S; 1] {
+pub(super) fn bivector_bivector_0<S: Scalar>(a: &[S; 10], b: &[S; 10]) -> [S; 1] {
     [
         -a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[6] - a[4] * b[7] - a[5] * b[8] - a[6] * b[3] - a[7] * b[4] - a[8] * b[5] + a[9] * b[9],
     ]
@@ -316,7 +314,7 @@ pub(crate) fn bivector_bivector_0<S: Scalar>(a: &[S; 10], b: &[S; 10]) -> [S; 1]
 
 /// Scalar part of the product of two trivectors.
 #[inline]
-pub(crate) fn trivector_trivector_0<S: Scalar>(a: &[S; 10], b: &[S; 10]) -> [S; 1] {
+pub(super) fn trivector_trivector_0<S: Scalar>(a: &[S; 10], b: &[S; 10]) -> [S; 1] {
     [
         -a[0] * b[0] + a[1] * b[4] + a[2] * b[5] + a[3] * b[6] + a[4] * b[1] + a[5] * b[2] + a[6] * b[3] + a[7] * b[7] + a[8] * b[8] + a[9] * b[9],
     ]
@@ -324,7 +322,7 @@ pub(crate) fn trivector_trivector_0<S: Scalar>(a: &[S; 10], b: &[S; 10]) -> [S; 
 
 /// `x I⁻¹` of a grade-2 element (grade 3).
 #[inline]
-pub(crate) fn dual_2<S: Scalar>(a: &[S; 10]) -> [S; 10] {
+pub(super) fn dual_2<S: Scalar>(a: &[S; 10]) -> [S; 10] {
     [
         -a[9],
         -a[3],
@@ -341,7 +339,7 @@ pub(crate) fn dual_2<S: Scalar>(a: &[S; 10]) -> [S; 10] {
 
 /// `x I⁻¹` of a grade-3 element (grade 2).
 #[inline]
-pub(crate) fn dual_3<S: Scalar>(a: &[S; 10]) -> [S; 10] {
+pub(super) fn dual_3<S: Scalar>(a: &[S; 10]) -> [S; 10] {
     [
         -a[7],
         -a[8],
@@ -358,7 +356,7 @@ pub(crate) fn dual_3<S: Scalar>(a: &[S; 10]) -> [S; 10] {
 
 /// `x I⁻¹` of a grade-4 element (grade 1).
 #[inline]
-pub(crate) fn dual_4<S: Scalar>(a: &[S; 5]) -> [S; 5] {
+pub(super) const fn dual_4<S: Scalar>(a: &[S; 5]) -> [S; 5] {
     [
         a[2],
         a[3],
@@ -370,7 +368,7 @@ pub(crate) fn dual_4<S: Scalar>(a: &[S; 5]) -> [S; 5] {
 
 /// `x I` of a grade-1 element (grade 4).
 #[inline]
-pub(crate) fn undual_1<S: Scalar>(a: &[S; 5]) -> [S; 5] {
+pub(super) const fn undual_1<S: Scalar>(a: &[S; 5]) -> [S; 5] {
     [
         a[3],
         a[4],
@@ -382,7 +380,7 @@ pub(crate) fn undual_1<S: Scalar>(a: &[S; 5]) -> [S; 5] {
 
 /// `x I` of a grade-2 element (grade 3).
 #[inline]
-pub(crate) fn undual_2<S: Scalar>(a: &[S; 10]) -> [S; 10] {
+pub(super) fn undual_2<S: Scalar>(a: &[S; 10]) -> [S; 10] {
     [
         a[9],
         a[3],
@@ -399,7 +397,7 @@ pub(crate) fn undual_2<S: Scalar>(a: &[S; 10]) -> [S; 10] {
 
 /// `x I` of a grade-3 element (grade 2).
 #[inline]
-pub(crate) fn undual_3<S: Scalar>(a: &[S; 10]) -> [S; 10] {
+pub(super) fn undual_3<S: Scalar>(a: &[S; 10]) -> [S; 10] {
     [
         a[7],
         a[8],
@@ -416,7 +414,7 @@ pub(crate) fn undual_3<S: Scalar>(a: &[S; 10]) -> [S; 10] {
 
 /// Reversion of an even element: grade 2 changes sign.
 #[inline]
-pub(crate) fn reverse_even<S: Scalar>(a: &[S; 16]) -> [S; 16] {
+pub(super) fn reverse_even<S: Scalar>(a: &[S; 16]) -> [S; 16] {
     [
         a[0],
         -a[1],

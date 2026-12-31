@@ -54,6 +54,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- The generated conformal algebra kernel now passes the same Clippy rules as handwritten code.
 - Scalar constants now specify Sim3 translation and Jacobian series lengths without relying on storage size.
 - `Vec3Batch::rotate(&r)` → `rotate(r)` and `transform(&m)` → `transform(m)`. All coordinate batches use the same collection logic.
 - Multibody kinematics, momentum and acceleration share one placement composition and articulated inertia transform.
