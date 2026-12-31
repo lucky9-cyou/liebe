@@ -75,6 +75,8 @@ impl<S: BatchScalar> Vec3Batch<S> {
 struct TransformEach;
 
 impl<S: BatchScalar> Kernel<S, 3, 8> for TransformEach {
+    const EXPLICIT_LANES: bool = true;
+
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, x: [V; 3], motor: [V; 8]) -> [V; 3] {
         let [s, b1, b2, b3, c, m1, m2, m3] = motor;

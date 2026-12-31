@@ -22,15 +22,21 @@ pub trait Lanes:
     type Scalar: Scalar;
     /// Lane-wise booleans.
     type Mask: Copy;
+    /// `[Scalar; WIDTH]` in memory, with no alignment beyond the scalar's.
+    type Chunk: Copy;
     /// Number of lanes.
     const WIDTH: usize;
 
     /// Every lane set to `x`.
     fn splat(x: Self::Scalar) -> Self;
-    /// The first [`WIDTH`](Lanes::WIDTH) elements of `src`; no alignment required.
-    fn load(src: &[Self::Scalar]) -> Self;
-    /// Writes the lanes to the first [`WIDTH`](Lanes::WIDTH) elements of `dst`.
-    fn store(self, dst: &mut [Self::Scalar]);
+    /// `column` as whole chunks, and the remainder that does not fill one.
+    fn chunks(column: &[Self::Scalar]) -> (&[Self::Chunk], &[Self::Scalar]);
+    /// `column` as whole mutable chunks, and the remainder that does not fill one.
+    fn chunks_mut(column: &mut [Self::Scalar]) -> (&mut [Self::Chunk], &mut [Self::Scalar]);
+    /// The lanes of `chunk` (an unaligned load).
+    fn load(chunk: Self::Chunk) -> Self;
+    /// The lanes as a chunk (an unaligned store).
+    fn store(self) -> Self::Chunk;
 
     /// `self · a + b`, fused exactly when the scalar path fuses.
     fn mul_add(self, a: Self, b: Self) -> Self;
@@ -59,7 +65,7 @@ pub trait Lanes:
 
 /// A [`Scalar`] together with the widest lane type used for its batches.
 pub trait BatchScalar: Scalar + Lanes<Scalar = Self> {
-    /// `Simd<f32, 8>` / `Simd<f64, 4>` with the `simd` feature, the scalar itself without.
+    /// One 256-bit (AVX) or 128-bit vector with the `simd` feature, the scalar itself without.
     type Wide: Lanes<Scalar = Self>;
 }
 
@@ -68,6 +74,7 @@ macro_rules! scalar_lanes {
         impl Lanes for $t {
             type Scalar = $t;
             type Mask = bool;
+            type Chunk = $t;
             const WIDTH: usize = 1;
 
             #[inline(always)]
@@ -76,13 +83,23 @@ macro_rules! scalar_lanes {
             }
 
             #[inline(always)]
-            fn load(src: &[$t]) -> $t {
-                src[0]
+            fn chunks(column: &[$t]) -> (&[$t], &[$t]) {
+                (column, &[])
             }
 
             #[inline(always)]
-            fn store(self, dst: &mut [$t]) {
-                dst[0] = self;
+            fn chunks_mut(column: &mut [$t]) -> (&mut [$t], &mut [$t]) {
+                (column, &mut [])
+            }
+
+            #[inline(always)]
+            fn load(chunk: $t) -> $t {
+                chunk
+            }
+
+            #[inline(always)]
+            fn store(self) -> $t {
+                self
             }
 
             #[inline(always)]
@@ -157,6 +174,7 @@ mod wide {
             impl Lanes for Simd<$t, $lanes> {
                 type Scalar = $t;
                 type Mask = Mask<$mask, $lanes>;
+                type Chunk = [$t; $lanes];
                 const WIDTH: usize = $lanes;
 
                 #[inline(always)]
@@ -165,13 +183,23 @@ mod wide {
                 }
 
                 #[inline(always)]
-                fn load(src: &[$t]) -> Self {
-                    Simd::from_slice(src)
+                fn chunks(column: &[$t]) -> (&[Self::Chunk], &[$t]) {
+                    column.as_chunks()
                 }
 
                 #[inline(always)]
-                fn store(self, dst: &mut [$t]) {
-                    self.copy_to_slice(dst);
+                fn chunks_mut(column: &mut [$t]) -> (&mut [Self::Chunk], &mut [$t]) {
+                    column.as_chunks_mut()
+                }
+
+                #[inline(always)]
+                fn load(chunk: Self::Chunk) -> Self {
+                    Simd::from_array(chunk)
+                }
+
+                #[inline(always)]
+                fn store(self) -> Self::Chunk {
+                    self.to_array()
                 }
 
                 #[inline(always)]
@@ -224,13 +252,20 @@ mod wide {
         )*};
     }
 
-    simd_lanes!(f32, 8, i32; f64, 4, i64);
+    simd_lanes!(f32, 4, i32; f32, 8, i32; f64, 2, i64; f64, 4, i64);
 
+    /// Bytes per vector: one AVX register where available, one SSE/NEON register otherwise.
+    /// AVX-512 stays at 256 bits: 512-bit lanes measured no faster on Zen 5, and on Intel
+    /// server cores they lower the clock, which is why LLVM also prefers 256 there.
+    const REGISTER: usize = if cfg!(target_feature = "avx") { 32 } else { 16 };
+
+    /// Exactly one register wide: wider vectors split into register pairs and spill,
+    /// narrower ones leave lanes idle.
     impl BatchScalar for f32 {
-        type Wide = Simd<f32, 8>;
+        type Wide = Simd<f32, { REGISTER / 4 }>;
     }
 
     impl BatchScalar for f64 {
-        type Wide = Simd<f64, 4>;
+        type Wide = Simd<f64, { REGISTER / 8 }>;
     }
 }

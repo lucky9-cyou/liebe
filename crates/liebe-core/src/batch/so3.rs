@@ -1,7 +1,7 @@
 //! Batched rotations: composition, exp/log and action on vectors.
 
 use alloc::vec::Vec;
-use core::ops::Mul;
+use core::ops::{Mul, MulAssign};
 
 use super::algebra::{Affine, Quat, V3, atan2_over_y, sinc};
 use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
@@ -81,10 +81,17 @@ impl<S: BatchScalar> Mul for &So3Batch<S> {
     type Output = So3Batch<S>;
 
     fn mul(self, rhs: Self) -> So3Batch<S> {
-        assert_eq!(self.len(), rhs.len(), "batch lengths differ");
         let mut out = self.clone();
-        run(&Compose, out.0.slices_mut(), rhs.0.slices());
+        out *= rhs;
         out
+    }
+}
+
+/// `qᵢ ← qᵢ · rᵢ` in place.
+impl<S: BatchScalar> MulAssign<&So3Batch<S>> for So3Batch<S> {
+    fn mul_assign(&mut self, rhs: &So3Batch<S>) {
+        assert_eq!(self.len(), rhs.len(), "batch lengths differ");
+        run(&Compose, self.0.slices_mut(), rhs.0.slices());
     }
 }
 
@@ -151,6 +158,8 @@ impl<S: BatchScalar> Kernel<S, 4, 3> for Exp {
 struct Log;
 
 impl<S: BatchScalar> Kernel<S, 3, 4> for Log {
+    const EXPLICIT_LANES: bool = true;
+
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, _: [V; 3], q: [V; 4]) -> [V; 3] {
         let Quat { w, u } = Quat::new(canonical(q));

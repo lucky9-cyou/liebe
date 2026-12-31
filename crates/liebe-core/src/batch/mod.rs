@@ -4,7 +4,7 @@
 //! coordinate of [`Lanes::WIDTH`] elements into one register and evaluates the
 //! scalar formula on whole registers. Kernels are written once, generic over
 //! [`Lanes`]: full chunks run on [`BatchScalar::Wide`], the tail on the scalar
-//! itself. With the `simd` feature `Wide` is `Simd<f32, 8>` / `Simd<f64, 4>`;
+//! itself. With the `simd` feature `Wide` is one 256-bit (AVX) or 128-bit vector;
 //! without it `Wide` is the scalar, so the API and the results are the same.
 //!
 //! Results agree bit for bit with the scalar types ([`So3`], [`Motor`]) for the
@@ -87,40 +87,60 @@ fn rows<S, const K: usize>(aos: &[S]) -> &[[S; K]] {
 
 /// A lane-generic element-wise kernel: `K` state columns updated from `I` inputs.
 trait Kernel<S: BatchScalar, const K: usize, const I: usize> {
+    /// Run on explicit [`BatchScalar::Wide`] lanes rather than leaving the scalar loop to
+    /// LLVM. Its autovectorizer does better on short branch-free kernels (it picks the
+    /// width and unrolls), but gives up on lane-wise selects around transcendental calls
+    /// and on loops with more columns than its runtime alias-check budget.
+    const EXPLICIT_LANES: bool = false;
+
     /// The new state of one register's worth of elements.
     fn eval<V: Lanes<Scalar = S>>(&self, state: [V; K], input: [V; I]) -> [V; K];
 }
 
-/// Runs `kernel` over every element: wide registers first, then the scalar tail.
+/// Runs `kernel` over every element: whole wide chunks first, then the scalar tail.
 #[inline(always)]
-fn run<S: BatchScalar, const K: usize, const I: usize>(
-    kernel: &impl Kernel<S, K, I>,
+fn run<S: BatchScalar, Kn: Kernel<S, K, I>, const K: usize, const I: usize>(
+    kernel: &Kn,
     mut state: [&mut [S]; K],
     input: [&[S]; I],
 ) {
     let n = state[0].len();
-    debug_assert!(state.iter().all(|c| c.len() == n) && input.iter().all(|c| c.len() == n));
-    let wide = n - n % S::Wide::WIDTH;
-    for start in (0..wide).step_by(S::Wide::WIDTH) {
-        step::<S, S::Wide, K, I>(kernel, &mut state, &input, start);
-    }
-    for start in wide..n {
-        step::<S, S, K, I>(kernel, &mut state, &input, start);
-    }
+    assert!(
+        state.iter().all(|c| c.len() == n) && input.iter().all(|c| c.len() == n),
+        "column lengths differ"
+    );
+    let wide = if Kn::EXPLICIT_LANES { n - n % S::Wide::WIDTH } else { 0 };
+    sweep::<S, S::Wide, K, I>(
+        kernel,
+        state.each_mut().map(|c| &mut c[..wide]),
+        input.map(|c| &c[..wide]),
+    );
+    sweep::<S, S, K, I>(
+        kernel,
+        state.each_mut().map(|c| &mut c[wide..]),
+        input.map(|c| &c[wide..]),
+    );
 }
 
-/// Loads `V::WIDTH` elements at `start`, applies `kernel`, stores the state back.
+/// Applies `kernel` chunk by chunk to columns whose length is a multiple of `V::WIDTH`.
 #[inline(always)]
-fn step<S: BatchScalar, V: Lanes<Scalar = S>, const K: usize, const I: usize>(
+fn sweep<S: BatchScalar, V: Lanes<Scalar = S>, const K: usize, const I: usize>(
     kernel: &impl Kernel<S, K, I>,
-    state: &mut [&mut [S]; K],
-    input: &[&[S]; I],
-    start: usize,
+    state: [&mut [S]; K],
+    input: [&[S]; I],
 ) {
-    let loaded = state.each_ref().map(|c| V::load(&c[start..]));
-    let new = kernel.eval(loaded, input.map(|c| V::load(&c[start..])));
-    for (column, lanes) in state.iter_mut().zip(new) {
-        lanes.store(&mut column[start..]);
+    let mut state = state.map(|c| V::chunks_mut(c).0);
+    let input = input.map(|c| V::chunks(c).0);
+    let n = state[0].len();
+    // Equal lengths, restated where the optimizer can see them, remove every bounds check.
+    state.iter().for_each(|c| assert_eq!(c.len(), n));
+    input.iter().for_each(|c| assert_eq!(c.len(), n));
+    for j in 0..n {
+        let new =
+            kernel.eval(state.each_ref().map(|c| V::load(c[j])), input.map(|c| V::load(c[j])));
+        for (column, lanes) in state.iter_mut().zip(new) {
+            column[j] = lanes.store();
+        }
     }
 }
 
