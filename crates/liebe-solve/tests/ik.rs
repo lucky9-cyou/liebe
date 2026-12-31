@@ -2,7 +2,7 @@
 
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
 use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
-use liebe_solve::ik::{Goal, IkProblem, Loss, Options};
+use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem, Loss, Options};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -270,4 +270,119 @@ fn orientation_goals_leave_position_free() {
         .solve(&[0.3; 6], &options());
     assert!(solution.errors[0].rotation.unwrap() < 1e-9);
     assert_eq!(solution.errors[0].translation, None);
+}
+
+/// How analytic seeds compare with random starts on one arm.
+#[derive(Debug, Default)]
+struct Seeding {
+    random: usize,
+    analytic: usize,
+    mixed: usize,
+    random_time: f64,
+    analytic_time: f64,
+    mixed_time: f64,
+}
+
+fn compare_seeding(chain: &Chain<f64, 6>, trials: usize, seed: u64) -> Seeding {
+    use std::time::Instant;
+
+    let (lower, upper) = chain.limits();
+    let seeds = AnalyticSeeds::new(chain).expect("a closed-form arm");
+    let reached = |s: &liebe_solve::ik::IkSolution<f64>| {
+        let (t, r) = s.worst_error();
+        t.max(r) < REACHED
+    };
+    let mut samples = Samples(seed);
+    let mut tally = Seeding::default();
+    for _ in 0..trials {
+        let target = chain.forward(&samples.joints(&lower, &upper));
+        let random: Vec<_> = (0..STARTS).map(|_| samples.joints(&lower, &upper).0).collect();
+        let problem = IkProblem::from(chain).target(chain.end_effector(), target, 1.0);
+
+        let clock = Instant::now();
+        let best = problem.solve_multistart(&random, &options());
+        tally.random_time += clock.elapsed().as_secs_f64();
+        tally.random += usize::from(reached(&best));
+
+        let clock = Instant::now();
+        let best = problem.solve_multistart(seeds.starts(&target), &options());
+        tally.analytic_time += clock.elapsed().as_secs_f64();
+        tally.analytic += usize::from(reached(&best));
+
+        let clock = Instant::now();
+        let starts = seeds.starts(&target).chain(random.iter().take(4).copied());
+        let best = problem.solve_multistart(starts, &options());
+        tally.mixed_time += clock.elapsed().as_secs_f64();
+        tally.mixed += usize::from(reached(&best));
+    }
+    let per = |t: f64| 1e3 * t / trials as f64;
+    eprintln!(
+        "seeding over {trials} targets: {STARTS} random {} ({:.2} ms), analytic {} ({:.2} ms), \
+         analytic + 4 random {} ({:.2} ms)",
+        tally.random,
+        per(tally.random_time),
+        tally.analytic,
+        per(tally.analytic_time),
+        tally.mixed,
+        per(tally.mixed_time),
+    );
+    tally
+}
+
+/// Every reachable target has a closed-form solution, so its own basin is always among the
+/// seeds; random starts only find it by luck.
+#[test]
+fn analytic_seeds_beat_random_starts_on_a_limited_ur5() {
+    let tally = compare_seeding(&limited(ur5(), 3.0), 200, 0x5eed);
+    assert!(tally.analytic >= tally.random, "{tally:?}");
+    assert!(tally.mixed * 100 >= 200 * 99, "{tally:?}");
+}
+
+/// A single joint turning a unit arm about `z`.
+fn pendulum() -> Chain<f64, 1> {
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    Chain::new([Screw::revolute(z, Vec3::zeros())], translation(1.0, 0.0, 0.0))
+}
+
+/// Recorded by the numerics review: with these limits `lower + (upper − lower)` rounds above
+/// `upper`, so a joint folded at the upper limit came back 2 ulp outside it.
+#[test]
+fn a_joint_pushed_past_its_upper_limit_stays_inside_it() {
+    let (lower, upper) = (-2.9935806, -0.9643805999999999);
+    let arm = pendulum().with_limits(Vector([lower]), Vector([upper]));
+    let past = upper + 0.5;
+    let solution = IkProblem::from(&arm)
+        .position(arm.end_effector(), Vec3::new(past.cos(), past.sin(), 0.0), 1.0)
+        .solve(&[upper], &options());
+    assert!((lower..=upper).contains(&solution.q[0]), "q = {:?}", solution.q);
+}
+
+#[test]
+fn multistart_ignores_a_start_that_diverges_to_nan() {
+    let arm = pendulum();
+    let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
+    let solution = problem.solve_multistart([[f64::NAN], [0.0]], &options());
+    assert!(solution.q[0].is_finite(), "q = {:?}", solution.q);
+    let (translation, _) = solution.worst_error();
+    assert!(translation < 1e-9, "worst translation error {translation}");
+}
+
+#[test]
+fn worst_error_reports_nan_instead_of_hiding_it() {
+    let arm = pendulum();
+    let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
+    let solution = problem.solve(&[f64::NAN], &options());
+    assert!(solution.worst_error().0.is_nan(), "{:?}", solution.worst_error());
+}
+
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn chains_reject_inverted_limits_in_release_builds_too() {
+    let _ = pendulum().with_limits(Vector([1.0]), Vector([-1.0]));
+}
+
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn chains_reject_nan_limits() {
+    let _ = pendulum().with_limits(Vector([f64::NAN]), Vector([1.0]));
 }

@@ -10,7 +10,8 @@
 //! - joint limits as reflecting charts: the joint value is the solver's coordinate mirrored
 //!   off the limits, so iterates never leave them and nothing is clamped;
 //! - [`IkProblem::solve_multistart`], since limits split configuration space into basins
-//!   that no single local solve can leave.
+//!   that no single local solve can leave; for UR-type and spherical-wrist arms,
+//!   [`AnalyticSeeds`] supplies one start per closed-form solution.
 //!
 //! Residuals are right-invariant, `log(T*⁻¹ T)`, and their Jacobians chain the body Jacobian
 //! through `J_r⁻¹` and the chart slope; see the `factors` module for the table.
@@ -19,11 +20,13 @@ mod chart;
 mod factors;
 mod goal;
 mod problem;
+mod seed;
 
 #[cfg(test)]
 mod tests;
 
 pub use goal::{Goal, GoalError};
 pub use problem::{IkProblem, IkSolution};
+pub use seed::AnalyticSeeds;
 
 pub use crate::{Loss, Options};

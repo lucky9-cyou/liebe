@@ -11,12 +11,17 @@ Before 1.0, a minor version bump may contain breaking changes.
 ### Added
 
 - MIT license (`LICENSE`, `license = "MIT"` in every crate and the Python package).
-
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
+- `kinematics::analytic`: IK-Geo subproblems SP5 (`rotate_three_onto`) and SP6 (`rotate_pairs_into_planes`), and `real_roots` for quartics by root isolation with safeguarded Newton (accurate on repeated roots).
+- `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
 
 ### Changed
 
 ### Fixed
+
+- The joint-limit chart could round a joint past its upper limit (about 1% of intervals); NaN no longer turns into a bound.
+- `solve_multistart` no longer keeps a NaN first start, and `worst_error` reports NaN instead of hiding it.
+- `Chain::with_limits` and `IkProblem::limit` validate limits in release builds as well.
 
 ## [0.1.0] - TBD
 

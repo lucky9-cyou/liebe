@@ -91,6 +91,8 @@ pub trait Scalar:
     fn copysign(self, sign: Self) -> Self;
     /// Neither infinite nor NaN.
     fn is_finite(self) -> bool;
+    /// Not a number.
+    fn is_nan(self) -> bool;
 
     /// `self · a + b`: one fused instruction when the target has FMA, plain
     /// multiply-add otherwise (never the slow software `fma`).
@@ -167,6 +169,11 @@ macro_rules! impl_scalar {
             #[inline(always)]
             fn is_finite(self) -> bool {
                 $t::is_finite(self)
+            }
+
+            #[inline(always)]
+            fn is_nan(self) -> bool {
+                $t::is_nan(self)
             }
 
             #[cfg(target_feature = "fma")]
