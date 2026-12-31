@@ -87,14 +87,19 @@ impl<S: Scalar> Knots<S> {
     /// The segment holding `t`.
     ///
     /// Querying outside the domain is a logic error: debug builds panic,
-    /// release builds clamp `t`.
+    /// release builds clamp `t`. A NaN `t` gives a NaN `u`, so whatever is evaluated from it is
+    /// NaN rather than a plausible pose.
     #[inline(always)]
     pub fn locate(&self, t: S) -> Knot<S> {
         debug_assert!(self.contains(t), "t = {t:?} outside [{:?}, {:?}]", self.start, self.end());
-        let s = ((t - self.start) / self.step).max(S::ZERO);
-        // The saturating cast floors non-negative values; `min` keeps `t = end` in the last segment.
+        // Comparisons rather than `max`/`min`, which ignore NaN and would land it on a knot.
+        let s = (t - self.start) / self.step;
+        let s = if s < S::ZERO { S::ZERO } else { s };
+        // The saturating cast floors non-negative values (and maps NaN to 0); `min` keeps
+        // `t = end` in the last segment.
         let segment = (s.to_f64() as usize).min(self.segments() - 1);
-        let u = (s - S::lit(segment as f64)).min(S::ONE);
+        let u = s - S::lit(segment as f64);
+        let u = if u > S::ONE { S::ONE } else { u };
         Knot { segment, u }
     }
 }

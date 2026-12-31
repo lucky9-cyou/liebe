@@ -46,6 +46,11 @@ Before 1.0, a minor version bump may contain breaking changes.
   gets stuck. The damping update `λ ← λν` left λ at zero after a rejected step,
   so the solve ran until `MaxIterations`.
 - `liebe-solve`: a solve that reaches the minimum, where round-off rejects every further step, now ends with `CostTolerance` (converged) instead of `NoProgress`. Only the first rejection after an accepted step can signal this, so a wrong Jacobian still ends with `NoProgress`.
+- `Rot6D` is now scale-invariant: the `‖a₁‖ > ε` guard was absolute, so tiny columns (e.g. `1e-8` in `f32`) were replaced by `e₁`, and huge ones overflowed. Its VJP is exact wherever the map is smooth (it used to clamp `‖u‖` at `ε` while the forward pass did not) and zero on the degenerate fallback branches.
+- `Mat3::svd` returns a right-handed `U` whenever `σ₃` is null, as documented; it used to read the sign of `−0.0` or rounding noise and could come out left-handed for rank-deficient matrices. `Rot9D` was unaffected.
+- `IkOptions::default()` is reachable in `f32` and at any length scale: the `1e-9` tolerances (below one `f32` ulp at 1 m) are now `max(1e-9, 16 ε)`, and the translation and step tolerances are relative to `max(1, ‖t*‖)` and `max(1, ‖q‖)`.
+- DLS IK stops unconverged on a non-finite step instead of taking it as a full step (`.min(1)` ignored NaN), and `Chain::clamp` keeps NaN joints NaN instead of snapping them onto a limit.
+- In release builds, splines evaluated at a NaN time return NaN instead of the pose at the first knot (`Knots::locate` used NaN-ignoring `max`/`min`).
 
 ## [0.1.0] - TBD
 

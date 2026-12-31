@@ -294,6 +294,63 @@ fn f32_chain_tracks_f64() {
     assert!((0..3).all(|i| (p[i] - expected[i]).abs() < 1e-5));
 }
 
+/// A planar two-link arm with link lengths `l`, in any scalar type.
+fn planar_two_link<S: liebe_core::Scalar>(l: S) -> Chain<S, 2> {
+    let z = Vec3::new(S::ZERO, S::ZERO, S::ONE);
+    Chain::new(
+        [Screw::revolute(z, Vec3::zeros()), Screw::revolute(z, Vec3::new(l, S::ZERO, S::ZERO))],
+        Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(l + l, S::ZERO, S::ZERO)),
+    )
+}
+
+/// Recorded by the numerics review: the defaults were `1e-9`, below one `f32` ulp at 1 m, so a
+/// reachable target ran all 200 iterations and reported `converged = false` one ulp away.
+#[test]
+fn f32_ik_converges_with_default_options() {
+    let arm = planar_two_link(1.0f32);
+    for i in 0..8u8 {
+        for j in 1..8u8 {
+            let goal = Vector([f32::from(i) * 0.4 - 1.4, f32::from(j) * 0.35]);
+            let target = arm.forward(&goal);
+            let mut q = goal + Vector([0.1, -0.1]);
+            let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
+            assert!(report.converged && report.iterations < 20, "{goal:?}: {report:?}");
+        }
+    }
+}
+
+/// The translation tolerance is relative to `max(1, ‖t*‖)`, so it stays reachable for a chain
+/// measured in millimetres, in `f32` as well as `f64`.
+#[test]
+fn ik_tolerance_scales_with_the_target() {
+    let arm = planar_two_link(1000.0f32);
+    let target = arm.forward(&Vector([0.3, 0.9]));
+    let mut q = Vector([0.2, 1.0]);
+    let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
+    assert!(report.converged, "{report:?}");
+
+    let arm = planar_two_link(1000.0f64);
+    let target = arm.forward(&Vector([0.3, 0.9]));
+    let mut q = Vector([0.2, 1.0]);
+    assert!(arm.solve_ik(&target, &mut q, &IkOptions::default()).converged);
+}
+
+/// A NaN step used to pass `(max_step / ‖Δq‖).min(1)` as a full step, and `Chain::clamp`
+/// snapped NaN joints onto a limit. Now the solve stops unconverged and NaN stays NaN.
+#[test]
+fn ik_stops_on_a_non_finite_step() {
+    let arm = planar_two_link(1.0f64).with_limits(Vector([-1.0, -1.0]), Vector([1.0, 1.0]));
+    assert!(arm.clamp(Vector([f64::NAN, 5.0]))[0].is_nan());
+    assert_eq!(arm.clamp(Vector([f64::NEG_INFINITY, 5.0])), Vector([-1.0, 1.0]));
+
+    let target = arm.forward(&Vector([0.3, 0.9]));
+    let mut q = Vector([0.2, 0.8]);
+    let report =
+        arm.solve_ik_with(&target, &mut q, &IkOptions::default(), |_| Vector([f64::NAN, 0.0]));
+    assert!(!report.converged && report.iterations == 0, "{report:?}");
+    assert_eq!(q, Vector([0.2, 0.8]), "q must be left untouched");
+}
+
 /// Far from the start, DLS converges most of the time but not always; global answers come
 /// from the analytic solver. Fixed-seed sweep over 0.4 rad perturbations.
 #[test]

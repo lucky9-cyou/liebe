@@ -25,6 +25,11 @@ impl<S: Scalar> So3<S> {
     pub const IDENTITY: Self = Self { q: [S::ONE, S::ZERO, S::ZERO, S::ZERO] };
 
     /// The rotation represented by `q = [w, x, y, z]`, normalized to unit length.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, if `q = 0`. Release builds skip the check and return a NaN rotation, so
+    /// untrusted input must be validated first.
     #[inline]
     pub fn from_quaternion(q: [S; 4]) -> Self {
         let q = Vector(q);
@@ -39,6 +44,10 @@ impl<S: Scalar> So3<S> {
     }
 
     /// The rotation by `angle` about `axis` (any nonzero length).
+    ///
+    /// # Preconditions
+    ///
+    /// `axis ≠ 0`; a zero axis gives a NaN rotation (no check, in any build).
     #[inline]
     pub fn from_axis_angle(axis: Vec3<S>, angle: S) -> Self {
         Self::exp(axis.normalized() * angle)

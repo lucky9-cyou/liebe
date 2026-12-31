@@ -138,3 +138,16 @@ proptest! {
         prop_assert!(gap(wide.velocity, Vector(narrow.velocity.0.map(f64::from))) < 1e-3);
     }
 }
+
+/// Recorded by the numerics review: `Knots::locate(NaN)` returned segment 0 with `u = 0` in
+/// release builds (`max`/`min` ignore NaN), so `evaluate(NaN)` produced a finite pose. Debug
+/// builds reject the out-of-domain query; release builds now propagate NaN.
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "outside"))]
+fn evaluating_at_nan_does_not_invent_a_pose() {
+    let points = [0.0, 0.4, 0.9, 1.5, 2.0].map(|a| Rotation::exp(Vector([0.0, 0.0, a])));
+    let spline = Spline::new(0.0, 1.0, points.to_vec());
+    let knot = spline.knots().locate(f64::NAN);
+    assert!(knot.u.is_nan(), "{knot:?}");
+    assert!(spline.evaluate(f64::NAN).quaternion().iter().all(|x| x.is_nan()));
+}

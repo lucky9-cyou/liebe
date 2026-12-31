@@ -24,8 +24,9 @@ const MAX_SWEEPS: usize = 16;
 impl<S: Scalar> Mat3<S> {
     /// The singular value decomposition of `self`.
     ///
-    /// Null singular directions are completed to a right-handed basis, so `U` is always
-    /// orthogonal, including for rank-deficient and zero matrices.
+    /// Null singular directions (`σᵢ ≤ ε σ₁`) are completed to a right-handed basis, so `U`
+    /// is always orthogonal, including for rank-deficient and zero matrices, and
+    /// `det U = +1` whenever `σ₃` is null.
     pub fn svd(&self) -> Svd3<S> {
         let mut a = [0, 1, 2].map(|j| self.column(j));
         let mut v = [0, 1, 2].map(Vec3::unit);
@@ -51,8 +52,10 @@ impl<S: Scalar> Mat3<S> {
         let zero = sigma[0] * S::EPSILON;
         let u1 = if sigma[0] > S::ZERO { a[0] * (S::ONE / sigma[0]) } else { Vec3::unit(0) };
         let u2 = if sigma[1] > zero { a[1] * (S::ONE / sigma[1]) } else { orthonormal_to(&u1) };
+        // A null third direction carries no sign information (`⟨a₃, n⟩` is rounding noise or
+        // `−0.0`), so it completes `U` to a right-handed basis as documented.
         let normal = u1.cross(&u2);
-        let u3 = normal * S::ONE.copysign(a[2].dot(&normal));
+        let u3 = if sigma[2] > zero { normal * S::ONE.copysign(a[2].dot(&normal)) } else { normal };
 
         Svd3 {
             u: Mat3::from_columns(&u1, &u2, &u3),
