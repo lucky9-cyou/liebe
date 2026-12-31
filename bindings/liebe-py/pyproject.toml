@@ -6,6 +6,8 @@ build-backend = "maturin"
 name = "liebe"
 description = "Singularity-free 3D spatial computing: SO(3), SE(3), Sim(3), PGA and continuous rotation representations"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["numpy>=1.24"]
 dynamic = ["version"]
 classifiers = [

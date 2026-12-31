@@ -7,6 +7,7 @@ version = "0.0.1"
 edition = "2024"
 authors = ["lucky9cyou <lucky@lucky9.cyou>"]
 repository = "https://github.com/lucky9-cyou/liebe"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]

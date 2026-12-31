@@ -122,3 +122,7 @@ bindings/liebe-py/.venv/bin/python -m pytest bindings/liebe-py/tests
 - [`docs/roadmap.md`](docs/roadmap.md): what is done and what comes next.
 - [`docs/design.md`](docs/design.md) and [`docs/design-audit.md`](docs/design-audit.md):
   the technical design and the audit that revised it.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
