@@ -102,7 +102,7 @@ impl<S: Scalar, const N: usize> Equation<S, N> {
         if !residual.is_finite() || !scale.is_finite() {
             return Err(ClosureError::NonFinite);
         }
-        if residual.abs() > S::EPSILON.sqrt() * (S::ONE + scale) {
+        if residual.abs() > S::EPSILON.sqrt() * self.scale + S::EPSILON.sqrt() * scale {
             return Err(ClosureError::InconsistentMotion);
         }
         Ok(())

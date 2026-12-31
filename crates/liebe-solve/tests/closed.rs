@@ -3,7 +3,7 @@
 use liebe::dynamics::multibody::{Multibody, SpatialInertia};
 use liebe::kinematics::{JointId, Screw, Tree};
 use liebe::numeric::central_difference;
-use liebe::{LieGroup, Mat3, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector};
 use liebe_solve::AugmentedLagrangian;
 use liebe_solve::ik::closed::{ClosedChain, ClosureError};
 use proptest::prelude::*;
@@ -37,13 +37,21 @@ fn check_rows<const R: usize, const N: usize>(chain: &ClosedChain<f64, N>, q: Ve
 // Equal cranks of length 1 connected by a coupler of length 2.
 // On the parallelogram branch, q(t) = [t, −t, t].
 fn four_bar() -> (ClosedChain<f64, 3>, [JointId; 3]) {
+    scaled_four_bar(1.0)
+}
+
+fn scaled_four_bar<S: Scalar>(length: S) -> (ClosedChain<S, 3>, [JointId; 3]) {
     let mut tree = Tree::new();
-    let crank = tree.add(None, Screw::revolute(Z, Vec3::zeros()), Se3::IDENTITY).unwrap();
-    let coupler = tree.add(Some(crank), Screw::revolute(Z, Y), translated(Y)).unwrap();
-    let rocker = tree.add(None, Screw::revolute(Z, X * 2.0), translated(X * 2.0)).unwrap();
-    tree.set_limits(crank, -2.0, 2.0);
+    let z = Vec3::unit(2);
+    let arm = Vec3::unit(1) * length;
+    let span = Vec3::unit(0) * (S::TWO * length);
+    let crank = tree.add(None, Screw::revolute(z, Vec3::zeros()), Se3::IDENTITY).unwrap();
+    let coupler =
+        tree.add(Some(crank), Screw::revolute(z, arm), Se3::from_translation(arm)).unwrap();
+    let rocker = tree.add(None, Screw::revolute(z, span), Se3::from_translation(span)).unwrap();
+    tree.set_limits(crank, -S::TWO, S::TWO);
     let mut linkage = ClosedChain::new(&tree);
-    linkage.add_ball(coupler, X * 2.0, rocker, Y).unwrap();
+    linkage.add_ball(coupler, span, rocker, arm).unwrap();
     (linkage, [crank, coupler, rocker])
 }
 
@@ -311,4 +319,77 @@ fn rod_curvature_scales_linearly_at_fixed_angular_rate() {
             .unwrap();
         assert_eq!(response.acceleration, Vector([length, 0.0]));
     }
+}
+
+#[test]
+fn four_bar_assembly_angles_do_not_depend_on_length_units() {
+    let t = 0.43;
+    for length in [1e-5, 1.0, 1e5] {
+        let (linkage, [crank, _, _]) = scaled_four_bar(length);
+        let q = linkage.forward(&Vector([t, -0.2, 0.6]), &[crank]).unwrap();
+        // At this regular point, the assembly tolerance bounds angle error
+        // up to the inverse Jacobian and the two-arm-length span.
+        assert!((q - DRIVE * t).norm() < 1e-10, "{length:e}: {q:?}");
+    }
+}
+
+#[test]
+fn single_precision_assembly_resolves_centimetre_sized_links() {
+    let t = 0.43_f32;
+    for length in [1e-2, 1.0, 1e3] {
+        let (linkage, [crank, _, _]) = scaled_four_bar(length);
+        let q = linkage.forward(&Vector([t, -0.2, 0.6]), &[crank]).unwrap();
+        // The default f32 feasibility tolerance is 64 ulps at unit scale.
+        assert!((q - Vector([t, -t, t])).norm() < 64.0 * f32::EPSILON, "{length:e}: {q:?}");
+    }
+}
+
+#[test]
+fn the_projector_rejects_a_relative_opening_on_a_small_four_bar() {
+    let (linkage, _) = scaled_four_bar(1e-5);
+    // 10⁻³ rad at a 10 µm arm leaves a 10 nm gap, below an absolute √ε.
+    let open = DRIVE * 0.43 + Z * 1e-3;
+    assert_eq!(linkage.projector(&open), Err(ClosureError::OpenLoop));
+}
+
+#[test]
+fn small_rods_reject_relative_length_errors() {
+    let length = 1e-5;
+    let mechanism = perpendicular_slides(length);
+    // A displacement of 0.1% along the rod is much larger than √ε.
+    assert_eq!(mechanism.projector(&Vector([length * 1e-3, 0.0])), Err(ClosureError::OpenLoop));
+}
+
+#[test]
+fn a_weld_keeps_its_angular_constraint_on_large_mechanisms() {
+    // Both rotations must stop: translation alone restricts only a.
+    let mut tree = Tree::new();
+    let offset = X * 1e10;
+    let a = tree.add(None, Screw::revolute(Z, Vec3::zeros()), Se3::IDENTITY).unwrap();
+    let b = tree.add(None, Screw::revolute(Z, offset), translated(offset)).unwrap();
+    let mut chain = ClosedChain::<_, 2>::new(&tree);
+    chain.add_weld(a, b, translated(offset)).unwrap();
+    let projection = chain.projector(&Vector::zeros()).unwrap();
+    assert!(projection.max_abs() <= 8.0 * f64::EPSILON);
+}
+
+#[test]
+fn assembly_respects_a_caller_supplied_iteration_budget() {
+    let (linkage, [crank, _, _]) = four_bar();
+    let start = Vector([0.43, -0.2, 0.6]);
+    let mut solver = AugmentedLagrangian::default();
+    solver.inner.options.max_iterations = 0;
+    assert_eq!(linkage.forward_with(&start, &[crank], &mut solver), Err(ClosureError::OpenLoop));
+}
+
+#[test]
+fn a_scaled_rod_recovers_a_large_finite_normal_acceleration() {
+    let length = 1e-200;
+    let mechanism = perpendicular_slides(length);
+    let dynamics =
+        mechanism.dynamics(&[SpatialInertia::point(1.0, Vec3::zeros()); 2], Vec3::zeros());
+    // ä = ḃ² / ℓ is representable even when the scaled curvature ḃ² / ℓ² is not.
+    let response =
+        dynamics.forward_dynamics(&Vector::zeros(), &Vector([0.0, 1.0]), &Vector::zeros()).unwrap();
+    assert_eq!(response.acceleration, Vector([1.0 / length, 0.0]));
 }

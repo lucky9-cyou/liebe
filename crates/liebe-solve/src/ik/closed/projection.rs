@@ -15,10 +15,14 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
     pub(super) fn new(rows: &[Equation<S, N>]) -> Result<Self, ClosureError> {
         let mut basis = Self { normals: Vec::with_capacity(N), particular: Vector::zeros() };
         // The local geometry must be evaluated on the constraint manifold.
-        if rows.iter().any(|row| row.residual.abs() > S::EPSILON.sqrt()) {
+        if rows.iter().any(|row| row.residual.abs() > S::EPSILON.sqrt() * row.scale) {
             return Err(ClosureError::OpenLoop);
         }
-        let scale = liebe::linalg::max_abs(rows.iter().map(|row| row.jacobian.max_abs()));
+        let scale =
+            liebe::linalg::max_abs(rows.iter().map(|row| row.jacobian.max_abs() / row.scale));
+        if !scale.is_finite() {
+            return Err(ClosureError::NonFinite);
+        }
         if scale == S::ZERO {
             return Ok(basis);
         }
@@ -27,7 +31,19 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
         // instance, contributes two independent equations instead of three.
         let mut remaining: Vec<_> = rows
             .iter()
-            .map(|row| (row.jacobian.map(|x| x / scale), -row.curvature / scale))
+            .map(|row| {
+                // For tiny rods, Ċq̇ / ℓ can overflow even when Ċq̇ / (ℓ s)
+                // is representable. Combine the scales before dividing.
+                let divisor = row.scale * scale;
+                let normalize = |x: S| {
+                    if divisor >= S::MIN_POSITIVE && divisor.is_finite() {
+                        x / divisor
+                    } else {
+                        (x / row.scale) / scale
+                    }
+                };
+                (row.jacobian.map(normalize), normalize(-row.curvature))
+            })
             .collect();
         while basis.normals.len() < N {
             let mut pivot = None;

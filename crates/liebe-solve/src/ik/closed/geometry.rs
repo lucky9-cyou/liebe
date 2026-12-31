@@ -56,11 +56,12 @@ trait Measure<S: Scalar, const R: usize>: 'static {
         &self,
         a: &Link<S, N>,
         b: &Link<S, N>,
+        scale: S,
         rows: &mut Vec<Equation<S, N>>,
     ) {
         let c = self.residual(&a.pose, &b.pose);
         let (da, db) = self.derivatives(&a.pose, &b.pose);
-        append_rows(c, da * a.jacobian + db * b.jacobian, self.curvature(a, b), rows);
+        append_rows(c, da * a.jacobian + db * b.jacobian, self.curvature(a, b), scale, rows);
     }
 }
 
@@ -68,24 +69,27 @@ pub(super) fn append_weld<S: Scalar, const N: usize>(
     a: &Link<S, N>,
     b: &Link<S, N>,
     a_from_b: &Se3<S>,
+    scale: S,
     rows: &mut Vec<Equation<S, N>>,
 ) {
     let (c, da, db) = task::relative(&a.pose, &b.pose, a_from_b);
     // Both dlog and Ad_{T_b⁻¹ T_a} are constant along a welded motion.
     let drift = da * a.drift + db * b.drift;
-    append_rows(c, da * a.jacobian + db * b.jacobian, drift, rows);
+    append_rows(c, da * a.jacobian + db * b.jacobian, drift, scale, rows);
 }
 
 fn append_rows<S: Scalar, const N: usize, const R: usize>(
     c: Vector<S, R>,
     jacobian: Matrix<S, R, N>,
     drift: Vector<S, R>,
+    scale: S,
     rows: &mut Vec<Equation<S, N>>,
 ) {
     rows.extend((0..R).map(|i| Equation {
         residual: c[i],
         jacobian: Vector(jacobian[i]),
         curvature: drift[i],
+        scale: if i < 3 { scale } else { S::ONE },
     }));
 }
 
@@ -163,20 +167,23 @@ impl<S: Scalar> Connection<S> {
         &self,
         a: &Link<S, N>,
         b: &Link<S, N>,
+        scale: S,
         rows: &mut Vec<Equation<S, N>>,
     ) {
         let points = self.points;
         match self.length {
-            Some(length) => Rod { points, length }.append(a, b, rows),
-            None => points.append(a, b, rows),
+            Some(length) => Rod { points, length }.append(a, b, scale, rows),
+            None => points.append(a, b, scale, rows),
         }
     }
 
-    pub(crate) fn add(self, problem: &mut Problem<S>, a: Branch<S>, b: Branch<S>) {
+    pub(crate) fn add(self, problem: &mut Problem<S>, a: Branch<S>, b: Branch<S>, weight: S) {
         let points = self.points;
         match self.length {
-            Some(length) => problem.add_constraint(Join { a, b, measure: Rod { points, length } }),
-            None => problem.add_constraint(Join { a, b, measure: points }),
+            Some(length) => {
+                problem.add_constraint(Join { a, b, weight, measure: Rod { points, length } })
+            }
+            None => problem.add_constraint(Join { a, b, weight, measure: points }),
         }
     }
 }
@@ -184,6 +191,7 @@ impl<S: Scalar> Connection<S> {
 struct Join<S: Scalar, M> {
     a: Branch<S>,
     b: Branch<S>,
+    weight: S,
     measure: M,
 }
 
@@ -193,7 +201,7 @@ impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for Join<S, M
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, R> {
-        self.measure.residual(&self.a.pose(x), &self.b.pose(x))
+        self.measure.residual(&self.a.pose(x), &self.b.pose(x)) * self.weight
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, R>) {
@@ -202,7 +210,7 @@ impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for Join<S, M
         // Both paths may contain a common prefix, so shared blocks accumulate.
         for (branch, derivative) in [(&self.a, da), (&self.b, db)] {
             branch.for_each_column(x, |id, column| {
-                j.add(id, Matrix([(derivative * column).0]).transpose());
+                j.add(id, Matrix([(derivative * column * self.weight).0]).transpose());
             });
         }
     }
@@ -235,8 +243,13 @@ mod tests {
             Branch::new(model.into(), link)
         };
         let points = Points { a: x, b: z };
-        let ball = Join { a: branch(left), b: branch(right), measure: points };
-        let rod = Join { a: branch(left), b: branch(right), measure: Rod { points, length: 0.8 } };
+        let ball = Join { a: branch(left), b: branch(right), weight: 1.0, measure: points };
+        let rod = Join {
+            a: branch(left),
+            b: branch(right),
+            weight: 1.0,
+            measure: Rod { points, length: 0.8 },
+        };
         let h = 6.0e-6_f64;
         assert!(max_jacobian_error(&ball.into_factor(), problem.values(), h) < 2e-10);
         assert!(max_jacobian_error(&rod.into_factor(), problem.values(), h) < 2e-10);

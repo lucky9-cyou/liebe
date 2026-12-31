@@ -56,7 +56,8 @@ pub enum LmTermination {
     GradientTolerance,
     /// An accepted step is below the step tolerance.
     StepTolerance,
-    /// The relative cost decrease is below the cost tolerance.
+    /// The relative cost decrease is below the cost tolerance, or the
+    /// residuals of an equality-only problem are exactly zero.
     CostTolerance,
     /// The iteration limit was reached.
     MaxIterations,
@@ -182,6 +183,24 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let mut trial = problem.values.clone();
 
         let mut cost = problem.evaluate(&problem.values, &mut residuals, multipliers, mu);
+        // An exact feasible start already minimizes an equality-only problem.
+        // For a tiny rod and a sliding joint, J ∝ 1/ℓ can be representable
+        // while JᵀJ is not. No normal equations are needed here.
+        if problem.constraint_dim() > 0
+            && problem.constraint_dim() == residuals.len()
+            && multipliers.iter().all(|&x| x == S::ZERO)
+            && residuals.iter().all(|&x| x == S::ZERO)
+            && o.initial_lambda.is_finite()
+            && cost.is_finite()
+        {
+            return LmSummary {
+                initial_cost: cost,
+                final_cost: cost,
+                iterations: 0,
+                successful_steps: 0,
+                termination: LmTermination::CostTolerance,
+            };
+        }
         problem.linearize(&problem.values, &residuals, mu, &layout, &mut workspace, &mut h, &mut b);
         let initial_cost = cost;
         let (mut lambda, mut nu) = (o.initial_lambda, S::TWO);

@@ -7,10 +7,15 @@
 //! A ball contributes three scalar differences in world coordinates. A rod
 //! contributes `(‖d‖² − ℓ²)/(2ℓ)`, where `d` joins its ends. A weld contributes
 //! the six components of the right pose residual of [`Goal::relative`].
-//! Numerical rank uses a `√ε` cutoff relative to the largest entry of the
-//! constraint Jacobian. Position and velocity must satisfy closure to `√ε`
-//! before evaluating dynamics. In a time loop, reassemble after integration
-//! and project the new velocity to avoid accumulating drift.
+//!
+//! For assembly and projection each length residual is divided by a local
+//! length `L`. Rods use their length. Ball joints and welds use the largest
+//! absolute component of the attachment offsets or prescribed translation
+//! and the difference of the two home origins. If all vanish, `L = 1`.
+//! Angular rows stay in radians. Numerical rank uses a `√ε` cutoff relative
+//! to the largest entry of this scaled Jacobian. Dynamics requires closure
+//! to `√ε` in these same units. After integration, reassemble and project
+//! the new velocity to avoid accumulating drift.
 //!
 //! ```
 //! use liebe::{Se3, Vec3, Vector};
@@ -45,20 +50,28 @@ use projection::Basis;
 
 use super::goal::Target;
 use super::{Goal, IkProblem};
-use crate::AugmentedLagrangian;
+use crate::{AugmentedLagrangian, LinearSolver};
 
 /// A cut-open tree with `N` joints and zero or more bilateral closures.
 #[must_use]
 #[derive(Clone, Debug)]
 pub struct ClosedChain<S: Scalar, const N: usize> {
     tree: Tree<S>,
-    loops: Vec<Closure<S>>,
+    loops: Vec<Loop<S>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Loop<S: Scalar> {
+    a: JointId,
+    b: JointId,
+    closure: Closure<S>,
+    length: S,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Closure<S: Scalar> {
-    Weld(JointId, JointId, Se3<S>),
-    Join(JointId, JointId, Connection<S>),
+    Weld(Se3<S>),
+    Join(Connection<S>),
 }
 
 /// An invalid mechanism, failed assembly or ill-posed constrained motion.
@@ -107,6 +120,8 @@ pub struct Equation<S, const N: usize> {
     pub residual: S,
     /// Row of the constraint Jacobian in tree order.
     pub jacobian: Vector<S, N>,
+    // Local length for translation rows, one radian for rotation rows.
+    scale: S,
     // Only needed for dynamics and only valid at closed, tangent states.
     curvature: S,
 }
@@ -166,13 +181,11 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         point_b: Vec3<S>,
         length: Option<S>,
     ) -> Result<(), ClosureError> {
-        Self::check_pair(a, b)?;
         if !point_a.is_finite() || !point_b.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         let points = Points { a: point_a, b: point_b };
-        self.loops.push(Closure::Join(a, b, Connection { points, length }));
-        Ok(())
+        self.add_loop(a, b, Closure::Join(Connection { points, length }))
     }
 
     /// Adds a fixed relative pose `T_a⁻¹ T_b = a_from_b`.
@@ -185,41 +198,72 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         b: JointId,
         a_from_b: Se3<S>,
     ) -> Result<(), ClosureError> {
-        Self::check_pair(a, b)?;
         if !a_from_b.to_matrix().max_abs().is_finite() {
             return Err(ClosureError::NonFinite);
         }
-        self.loops.push(Closure::Weld(a, b, a_from_b));
-        Ok(())
+        self.add_loop(a, b, Closure::Weld(a_from_b))
     }
 
-    fn check_pair(a: JointId, b: JointId) -> Result<(), ClosureError> {
+    fn add_loop(
+        &mut self,
+        a: JointId,
+        b: JointId,
+        closure: Closure<S>,
+    ) -> Result<(), ClosureError> {
         if a.index() >= N || b.index() >= N {
-            Err(ClosureError::UnknownLink)
-        } else if a == b {
-            Err(ClosureError::InvalidClosure)
-        } else {
-            Ok(())
+            return Err(ClosureError::UnknownLink);
         }
+        if a == b {
+            return Err(ClosureError::InvalidClosure);
+        }
+        // Fixed local dimensions keep the constraint scaling independent of
+        // the iterate, the choice of world origin and unrelated loops.
+        let span = self.tree.home(b).translation() - self.tree.home(a).translation();
+        let length = match closure {
+            Closure::Weld(pose) => Matrix([span.0, pose.translation().0]).max_abs(),
+            Closure::Join(Connection { length: Some(length), .. }) => length,
+            Closure::Join(Connection { points, .. }) => {
+                Matrix([span.0, points.a.0, points.b.0]).max_abs()
+            }
+        };
+        if !length.is_finite() {
+            return Err(ClosureError::NonFinite);
+        }
+        // Coincident slides have no intrinsic length. For subnormal
+        // geometry keep the reciprocal used by the IK weight finite.
+        let length = if length == S::ZERO {
+            S::ONE
+        } else if length < S::MIN_POSITIVE {
+            S::MIN_POSITIVE
+        } else {
+            length
+        };
+        self.loops.push(Loop { a, b, closure, length });
+        Ok(())
     }
 
     /// A constrained inverse-kinematics problem ready for additional goals.
     ///
     /// Use [`IkProblem::solve_constrained`] to solve with the closures as equalities.
+    /// Constraint tolerances apply to the scaled rows. Individual goal
+    /// residuals and [`Self::linearize`] retain their physical units.
     pub fn ik(&self) -> IkProblem<S> {
-        self.loops.iter().fold(IkProblem::new(&self.tree), |problem, &closure| {
+        let mut problem = IkProblem::new(&self.tree);
+        for &Loop { a, b, closure, length } in &self.loops {
             let goal = match closure {
-                Closure::Weld(a, b, pose) => Goal::relative(a, b, pose),
-                Closure::Join(a, b, connection) => Goal::new(Target::Join(a, b, connection)),
+                Closure::Weld(pose) => Goal::relative(a, b, pose),
+                Closure::Join(connection) => Goal::new(Target::Join(a, b, connection)),
             };
-            problem.constraint(goal)
-        })
+            problem = problem.constraint(goal.weights(S::ONE / length, S::ONE));
+        }
+        problem
     }
 
     /// Forward assembly with `q₀[driven]` fixed, solving for all passive joint positions.
     ///
     /// The other entries of `q₀` select the local assembly branch. Apply
     /// [`Tree::forward`] to the returned coordinates for the link poses.
+    /// To customize the tolerance or iteration budget, use [`Self::forward_with`].
     ///
     /// # Errors
     /// Invalid commands or failure to close the mechanism to the solver tolerance.
@@ -227,6 +271,26 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         &self,
         q0: &Vector<S, N>,
         driven: &[JointId],
+    ) -> Result<Vector<S, N>, ClosureError> {
+        self.forward_with(q0, driven, &mut AugmentedLagrangian::default())
+    }
+
+    /// [`Self::forward`] with a caller-supplied solver and its reusable workspace.
+    ///
+    /// The solver checks translation residuals in units of each loop's
+    /// characteristic length and rotation residuals in radians. Projection
+    /// independently requires both to be within `√ε`.
+    ///
+    /// # Errors
+    /// Invalid commands or failure to close the mechanism to the solver tolerance.
+    ///
+    /// # Panics
+    /// If the outer options violate [`AugmentedLagrangian::solve`]'s preconditions.
+    pub fn forward_with<L: LinearSolver<S>>(
+        &self,
+        q0: &Vector<S, N>,
+        driven: &[JointId],
+        solver: &mut AugmentedLagrangian<S, L>,
     ) -> Result<Vector<S, N>, ClosureError> {
         if !q0.is_finite() {
             return Err(ClosureError::NonFinite);
@@ -243,7 +307,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
             }
             problem = problem.limit(joint, value, value);
         }
-        let solution = problem.solve_constrained(&q0.0, &mut AugmentedLagrangian::default());
+        let solution = problem.solve_constrained(&q0.0, solver);
         if !solution.summary.converged() {
             return Err(ClosureError::OpenLoop);
         }
@@ -311,10 +375,12 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         }
         let link = |id| Link::new(&self.tree, id, q, velocity);
         let mut rows = Vec::new();
-        for closure in &self.loops {
-            match *closure {
-                Closure::Weld(a, b, pose) => append_weld(&link(a), &link(b), &pose, &mut rows),
-                Closure::Join(a, b, connection) => connection.append(&link(a), &link(b), &mut rows),
+        for &Loop { a, b, closure, length } in &self.loops {
+            match closure {
+                Closure::Weld(pose) => append_weld(&link(a), &link(b), &pose, length, &mut rows),
+                Closure::Join(connection) => {
+                    connection.append(&link(a), &link(b), length, &mut rows)
+                }
             }
         }
         for row in &rows {
