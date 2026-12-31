@@ -9,18 +9,22 @@ use crate::kinematics::dense::Cholesky;
 ///
 /// Damping is split by unit, `Λ = diag(λ_v² I₃, λ_ω² I₃)`, so changing metres to millimetres
 /// only rescales `λ_v`.
+///
+/// The translation and step tolerances are relative to `max(1, ‖t*‖)` and `max(1, ‖q‖)`, so a
+/// tolerance stays reachable at any length scale. The defaults are `1e-9`, raised to `16 ε` for
+/// scalars whose precision cannot reach that (`f32`: about `1.9e-6`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IkOptions<S: Scalar> {
     /// Translational damping `λ_v`, in the chain's length unit.
     pub damping_translation: S,
     /// Rotational damping `λ_ω`, in radians.
     pub damping_rotation: S,
-    /// Convergence threshold on `‖t − t*‖`.
+    /// Convergence threshold on `‖t − t*‖ / max(1, ‖t*‖)`.
     pub tolerance_translation: S,
     /// Convergence threshold on the rotation angle between `R` and `R*`.
     pub tolerance_rotation: S,
-    /// Convergence threshold on the joint step `‖Δq‖`, which lets a secondary objective
-    /// settle after the pose is reached.
+    /// Convergence threshold on the joint step `‖Δq‖ / max(1, ‖q‖)`, which lets a secondary
+    /// objective settle after the pose is reached.
     pub tolerance_step: S,
     /// Largest joint step `‖Δq‖` per iteration; keeps far targets from overshooting.
     pub max_step: S,
@@ -30,12 +34,14 @@ pub struct IkOptions<S: Scalar> {
 
 impl<S: Scalar> Default for IkOptions<S> {
     fn default() -> Self {
+        // `1e-9` for `f64`; a few ulp where the scalar cannot resolve that.
+        let tolerance = S::lit(1e-9).max(S::EPSILON * S::lit(16.0));
         Self {
             damping_translation: S::lit(1e-3),
             damping_rotation: S::lit(1e-3),
-            tolerance_translation: S::lit(1e-9),
-            tolerance_rotation: S::lit(1e-9),
-            tolerance_step: S::lit(1e-9),
+            tolerance_translation: tolerance,
+            tolerance_rotation: tolerance,
+            tolerance_step: tolerance,
             max_step: S::HALF,
             max_iterations: 200,
         }
@@ -102,7 +108,7 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
             let null = q0 - jt * gram.solve(j * q0);
             let step = task + null;
 
-            let settled = step.norm() <= options.tolerance_step;
+            let settled = step.norm() <= options.tolerance_step * q.norm().max(S::ONE);
             if (current.reached && settled) || iterations == options.max_iterations {
                 return current.report(current.reached && settled, iterations);
             }
@@ -140,7 +146,8 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
         let error = (pose.inverse() * *target).log();
         let translation_error = (pose.translation() - target.translation()).norm();
         let rotation_error = (pose.rotation().inverse() * target.rotation()).angle();
-        let reached = translation_error <= options.tolerance_translation
+        let scale = target.translation().norm().max(S::ONE);
+        let reached = translation_error <= options.tolerance_translation * scale
             && rotation_error <= options.tolerance_rotation;
         Self { kinematics, error, translation_error, rotation_error, reached }
     }
