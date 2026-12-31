@@ -75,7 +75,9 @@ impl DistanceQuery<f64> for ParryPair {
         pose_b: &Se3<f64>,
         max_distance: f64,
     ) -> Option<Contact<f64>> {
-        let [a, b] = [*pose_a * self.offsets[0], *pose_b * self.offsets[1]].map(|g| parry_pose(&g));
+        // Parry rotates the contact normal into world coordinates assuming a unit quaternion.
+        let [a, b] = [*pose_a * self.offsets[0], *pose_b * self.offsets[1]]
+            .map(|g| parry_pose(&g.normalized()));
         if !a.is_finite() || !b.is_finite() || max_distance.is_nan() {
             // Don't hand NaN to parry, and don't let it pass for "far apart" either.
             return Some(Contact::nan());

@@ -76,7 +76,7 @@ fn seven_dof_arm_keeps_its_forearm_clear_of_a_capsule() {
 
 #[cfg(feature = "parry")]
 mod parry {
-    use liebe::{LieGroup, Manifold};
+    use liebe::{LieGroup, Manifold, So3};
     use liebe_solve::parry::{ParryPair, parry_pose, se3_from_parry, vec3_from_parry};
     use parry3d_f64::math::Vector as Point;
     use parry3d_f64::shape::SharedShape;
@@ -112,6 +112,22 @@ mod parry {
 
         let q = v3(0.4, -1.0, 2.5);
         assert!((vec3_from_parry(p.transform_point(point(q))) - g * q).norm() < 1e-14);
+    }
+
+    #[test]
+    fn composing_rotations_preserves_the_contact_between_two_balls() {
+        let pair = ParryPair::new(SharedShape::ball(0.3), SharedShape::ball(0.4));
+        let step = Se3::from_rotation(So3::exp(Vec3::unit(1) * 1.806));
+        let a = (0..21).fold(Se3::IDENTITY, |pose, _| pose * step);
+        let b = Se3::from_translation(Vec3::unit(0));
+        let contact = pair.query(&a, &b, 2.0).unwrap();
+
+        // Both centers are fixed. Allow roundoff in the local and world frame transforms.
+        let tol = 16.0 * f64::EPSILON;
+        assert!((contact.distance() - 0.3).abs() < tol, "{contact:?}");
+        assert!((contact.normal() - Vec3::unit(0)).norm() < tol);
+        assert!((contact.point_a() - Vec3::unit(0) * 0.3).norm() < tol);
+        assert!((contact.point_b() - Vec3::unit(0) * 0.6).norm() < tol);
     }
 
     #[test]
