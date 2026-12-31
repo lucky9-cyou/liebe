@@ -492,11 +492,11 @@ fn tree_joints_start_unlimited() {
 }
 
 #[test]
-#[should_panic(expected = "empty or NaN joint range")]
 fn tree_rejects_an_empty_joint_range() {
     let mut tree = Tree::<f64>::new();
     let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY).unwrap();
-    tree.set_limits(joint, 1.0, -1.0);
+    assert_eq!(tree.set_limits(joint, 1.0, -1.0), Err(TreeError::InvalidLimits(joint)));
+    assert_eq!(tree.limits(joint), (f64::NEG_INFINITY, f64::INFINITY));
 }
 
 #[test]
@@ -514,6 +514,41 @@ fn unknown_parent_preserves_tree_and_its_next_index() {
     assert_eq!(tree.joint(0), Some(root));
     assert_eq!(tree.joint(1), None);
     assert_eq!(mixed().joint(4), None);
+}
+
+#[test]
+fn limits_for_an_unknown_joint_leave_the_tree_unchanged() {
+    let mut tree = Tree::<f64>::new();
+    let joint = mixed().end_effector();
+    assert_eq!(tree.set_limits(joint, -1.0, 1.0), Err(TreeError::UnknownJoint(joint)));
+    assert!(tree.is_empty());
+}
+
+#[test]
+fn nan_limits_preserve_the_previous_interval() {
+    let mut tree = mixed().to_tree();
+    let joint = mixed().end_effector();
+    tree.set_limits(joint, -1.0, 1.0).unwrap();
+    for (lower, upper) in [(f64::NAN, 2.0), (-2.0, f64::NAN)] {
+        assert_eq!(tree.set_limits(joint, lower, upper), Err(TreeError::InvalidLimits(joint)));
+        assert_eq!(tree.limits(joint), (-1.0, 1.0));
+    }
+}
+
+#[test]
+fn kinematics_visits_each_ancestor_once_from_link_to_root() {
+    let mut tree = Tree::new();
+    let slide = Screw::prismatic(Vec3::unit(2));
+    let root = tree.add(None, slide, Se3::IDENTITY).unwrap();
+    let _sibling = tree.add(Some(root), slide, Se3::IDENTITY).unwrap();
+    let tip = tree.add(Some(root), slide, Se3::IDENTITY).unwrap();
+    let mut visits = Vec::new();
+    let pose = tree.kinematics_with(tip, |id, column| {
+        visits.push((id, column));
+        if id == tip { 0.25 } else { 0.5 }
+    });
+    assert_eq!(visits, [(tip, slide.twist()), (root, slide.twist())]);
+    assert_eq!(pose.translation(), Vec3::new(0.0, 0.0, 0.75));
 }
 
 proptest! {

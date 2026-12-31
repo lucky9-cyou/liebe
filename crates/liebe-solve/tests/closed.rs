@@ -50,7 +50,7 @@ fn scaled_four_bar<S: Scalar>(length: S) -> (ClosedChain<S, 3>, [JointId; 3]) {
     let coupler =
         tree.add(Some(crank), Screw::revolute(z, arm), Se3::from_translation(arm)).unwrap();
     let rocker = tree.add(None, Screw::revolute(z, span), Se3::from_translation(span)).unwrap();
-    tree.set_limits(crank, -S::TWO, S::TWO);
+    tree.set_limits(crank, -S::TWO, S::TWO).unwrap();
     let mut linkage = ClosedChain::new(&tree);
     linkage.add_ball(coupler, span, rocker, arm).unwrap();
     (linkage, [crank, coupler, rocker])

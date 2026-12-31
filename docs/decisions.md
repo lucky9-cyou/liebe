@@ -115,7 +115,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - 外部数据用返回 `Option` 或 `Result` 的构造器。`So3::try_from_quaternion` 接受有限非零四元数。平方范数在正规数范围时与 `from_quaternion` 逐位相等，否则先除以最大绝对分量。`Sim3::try_new` 要求所有分量有限且尺度为正。可信构造器的前提见各自 rustdoc。
 - 参数按 `translation_tolerance`、`rotation_damping` 的顺序命名。收敛报告用 `converged()`，残差用 `GoalResidual` 等 `Residual` 后缀，错误类型如 `StructureError` 实现 `Display` 与 `core::error::Error`。
 - `align::MeanReport` 的 `mean()`、`iterations()`、`step()` 与 `converged()` 描述同一次迭代求解。`rot::Svd3` 的 `u()`、`sigma()`、`v()` 取自同一次分解，满足 `M = U diag(σ) Vᵀ`。两者均以只读访问器返回各分量的副本。
-- 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::new(v, omega)` 按 `[v; ω]` 构造螺旋轴，`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。`Screw::axis` 返回包含螺旋副在内的有限轴线。`Screw::revolute_axis` 是解析臂与同伦 IK 的共同入口，要求以弧度计量的转动副，返回单位轴向和距原点最近的轴上点。
+- 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 和 `Tree::set_limits` 分别返回 `Result<JointId, TreeError>` 和 `Result<(), TreeError>`，索引无效、限位颠倒或含 NaN 时保留原树。`Chain::to_tree` 保留关节限位。`Screw::new(v, omega)` 按 `[v; ω]` 构造螺旋轴，`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。`Screw::axis` 返回包含螺旋副在内的有限轴线。`Screw::revolute_axis` 是解析臂与同伦 IK 的共同入口，要求以弧度计量的转动副，返回单位轴向和距原点最近的轴上点。
 - `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
 - `InverseDepth::new` 接受单位方向 `S2` 和正的距离倒数 `PositiveScalar`，通过 `bearing()`、`rho()` 读取。由点构造时，`try_from_point` 与 `S2::try_new` 先除以最大绝对分量再归一化，避免直接平方溢出或下溢。还原点时逐分量除以 `ρ`，保留总距离溢出时仍可表示的坐标。若 `ρ` 或还原的坐标非有限，`try_from_point` 返回 `None`。
 
@@ -166,7 +166,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - `In<F, X>` 标注量的坐标系。`Transform<Dst, Src, G>` 实现 `Manifold`，切向量是 `In<Src, G::Tangent>`。`transport` 将源系向量按 `Ad` 变到目标系，带坐标系的变换可以直接作优化变量。
 - `Twist<F, S>` 存储 `[v; ω]`，`Wrench<F, S>` 存储 `[f; τ]`，标量默认为 `f64`。刚体变换对前者作用 `Ad`，对后者作用 `Ad⁻ᵀ`，保证 `power(twist, wrench) = v·f + ω·τ` 与坐标系无关。带坐标系的雅可比满足 `J q̇ = twist`、`Jᵀ wrench = τ_joint`。单刚体积分器通过 `Loads::load` 取得 `ExternalLoad`，其中力矩在机体系，力在世界系，换到同一坐标系后才能组成 `Wrench`。
 - 对 `T = (R, t)`，速度旋量和力旋量换系时先用三维旋转矩阵算出 `Rω` 和 `Rf`，再算 `t × Rω` 和 `t × Rf`。这样可避免大平移让伴随矩阵中未参与计算的列溢出，也可避免半圈旋转时四元数公式将极大向量的分量倍增。
-- `Chain::in_frames::<Base, Tip>()` 生成 `FramedChain`。正运动学和 `IkProblem::for_pose` 都使用 `Transform<Base, Tip, Se3<S>>`。体雅可比在 `Tip` 系，空间雅可比在 `Base` 系。动态树通过 `Tree::kinematics(link, q)` 共享位姿和雅可比。
+- `Chain::in_frames::<Base, Tip>()` 生成 `FramedChain`。正运动学和 `IkProblem::for_pose` 都使用 `Transform<Base, Tip, Se3<S>>`。体雅可比在 `Tip` 系，空间雅可比在 `Base` 系。动态树通过 `Tree::kinematics(link, q)` 共享位姿和雅可比。无需分配的 `Tree::kinematics_with(link, visit)` 从连杆向根遍历，`visit(i, J_b,i)` 接收对应的体雅可比列并返回关节值 `qᵢ`。列只依赖该关节之后的变换。
 
 ### 机器人模型
 

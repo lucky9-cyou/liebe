@@ -20,13 +20,13 @@ fn reference_tree() -> Tree<f64> {
     let shoulder = Vec3::new(1.0, 3.0, 0.0);
     let hinge =
         tree.add(None, Screw::revolute(x, shoulder), Se3::new(orientation, shoulder)).unwrap();
-    tree.set_limits(hinge, -1.0, 1.5);
+    tree.set_limits(hinge, -1.0, 1.5).unwrap();
     let wheel = Vec3::new(1.0, 3.0, 0.25);
     let _spin =
         tree.add(Some(hinge), Screw::revolute(z, wheel), Se3::new(orientation, wheel)).unwrap();
     let cart = Vec3::new(1.5, 3.5, 1.0);
     let slide = tree.add(Some(hinge), Screw::prismatic(y), Se3::new(orientation, cart)).unwrap();
-    tree.set_limits(slide, -0.3, 0.8);
+    tree.set_limits(slide, -0.3, 0.8).unwrap();
     tree
 }
 

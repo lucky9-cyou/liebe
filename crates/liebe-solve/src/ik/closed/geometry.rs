@@ -21,17 +21,14 @@ impl<S: Scalar, const N: usize> Link<S, N> {
         let mut jacobian = Matrix::zeros();
         let mut velocity = Vector::zeros();
         let mut drift = Vector::zeros();
-        let pose = tree.kinematics_with(
-            link,
-            |j| q[j.index()],
-            |j, column| {
-                jacobian.set_column(j.index(), &column);
-                // J̇_b q̇ = Σ_{i<j} [V_i, V_j]. Descendants are visited first.
-                let twist = column * qd[j.index()];
-                drift += Se3::ad(twist) * velocity;
-                velocity += twist;
-            },
-        );
+        let pose = tree.kinematics_with(link, |j, column| {
+            jacobian.set_column(j.index(), &column);
+            // J̇_b q̇ = Σ_{i<j} [V_i, V_j]. Descendants are visited first.
+            let twist = column * qd[j.index()];
+            drift += Se3::ad(twist) * velocity;
+            velocity += twist;
+            q[j.index()]
+        });
         Self { pose, jacobian, velocity, drift }
     }
 

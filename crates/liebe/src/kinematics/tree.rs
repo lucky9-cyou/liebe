@@ -28,12 +28,18 @@ impl JointId {
 pub enum TreeError {
     /// The parent index is outside this tree.
     UnknownParent(JointId),
+    /// The joint to update is outside this tree.
+    UnknownJoint(JointId),
+    /// The lower limit exceeds the upper limit or a bound is NaN.
+    InvalidLimits(JointId),
 }
 
 impl fmt::Display for TreeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownParent(id) => write!(f, "unknown parent joint {}", id.index()),
+            Self::UnknownJoint(id) => write!(f, "unknown joint {}", id.index()),
+            Self::InvalidLimits(id) => write!(f, "invalid limits for joint {}", id.index()),
         }
     }
 }
@@ -97,6 +103,7 @@ impl<S: Scalar> LinkKinematics<S> {
 /// let z = Vec3::new(0.0, 0.0, 1.0);
 /// let base = tree.add(None, Screw::revolute(z, Vec3::zeros()), Se3::IDENTITY)?;
 /// let tip = tree.add(Some(base), Screw::prismatic(z), Se3::IDENTITY)?;
+/// tree.set_limits(tip, 0.0, 0.5)?;
 /// let link = tree.kinematics(tip, &[0.0, 0.25]);
 /// assert_eq!(link.path(), &[base, tip]);
 /// assert_eq!(link.pose().translation(), z * 0.25);
@@ -194,12 +201,17 @@ impl<S: Scalar> Tree<S> {
 
     /// Limits `lower ≤ q ≤ upper` on `joint`. An infinite bound means none on that side.
     ///
-    /// # Panics
-    /// If the index is outside this tree, `lower > upper`, or a bound is NaN.
-    pub fn set_limits(&mut self, joint: JointId, lower: S, upper: S) {
-        assert!(lower <= upper, "empty or NaN joint range");
-        let joint = &mut self.joints[joint.index()];
-        (joint.lower, joint.upper) = (lower, upper);
+    /// # Errors
+    /// [`TreeError::UnknownJoint`] for an out-of-range index or [`TreeError::InvalidLimits`]
+    /// for `lower > upper` or a NaN bound. The tree is unchanged on error.
+    pub fn set_limits(&mut self, joint: JointId, lower: S, upper: S) -> Result<(), TreeError> {
+        let entry = self.joints.get_mut(joint.index()).ok_or(TreeError::UnknownJoint(joint))?;
+        if lower <= upper {
+            (entry.lower, entry.upper) = (lower, upper);
+            Ok(())
+        } else {
+            Err(TreeError::InvalidLimits(joint))
+        }
     }
 
     /// The limits `(lower, upper)` of `joint`, infinite where it is unlimited.
@@ -267,14 +279,11 @@ impl<S: Scalar> Tree<S> {
         assert_eq!(q.len(), self.len(), "one joint value per joint");
         let mut path = Vec::new();
         let mut body_jacobian = Vec::new();
-        let pose = self.kinematics_with(
-            link,
-            |id| q[id.index()],
-            |id, column| {
-                path.push(id);
-                body_jacobian.push(column);
-            },
-        );
+        let pose = self.kinematics_with(link, |id, column| {
+            path.push(id);
+            body_jacobian.push(column);
+            q[id.index()]
+        });
         path.reverse();
         body_jacobian.reverse();
         let space_jacobian = body_jacobian.iter().map(|&column| transport(&pose, column)).collect();
@@ -283,8 +292,10 @@ impl<S: Scalar> Tree<S> {
 
     /// `T(q)` and body Jacobian columns, visiting the link first and the root last.
     ///
-    /// Reads each moving joint's coordinate with `q(id)` and calls `column(id, J_b,i)`
-    /// once, without allocating. A no-op callback computes just the pose.
+    /// For `T = P exp(Sᵢ qᵢ) U`, the body column `J_b,i = Ad_{U⁻¹} Sᵢ` depends only on
+    /// the suffix `U`. Thus `visit(i, J_b,i)` can consume the column and return `qᵢ`
+    /// in a single call per joint, without allocating. Use `|id, _| q[id.index()]`
+    /// to compute just the pose.
     ///
     /// # Panics
     /// If the link index is outside this tree.
@@ -292,8 +303,7 @@ impl<S: Scalar> Tree<S> {
     pub fn kinematics_with(
         &self,
         link: JointId,
-        mut q: impl FnMut(JointId) -> S,
-        mut column: impl FnMut(JointId, Vector<S, 6>),
+        mut visit: impl FnMut(JointId, Vector<S, 6>) -> S,
     ) -> Se3<S> {
         // For T = P exp(Sᵢ qᵢ) U, T⁻¹ ∂ᵢT = Ad_{U⁻¹} Sᵢ. Walking up the tree
         // needs just the suffix U. For local axes T = P M_{λ,i} exp(Aᵢ qᵢ) U,
@@ -302,16 +312,16 @@ impl<S: Scalar> Tree<S> {
             let mut suffix = Se3::IDENTITY;
             for id in self.ancestors(link) {
                 let (axis, offset) = self.local_joint(id);
-                column(id, (suffix.inverse() * axis).twist());
-                suffix = (offset * axis.motion(q(id)) * suffix).normalized();
+                let q = visit(id, (suffix.inverse() * axis).twist());
+                suffix = (offset * axis.motion(q) * suffix).normalized();
             }
             return suffix;
         }
         let mut suffix = self.home(link);
         for id in self.ancestors(link) {
             let screw = self.screw(id);
-            column(id, (suffix.inverse() * screw).twist());
-            suffix = screw.motion(q(id)) * suffix;
+            let q = visit(id, (suffix.inverse() * screw).twist());
+            suffix = screw.motion(q) * suffix;
         }
         suffix
     }

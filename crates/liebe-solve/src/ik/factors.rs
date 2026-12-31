@@ -55,11 +55,7 @@ impl<S: Scalar> Branch<S> {
     /// The link pose `T = exp(S₁q₁) ⋯ exp(S_k q_k) M`; the identity for the world.
     pub(crate) fn pose(&self, x: &Values<S>) -> Se3<S> {
         let Some(link) = self.link else { return Se3::IDENTITY };
-        self.model.tree.kinematics_with(
-            link,
-            |id| x[self.model.variables[id.index()]].q(),
-            |_, _| {},
-        )
+        self.model.tree.kinematics_with(link, |id, _| x[self.model.variables[id.index()]].q())
     }
 
     /// `W r(T(q(φ)))` from a shared geometric task `(r, ∂r/∂δ)` and diagonal weights.
@@ -78,14 +74,12 @@ impl<S: Scalar> Branch<S> {
         mut f: impl FnMut(VarId<Coordinate<S>>, Vector<S, 6>),
     ) {
         let Some(link) = self.link else { return };
-        let _ = self.model.tree.kinematics_with(
-            link,
-            |id| x[self.model.variables[id.index()]].q(),
-            |id, column| {
-                let variable = self.model.variables[id.index()];
-                f(variable, column * x[variable].slope());
-            },
-        );
+        let _ = self.model.tree.kinematics_with(link, |id, column| {
+            let variable = self.model.variables[id.index()];
+            let coordinate = &x[variable];
+            f(variable, column * coordinate.slope());
+            coordinate.q()
+        });
     }
 }
 

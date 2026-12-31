@@ -159,8 +159,7 @@ impl PyTree {
     fn set_limits(&mut self, joint: usize, lower: Real, upper: Real) -> PyResult<()> {
         let id = self.joint(joint)?;
         validate_limits(lower.0, upper.0)?;
-        self.0.set_limits(id, lower.0, upper.0);
-        Ok(())
+        self.0.set_limits(id, lower.0, upper.0).map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     fn limits(&self, joint: usize) -> PyResult<(f64, f64)> {
@@ -210,7 +209,7 @@ impl PyTree {
                 let mut poses = vec![Se3::IDENTITY; links];
                 for row in q.chunks_exact(n) {
                     if let Some(id) = link {
-                        poses[0] = tree.kinematics_with(id, |i| row[i.index()], |_, _| {});
+                        poses[0] = tree.kinematics_with(id, |i, _| row[i.index()]);
                     } else {
                         tree.forward_into(row, &mut poses);
                     }
