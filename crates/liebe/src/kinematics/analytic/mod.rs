@@ -24,6 +24,8 @@
 //!
 //! The arm solvers [`SphericalWrist`] (two parallel axes and a spherical wrist: PUMA, KUKA,
 //! ABB) and [`ThreeParallel`] (the UR family) return up to eight configurations.
+//! [`SevenSrs`] does the same for a seven-joint arm at a specified swivel angle and finds
+//! the intervals of admissible swivel analytically.
 //!
 //! Everything is `no_std`, allocation-free and branch-light: solution sets live in
 //! fixed-capacity [`Solutions`].
@@ -58,7 +60,7 @@ mod polynomial;
 mod solutions;
 mod subproblem;
 
-pub use arm::{SphericalWrist, StructureError, ThreeParallel};
+pub use arm::{SevenSrs, SphericalWrist, StructureError, ThreeParallel};
 pub use polynomial::real_roots;
 pub use solutions::{Fit, Solutions};
 pub use subproblem::{

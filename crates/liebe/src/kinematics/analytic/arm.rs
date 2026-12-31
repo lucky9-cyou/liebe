@@ -1,6 +1,6 @@
-//! Whole-arm closed-form IK for the two common 6R families.
+//! Whole-arm closed-form IK for 6R and 7R arms.
 //!
-//! Both solvers work on `G = T* M⁻¹ = e₁ ⋯ e₆` (with `eᵢ = exp(Sᵢ qᵢ)`) and peel joints off
+//! The 6R solvers work on `G = T* M⁻¹ = e₁ ⋯ e₆` (with `eᵢ = exp(Sᵢ qᵢ)`) and peel joints off
 //! with subproblems, using two invariances:
 //! - a point on an axis is fixed by that joint's motion;
 //! - motions about parallel axes `k` never change the height `k·x` of a point, nor the
@@ -9,9 +9,12 @@
 //! The structure is checked once, when the solver is built from a [`Chain`]; `solve` then
 //! runs without branches on the chain and without allocation.
 
+mod srs;
+
 use core::fmt;
 
 use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
+pub use srs::SevenSrs;
 
 use super::subproblem::{
     rotate, rotate_both_onto, rotate_into_plane, rotate_onto, rotate_to_distance, tolerance, wrap,
@@ -30,6 +33,8 @@ pub enum StructureError {
     NotIntersecting(usize, usize),
     /// Axes `i` and `j` must not be parallel.
     Parallel(usize, usize),
+    /// The elbow axis contains a spherical joint centre, so reach cannot determine its angle.
+    DegenerateElbow,
 }
 
 impl fmt::Display for StructureError {
@@ -39,6 +44,9 @@ impl fmt::Display for StructureError {
             Self::NotParallel(i, j) => write!(f, "axes {i} and {j} must be parallel"),
             Self::NotIntersecting(i, j) => write!(f, "axes {i} and {j} must intersect"),
             Self::Parallel(i, j) => write!(f, "axes {i} and {j} must not be parallel"),
+            Self::DegenerateElbow => {
+                f.write_str("the elbow axis must avoid both spherical centres")
+            }
         }
     }
 }

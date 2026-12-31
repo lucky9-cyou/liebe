@@ -14,6 +14,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `SevenSrs` solves shoulder–elbow–wrist chains at a prescribed arm angle and computes feasible angle intervals under joint limits. Offset wrists and coincident shoulder and wrist centers are outside this solver’s scope.
+
 - `solve_hierarchy` preserves each priority level’s achieved task velocities while solving lower priorities under the same safety limits.
 
 - `kinematics::differential` solves velocity IK with up to 40 joints, per-task diagnostics and hard bounds. Its fixed-size active-set QP works without heap allocation or `std`.

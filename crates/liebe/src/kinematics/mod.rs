@@ -12,7 +12,7 @@
 //!   [`DistanceQuery`](proximity::DistanceQuery) hook that external collision libraries
 //!   can implement.
 //! - [`analytic`]: closed-form IK from Paden–Kahan / IK-Geo subproblems, with up to eight
-//!   solutions for UR-type and spherical-wrist arms.
+//!   solutions for UR-type, spherical-wrist and seven-axis SRS arms.
 //!
 //! IK as manifold least squares — many goals, priors, joint limits as reflecting charts —
 //! needs `std` and lives in `liebe_solve::ik`.

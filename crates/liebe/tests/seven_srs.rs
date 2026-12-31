@@ -1,0 +1,302 @@
+//! The swivel angle parametrizes the SRS redundancy at a fixed tip pose.
+
+#[path = "../../robots.rs"]
+pub mod robots;
+
+use core::f64::consts::{FRAC_PI_2, PI};
+
+use liebe::kinematics::analytic::{Fit, SevenSrs, StructureError};
+use liebe::kinematics::{Chain, Screw};
+use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
+use proptest::prelude::*;
+use robots::arm7;
+
+/// Nonorthogonal spherical joints, a skew elbow and a rotated tool.
+fn skew_arm() -> Chain<f64, 7> {
+    let p = Vec3::new;
+    let shoulder = p(0.25, -0.08, 0.32);
+    let elbow = p(0.17, 0.05, 0.8);
+    let wrist = p(0.41, 0.13, 1.15);
+    let screws = [
+        Screw::revolute(p(0.2, 0.1, 1.0), shoulder),
+        Screw::revolute(p(0.3, 1.0, 0.0), shoulder),
+        Screw::revolute(p(0.0, 0.2, -1.0), shoulder),
+        Screw::revolute(p(0.1, 1.0, 0.1), elbow),
+        Screw::revolute(p(0.0, 0.1, 1.0), wrist),
+        Screw::revolute(p(-0.2, 1.0, 0.0), wrist),
+        Screw::revolute(p(1.0, 0.3, 0.1), wrist),
+    ];
+    Chain::new(screws, Se3::new(So3::exp(p(0.4, 0.3, -0.5)), wrist + p(0.3, 0.2, -0.1)))
+}
+
+fn same_angles(q: Vector<f64, 7>, other: [f64; 7]) -> bool {
+    q.iter().zip(other).all(|(theta, phi)| {
+        let d = theta - phi;
+        d.sin().atan2(d.cos()).abs() < 1e-7
+    })
+}
+
+fn verify(arm: &Chain<f64, 7>, q: Vector<f64, 7>) {
+    let target = arm.forward(&q);
+    let ik = SevenSrs::new(arm).unwrap();
+    let psi = ik.psi(&q).unwrap();
+    let roots = ik.solve(&target, psi);
+    assert_eq!(roots.fit(), Fit::Exact);
+    assert!(roots.iter().any(|s| same_angles(q, s)), "lost {q:?} at {psi:?} in {roots:?}");
+    for joint in roots {
+        let error = (arm.forward(&Vector(joint)).inverse() * target).log().norm();
+        assert!(error < 1e-12, "{joint:?} gave pose error {error:e}");
+    }
+}
+
+fn joints() -> impl Strategy<Value = Vector<f64, 7>> {
+    proptest::array::uniform7(-PI..PI).prop_map(Vector)
+}
+
+proptest! {
+    #[test]
+    fn both_elbows_and_both_spherical_joint_branches_recover_the_input(q in joints()) {
+        verify(&arm7(), q);
+        verify(&skew_arm(), q);
+    }
+
+    #[test]
+    fn interval_union_agrees_with_independent_limit_tests(q in joints(), limit in 0.8..3.1) {
+        for arm in [arm7(), skew_arm()] {
+            let ik = SevenSrs::new(&arm).unwrap();
+            let target = arm.forward(&q);
+            let limits = (Vector([-limit;7]), Vector([limit;7]));
+            let ranges = ik.feasible_psi(&target, limits);
+            for i in 0..64 {
+                let psi = -PI + (2.0 * PI / 64.0) * f64::from(i);
+                let allowed = ik.solve(&target,psi).iter().any(|s| s.iter().all(|a| a.abs() <= limit));
+                let included = ranges.iter().any(|(lo,hi)| lo <= psi && psi <= hi);
+                prop_assert_eq!(allowed, included,"q={:?}, limit={}, psi={}, intervals={:?}", q, limit, psi, ranges);
+            }
+        }
+    }
+}
+
+#[test]
+fn all_eight_configurations_reach_the_same_target() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6, -0.5]);
+    let target = arm.forward(&q);
+    assert_eq!(ik.feasible_psi(&target, arm.limits()).iter().collect::<Vec<_>>(), [(-PI, PI)]);
+    let solutions = ik.solve(&target, ik.psi(&q).unwrap());
+    assert_eq!(solutions.len(), 8);
+    for (index, angles) in solutions.iter().enumerate() {
+        assert!(solutions.iter().take(index).all(|other| !same_angles(Vector(angles), other)));
+    }
+}
+
+#[test]
+fn a_narrow_interval_and_an_isolated_swivel_are_preserved() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6, -0.5]);
+    let target = arm.forward(&q);
+    let psi = ik.psi(&q).unwrap();
+    for delta in [0.0, 1e-7] {
+        let around = Vector([delta; 7]);
+        let limits = (q - around, q + around);
+        let ranges = ik.feasible_psi(&target, limits);
+        assert_eq!(ranges.len(), 1, "{ranges:?}");
+        let (lo, hi) = ranges.get(0).unwrap();
+        assert!(lo <= psi + 1e-12 && psi - 1e-12 <= hi);
+        assert!(hi - lo < 1e-6);
+        if delta > 0.0 {
+            assert!(lo < psi && psi < hi);
+        }
+    }
+}
+
+#[test]
+fn periodic_and_singular_joints_keep_their_allowed_representative() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.4 + 2.0 * PI, 0.0, -0.1, 1.2, 0.3, FRAC_PI_2, 0.7]);
+    let target = arm.forward(&q);
+    let psi = ik.psi(&q).unwrap();
+    let margin = Vector([0.01; 7]);
+    let limits = (q - margin, q + margin);
+    let solutions = ik.solve_with_limits(&target, psi, limits);
+    assert!(!solutions.is_empty());
+    for angles in solutions {
+        assert!((0..7).all(|j| limits.0[j] <= angles[j] && angles[j] <= limits.1[j]));
+        assert!((arm.forward(&Vector(angles)).inverse() * target).log().norm() < 1e-12);
+    }
+    assert!(
+        ik.feasible_psi(&target, limits)
+            .iter()
+            .any(|(lo, hi)| lo <= psi + 1e-12 && psi - 1e-12 <= hi)
+    );
+}
+
+#[test]
+fn undefined_swivels_and_unreachable_targets_give_no_solutions() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let folded = Vector([0.0, 0.0, 0.0, PI, 0.0, 0.0, 0.0]);
+    assert_eq!(ik.psi(&folded), None);
+    let far = Se3::from_translation(Vec3::new(5.0, 0.0, 0.0));
+    for target in [arm.forward(&folded), far] {
+        assert!(ik.solve(&target, 0.0).is_empty());
+        assert!(ik.feasible_psi(&target, arm.limits()).is_empty());
+    }
+    assert!(ik.solve(&arm.home(), f64::NAN).is_empty());
+    let straight = ik.solve(&arm.home(), 0.0);
+    assert!(!straight.is_empty());
+    for q in straight {
+        assert!((arm.forward(&Vector(q)).inverse() * arm.home()).log().norm() < 1e-12);
+    }
+}
+
+#[test]
+fn every_axis_is_checked() {
+    let arm = arm7();
+    let screws = *arm.screws();
+    let z = Vec3::unit(2);
+    let build = |i: usize, screw| {
+        let mut changed = screws;
+        changed[i] = screw;
+        SevenSrs::new(&Chain::new(changed, arm.home()))
+    };
+    for i in 0..7 {
+        assert_eq!(build(i, Screw::prismatic(z)), Err(StructureError::NotRevolute(i)));
+    }
+    assert_eq!(build(3, Screw::revolute(z, Vec3::zeros())), Err(StructureError::DegenerateElbow));
+    assert_eq!(
+        build(2, Screw::revolute(Vec3::unit(1), Vec3::zeros())),
+        Err(StructureError::Parallel(1, 2))
+    );
+    assert!(build(6, Screw::revolute(Vec3::unit(0), Vec3::zeros())).is_err());
+    assert!(build(0, Screw::revolute(z, Vec3::unit(0))).is_err());
+}
+
+#[test]
+fn elbow_extension_preserves_the_oriented_swivel() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let straight = Vector([0.3, -0.7, 1.1, 0.0, -0.9, 0.6, -0.5]);
+    let psi = ik.psi(&straight).unwrap();
+    for bend in [-1e-7, -1e-8, 0.0, 1e-8, 1e-7] {
+        let mut q = straight;
+        q[3] = bend;
+        assert!((ik.psi(&q).unwrap() - psi).abs() < 1e-7);
+        verify(&arm, q);
+    }
+}
+
+#[test]
+fn an_entirely_singular_shoulder_limits_the_sum_of_the_outer_angles() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let target = arm.home();
+    let mut limits = arm.limits();
+    limits.0[0] = 0.2;
+    limits.1[0] = 0.3;
+    limits.0[2] = 0.4;
+    limits.1[2] = 0.5;
+    let ranges = ik.feasible_psi(&target, limits);
+    let home = ik.psi(&Vector::zeros()).unwrap();
+    let (lo, hi) = ranges.get(0).unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert!((lo - home - 0.6).abs() < 1e-12 && (hi - home - 0.8).abs() < 1e-12);
+}
+
+#[test]
+fn interval_endpoints_are_attainable_near_a_wrist_singularity() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.5, -0.7, 1.2, 1.3, 0.2, FRAC_PI_2 + 0.001, 0.4]);
+    let target = arm.forward(&q);
+    let margin = Vector([0.2; 7]);
+    let limits = (q - margin, q + margin);
+    let ranges = solver.feasible_psi(&target, limits);
+    assert!(!ranges.is_empty());
+    for (lo, hi) in ranges {
+        for endpoint in [lo, hi] {
+            let solutions = solver.solve_with_limits(&target, endpoint, limits);
+            assert!(!solutions.is_empty());
+            for joints in solutions {
+                assert!((arm.forward(&Vector(joints)).inverse() * target).log().norm() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn single_precision_retains_the_swivel_and_poses() {
+    let arm = arm7();
+    let axes = arm.screws().map(|screw| {
+        let p = screw.omega().cross(&screw.v());
+        let single = |v: Vec3<f64>| Vector(v.0.map(f32::lit));
+        Screw::revolute(single(screw.omega()), single(p))
+    });
+    let chain = Chain::new(axes, Se3::from_translation(Vec3::new(0.0, 0.0, 1.2)));
+    let ik = SevenSrs::new(&chain).unwrap();
+    let q = Vector([-0.5, 0.7, 1.3, -1.0, 0.2, -0.8, 0.9]);
+    let target = chain.forward(&q);
+    let roots = ik.solve(&target, ik.psi(&q).unwrap());
+    // The two spherical triples and FK sweep contribute a few dozen rounded operations.
+    let tolerance = 64.0 * f32::EPSILON;
+    assert!(roots.iter().any(|angles| (Vector(angles) - q).norm() < tolerance));
+    for angles in roots {
+        assert!((chain.forward(&Vector(angles)).inverse() * target).log().norm() < tolerance);
+    }
+}
+
+#[test]
+fn swivel_is_stable_near_the_diagonal_reach_direction() {
+    let arm = arm7();
+    for bend in [0.1, 0.2, 0.5, 1.0, 1.1, 1.2, 2.0, 2.5] {
+        verify(&arm, Vector([0.0, PI / 6.0 - bend / 2.0, 0.0, bend, -0.4, 0.5, -0.2]));
+    }
+}
+
+#[test]
+fn a_locked_straight_elbow_survives_roundoff_in_the_reach() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let mut limits = arm.limits();
+    limits.0[3] = 0.0;
+    limits.1[3] = 0.0;
+    let q = Vector([0.0, 2.7, 2.4, 0.0, -2.9, -2.0, 1.1]);
+    let target = arm.forward(&q);
+    let roots = ik.solve_with_limits(&target, ik.psi(&q).unwrap(), limits);
+    assert!(roots.iter().any(|joints| same_angles(q, joints)));
+    assert_eq!(ik.feasible_psi(&target, limits).get(0), Some((-PI, PI)));
+}
+
+#[test]
+fn a_large_limit_cannot_round_an_unrelated_angle_onto_the_bound() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.1, -0.7, 1.1, 0.4, -0.9, 0.6, -0.5]);
+    let target = arm.forward(&q);
+    for i in 0..7 {
+        let mut limits = arm.limits();
+        limits.0[i] = 1e20;
+        limits.1[i] = 1e20;
+        assert!(ik.solve_with_limits(&target, ik.psi(&q).unwrap(), limits).is_empty());
+    }
+}
+
+#[test]
+fn locked_spherical_joints_keep_an_isolated_swivel_near_a_fold() {
+    let arm = arm7();
+    let ik = SevenSrs::new(&arm).unwrap();
+    for bend in [PI - 1e-5, -PI + 1e-6] {
+        let q = Vector([0.1, -0.7, 1.1, bend, -0.9, 0.6, -0.5]);
+        let target = arm.forward(&q);
+        let psi = ik.psi(&q).unwrap();
+        assert_eq!(ik.solve_with_limits(&target, psi, (q, q)).get(0), Some(q.0));
+        let ranges = ik.feasible_psi(&target, (q, q));
+        assert_eq!(ranges.len(), 1);
+        let (lo, hi) = ranges.get(0).unwrap();
+        assert_eq!(lo, hi);
+        assert!((lo - psi).abs() < 1e-12);
+    }
+}
