@@ -17,7 +17,7 @@ pub struct ClosedDynamics<'a, S: Scalar, const N: usize> {
 /// A constrained acceleration and the generalized reaction `Cᵀλ`.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Response<S, const N: usize> {
+pub struct ConstrainedAcceleration<S, const N: usize> {
     /// Joint accelerations `q̈` in tree order.
     pub acceleration: Vector<S, N>,
     /// Joint forces `M q̈ + h − τ` exerted by the ideal constraints.
@@ -51,11 +51,11 @@ impl<S: Scalar, const N: usize> ClosedDynamics<'_, S, N> {
         q: &Vector<S, N>,
         velocity: &Vector<S, N>,
         torque: &Vector<S, N>,
-    ) -> Result<Response<S, N>, ClosureError> {
+    ) -> Result<ConstrainedAcceleration<S, N>, ClosureError> {
         let rows = self.mechanism.equations(q, velocity)?;
         let basis = Basis::new(&rows)?;
         for row in &rows {
-            row.check(velocity, S::ZERO)?;
+            row.check_rate(velocity, S::ZERO)?;
         }
         let entries = self.bodies.mass_matrix(&q.0);
         let mass = Matrix::<S, N, N>::from_fn(|i, j| entries[i * N + j]);
@@ -89,14 +89,15 @@ impl<S: Scalar, const N: usize> ClosedDynamics<'_, S, N> {
         // At a singular configuration a dropped row can still forbid a motion
         // at second order, such as rotation through a dead-centre linkage.
         for row in &rows {
-            row.check(&acceleration, row.curvature)?;
+            row.check_rate(&acceleration, row.curvature)?;
         }
-        Ok(Response { acceleration, reaction })
+        Ok(ConstrainedAcceleration { acceleration, reaction })
     }
 }
 
 impl<S: Scalar, const N: usize> Equation<S, N> {
-    fn check(&self, motion: &Vector<S, N>, bias: S) -> Result<(), ClosureError> {
+    /// Checks `C x + b = 0` for a velocity or an acceleration.
+    fn check_rate(&self, motion: &Vector<S, N>, bias: S) -> Result<(), ClosureError> {
         let residual = self.jacobian.dot(motion) + bias;
         let scale = self.jacobian.map(S::abs).dot(&motion.map(S::abs)) + bias.abs();
         if !residual.is_finite() || !scale.is_finite() {

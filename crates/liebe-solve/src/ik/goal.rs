@@ -7,6 +7,7 @@ use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{JointId, task};
 use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 
+use super::closed::Closure;
 use crate::Loss;
 use crate::problem::Term;
 
@@ -44,14 +45,13 @@ impl From<JointId> for Anchor {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Target<S: Scalar> {
     Pose(JointId, Se3<S>),
-    Join(JointId, JointId, super::closed::Connection<S>),
+    Closure(JointId, JointId, Closure<S>),
     Position(JointId, Vec3<S>),
     Orientation(JointId, So3<S>),
     Axis { link: JointId, local: Vec3<S>, point: Vec3<S>, axis: Vec3<S> },
     LookAt { link: JointId, local: Vec3<S>, target: Vec3<S> },
     OnLine(JointId, Vec3<S>, Line<S>),
     OnPlane(JointId, Vec3<S>, Plane<S>),
-    Relative { a: JointId, b: JointId, a_from_b: Se3<S> },
     Separation { a: Anchor, b: Anchor, query: Query<S>, margin: S },
 }
 
@@ -131,7 +131,7 @@ impl<S: Scalar> Goal<S> {
     /// `log((a_from_b)⁻¹ T_a⁻¹ T_b)`. A shared motion of both links leaves them
     /// unchanged. Pair this goal with a pose goal on one hand to carry a box.
     pub const fn relative(link_a: JointId, link_b: JointId, a_from_b: Se3<S>) -> Self {
-        Self::new(Target::Relative { a: link_a, b: link_b, a_from_b })
+        Self::new(Target::Closure(link_a, link_b, Closure::Weld(a_from_b)))
     }
 
     /// Keep the shapes of `query`, the first on `a` and the second on `b`, at least `margin`
@@ -210,8 +210,7 @@ impl<S: Scalar> Target<S> {
             | Self::LookAt { link, .. }
             | Self::OnLine(link, _, _)
             | Self::OnPlane(link, _, _) => (Some(*link), None),
-            Self::Relative { a, b, .. } => (Some(*a), Some(*b)),
-            Self::Join(a, b, _) => (Some(*a), Some(*b)),
+            Self::Closure(a, b, _) => (Some(*a), Some(*b)),
             Self::Separation { a, b, .. } => (link(*a), link(*b)),
         };
         first.into_iter().chain(second)
@@ -232,8 +231,15 @@ impl<S: Scalar> Target<S> {
         };
         match self {
             Self::Pose(link, t) => pose_residual(&poses[link.index()], t),
-            Self::Relative { a, b, a_from_b } => {
-                pose_residual(&(poses[a.index()].inverse() * poses[b.index()]), a_from_b)
+            Self::Closure(a, b, closure) => {
+                let (a, b) = (&poses[a.index()], &poses[b.index()]);
+                // Report physical gaps, independent of the ALM row scaling.
+                let gap = match closure {
+                    Closure::Ball(points) => points.distance(a, b),
+                    Closure::Rod(points, length) => (points.distance(a, b) - *length).abs(),
+                    Closure::Weld(target) => return pose_residual(&(a.inverse() * *b), target),
+                };
+                GoalResidual { translation: Some(gap), ..none }
             }
             Self::Position(link, p) => {
                 GoalResidual { translation: translation(&poses[link.index()], p), ..none }
@@ -261,10 +267,6 @@ impl<S: Scalar> Target<S> {
                 let (Vector([distance]), _) = task::on_plane(&poses[link.index()], *local, *plane);
                 GoalResidual { translation: Some(distance.abs()), ..none }
             }
-            Self::Join(a, b, connection) => GoalResidual {
-                translation: Some(connection.error(&poses[a.index()], &poses[b.index()])),
-                ..none
-            },
             Self::Separation { a, b, query, .. } => {
                 let at = |anchor: &Anchor| match anchor {
                     Anchor::World => Se3::IDENTITY,

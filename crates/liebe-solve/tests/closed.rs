@@ -5,7 +5,8 @@ use liebe::kinematics::{JointId, Screw, Tree};
 use liebe::numeric::central_difference;
 use liebe::{LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector};
 use liebe_solve::AugmentedLagrangian;
-use liebe_solve::ik::closed::{ClosedChain, ClosureError};
+use liebe_solve::ik::closed::{ClosedChain, ClosureError, ConstrainedAcceleration};
+use liebe_solve::ik::{Goal, IkProblem};
 use proptest::prelude::*;
 
 const X: Vec3<f64> = Vector([1.0, 0.0, 0.0]);
@@ -79,7 +80,7 @@ proptest! {
 fn four_bar_assembles_from_one_actuator_and_solves_inverse_kinematics() {
     let (linkage, [crank, coupler, _]) = four_bar();
     check_rows::<3, _>(&linkage, Vector([0.24, -0.41, 0.57]));
-    let q = linkage.forward(&Vector([0.43, -0.2, 0.6]), &[crank]).unwrap();
+    let q = linkage.assemble(&Vector([0.43, -0.2, 0.6]), [crank]).unwrap();
     assert!((q - DRIVE * 0.43).norm() < 1e-10);
     let target = So3::exp(Z * 0.25) * Y;
     let result = linkage
@@ -107,10 +108,11 @@ fn four_bar_obeys_the_single_coordinate_lagrange_equation() {
     let torque = Vector([2.4, 0.5, -0.2]);
     for t in [-0.7, -0.1, 0.3, 0.9] {
         let q = DRIVE * t;
-        let response = dynamics.forward_dynamics(&q, &(DRIVE * -1.3), &torque).unwrap();
+        let ConstrainedAcceleration { acceleration, reaction } =
+            dynamics.forward_dynamics(&q, &(DRIVE * -1.3), &torque).unwrap();
         let angular = gravity * t.sin() + torque.dot(&DRIVE) / mass;
-        assert!((response.acceleration - DRIVE * angular).norm() < 1e-12);
-        assert!(response.reaction.dot(&DRIVE).abs() < 1e-12);
+        assert!((acceleration - DRIVE * angular).norm() < 1e-12);
+        assert!(reaction.dot(&DRIVE).abs() < 1e-12);
     }
 }
 
@@ -136,11 +138,11 @@ fn invalid_commands_and_open_loops_return_errors() {
     assert_eq!(linkage.add_rod(crank, X, rocker, Y, 0.0), Err(ClosureError::InvalidClosure));
     assert_eq!(linkage.add_rod(crank, X, rocker, Y, f64::NAN), Err(ClosureError::InvalidClosure));
     assert_eq!(linkage.add_ball(crank, X, crank, Y), Err(ClosureError::InvalidClosure));
-    assert_eq!(linkage.forward(&(DRIVE * 3.0), &[crank]), Err(ClosureError::JointLimit));
+    assert_eq!(linkage.assemble(&(DRIVE * 3.0), [crank]), Err(ClosureError::JointLimit));
     assert_eq!(linkage.projector(&(DRIVE * f64::NAN)), Err(ClosureError::NonFinite));
     let open = Vector([0.4, 0.1, 0.2]);
     assert_eq!(linkage.projector(&open), Err(ClosureError::OpenLoop));
-    assert_eq!(linkage.forward(&open, &[crank, coupler, rocker]), Err(ClosureError::OpenLoop));
+    assert_eq!(linkage.assemble(&open, [crank, coupler, rocker]), Err(ClosureError::OpenLoop));
     let dynamics = linkage.dynamics(&[SpatialInertia::ZERO; 3], Vec3::zeros());
     let zero = Vec3::zeros();
     assert_eq!(dynamics.forward_dynamics(&zero, &zero, &zero), Err(ClosureError::SingularInertia));
@@ -203,13 +205,13 @@ fn ankle_motion(
 }
 
 #[test]
-fn ankle_forward_inverse_and_rate_maps_agree_with_rod_geometry() {
+fn ankle_assembly_inverse_and_rate_maps_agree_with_rod_geometry() {
     let (ankle, [roll, foot, left, right]) = ankle();
     let angles = Vector([0.15, -0.26]);
     let coordinates = |x| ankle_motion(x, Pair::zeros(), Pair::zeros()).0;
     let q = coordinates(angles);
     check_rows::<2, _>(&ankle, q + Vector([0.1, -0.2, 0.04, 0.07]));
-    let assembly = ankle.forward(&Vector([0.0, 0.0, q[2], q[3]]), &[left, right]).unwrap();
+    let assembly = ankle.assemble(&Vector([0.0, 0.0, q[2], q[3]]), [left, right]).unwrap();
     assert!((assembly - q).norm() < 1e-10);
 
     let pose = So3::exp(X * angles[0]) * So3::exp(Y * angles[1]);
@@ -247,6 +249,26 @@ fn constrained_ankle_dynamics_recovers_motion_under_arbitrary_rod_forces() {
 }
 
 #[test]
+fn a_weld_and_a_scaled_relative_goal_give_identical_solutions() {
+    let mut tree = Tree::new();
+    let slide = Screw::prismatic(Z);
+    let a = tree.add(None, slide, Se3::IDENTITY).unwrap();
+    let a_from_b = translated(X * 2.0);
+    let b = tree.add(None, slide, a_from_b).unwrap();
+    let mut chain = ClosedChain::<_, 2>::new(&tree);
+    chain.add_weld(a, b, a_from_b).unwrap();
+
+    let start = Vector([0.25, 0.0]);
+    let mut solver = AugmentedLagrangian::default();
+    let relative = IkProblem::new(&tree)
+        .constraint(Goal::relative(a, b, a_from_b).weights(0.5, 1.0))
+        .solve_constrained(&start.0, &mut solver);
+    assert!(relative.summary.converged());
+    assert_eq!(chain.ik().solve_constrained(&start.0, &mut solver), relative);
+    assert_eq!(chain.assemble_with(&start, [], &mut solver).unwrap(), relative.joints());
+}
+
+#[test]
 fn redundant_welds_cancel_the_shared_ancestor() {
     let mut tree = Tree::new();
     let base = tree.add(None, Screw::revolute(Z, Vec3::zeros()), Se3::IDENTITY).unwrap();
@@ -264,7 +286,7 @@ fn redundant_welds_cancel_the_shared_ancestor() {
     let projected = chain.projector(&q).unwrap();
     let expected = Matrix([[1.0, 0.0, 0.0], [0.0, 0.5, 0.5], [0.0, 0.5, 0.5]]);
     assert!((projected - expected).max_abs() < 2e-14);
-    let assembled = chain.forward(&Vector([0.4, 0.3, 0.1]), &[base, a]).unwrap();
+    let assembled = chain.assemble(&Vector([0.4, 0.3, 0.1]), [base, a]).unwrap();
     assert!((assembled - q).norm() < 1e-10);
 }
 
@@ -276,7 +298,7 @@ fn f32_massless_follower_transmits_the_applied_force() {
     let b = tree.add(None, slide, Se3::IDENTITY).unwrap();
     let mut mechanism = ClosedChain::<_, 2>::new(&tree);
     mechanism.add_ball(a, Vec3::zeros(), b, Vec3::zeros()).unwrap();
-    let q = mechanism.forward(&Vector([0.25, 0.0]), &[a]).unwrap();
+    let q = mechanism.assemble(&Vector([0.25, 0.0]), [a]).unwrap();
     assert!((q[0] - q[1]).abs() < 64.0 * f32::EPSILON);
     let inertias = [SpatialInertia::point(2.0, Vec3::zeros()), SpatialInertia::ZERO];
     let response = mechanism
@@ -297,7 +319,7 @@ fn perpendicular_slides(length: f64) -> ClosedChain<f64, 2> {
 }
 
 #[test]
-fn rod_length_error_stays_finite_across_scales() {
+fn rod_length_residual_stays_finite_across_scales() {
     for length in [1e200, 1e-200] {
         let mechanism = perpendicular_slides(length);
         let solution =
@@ -326,7 +348,7 @@ fn four_bar_assembly_angles_do_not_depend_on_length_units() {
     let t = 0.43;
     for length in [1e-5, 1.0, 1e5] {
         let (linkage, [crank, _, _]) = scaled_four_bar(length);
-        let q = linkage.forward(&Vector([t, -0.2, 0.6]), &[crank]).unwrap();
+        let q = linkage.assemble(&Vector([t, -0.2, 0.6]), [crank]).unwrap();
         // At this regular point, the assembly tolerance bounds angle error
         // up to the inverse Jacobian and the two-arm-length span.
         assert!((q - DRIVE * t).norm() < 1e-10, "{length:e}: {q:?}");
@@ -338,7 +360,7 @@ fn single_precision_assembly_resolves_centimetre_sized_links() {
     let t = 0.43_f32;
     for length in [1e-2, 1.0, 1e3] {
         let (linkage, [crank, _, _]) = scaled_four_bar(length);
-        let q = linkage.forward(&Vector([t, -0.2, 0.6]), &[crank]).unwrap();
+        let q = linkage.assemble(&Vector([t, -0.2, 0.6]), [crank]).unwrap();
         // The default f32 feasibility tolerance is 64 ulps at unit scale.
         assert!((q - Vector([t, -t, t])).norm() < 64.0 * f32::EPSILON, "{length:e}: {q:?}");
     }
@@ -353,7 +375,7 @@ fn the_projector_rejects_a_relative_opening_on_a_small_four_bar() {
 }
 
 #[test]
-fn small_rods_reject_relative_length_errors() {
+fn small_rods_reject_relative_length_residuals() {
     let length = 1e-5;
     let mechanism = perpendicular_slides(length);
     // A displacement of 0.1% along the rod is much larger than √ε.
@@ -379,7 +401,7 @@ fn assembly_respects_a_caller_supplied_iteration_budget() {
     let start = Vector([0.43, -0.2, 0.6]);
     let mut solver = AugmentedLagrangian::default();
     solver.inner.options.max_iterations = 0;
-    assert_eq!(linkage.forward_with(&start, &[crank], &mut solver), Err(ClosureError::OpenLoop));
+    assert_eq!(linkage.assemble_with(&start, [crank], &mut solver), Err(ClosureError::OpenLoop));
 }
 
 #[test]
@@ -399,7 +421,7 @@ fn a_four_bar_still_assembles_at_a_dead_centre() {
     let (linkage, [crank, _, _]) = four_bar();
     for offset in [1e-4, 1e-5, 0.0] {
         let t = core::f64::consts::FRAC_PI_2 - offset;
-        let q = linkage.forward(&Vector([t, -t + 0.05, t + 0.05]), &[crank]).unwrap();
+        let q = linkage.assemble(&Vector([t, -t + 0.05, t + 0.05]), [crank]).unwrap();
         assert_eq!(q[0], t);
         // Singular values vanish linearly. At the toggle the remaining
         // normal displacement is quadratic in the passive angle errors.

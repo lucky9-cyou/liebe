@@ -3,8 +3,9 @@
 use liebe::kinematics::{JointId, Tree, task};
 use liebe::{LieAlgebra, Matrix, Scalar, Se3, Vec3, Vector};
 
-use super::super::factors::{Branch, PairKeys};
-use super::Equation;
+use super::super::factors::{Branch, PairKeys, RelativeFactor};
+use super::{Closure, ClosureError, Equation};
+use crate::problem::Term;
 use crate::{Constraint, Jacobians, Keys, Problem, Values};
 
 /// Pose, body Jacobian, twist and body acceleration at zero joint acceleration.
@@ -63,7 +64,7 @@ trait Measure<S: Scalar, const R: usize>: 'static {
     }
 }
 
-pub(super) fn append_weld<S: Scalar, const N: usize>(
+fn append_weld<S: Scalar, const N: usize>(
     a: &Link<S, N>,
     b: &Link<S, N>,
     a_from_b: &Se3<S>,
@@ -92,9 +93,23 @@ fn append_rows<S: Scalar, const N: usize, const R: usize>(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Points<S> {
+pub(crate) struct Points<S> {
     pub(super) a: Vec3<S>,
     pub(super) b: Vec3<S>,
+}
+
+impl<S: Scalar> Points<S> {
+    pub(super) fn try_new(a: Vec3<S>, b: Vec3<S>) -> Result<Self, ClosureError> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(ClosureError::NonFinite);
+        }
+        Ok(Self { a, b })
+    }
+
+    /// `‖T_b p_b − T_a p_a‖` in physical units, even when squaring would overflow.
+    pub(crate) fn distance(&self, a: &Se3<S>, b: &Se3<S>) -> S {
+        self.residual(a, b).scaled_norm()
+    }
 }
 
 impl<S: Scalar> Measure<S, 3> for Points<S> {
@@ -118,7 +133,7 @@ struct Rod<S> {
 
 impl<S: Scalar> Rod<S> {
     // Scale one factor before each dot product to avoid forming ℓ² or 1/ℓ.
-    fn in_rod_lengths(&self, v: Vec3<S>) -> Vec3<S> {
+    fn per_length(&self, v: Vec3<S>) -> Vec3<S> {
         v.map(|x| x / self.length)
     }
 }
@@ -127,12 +142,12 @@ impl<S: Scalar> Rod<S> {
 impl<S: Scalar> Measure<S, 1> for Rod<S> {
     fn residual(&self, a: &Se3<S>, b: &Se3<S>) -> Vector<S, 1> {
         let d = self.points.residual(a, b);
-        Vector([(d.dot(&self.in_rod_lengths(d)) - self.length) * S::HALF])
+        Vector([(d.dot(&self.per_length(d)) - self.length) * S::HALF])
     }
 
     fn derivatives(&self, a: &Se3<S>, b: &Se3<S>) -> (Matrix<S, 1, 6>, Matrix<S, 1, 6>) {
         let d = self.points.residual(a, b);
-        let row = Matrix([self.in_rod_lengths(d).0]);
+        let row = Matrix([self.per_length(d).0]);
         let (da, db) = self.points.derivatives(a, b);
         (row * da, row * db)
     }
@@ -142,58 +157,60 @@ impl<S: Scalar> Measure<S, 1> for Rod<S> {
         let (va, aa) = a.point_motion(self.points.a);
         let (vb, ab) = b.point_motion(self.points.b);
         let velocity = vb - va;
-        Vector([
-            velocity.dot(&self.in_rod_lengths(velocity)) + self.in_rod_lengths(d).dot(&(ab - aa))
-        ])
+        Vector([velocity.dot(&self.per_length(velocity)) + self.per_length(d).dot(&(ab - aa))])
     }
 }
 
-/// A pair of ball ends joined directly or by a constant-length rod.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Connection<S> {
-    pub(super) points: Points<S>,
-    pub(super) length: Option<S>,
-}
-
-impl<S: Scalar> Connection<S> {
-    pub(crate) fn error(&self, a: &Se3<S>, b: &Se3<S>) -> S {
-        let separation = self.points.residual(a, b).scaled_norm();
-        self.length.map_or(separation, |length| (separation - length).abs())
-    }
-
+impl<S: Scalar> Closure<S> {
     pub(super) fn append<const N: usize>(
-        &self,
+        self,
         a: &Link<S, N>,
         b: &Link<S, N>,
         scale: S,
         rows: &mut Vec<Equation<S, N>>,
     ) {
-        let points = self.points;
-        match self.length {
-            Some(length) => Rod { points, length }.append(a, b, scale, rows),
-            None => points.append(a, b, scale, rows),
+        match self {
+            Self::Ball(points) => points.append(a, b, scale, rows),
+            Self::Rod(points, length) => Rod { points, length }.append(a, b, scale, rows),
+            Self::Weld(pose) => append_weld(a, b, &pose, scale, rows),
         }
     }
 
-    pub(crate) fn add(self, problem: &mut Problem<S>, a: Branch<S>, b: Branch<S>, weight: S) {
-        let points = self.points;
-        match self.length {
-            Some(length) => {
-                problem.add_constraint(Join { a, b, weight, measure: Rod { points, length } })
+    /// A weld can also be a soft relative pose goal with separate angular weights.
+    pub(crate) fn add(
+        self,
+        problem: &mut Problem<S>,
+        a: Branch<S>,
+        b: Branch<S>,
+        (wt, wr): (S, S),
+        term: Term<S>,
+    ) {
+        match self {
+            Self::Ball(points) => {
+                problem.add_constraint(ClosureConstraint { a, b, weight: wt, measure: points })
             }
-            None => problem.add_constraint(Join { a, b, weight, measure: points }),
+            Self::Rod(points, length) => problem.add_constraint(ClosureConstraint {
+                a,
+                b,
+                weight: wt,
+                measure: Rod { points, length },
+            }),
+            Self::Weld(a_from_b) => problem.add_term(
+                RelativeFactor { a, b, a_from_b, weight: Vector([wt, wt, wt, wr, wr, wr]) },
+                term,
+            ),
         }
     }
 }
 
-struct Join<S: Scalar, M> {
+struct ClosureConstraint<S: Scalar, M> {
     a: Branch<S>,
     b: Branch<S>,
     weight: S,
     measure: M,
 }
 
-impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for Join<S, M> {
+impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for ClosureConstraint<S, M> {
     fn keys(&self) -> impl Keys {
         PairKeys(&self.a, &self.b)
     }
@@ -240,9 +257,10 @@ mod tests {
             };
             Branch::new(model.into(), link)
         };
-        let points = Points { a: x, b: z };
-        let ball = Join { a: branch(left), b: branch(right), weight: 1.0, measure: points };
-        let rod = Join {
+        let points = Points::try_new(x, z).unwrap();
+        let ball =
+            ClosureConstraint { a: branch(left), b: branch(right), weight: 1.0, measure: points };
+        let rod = ClosureConstraint {
             a: branch(left),
             b: branch(right),
             weight: 1.0,

@@ -11,7 +11,7 @@ use liebe::{Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 use rayon::prelude::*;
 
 use super::chart::Chart;
-use super::factors::{Branch, Model, PriorFactor, RelativeFactor, SeparationFactor};
+use super::factors::{Branch, Model, PriorFactor, SeparationFactor};
 use super::goal::{Anchor, Goal, GoalResidual, Target};
 use crate::problem::Term;
 use crate::{
@@ -381,16 +381,9 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &G
             branch(link).task(Vector([wt]), move |pose| task::on_plane(pose, local, plane)),
             goal.term,
         ),
-        Target::Relative { a, b, a_from_b } => problem.add_term(
-            RelativeFactor {
-                a: branch(a),
-                b: branch(b),
-                a_from_b,
-                weight: Vector([wt, wt, wt, wr, wr, wr]),
-            },
-            goal.term,
-        ),
-        Target::Join(a, b, connection) => connection.add(problem, branch(a), branch(b), wt),
+        Target::Closure(a, b, closure) => {
+            closure.add(problem, branch(a), branch(b), (wt, wr), goal.term)
+        }
         Target::Separation { a, b, query, margin } => problem.add_term(
             SeparationFactor {
                 a: Branch::of(model.clone(), a),
