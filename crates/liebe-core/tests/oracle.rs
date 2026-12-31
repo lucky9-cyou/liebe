@@ -33,8 +33,8 @@ mod common;
 use common::oracle::{Case, assert_ulps, load};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{
-    Bivector, LieAlgebra, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Se3, Se23,
-    Sim3, So3, Vec3, Vector, series,
+    Bivector, LieAlgebra, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Scalar, Se3,
+    Se23, Sim3, So3, Vec3, Vector, series,
 };
 
 const EXACT: f64 = 0.0;
@@ -295,6 +295,73 @@ fn branch_tolerance(value: f64, truncation: f64, condition: f64) -> f64 {
     truncation / common::oracle::ulp(value) + 8.0 * condition + 4.0
 }
 
+/// Each threshold itself and its two sides within one f32 relative spacing.
+fn assert_switch(arguments: &[f64], switch: f64, name: &str) {
+    let spacing = switch * f64::from(f32::EPSILON);
+    assert!(
+        arguments.iter().any(|&x| (switch - spacing..switch).contains(&x)),
+        "{name} < {switch}"
+    );
+    assert!(arguments.contains(&switch), "{name} = {switch}");
+    assert!(arguments.iter().any(|&x| switch < x && x <= switch + spacing), "{name} > {switch}");
+}
+
+#[test]
+fn rotation_coefficients_cover_both_precisions_at_the_switch() {
+    let fixture = load("series_full");
+    for kind in ["sinc", "one_minus_cos_over_sq", "jl_inv_gamma", "atan2_over_y"] {
+        let switches = if kind == "jl_inv_gamma" {
+            [f64::SMALL_EPS_HIGH, f64::from(f32::SMALL_EPS_HIGH)]
+        } else {
+            [f64::SMALL_EPS_LOW, f64::from(f32::SMALL_EPS_LOW)]
+        };
+        let mut arguments = Vec::new();
+        for c in &fixture.cases {
+            if c.name.split_once('/').expect("series cases are `kind/index`").0 != kind {
+                continue;
+            }
+            let x = c.input_scalar("x");
+            let argument = match kind {
+                "atan2_over_y" if x <= 0.0 => {
+                    assert_eq!(c.output_scalar("truncation"), 0.0, "{}", c.name);
+                    continue;
+                }
+                "atan2_over_y" => c.input_scalar("y") / x,
+                "one_minus_cos_over_sq" => x.abs() / 2.0,
+                _ => x.abs(),
+            };
+            let truncated = argument > 0.0 && argument < switches[0];
+            assert_eq!(c.output_scalar("truncation") > 0.0, truncated, "{}", c.name);
+            arguments.push(argument);
+        }
+        for switch in switches {
+            assert_switch(&arguments, switch, kind);
+        }
+    }
+}
+
+#[test]
+fn motor_half_angles_cover_the_switches_and_large_screw_motions() {
+    let mut half_angles = Vec::new();
+    for c in load("motor_exp").cases {
+        let xi = Vector(c.input::<6>("twist"));
+        let v = xi.segment::<3>(0);
+        let omega = xi.segment::<3>(3);
+        if omega.dot(&v) != 0.0 {
+            half_angles.push(omega.norm() / 2.0);
+        }
+    }
+    for switch in [
+        f64::SMALL_EPS_LOW,
+        f64::from(f32::SMALL_EPS_LOW),
+        f64::SMALL_EPS_HIGH,
+        f64::from(f32::SMALL_EPS_HIGH),
+    ] {
+        assert_switch(&half_angles, switch, "motor half-angle");
+    }
+    assert!(half_angles.iter().any(|&u| (0.75..1.5).contains(&u)));
+}
+
 /// `series.rs` against the true coefficient functions (the oracle sums their power series far
 /// past every truncation), in both branches: below the switch the error is the reported
 /// truncation, above it the closed form's rounding scaled by its cancellation.
@@ -304,6 +371,10 @@ fn coefficient_functions_match_the_oracle_in_both_branches() {
         let (kind, _) = c.name.split_once('/').expect("series cases are `kind/index`");
         let x = c.input_scalar("x");
         let actual = match kind {
+            "sinc" => series::sinc(x),
+            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(x),
+            "jl_inv_gamma" => series::jl_inv_gamma(x),
+            "atan2_over_y" => series::atan2_over_y(c.input_scalar("y"), x),
             "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(x),
             "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
             "se3_c3" => series::se3_q(x).1,
@@ -352,6 +423,26 @@ fn motor_exponential_matches_the_oracle() {
         assert_ulps(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log", c.name));
         let se3 = Se3::from_motor(exact).log();
         assert_ulps(&se3.0, &xi, DIVIDED, &format!("{} Se3::log", c.name));
+    });
+}
+
+/// The rotor in the PGA exponential is [w, −x, −y, −z]. Check the imaginary
+/// part on its own scale even for tiny angles, then log both signs of the
+/// reference quaternion independently of the Rust exponential.
+#[test]
+fn so3_exponential_and_logarithm_match_the_oracle() {
+    for_each_case("motor_exp", |c| {
+        let omega = Vector(c.input::<6>("twist")).segment::<3>(3);
+        let [w, yz, zx, xy, ..] = c.output::<8>("motor");
+        let q = [w, -yz, -zx, -xy];
+        let actual = So3::exp(omega).quaternion();
+        let what = format!("{} So3::exp", c.name);
+        assert_ulps(&actual, &q, DIVIDED, &what);
+        assert_ulps(&actual[1..], &q[1..], DIVIDED, &what);
+        for reference in [q, q.map(|x| -x)] {
+            let log = So3::from_quaternion(reference).log();
+            assert_ulps(&log.0, &omega.0, DIVIDED, &format!("{} So3::log", c.name));
+        }
     });
 }
 

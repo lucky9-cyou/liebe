@@ -210,7 +210,11 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   series. For the 41 small-angle samples, the oracle checks both the polynomial
   and a reference value with a rational remainder bound. The 100 `series_full`
   samples carry separate cancellation and truncation estimates for each
-  precision. Rust uses the switch actually taken by the kernel.
+  precision. Rust uses the switch actually taken by the kernel. The small-angle
+  self-check compares the high-order enclosure with an independent budget
+  from the omitted terms. The rotation cases include both switches, the pole
+  of γ approached from below and `atan2(y, x)/y` for negative x and tiny y.
+  The oracle reduces atan to `[0, 1/2]` and bounds π with Machin's formula.
 - CGA (`cga_products`, `cga_sandwich`, `cga_geometry`; 72 cases) evaluates `Cga.MV.gp`,
   `wedge`, `sandwich`, `dual` and `undual` on dyadic inputs; `tests/cga_oracle.rs` replays
   products, outer products, joins, duals and sandwiches bit-exactly (0 ulp), and rotors,
@@ -237,9 +241,12 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   `W = Σ Kⁿ/(n + 1)!` and `exp ξ = (I + K W, W v, W p)`, where `K = [ω]×`.
   The oracle checks both columns and the rotation against the direct 5 × 5
   series at the same degree, and verifies the tail hypotheses for each column.
-- `motor_exp` reaches rotation angles just below `π`, and `half_turn` covers `w = 0`: the
-  canonical axis sign of `log`, with `π` from Machin's formula (rounded to `2⁻¹⁶⁰`) and the
-  twist checked against the proven exponential series up to `±` the motor.
+- `motor_exp` spans the half-angle switches and reaches rotation angles just below `π`.
+  The rotor part of the reference motor checks `So3::exp` directly, including
+  the vector part on its own scale. Both signs of the reference quaternion feed
+  `So3::log`. At `w = 0`, `half_turn` checks the canonical axis sign of `log`
+  with `π` from Machin's formula (rounded to `2⁻¹⁶⁰`). Exponentiating the twist
+  with the geometric-product series recovers the motor up to sign.
 - `tests/oracle_f32.rs` replays the core fixtures in `f32` (each decimal rounded directly to
   `f32`), so the `f32` switches and the 12-term unit-disc sums are covered too. Cutting those
   sums to 6 terms fails it while the `f64` replay stays green.

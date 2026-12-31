@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- The rational oracle exercises closed trigonometric branches, negative-x atan2 and intermediate motor half angles. Series checks use independent enclosures.
 - Lean relates the similarity and extended-pose oracle to matrix exponentials and formalizes the rotation, half-turn and twist conventions used by the fixtures.
 - Lean connects both angular Jacobian inverse compositions to the identity in the rational series limit when θ² = ω·ω ≤ 12.
 - Lean proves convergence of the inverse-Jacobian coefficient γ for rational θ with θ² ≤ 12, using a Cauchy product and nonvanishing denominator.

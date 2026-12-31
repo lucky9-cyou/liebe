@@ -278,6 +278,23 @@ fn extended_poses_match_the_oracle_f32() {
 }
 
 #[test]
+fn so3_exponential_and_logarithm_match_the_oracle_in_f32() {
+    for_each_case("motor_exp", |c| {
+        let omega = Vector(c.input_f32::<6>("twist")).segment::<3>(3);
+        let [w, yz, zx, xy, ..] = c.output_f32::<8>("motor");
+        let q = [w, -yz, -zx, -xy];
+        let actual = So3::exp(omega).quaternion();
+        let what = format!("{} So3::exp (f32)", c.name);
+        assert_ulps_f32(&actual, &q, DIVIDED, &what);
+        assert_ulps_f32(&actual[1..], &q[1..], DIVIDED, &what);
+        for reference in [q, q.map(|x| -x)] {
+            let log = So3::from_quaternion(reference).log();
+            assert_ulps_f32(&log.0, &omega.0, DIVIDED, &format!("{} So3::log (f32)", c.name));
+        }
+    });
+}
+
+#[test]
 fn exponentials_and_half_turns_match_the_oracle_in_f32() {
     for_each_case("motor_exp", |c| {
         let xi = Vector(c.input_f32("twist"));
@@ -360,6 +377,10 @@ fn series_match_the_oracle_in_f32() {
         let (kind, _) = c.name.split_once('/').expect("`kind/index`");
         let x = c.input_scalar_f32("x");
         let actual = match kind {
+            "sinc" => series::sinc(x),
+            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(x),
+            "jl_inv_gamma" => series::jl_inv_gamma(x),
+            "atan2_over_y" => series::atan2_over_y(c.input_scalar_f32("y"), x),
             "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(x),
             "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
             "se3_c3" => series::se3_q(x).1,
@@ -390,14 +411,19 @@ fn series_budget_matches_the_f32_switches() {
 
     for_each_case("series_full", |c| {
         let (kind, _) = c.name.split_once('/').expect("`kind/index`");
-        let threshold = match kind {
-            "theta_minus_sin_over_cube" | "sin_minus_cos_over_cube" => f32::SMALL_EPS_HIGH,
-            "se3_c3" | "se3_c4" => 1.0,
-            "se3_d1" | "se3_d2" | "se3_d3" => 2.0,
+        let x = c.input_scalar_f32("x");
+        let (argument, threshold) = match kind {
+            "sinc" => (x.abs(), f32::SMALL_EPS_LOW),
+            "one_minus_cos_over_sq" => (x.abs() / 2.0, f32::SMALL_EPS_LOW),
+            "atan2_over_y" => (c.input_scalar_f32("y"), f32::SMALL_EPS_LOW * x),
+            "theta_minus_sin_over_cube" | "sin_minus_cos_over_cube" | "jl_inv_gamma" => {
+                (x.abs(), f32::SMALL_EPS_HIGH)
+            }
+            "se3_c3" | "se3_c4" => (x.abs(), 1.0),
+            "se3_d1" | "se3_d2" | "se3_d3" => (x.abs(), 2.0),
             other => panic!("unknown series `{other}`"),
         };
-        let x = c.input_scalar_f32("x");
-        let series_branch = x.abs() < threshold;
+        let series_branch = argument < threshold;
         let condition = c.output_scalar("condition_f32");
         let expected = if series_branch { 1.0 } else { c.output_scalar("condition") };
         assert_eq!(condition, expected, "{}", c.name);
@@ -405,7 +431,7 @@ fn series_budget_matches_the_f32_switches() {
         let [value] = c.output_f32("value");
         let truncation = c.output_scalar("truncation_f32");
         let unit = f64::from(common::oracle::ulp_f32(value));
-        assert_eq!(truncation > 0.0, series_branch && x != 0.0, "{}", c.name);
+        assert_eq!(truncation > 0.0, series_branch && argument != 0.0, "{}", c.name);
         assert!((0.0..0.1 * unit).contains(&truncation), "{}", c.name);
     });
 }

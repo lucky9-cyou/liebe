@@ -258,10 +258,10 @@ private theorem factorial_pos (n : Nat) : 0 < factorial n := by
   | zero => decide
   | succ n ih => exact Nat.mul_pos (Nat.succ_pos n) ih
 
-private theorem factorial_step (k : Nat) (hk : 4 ≤ k) :
-    18 * factorial k ≤ factorial (k + 2) := by
+private theorem factorial_step (k : Nat) (hk : 8 ≤ k) :
+    80 * factorial k ≤ factorial (k + 2) := by
   rw [factorial, factorial, ← Nat.mul_assoc]
-  exact Nat.mul_le_mul_right _ (Nat.le_trans (by decide : 18 ≤ 6 * 5)
+  exact Nat.mul_le_mul_right _ (Nat.le_trans (by decide : 80 ≤ 10 * 9)
     (Nat.mul_le_mul (by omega) (by omega)))
 
 private theorem term_step {a b d e c : Nat} {u r : Rat} (hw : (b : Rat) * r ≤ (a : Rat) * c)
@@ -337,16 +337,23 @@ private theorem even_tail {w d : Nat → Nat} {c : Nat} (R : Rat)
     split <;> grind
   exact ⟨h.1, sign.symm ▸ h.2⟩
 
-/-- On [0, 3] the numerator grows by at most 2·3² and the factorial by at least 18. -/
-theorem factorial_tail (s : Nat) (w : Nat → Nat) (growth : ∀ n, w (n + 1) ≤ 2 * w n) :
-    EvenTail (factorialTerm s w) 9 := by
-  apply even_tail (c := 18) 9 (fun _ => factorial_pos _)
+/-- At n ≥ 4 the factorial grows by at least 9·10. For x² ≤ 40, including a
+full rotation, the numerator grows by at most 2·40. -/
+theorem factorial_tail_full (s : Nat) (w : Nat → Nat) (growth : ∀ n, w (n + 1) ≤ 2 * w n) :
+    EvenTail (factorialTerm s w) 40 := by
+  apply even_tail (c := 80) 40 (fun _ => factorial_pos _)
   · intro n
-    have h : w (n + 1) * 9 ≤ w n * 18 := by have := growth n; omega
+    have h : w (n + 1) * 40 ≤ w n * 80 := by have := growth n; omega
     simpa only [Rat.natCast_mul, Rat.natCast_ofNat] using Rat.natCast_le_natCast.mpr h
   · intro n hn
     rw [show 2 * (n + 1) + s = 2 * n + s + 2 by omega]
     exact factorial_step _ (by omega)
+
+/-- The restriction to [0, 3] used by the cancelling coefficients. -/
+theorem factorial_tail (s : Nat) (w : Nat → Nat) (growth : ∀ n, w (n + 1) ≤ 2 * w n) :
+    EvenTail (factorialTerm s w) 9 := by
+  intro x N k hx hr
+  exact factorial_tail_full s w growth x N k hx (Rat.le_trans hr (by decide : (9 : Rat) ≤ 40))
 
 /-- The arctangent term ratio on [0, 1] is x²(2n+1)/(2n+3) ≤ 1. -/
 theorem atan_tail : EvenTail atanOverRTerm 1 := by

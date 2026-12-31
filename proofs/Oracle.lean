@@ -463,17 +463,17 @@ private structure Enclosure where
   valid : Bool
 
 /-- With even N the first omitted term is nonnegative. The proof covers the entire tail. -/
-private def evenEnclosure (t : Nat → Rat) (x : Rat) (N : Nat := 10) (radiusSq : Rat := 9)
-    (_tail : Series.EvenTail t radiusSq := by apply Series.factorial_tail; intro n; omega) :
+private def evenEnclosure (t : Nat → Rat) (x : Rat) (N : Nat := 10) (radiusSq : Rat := 40)
+    (_tail : Series.EvenTail t radiusSq := by apply Series.factorial_tail_full; intro n; omega) :
     Enclosure :=
   let lower := Series.evenPartialSum t N x
   ⟨lower, lower + t N * x ^ (2 * N), 0 ≤ x && x ^ 2 ≤ radiusSq && 4 ≤ N && N % 2 == 0⟩
 
 /-- At z = θ/2, γ(θ) = ((sin z − z cos z)/z³) / (4 sinc z), including the limit at zero.
 The alternating series in both factors enclose the quotient even though γ has a positive tail. -/
-private def gammaEnclosure (θ : Rat) : Enclosure :=
-  let a := evenEnclosure Series.sinMinusCosTerm (θ / 2)
-  let b := evenEnclosure Series.sincTerm (θ / 2)
+private def gammaEnclosure (θ : Rat) (N : Nat := 10) : Enclosure :=
+  let a := evenEnclosure Series.sinMinusCosTerm (θ.abs / 2) N
+  let b := evenEnclosure Series.sincTerm (θ.abs / 2) N
   ⟨a.lower / (4 * b.upper), a.upper / (4 * b.lower),
     a.valid && b.valid && 0 ≤ a.lower && 0 < b.lower⟩
 
@@ -485,13 +485,44 @@ private def expEnclosure (x : Rat) : Enclosure :=
   let radius := 2 * (Series.expM1OverXTerm N * x.abs ^ N)
   ⟨sum - radius, sum + radius, x.abs ≤ 1⟩
 
-private def seriesCase (name : String) (inputs : List (String × List Rat)) (value : Rat)
+/-- The polynomial and a candidate error budget independent of its evaluated value.
+Check the budget against both endpoints before reporting the tighter error. -/
+private structure Polynomial where
+  value : Rat
+  budget : Rat
+
+private def Polynomial.error (p : Polynomial) (ref : Enclosure) : Rat :=
+  max (p.value - ref.lower) (ref.upper - p.value)
+
+private def sincPolynomial (x : Rat) : Polynomial :=
+  ⟨Series.horner Series.sincCoeffs (x * x), (Series.sincTerm 3).abs * x ^ 6⟩
+
+/-- Squaring the half-angle sinc multiplies its error by (p + sinc)/2 ≤ 1. -/
+private def coscPolynomial (x : Rat) : Polynomial :=
+  let p := sincPolynomial (x / 2)
+  ⟨p.value * p.value / 2, p.budget⟩
+
+/-- Allow the first positive correction and twice the next one
+(`Series.jl_inv_gamma_next_terms`). The enclosure checks this estimate at each sample. -/
+private def gammaPolynomial (x : Rat) : Polynomial :=
+  ⟨Series.horner Series.jlInvGammaCoeffs (x * x),
+    x ^ 8 / 47900160 + 2 * 691 * x ^ 10 / 1307674368000⟩
+
+private def atanPolynomial (y x : Rat) : Polynomial :=
+  let r := y / x
+  ⟨Series.horner Series.atanOverRCoeffs (r * r) / x, (Series.atanOverRTerm 3).abs * r ^ 6 / x⟩
+
+private def seriesCase (name : String) (inputs : List (String × List Rat)) (p : Polynomial)
     (ref : Enclosure) : Case :=
-  let bound := max (value - ref.lower) (ref.upper - value)
-  { name, inputs, outputs := [("value", [value]), ("reference", [ref.lower]), ("bound", [bound])],
+  let bound := p.error ref
+  { name, inputs, outputs := [("value", [p.value]), ("reference", [ref.lower]), ("bound", [bound])],
     checks := [("tail hypotheses", ref.valid && ref.lower ≤ ref.upper),
-      ("polynomial bound covers the reference", value - bound ≤ ref.lower && ref.upper ≤ value + bound),
+      ("polynomial error fits the omitted terms", bound ≤ p.budget),
       ("reference width is far below f64", ref.upper - ref.lower < 1 / 10 ^ 40)] }
+
+/-- At zero the truncation is exact. Even a drift smaller than one ulp must fail. -/
+example : !(seriesCase "sinc/0" [("x", [0])] { sincPolynomial 0 with value := 1 + 1/10^18 }
+    (evenEnclosure Series.sincTerm 0)).checks.all (·.2) := by decide +kernel
 
 def series : List Case :=
   let low : List Rat := [0, 1/2^20, 3/2^18, 1/2^16, 5/2^17, 1/2^14]
@@ -499,33 +530,32 @@ def series : List Case :=
   -- The largest f32 below the f64 low switch is exact in both replays.
   let boundary : Rat := 13743895 / 2^37
   (low.zipIdx.map fun (θ, i) =>
-    seriesCase s!"sinc/{i}" [("x", [θ])] (Series.horner Series.sincCoeffs (θ * θ))
+    seriesCase s!"sinc/{i}" [("x", [θ])] (sincPolynomial θ)
       (evenEnclosure Series.sincTerm θ)) ++
   (low.zipIdx.map fun (θ, i) =>
-    let s := Series.horner Series.sincCoeffs ((θ / 2) * (θ / 2))
-    seriesCase s!"one_minus_cos_over_sq/{i}" [("x", [θ])] (s * s / 2)
+    seriesCase s!"one_minus_cos_over_sq/{i}" [("x", [θ])] (coscPolynomial θ)
       (evenEnclosure Series.oneMinusCosTerm θ)) ++
   (high.zipIdx.map fun (θ, i) =>
     seriesCase s!"theta_minus_sin_over_cube/{i}" [("x", [θ])]
-      (Series.horner Series.thetaMinusSinCoeffs (θ * θ)) (evenEnclosure Series.thetaMinusSinTerm θ)) ++
+      ⟨Series.horner Series.thetaMinusSinCoeffs (θ * θ), Series.thetaMinusSinTerm 4 * θ ^ 8⟩
+      (evenEnclosure Series.thetaMinusSinTerm θ)) ++
   (high.zipIdx.map fun (θ, i) =>
-    seriesCase s!"jl_inv_gamma/{i}" [("x", [θ])] (Series.horner Series.jlInvGammaCoeffs (θ * θ))
-      (gammaEnclosure θ)) ++
+    seriesCase s!"jl_inv_gamma/{i}" [("x", [θ])] (gammaPolynomial θ) (gammaEnclosure θ)) ++
   ((low.drop 1).zipIdx.map fun (y, i) =>
     let x : Rat := 3/4
     let r := y / x
     let a := evenEnclosure Series.atanOverRTerm r 10 1 Series.atan_tail
-    seriesCase s!"atan2_over_y/{i}" [("y", [y]), ("x", [x])]
-      (Series.horner Series.atanOverRCoeffs (r * r) / x)
+    seriesCase s!"atan2_over_y/{i}" [("y", [y]), ("x", [x])] (atanPolynomial y x)
       ⟨a.lower / x, a.upper / x, a.valid && 0 < x⟩) ++
   ((low ++ [boundary] ++ (low.drop 1).map (-·)).zipIdx.map fun (x, i) =>
-    seriesCase s!"exp_m1_over_x/{i}" [("x", [x])] (Series.horner Series.expM1OverXCoeffs x)
+    seriesCase s!"exp_m1_over_x/{i}" [("x", [x])]
+      ⟨Series.horner Series.expM1OverXCoeffs x, 2 * Series.expM1OverXTerm 4 * x ^ 4⟩
       (expEnclosure x))
 
 /-! ## True values of the coefficient functions in both `series.rs` branches
 
 `bound` encloses the tail after the high-order reference sum. For each precision, `truncation`
-is the first omitted magnitude in the alternating polynomial branch and zero in closed form.
+is a bound for the polynomial error and zero in closed form.
 The rounding multiplier `condition` is one in the polynomial branch and
 `Σ |terms| / |Σ terms|` for the closed-form numerator. -/
 
@@ -542,30 +572,112 @@ def sinQ (x : Rat) : Rat := psEval Series.sin x
 def cosQ (x : Rat) : Rat := psEval Series.cos x
 def expQ (x : Rat) : Rat := psEval Series.exp x
 
+/-- Each precision pays either for truncation or for cancellation in the closed form. -/
+private def fullCase (name : String) (inputs : List (String × List Rat)) (ref : Enclosure)
+    (series64 series32 : Bool) (truncation condition : Rat) (checks : List (String × Bool))
+    (negate : Bool := false) : Case :=
+  let bound := ref.upper - ref.lower
+  let budget (small : Bool) := if small then (truncation, 1) else (0, condition)
+  let (trunc64, κ64) := budget series64
+  let (trunc32, κ32) := budget series32
+  let value := if negate then -ref.lower else ref.lower
+  { name, inputs,
+    outputs := [("value", [value]), ("bound", [bound]), ("truncation", [trunc64]),
+      ("condition", [κ64]), ("truncation_f32", [trunc32]), ("condition_f32", [κ32])],
+    checks := checks ++ [("tail hypotheses", ref.valid), ("nested switches", !series64 || series32),
+      ("condition numbers", 1 ≤ κ32 && κ32 ≤ κ64),
+      ("bound is far below f64", 0 ≤ bound && bound < 1 / 10 ^ 40)] }
+
 /-- High-order reference and the distinct series or closed-form budgets of the two replays. -/
 def evenCase (name : String) (t : Nat → Rat) (x : Rat) (switch64 switch32 : Rat)
     (rustTerms : Nat) (closedTerms : List Rat)
     (tail : Series.EvenTail t 9 := by apply Series.factorial_tail; intro n; omega)
     (negate : Bool := false) : Case :=
   let ref := evenEnclosure t x fullTerms 9 tail
-  let bound := ref.upper - ref.lower
   let polynomial := Series.evenPartialSum t rustTerms x
   let omitted := t rustTerms * x ^ (2 * rustTerms)
   let numerator := closedTerms.foldl (· + ·) 0
   let condition := (closedTerms.map absQ).foldl (· + ·) 0 / absQ numerator
-  let budget (threshold : Rat) := if x < threshold then (omitted, 1) else (0, condition)
-  let (trunc64, κ64) := budget switch64
-  let (trunc32, κ32) := budget switch32
-  let value := if negate then -ref.lower else ref.lower
-  { name, inputs := [("x", [x])],
-    outputs := [("value", [value]), ("bound", [bound]), ("truncation", [trunc64]),
-      ("condition", [κ64]), ("truncation_f32", [trunc32]), ("condition_f32", [κ32])],
-    checks := [("tail hypotheses", ref.valid && 4 ≤ rustTerms && rustTerms % 2 == 0),
+  fullCase name [("x", [x])] ref (x < switch64) (x < switch32) omitted condition
+    [("polynomial length", 4 ≤ rustTerms && rustTerms % 2 == 0),
       ("first omitted term encloses the reference",
         polynomial ≤ ref.lower && ref.upper ≤ polynomial + omitted),
-      ("nonzero closed numerator", x < switch64 || numerator != 0),
-      ("condition numbers", 1 ≤ κ32 && κ32 ≤ κ64),
-      ("bound is far below f64", 0 ≤ bound && bound < 1 / 10 ^ 40)] }
+      ("nonzero closed numerator", x < switch64 || numerator != 0)] negate
+
+/-- atan r on [0, 1/2]. Bound the omitted term in atan(r)/r by r^16
+for r ≤ 2⁻²⁰ and r^160 elsewhere. -/
+private def atanSmall (r : Rat) : Enclosure :=
+  let n := if r ≤ 1/2^20 then 8 else 80
+  let a := evenEnclosure Series.atanOverRTerm r n 1 Series.atan_tail
+  ⟨r * a.lower, r * a.upper, a.valid && r ≤ 1/2⟩
+
+/-- Machin's formula, retaining the interval for division near the negative x-axis. -/
+private def piBounds : Enclosure :=
+  let a := atanSmall (1/5)
+  let b := atanSmall (1/239)
+  ⟨16 * a.lower - 4 * b.upper, 16 * a.upper - 4 * b.lower, a.valid && b.valid⟩
+
+/-- π/k − α for positive k. Subtraction reverses the endpoints of α. -/
+private def complement (k : Rat) (α : Enclosure) : Enclosure :=
+  ⟨piBounds.lower / k - α.upper, piBounds.upper / k - α.lower, piBounds.valid && α.valid && k > 0⟩
+
+/-- Reduce to the first octant, then use atan r = π/4 − atan ((1−r)/(1+r))
+when r > 1/2. At y = 0 only the positive x-axis has a finite limit. -/
+private def atan2Enclosure (y x : Rat) : Enclosure :=
+  if y == 0 then ⟨1/x, 1/x, x > 0⟩ else
+  let r := min x.abs y / max x.abs y
+  let α := if r ≤ 1/2 then atanSmall r else complement 4 (atanSmall ((1 - r) / (1 + r)))
+  let β := if x.abs < y then complement 2 α else α
+  let θ := if x < 0 then complement 1 β else β
+  ⟨θ.lower / y, θ.upper / y, θ.valid && 0 < y⟩
+
+/-- Exact binary thresholds, flanked by the closest f32 numbers on either side.
+The f64 equality cases are rounded to f32 well inside its polynomial branch. -/
+private def low64 : Rat := 7378697629483821 / 2^66
+private def low32 : Rat := 10737418 / 2^30
+private def high64 : Rat := 3602879701896397 / 2^55
+
+private def lowBoundary : List Rat :=
+  [13743895 / 2^37, low64, 13743896 / 2^37, low32 - 1/2^30, low32, low32 + 1/2^30]
+
+private def highBoundary : List Rat :=
+  [13421772 / 2^27, high64, 13421773 / 2^27, 1/2 - 1/2^25, 1/2, 1/2 + 1/2^24]
+
+/-- The f32 polynomial range includes the f64 range. Evaluate the polynomial
+only inside it, in particular never evaluating y/x for x = 0. -/
+private def rotationCase (name : String) (inputs : List (String × List Rat)) (ref : Enclosure)
+    (series64 series32 : Bool) (polynomial : Unit → Polynomial) (condition : Rat := 1) : Case :=
+  let (truncation, checks) := if series32 then
+      let p := polynomial ()
+      (p.error ref, [("polynomial error fits the omitted terms", decide (p.error ref ≤ p.budget))])
+    else (0, [])
+  fullCase name inputs ref series64 series32 truncation condition checks
+
+/-- Include the last f32 below π and 2π. The latter approaches a pole of γ. -/
+private def rotationCoefficients : List Case :=
+  let large : List Rat := [-1/4, 1, 6588397/2^21, 6588397/2^20]
+  let sinc := (lowBoundary ++ large).zipIdx.map fun (x, i) =>
+    rotationCase s!"sinc/{i}" [("x", [x])] (evenEnclosure Series.sincTerm x.abs fullTerms)
+      (x.abs < low64) (x.abs < low32) (fun _ => sincPolynomial x)
+  let doubled : List Rat := lowBoundary.map (2 * ·)
+  let cosc := (doubled ++ large).zipIdx.map fun (x, i) =>
+    rotationCase s!"one_minus_cos_over_sq/{i}" [("x", [x])]
+      (evenEnclosure Series.oneMinusCosTerm x.abs fullTerms)
+      (x.abs / 2 < low64) (x.abs / 2 < low32) (fun _ => coscPolynomial x)
+  let gamma := (highBoundary ++ large).zipIdx.map fun (x, i) =>
+    let ref := gammaEnclosure x fullTerms
+    -- q = 1 − z cot z, hence κ = (1 + |z cot z|) / |q|.
+    let q := x * x * ref.lower
+    rotationCase s!"jl_inv_gamma/{i}" [("x", [x])] ref
+      (x.abs < high64) (x.abs < 1/2) (fun _ => gammaPolynomial x) ((1 + (1 - q).abs) / q.abs)
+  let boundary := lowBoundary.map fun r => (2 * r, (2 : Rat))
+  let points : List (Rat × Rat) :=
+    [(0, 2), (1, 2), (3/4, 1), (1, 1), (2, 1), (1, 0), (2, -1), (1, -1),
+     (1/4, -1), (1/2^126, -1), (1/2^126, 1)]
+  let atan := (boundary ++ points).zipIdx.map fun ((y, x), i) =>
+    rotationCase s!"atan2_over_y/{i}" [("y", [y]), ("x", [x])] (atan2Enclosure y x)
+      (y < low64 * x) (y < low32 * x) (fun _ => atanPolynomial y x)
+  sinc ++ cosc ++ gamma ++ atan
 
 def seriesFull : List Case :=
   let small : List Rat := [0, 1/2^20, 1/2^12, 1/2^8, 3/2^7, 1/16, 3/32]
@@ -594,7 +706,7 @@ def seriesFull : List Case :=
     [evenCase s!"se3_d1/{i}" (Series.se3RadialTerm 1) θ 2 2 12 [θ * s, 2 * c, -2] (negate := true),
      evenCase s!"se3_d2/{i}" (Series.se3RadialTerm 2) θ 2 2 12 [3 * s, -θ * c, -2 * θ] (negate := true),
      evenCase s!"se3_d3/{i}" (Series.se3RadialTerm 3) θ 2 2 12 [4, -4 * c, -θ * s, -θ * θ] (negate := true)]
-  thetaMinusSin ++ sinMinusCos ++ c3 ++ c4 ++ derivatives
+  thetaMinusSin ++ sinMinusCos ++ c3 ++ c4 ++ derivatives ++ rotationCoefficients
 
 /-- `W(σ, θ)`: `A`, `B`, `C` from `Exp.wCoeffs`, with per-coefficient truncation and condition
 for the branch `series::sim3_w` takes (`|z|² < 1`: a 20-term sum of the same series;
@@ -670,7 +782,7 @@ def motorExp : Gen (List Case) := (List.range 24).mapM fun i => do
 
 /-! ## Rotations near and at the half turn
 
-`motorExpNearPi` extends `motor_exp` to rotation angles just below `π` (down to `π − 1.5e-7`),
+`nearPiRotations` extends `motor_exp` to rotation angles just below `π` (down to `π − 1.5e-7`),
 where `log`'s `atan2` and the `sinc` division are closest to their singular behaviour.
 `halfTurn` covers the exact half turn `w = 0`, where `log`'s tie-break picks the axis sign: a
 Pythagorean quaternion `(0, x, y, z)/n` with a dyadic translation `t`. Its logarithm has
@@ -679,17 +791,11 @@ Pythagorean quaternion `(0, x, y, z)/n` with a dyadic translation `t`. Its logar
 `v = â (â · t) − (π/2) â × t`. `π` comes from Machin's formula summed far past `f64`; the
 oracle checks that the proven exponential series maps the twist back to `±` the motor. -/
 
-/-- `atan(1/x) = Σ (−1)ᵏ/((2k + 1) x^{2k+1})`, summed through `k < terms`. -/
-def atanInv (x : Nat) (terms : Nat) : Rat :=
-  (List.range terms).foldl (fun acc k =>
-    acc + (if k % 2 == 0 then 1 else -1) / ((2 * k + 1 : Nat) * (x : Rat) ^ (2 * k + 1))) 0
-
-/-- `π = 16 atan(1/5) − 4 atan(1/239)` (error below `5^{−120}`), rounded down to a multiple of
+/-- The lower Machin bound for π rounded down to a multiple of
 `2^{−160}` so that the series below stay cheap; the total error is below `10^{−48}`. -/
 def piQ : Rat :=
-  let pi := 16 * atanInv 5 60 - 4 * atanInv 239 60
   let scale : Nat := 2 ^ 160
-  ((pi * scale).floor : Rat) / scale
+  ((piBounds.lower * scale).floor : Rat) / scale
 
 /-- The fewest terms `N ≥ 2` with `2Mᴺ/(N + shift)! < 10^{−45}` and `2M ≤ N + 1`: past `N` the
 terms of `Σ Mⁿ/(n + shift)!` at least halve, so twice the term at `N` bounds the tail. -/
@@ -704,7 +810,14 @@ def nearPiRotations : List (List Rat) :=
   [[15/8, 5/2, 0], [0, 0, 201/64], [0, 6588397/2097152, 0], [-6588397/2097152, 0, 0],
    [5/2, 0, -15/8], [0, -201/64, 0]]
 
-def motorExpNearPi : Gen (List Case) := nearPiRotations.zipIdx.mapM fun (ω, i) => do
+/-- Axial twists put the half-angle exactly on either switch. Oblique screws
+also exercise the coupling between translation and rotation away from π. -/
+private def motorRotations : List (List Rat) :=
+  (lowBoundary ++ highBoundary).map (fun u => [0, -2 * u, 0]) ++
+    [[1/32, -1/16, 1/8], [1, -1, 1], [3/2, -2, 1], [2, 1, -2]]
+
+private def motorExpAt (label : String) (rotations : List (List Rat)) :
+    Gen (List Case) := rotations.zipIdx.mapM fun (ω, i) => do
   let v ← dyadics 3
   let xi := v ++ ω
   let B := Pga.MV.twistBivector (v3Of v) (v3Of ω) (1 / 2)
@@ -714,7 +827,7 @@ def motorExpNearPi : Gen (List Case) := nearPiRotations.zipIdx.mapM fun (ω, i) 
   let bound := 2 * l1 ^ N / (Series.factorial N : Rat)
   let unit := m * Pga.MV.reverse m
   return {
-    name := s!"motor_exp/near_pi_{i}"
+    name := s!"motor_exp/{label}_{i}"
     inputs := [("twist", xi)]
     outputs := [("motor", motorList m), ("bound", [bound])]
     checks := [("angle below π", ω.foldl (fun s x => s + x * x) 0 < piQ * piQ),
@@ -1073,11 +1186,12 @@ def categories : List (String × String × List Case) :=
    ("rot6d", "Rot6D Gram–Schmidt and exact VJP on inputs with rational norms", run rot6d 9),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
    ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series),
-   ("series_full", "True values of the cancelling coefficients in both series.rs branches",
+   ("series_full", "Rotation and Jacobian coefficients in both series.rs branches",
       seriesFull),
    ("sim3_w", "Sim(3) translation factor W(σ, θ) = A I + B K + C K², both branches", sim3W),
    ("motor_exp", "Motor exponential of twists [v; ω] as the geometric-product series",
-      run motorExp 11 ++ run motorExpNearPi 12),
+      run motorExp 11 ++ run (motorExpAt "near_pi" nearPiRotations) 12 ++
+      run (motorExpAt "half_angle" motorRotations) 16),
    ("half_turn", "Exact half turns (w = 0): canonical log axis, motor and twist", run halfTurn 13),
    ("jacobians", "ad, left/right Jacobians Σ ad_ζⁿ/(n+1)! and their inverses, plus Sim(3) exp",
       run jacobians 14),
