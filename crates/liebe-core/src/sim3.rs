@@ -9,8 +9,9 @@
 use core::ops::Mul;
 
 use crate::Scalar;
-use crate::lie::LieGroup;
+use crate::lie::{LieAlgebra, LieGroup};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
+use crate::se3::Se3;
 use crate::series::sim3_w;
 use crate::so3::So3;
 
@@ -50,6 +51,12 @@ impl<S: Scalar> Sim3<S> {
     #[inline(always)]
     pub const fn scale(&self) -> S {
         self.scale
+    }
+
+    /// The rigid part `p ↦ Rp + t`, dropping the scale.
+    #[inline]
+    pub fn project_se3(&self) -> Se3<S> {
+        Se3::from_rotation_translation(self.rotation, self.translation)
     }
 }
 
@@ -99,6 +106,22 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
         ad.set_block(0, 6, &Matrix::<S, 3, 1>::from_fn(|i, _| -t[i]));
         ad.set_block(3, 3, &r);
         ad[6][6] = S::ONE;
+        ad
+    }
+}
+
+impl<S: Scalar> LieAlgebra<7> for Sim3<S> {
+    /// `ad_ζ = [[[ω]× + σI, [v]×, −v], [0, [ω]×, 0], [0, 0, 0]]`, the derivative of `Ad` at the
+    /// identity: `[ζ₁, ζ₂] = [([ω₁]× + σ₁)v₂ − ([ω₂]× + σ₂)v₁; ω₁ × ω₂; 0]`.
+    #[inline]
+    fn ad(zeta: Vector<S, 7>) -> Matrix<S, 7, 7> {
+        let (v, omega, sigma) = split(zeta);
+        let w = omega.skew();
+        let mut ad = Matrix::zeros();
+        ad.set_block(0, 0, &(w + Mat3::identity() * sigma));
+        ad.set_block(0, 3, &v.skew());
+        ad.set_block(0, 6, &Matrix::<S, 3, 1>::from_fn(|i, _| -v[i]));
+        ad.set_block(3, 3, &w);
         ad
     }
 }

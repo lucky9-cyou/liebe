@@ -31,6 +31,12 @@ impl<S: Scalar> So3<S> {
         Self { q: q.normalized().0 }
     }
 
+    /// Wraps a quaternion the caller knows to be unit, skipping the normalization.
+    #[inline(always)]
+    pub(crate) const fn from_unit_quaternion(q: [S; 4]) -> Self {
+        Self { q }
+    }
+
     /// The rotation by `angle` about `axis` (any nonzero length).
     #[inline]
     pub fn from_axis_angle(axis: Vec3<S>, angle: S) -> Self {
