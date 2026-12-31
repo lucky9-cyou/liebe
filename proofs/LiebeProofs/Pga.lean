@@ -171,25 +171,29 @@ theorem motor_mul_pseudoscalar (s e23 e31 e12 e0123 e01 e02 e03 : α) :
     motor s e23 e31 e12 e0123 e01 e02 e03 * e0123' = motor 0 0 0 0 s (-e23) (-e31) (-e12) := by
   mv_ring
 
-/-- Closed-form normalization (§3.2): with `r = n₁⁻¹` and `α = β r²`,
-`p1' = r p1`, `p2' = r (p2 − α [s, −e23, −e31, −e12])` is an exact unit motor. -/
+/-- The closed-form normalization of §3.2: with `r = n₁⁻¹` and `α = β r²`,
+`p1' = r p1`, `p2' = r (p2 − α [s, −e23, −e31, −e12])`. `r` is passed in so that the
+definition stays a ring expression; `Motor::normalized` computes it as `1/√n₁²`. -/
+def normalized (s e23 e31 e12 e0123 e01 e02 e03 r : α) : MV α :=
+  let β := s * e0123 - e23 * e01 - e31 * e02 - e12 * e03
+  let a := β * (r * r)
+  motor (r * s) (r * e23) (r * e31) (r * e12)
+    (r * (e0123 - a * s)) (r * (e01 + a * e23)) (r * (e02 + a * e31)) (r * (e03 + a * e12))
+
+/-- `normalized` is an exact unit motor whenever `r² n₁² = 1`. -/
 theorem motor_normalize (s e23 e31 e12 e0123 e01 e02 e03 r : α)
     (hr : r * r * (s * s + e23 * e23 + e31 * e31 + e12 * e12) = 1) :
-    let β := s * e0123 - e23 * e01 - e31 * e02 - e12 * e03
-    let a := β * (r * r)
-    let m := motor (r * s) (r * e23) (r * e31) (r * e12)
-      (r * (e0123 - a * s)) (r * (e01 + a * e23)) (r * (e02 + a * e31)) (r * (e03 + a * e12))
+    let m := normalized s e23 e31 e12 e0123 e01 e02 e03 r
     m * reverse m = scalar (1 : α) := by
-  mv_ring
+  simp only [normalized]; mv_ring
 
 /-- The normalization is the product `M · n₁⁻¹ (1 − (β / n₁²) e0123)`. -/
 theorem motor_normalize_factor (s e23 e31 e12 e0123 e01 e02 e03 r : α) :
     let β := s * e0123 - e23 * e01 - e31 * e02 - e12 * e03
     let a := β * (r * r)
     motor s e23 e31 e12 e0123 e01 e02 e03 * smul r (scalar (1 : α) - smul a e0123') =
-      motor (r * s) (r * e23) (r * e31) (r * e12)
-        (r * (e0123 - a * s)) (r * (e01 + a * e23)) (r * (e02 + a * e31)) (r * (e03 + a * e12)) := by
-  mv_ring
+      normalized s e23 e31 e12 e0123 e01 e02 e03 r := by
+  simp only [normalized]; mv_ring
 
 /-- Reversion is an anti-automorphism, so sandwiches compose: `(AB) X (AB)~ = A (B X B̃) Ã`. -/
 theorem reverse_mul (a b : MV α) : reverse (a * b) = reverse b * reverse a := by mv_ring

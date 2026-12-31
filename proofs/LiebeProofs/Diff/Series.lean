@@ -56,15 +56,40 @@ def evenPoly (c : List Rat) : PS := fun k => if k % 2 = 0 then c.getD (k / 2) 0 
 /-- The polynomial `Σ cⱼ xʲ`. -/
 def poly (c : List Rat) : PS := fun k => c.getD k 0
 
+/-! ## The truncations used by `series.rs`
+
+Named so that the theorems below and the oracle (`Oracle.lean`) refer to the same lists. -/
+
+/-- `sin θ / θ` in `θ²` (`series::sinc`). -/
+def sincCoeffs : List Rat := [1, -1/6, 1/120]
+
+/-- `(1 − cos θ)/θ²` in `θ²` (design doc §3.4). -/
+def oneMinusCosCoeffs : List Rat := [1/2, -1/24, 1/720]
+
+/-- `(θ − sin θ)/θ³` in `θ²` (`series::theta_minus_sin_over_cube`). -/
+def thetaMinusSinCoeffs : List Rat := [1/6, -1/120, 1/5040, -1/362880]
+
+/-- `γ(θ)` in `θ²` (`series::jl_inv_gamma`). -/
+def jlInvGammaCoeffs : List Rat := [1/12, 1/720, 1/30240, 1/1209600]
+
+/-- `atan(r)/r` in `r²` (`series::atan2_over_y`). -/
+def atanOverRCoeffs : List Rat := [1, -1/3, 1/5]
+
+/-- `(eˣ − 1)/x` in `x` (`series::exp_m1_over_x`). -/
+def expM1OverXCoeffs : List Rat := [1, 1/2, 1/6, 1/24]
+
+/-- Horner evaluation of `Σ cⱼ xʲ`, the order `series.rs` uses. -/
+def horner (c : List Rat) (x : Rat) : Rat := c.foldr (fun cⱼ acc => cⱼ + x * acc) 0
+
 /-- `f` and `g` agree through `xⁿ`. -/
 def agreeTo (n : Nat) (f g : PS) : Bool := (List.range (n + 1)).all fun k => f k == g k
 
 /-- `sin θ / θ ≈ 1 − θ²/6 + θ⁴/120` (`series::sinc`, design doc §3.4). -/
-theorem sinc : agreeTo 5 (shiftDown 1 sin) (evenPoly [1, -1/6, 1/120]) := by decide +kernel
+theorem sinc : agreeTo 5 (shiftDown 1 sin) (evenPoly sincCoeffs) := by decide +kernel
 
 /-- `(1 − cos θ)/θ² ≈ 1/2 − θ²/24 + θ⁴/720` (design doc §3.4). -/
 theorem one_minus_cos_over_sq :
-    agreeTo 5 (shiftDown 2 (sub one cos)) (evenPoly [1/2, -1/24, 1/720]) := by decide +kernel
+    agreeTo 5 (shiftDown 2 (sub one cos)) (evenPoly oneMinusCosCoeffs) := by decide +kernel
 
 /-- `series::one_minus_cos_over_sq` computes `½ sinc²(θ/2)`; it equals `(1 − cos θ)/θ²` as a
 power series (checked through `θ¹⁰`), i.e. `1 − cos θ = 2 sin²(θ/2)`. -/
@@ -75,25 +100,25 @@ theorem half_angle_form :
 
 /-- `(θ − sin θ)/θ³ ≈ 1/6 − θ²/120 + θ⁴/5040 − θ⁶/362880` (`series::theta_minus_sin_over_cube`). -/
 theorem theta_minus_sin_over_cube :
-    agreeTo 7 (shiftDown 3 (sub x sin)) (evenPoly [1/6, -1/120, 1/5040, -1/362880]) := by
+    agreeTo 7 (shiftDown 3 (sub x sin)) (evenPoly thetaMinusSinCoeffs) := by
   decide +kernel
 
 /-- `γ(θ) ≈ 1/12 + θ²/720 + θ⁴/30240 + θ⁶/1209600` (`series::jl_inv_gamma`, design doc §3.4):
 `θ² γ sin(θ/2) = sin(θ/2) − (θ/2) cos(θ/2)` holds through `θ¹⁰`, the order the truncation
 allows (`θ² · O(θ⁸) · θ`). -/
 theorem jl_inv_gamma :
-    let γ := evenPoly [1/12, 1/720, 1/30240, 1/1209600]
+    let γ := evenPoly jlInvGammaCoeffs
     agreeTo 10 (shiftUp 2 (mul γ (half sin))) (sub (half sin) (mul (smul (1/2) x) (half cos))) := by
   decide +kernel
 
 /-- `atan(r)/r ≈ 1 − r²/3 + r⁴/5` (`series::atan2_over_y`, with `r = y/x`). -/
 theorem atan_over_r :
     let atan : PS := fun k => if k % 2 = 1 then (if k % 4 = 1 then 1 else -1) / (k : Rat) else 0
-    agreeTo 5 (shiftDown 1 atan) (evenPoly [1, -1/3, 1/5]) := by
+    agreeTo 5 (shiftDown 1 atan) (evenPoly atanOverRCoeffs) := by
   decide +kernel
 
 /-- `(eˣ − 1)/x ≈ 1 + x/2 + x²/6 + x³/24` (`series::exp_m1_over_x`, design doc §3.4). -/
-theorem exp_m1_over_x : agreeTo 3 (shiftDown 1 (sub exp one)) (poly [1, 1/2, 1/6, 1/24]) := by
+theorem exp_m1_over_x : agreeTo 3 (shiftDown 1 (sub exp one)) (poly expM1OverXCoeffs) := by
   decide +kernel
 
 end Liebe.Series
