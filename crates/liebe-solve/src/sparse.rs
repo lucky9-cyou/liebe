@@ -123,27 +123,60 @@ impl<S: Scalar> NormalMatrix<S> for SparseSymmetric<S> {
         self.values[self.diagonal_index(i)]
     }
 
+    /// Adds the upper triangle of a diagonal block or a rectangular block above it.
+    ///
+    /// Scalar offsets need not coincide with variable boundaries. A diagonal
+    /// block must be square and is assumed symmetric.
+    ///
     /// # Panics
-    /// If the block lies outside the pattern.
+    /// If the block is empty, has an incomplete row, is neither square on the
+    /// diagonal nor strictly above it, or lies outside the pattern.
     #[inline]
     fn add(&mut self, block: Block<'_, S>) {
+        let cols = block.cols;
+        assert!(
+            cols > 0 && !block.values.is_empty() && block.values.len().is_multiple_of(cols),
+            "malformed block"
+        );
+        let rows = block.rows();
+        let row_end = block.row.checked_add(rows).expect("block outside the pattern");
+        let col_end = block.col.checked_add(cols).expect("block outside the pattern");
+        let diagonal = block.row == block.col;
+        assert!(row_end <= block.col || (diagonal && rows == cols), "malformed block");
+        assert!(col_end <= self.dim(), "block outside the pattern");
+
+        // Inside one variable pair the same offset works for every scalar column.
         let (r, c) = (self.pattern.block_at(block.row), self.pattern.block_at(block.col));
-        let offsets = &self.offsets[c];
-        if r == c {
-            let offset = offsets[offsets.len() - 1];
-            for j in 0..block.cols {
-                let base = self.col_ptr[block.col + j] + offset;
-                for i in 0..=j {
-                    self.values[base + i] += block.get(i, j);
-                }
-            }
+        let offset = if row_end <= self.pattern.start(r + 1) && col_end <= self.pattern.start(c + 1)
+        {
+            let above = self.pattern.above(c);
+            let k = if r == c {
+                above.len()
+            } else {
+                above.binary_search(&r).expect("block outside the pattern")
+            };
+            Some(self.offsets[c][k] + (block.row - self.pattern.start(r)))
         } else {
-            let k = self.pattern.above(c).binary_search(&r).expect("block outside the pattern");
-            for j in 0..block.cols {
-                let base = self.col_ptr[block.col + j] + offsets[k];
-                for i in 0..block.rows() {
-                    self.values[base + i] += block.get(i, j);
-                }
+            None
+        };
+        for j in 0..cols {
+            let column = block.col + j;
+            let len = if diagonal { j + 1 } else { rows };
+            let start = self.col_ptr[column];
+            let offset = offset.unwrap_or_else(|| {
+                let indices = &self.row_idx[start..self.col_ptr[column + 1]];
+                let first = indices.binary_search(&block.row).expect("block outside the pattern");
+                // Since the row indices increase strictly, the last row detects any gap.
+                assert_eq!(
+                    indices.get(first + len - 1),
+                    Some(&(block.row + len - 1)),
+                    "block outside the pattern"
+                );
+                first
+            });
+            let base = start + offset;
+            for i in 0..len {
+                self.values[base + i] += block.get(i, j);
             }
         }
     }

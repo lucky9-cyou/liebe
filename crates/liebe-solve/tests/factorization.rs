@@ -162,7 +162,7 @@ fn faer_cholesky_rejects_a_stale_pattern() {
 
 #[test]
 fn permuted_columns_do_not_leak_into_the_next_factorization() {
-    // Each leaf is eliminated before the centre. Assemble and solve in the
+    // The first two leaves are eliminated before the centre. Assemble and solve in the
     // original order even when the second factorization reuses pivot storage.
     let mut solver = SparseLdlt::<f64>::new();
     let mut h = solver.allocate(&Pattern::new([1; 4], [(0, 1), (0, 2), (0, 3)]));
@@ -187,4 +187,37 @@ fn permuted_columns_do_not_leak_into_the_next_factorization() {
         }
     }
     assert_eq!(solver.factorizations(), Factorizations { symbolic: 1, numeric: 3 });
+}
+
+#[test]
+fn fill_entries_start_at_zero_after_a_permuted_batch_solve() {
+    // The first pivot is 4. Eliminating 0 then creates the missing 1–2
+    // coupling, which has no stored input entry to overwrite stale workspace.
+    let edges = [(0, 1), (0, 2), (1, 3), (2, 3), (0, 4)];
+    let mut solver = SparseLdlt::<f64>::new();
+    let mut h = solver.allocate(&Pattern::new([1; 5], edges));
+    for (row, col) in edges {
+        h.add(Block { row, col, cols: 1, values: &[1.0] });
+    }
+    assert_eq!(solver.factor_nnz(), 6);
+    for d in [4.0, 5.0, 4.0] {
+        let mut rhs = [
+            d + 10.0,
+            2.0 * d + 5.0,
+            3.0 * d + 5.0,
+            4.0 * d + 5.0,
+            5.0 * d + 1.0,
+            d + 2.0,
+            3.0 - d,
+            3.0,
+            2.0 * d - 1.0,
+            3.0 * d + 1.0,
+        ];
+        solver.factorize(&h, &[d; 5]).expect("strict diagonal dominance").solve_in_place(&mut rhs);
+        for (actual, expected) in
+            rhs.into_iter().zip([1.0, 2.0, 3.0, 4.0, 5.0, 1.0, -1.0, 0.0, 2.0, 3.0])
+        {
+            assert!((actual - expected).abs() <= 8.0 * f64::EPSILON);
+        }
+    }
 }

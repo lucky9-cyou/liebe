@@ -134,28 +134,38 @@ starts from the same noisy odometry and relative pose measurements (seed 43).
 Each pose has six tangent coordinates. Fixing the first pose leaves
 `6(n − 1)` unknowns for `n` poses.
 
-| Grid | Poses | Pose dimensions | Free dimensions | `DenseLdlt` | `SparseLdlt` | `FaerCholesky` |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 × 10 | 100 | 600 | 594 | 15.9 ms | 3.5 ms | 1.6 ms |
-| 25 × 40 | 1,000 | 6,000 | 5,994 | 30,517.3 ms | 462.3 ms | 9.8 ms |
-| 50 × 100 | 5,000 | 30,000 | 29,994 | — | 14,809.5 ms | 62.7 ms |
+| Grid | Poses | Pose dimensions | Free dimensions | `DenseLdlt` | `SparseLdlt` natural | `SparseLdlt` default | `FaerCholesky` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 × 10 | 100 | 600 | 594 | 17.7 ms | 4.0 ms | 1.7 ms | 1.7 ms |
+| 25 × 40 | 1,000 | 6,000 | 5,994 | 29,048.1 ms | 504.0 ms | 80.1 ms | 9.6 ms |
+| 50 × 100 | 5,000 | 30,000 | 29,994 | — | 15,248.2 ms | 998.6 ms | 63.5 ms |
 
 The solve uses up to 10 iterations per case, with a cap of 2 for the
 1,000-pose dense solve. At 5,000 poses the dense matrix alone would use
-7.2 GB, so the test omits that case. The historical `SparseLdlt` column
-uses insertion order, now available with `SparseLdlt::natural_order()`.
-The default uses block minimum degree. On the 5,000-pose graph this cuts
-the strict lower triangle from 17,711,385 to 2,868,513 entries. The updated
-scaling test runs both orders on the same graph.
-`FaerCholesky` applies approximate minimum-degree ordering to limit fill.
-Both reuse the symbolic analysis within a solve.
+7.2 GB, so the test omits that case. `SparseLdlt::natural_order()` follows
+insertion order. The default `SparseLdlt` eliminates the block of minimum
+scalar degree at each step, breaking ties by block index. `FaerCholesky`
+uses approximate minimum degree. Both sparse solvers reuse their symbolic
+analysis within a solve.
 
-The scaling test ran in release mode on logical CPU 107 with the generic
-target and sequential faer 0.24.4. Each cell reports milliseconds per iteration
-from one solve and includes a share of the setup cost.
+The table below counts structural entries strictly below the diagonal.
+Fill is the increase in that count from `H` to `L`. On the 5,000-pose grid,
+minimum degree reduced fill by 85.9% and total off-diagonal storage in
+`L` by 83.8%. A problem-specific order can still give less fill.
+
+| Grid | `H` | `L` natural | `L` minimum degree |
+| :--- | ---: | ---: | ---: |
+| 10 × 10 | 7,893 | 33,525 | 19,377 |
+| 25 × 40 | 84,573 | 1,395,945 | 395,757 |
+| 50 × 100 | 429,513 | 17,711,385 | 2,868,513 |
+
+The scaling test ran in release mode on logical CPU 201 of the EPYC 9K65
+with the generic x86-64 target and sequential faer 0.24.4. Each time is the
+mean per iteration of one solve, including a share of the setup cost.
+Replace `201` with an available logical CPU when reproducing the run.
 
 ```bash
-cargo test --locked --release -p liebe-solve --features faer --test scaling -- --ignored --nocapture
+taskset -c 201 cargo test --locked --release -p liebe-solve --features faer --test scaling -- --ignored --nocapture
 ```
 
 ## Robot control and rotation averaging
