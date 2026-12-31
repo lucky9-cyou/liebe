@@ -61,10 +61,10 @@ proptest! {
         assert_relative(act(&(a * b), p), reference, magnitude, ulps(64.0));
     }
 
-    /// `rotation()` and `translation()` recover the isometry's parts.
+    /// `quaternion()` and `translation()` recover the isometry's parts.
     #[test]
     fn parts_match_isometry((m, iso) in rigid_motion()) {
-        assert_same_rotation(m.rotation(), wxyz(&iso.rotation), ulps(8.0));
+        assert_same_rotation(m.quaternion(), wxyz(&iso.rotation), ulps(8.0));
         let t = iso.translation.vector;
         assert_relative(m.translation(), vec(&t), t.norm(), ulps(16.0));
     }

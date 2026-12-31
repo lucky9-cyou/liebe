@@ -59,7 +59,7 @@ impl<S: Scalar> Se3<S> {
     /// The rotation `R`.
     #[inline(always)]
     pub fn rotation(&self) -> So3<S> {
-        So3::from_unit_quaternion(self.0.rotation())
+        So3::from_unit_quaternion(self.0.quaternion())
     }
 
     /// The translation `t`.

@@ -24,7 +24,7 @@ impl<S: Scalar> Motor<S> {
 
     /// The rotation quaternion `[w, x, y, z] = [s, −e23, −e31, −e12]`.
     #[inline(always)]
-    pub fn rotation(&self) -> [S; 4] {
+    pub fn quaternion(&self) -> [S; 4] {
         let [s, b1, b2, b3] = self.p1;
         [s, -b1, -b2, -b3]
     }

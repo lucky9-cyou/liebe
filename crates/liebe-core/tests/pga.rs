@@ -379,7 +379,7 @@ proptest! {
         let q = rotation.quaternion();
         let m = Motor::new(rotation, t);
         assert_close!((m * Point::from_parts(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, 1e-12);
-        assert_close!(Vector(m.rotation()), Vector(q), 0.0);
+        assert_close!(Vector(m.quaternion()), Vector(q), 0.0);
         assert_close!(m.translation(), t, 1e-12);
         assert_close!(Vector(m.study_residuals()), Vector([0.0; 2]), 1e-14);
     }

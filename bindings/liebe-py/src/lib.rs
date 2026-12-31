@@ -146,7 +146,7 @@ kernels! {
         from_motor(Motor::new(so3(q), Vector(t)))
     };
     /// The rotation quaternions `[..., 4]` of motors.
-    fn pga_rotation(m): (MOTOR, QUAT) => |m| motor(m).rotation();
+    fn pga_rotation(m): (MOTOR, QUAT) => |m| motor(m).quaternion();
     /// The translations `[..., 3]` of unit motors.
     fn pga_translation(m): (MOTOR, VEC3) => |m| motor(m).translation().0;
     /// The sandwich `M X M̃` on `[..., 4]` points.

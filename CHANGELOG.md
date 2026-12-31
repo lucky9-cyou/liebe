@@ -31,6 +31,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Motor::rotation()` → `Motor::quaternion()` for the Hamilton components `[w, x, y, z]`.
+
 - `Motor::from_rotation_translation(q, t)` → `Motor::new(rotation, translation)` with a typed `So3`.
 
 - `Se3::from_rotation_translation(r, t)` → `Se3::new(r, t)`. Both `Se3` and `Sim3` offer `from_rotation` and `from_translation`.
