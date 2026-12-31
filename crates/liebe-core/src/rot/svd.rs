@@ -27,8 +27,15 @@ impl<S: Scalar> Mat3<S> {
     /// Null singular directions (`σᵢ ≤ ε σ₁`) are completed to a right-handed basis, so `U`
     /// is always orthogonal, including for rank-deficient and zero matrices, and
     /// `det U = +1` whenever `σ₃` is null.
+    ///
+    /// The sweeps work on squared column norms, which overflow or underflow long before `M`
+    /// does (`‖M‖ ≳ 1e19` in `f32`), so `M` is first scaled by a power of two near its largest
+    /// entry. That scaling is exact: `U` and `V` are bit-identical to the unscaled run wherever
+    /// it did not overflow, and `σ` is scaled back.
     pub fn svd(&self) -> Svd3<S> {
-        let mut a = [0, 1, 2].map(|j| self.column(j));
+        let scale = power_of_two_near(self.max_abs());
+        let inv_scale = S::ONE / scale;
+        let mut a = [0, 1, 2].map(|j| self.column(j) * inv_scale);
         let mut v = [0, 1, 2].map(Vec3::unit);
 
         for _ in 0..MAX_SWEEPS {
@@ -59,7 +66,7 @@ impl<S: Scalar> Mat3<S> {
 
         Svd3 {
             u: Mat3::from_columns(&u1, &u2, &u3),
-            sigma: Vector(sigma),
+            sigma: Vector(sigma) * scale,
             v: Mat3::from_columns(&v[0], &v[1], &v[2]),
         }
     }
@@ -90,6 +97,18 @@ fn orthogonalize<S: Scalar>(
         columns[q] = x * s + y * c;
     }
     true
+}
+
+/// The power of two `2ᵏ ≤ x < 2ᵏ⁺¹`, or one when `x` is zero, not finite, or so small that `2⁻ᵏ`
+/// would overflow (dividing by it must stay exact and finite).
+#[inline(always)]
+fn power_of_two_near<S: Scalar>(x: S) -> S {
+    const EXPONENT: u64 = 0x7ff0_0000_0000_0000;
+    if !(x > S::ZERO && x.is_finite()) {
+        return S::ONE;
+    }
+    let p = S::lit(f64::from_bits(x.to_f64().to_bits() & EXPONENT));
+    if p > S::ZERO && (S::ONE / p).is_finite() { p } else { S::ONE }
 }
 
 /// `√(1 + x²)` without overflow for large `|x|`.

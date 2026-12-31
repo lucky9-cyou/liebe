@@ -22,6 +22,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 
+- `Mat3::svd` (and so `Rot9D`) works for any representable `‖M‖`. Its squared column norms overflowed or underflowed at extreme scales (f32 `‖M‖ ≳ 1e19`), which skipped the Jacobi rotations and returned wrong singular values; `M` is now pre-scaled by an exact power of two.
 - `Sim3::log` and `Sim3::left_jacobian_inv` stay accurate at large log-scales (f32 up to σ ≈ 88, f64 up to σ ≈ 709). Cramer's rule on `W` overflowed `det W ~ e^{3σ}/σ³` and `sim3_w`'s closed form overflowed `σ·e^σ`, both turning the translation into NaN.
 - `Sim3::left_jacobian`/`left_jacobian_inv` no longer hang on a non-finite twist (the halving loop never terminated); they return a non-finite matrix.
 - `Matrix::max_abs` returns NaN when an entry is NaN; it used to skip NaN entries and report a finite maximum.

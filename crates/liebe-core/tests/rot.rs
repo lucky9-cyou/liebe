@@ -337,3 +337,39 @@ fn f32_representations_are_special_orthogonal() {
     let Svd3 { u, sigma, v } = m.svd();
     assert!((u * Mat3::diagonal(&sigma) * v.transpose() - m).max_abs() < 1e-6);
 }
+
+/// Squared column norms overflowed for large `‖M‖` (f32 near `1e19`), so every Jacobi
+/// rotation was skipped; tiny `‖M‖` underflowed the same way. Singular values must be
+/// accurate relative to `‖M‖` across the whole range.
+#[test]
+fn svd_is_scale_invariant_across_the_float_range() {
+    let (u, v) = (rotation(Vector([0.3, -0.7, 0.4])), rotation(Vector([-0.5, 0.2, 0.9])));
+    let core = u * Mat3::diagonal(&Vector([3.0, 2.0, 1.0])) * v.transpose();
+    for scale in [1e-300, 1e-30, 1.0, 1e10, 1e30, 1e150, 1e300] {
+        let svd = (core * scale).svd();
+        let sigma = svd.sigma * (1.0 / scale);
+        assert_close!(sigma, Vector([3.0, 2.0, 1.0]), 1e-13);
+        assert_close!(svd.u.transpose() * svd.u, Mat3::identity(), 1e-14);
+        assert_close!(svd.v.transpose() * svd.v, Mat3::identity(), 1e-14);
+    }
+    let core32: Mat3<f32> = Matrix::from_fn(|i, j| core[i][j] as f32);
+    for scale in [1e-30f32, 1e-10, 1.0, 1e10, 1e19, 1e30] {
+        let svd = (core32 * scale).svd();
+        let sigma = svd.sigma * (1.0 / scale);
+        for (k, expected) in [3.0f32, 2.0, 1.0].into_iter().enumerate() {
+            assert!((sigma[k] - expected).abs() < 1e-5, "scale {scale}: σ = {:?}", svd.sigma);
+        }
+        let gram = svd.u.transpose() * svd.u - Mat3::identity();
+        assert!(gram.max_abs() < 1e-6, "scale {scale}: UᵀU − I = {gram:?}");
+    }
+}
+
+/// Scaling by a power of two is exact, so `U` and `V` don't change for ordinary inputs.
+#[test]
+fn svd_prescaling_leaves_ordinary_inputs_bit_identical() {
+    let m = Matrix([[0.9, -0.3, 0.2], [0.1, 1.7, -0.4], [0.5, 0.25, 0.8]]);
+    let (a, b) = (m.svd(), (m * 8.0).svd());
+    assert_eq!(a.u, b.u);
+    assert_eq!(a.v, b.v);
+    assert_eq!(a.sigma * 8.0, b.sigma);
+}
