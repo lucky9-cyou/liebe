@@ -1,6 +1,7 @@
 //! Rank-revealing row orthogonalization for redundant closures.
 
-use liebe::kinematics::JointId;
+use liebe::kinematics::{JointId, Tree};
+use liebe::linalg::max_abs;
 use liebe::{Matrix, Scalar, Vector};
 
 use super::{ClosureError, Equation};
@@ -11,67 +12,106 @@ pub(super) struct Basis<S, const N: usize> {
     pub(super) particular: Vector<S, N>,
 }
 
+/// A row in joint coordinates, with separate column weights for the rank test.
+struct Row<S, const N: usize> {
+    jacobian: Vector<S, N>,
+    rhs: S,
+    slide: S,
+    angle: S,
+}
+
+impl<S: Scalar, const N: usize> Row<S, N> {
+    /// Measure displacements in loop lengths and rotations in radians. The
+    /// Euclidean projector itself must still use the original coordinates.
+    fn relative_norm(&self, slides: &[bool; N]) -> S {
+        Vector::<_, N>::from_fn(|j| {
+            self.jacobian[j] * if slides[j] { self.slide } else { self.angle }
+        })
+        .scaled_norm()
+    }
+
+    /// For this loop, use the peak of `Cᵢⱼ Dⱼ / Lᵢ` as the common reference.
+    /// `Dⱼ = L` for a slide and one radian for a rotating joint.
+    fn append_loop(
+        rows: &[Equation<S, N>],
+        slides: &[bool; N],
+        remaining: &mut Vec<Self>,
+    ) -> Result<(), ClosureError> {
+        let length = rows[0].scale;
+        let resolved = || rows.iter().filter(|row| row.resolved);
+        let scale = max_abs(resolved().flat_map(|row| {
+            row.jacobian.iter().zip(slides).map(move |(&x, &slide)| {
+                if slide { x * (length / row.scale) } else { x / row.scale }
+            })
+        }));
+        if !scale.is_finite() {
+            return Err(ClosureError::NonFinite);
+        }
+        if scale == S::ZERO {
+            return Ok(());
+        }
+        for row in resolved() {
+            // Divide the physical row and curvature together before taking
+            // norms. Dividing curvature by a tiny loop length can overflow.
+            let magnitude = row.jacobian.max_abs();
+            remaining.push(Self {
+                jacobian: row.jacobian.map(|x| x / magnitude),
+                rhs: -row.curvature / magnitude,
+                slide: (magnitude / scale) * (length / row.scale),
+                angle: (magnitude / row.scale) / scale,
+            });
+        }
+        Ok(())
+    }
+}
+
 impl<S: Scalar, const N: usize> Basis<S, N> {
-    pub(super) fn new(rows: &[Equation<S, N>]) -> Result<Self, ClosureError> {
+    pub(super) fn new(tree: &Tree<S>, rows: &[Equation<S, N>]) -> Result<Self, ClosureError> {
         let mut basis = Self { normals: Vec::with_capacity(N), particular: Vector::zeros() };
         // The local geometry must be evaluated on the constraint manifold.
         if rows.iter().any(|row| row.residual.abs() > S::EPSILON.sqrt() * row.scale) {
             return Err(ClosureError::OpenLoop);
         }
-        let scale =
-            liebe::linalg::max_abs(rows.iter().map(|row| row.jacobian.max_abs() / row.scale));
-        if !scale.is_finite() {
-            return Err(ClosureError::NonFinite);
+        let mut slides = [false; N];
+        for j in tree.joints() {
+            slides[j.index()] = tree.screw(j).omega().max_abs() == S::ZERO;
         }
-        if scale == S::ZERO {
-            return Ok(basis);
+        let mut remaining = Vec::with_capacity(rows.len());
+        for block in rows.split_inclusive(|row| row.ends_loop) {
+            Row::append_loop(block, &slides, &mut remaining)?;
         }
 
         // Pivot on the largest remaining row. An exact planar ball joint, for
         // instance, contributes two independent equations instead of three.
-        let mut remaining: Vec<_> = rows
-            .iter()
-            .map(|row| {
-                // For tiny rods, Ċq̇ / ℓ can overflow even when Ċq̇ / (ℓ s)
-                // is representable. Combine the scales before dividing.
-                let divisor = row.scale * scale;
-                let normalize = |x: S| {
-                    if divisor >= S::MIN_POSITIVE && divisor.is_finite() {
-                        x / divisor
-                    } else {
-                        (x / row.scale) / scale
-                    }
-                };
-                (row.jacobian.map(normalize), normalize(-row.curvature))
-            })
-            .collect();
         while basis.normals.len() < N {
             let mut pivot = None;
-            // Squared rank threshold, relative to the largest coefficient of C.
-            let mut largest = S::EPSILON;
-            for (i, (row, _)) in remaining.iter().enumerate() {
-                let squared = row.norm_squared();
-                if squared > largest {
-                    largest = squared;
+            let mut largest = S::EPSILON.sqrt();
+            for (i, row) in remaining.iter().enumerate() {
+                let size = row.relative_norm(&slides);
+                if !size.is_finite() {
+                    return Err(ClosureError::NonFinite);
+                }
+                if size > largest {
+                    largest = size;
                     pivot = Some(i);
                 }
             }
             let Some(i) = pivot else { break };
-            let (row, rhs) = remaining.swap_remove(i);
-            let length = largest.sqrt();
-            let normal = row * (S::ONE / length);
-            let target = rhs / length;
+            let row = remaining.swap_remove(i);
+            let length = row.jacobian.scaled_norm();
+            let normal = row.jacobian.map(|x| x / length);
+            let target = row.rhs / length;
             if !target.is_finite() {
                 return Err(ClosureError::NonFinite);
             }
             basis.normals.push(normal);
             basis.particular += normal * target;
-            for (other, value) in &mut remaining {
+            for other in &mut remaining {
                 // Reorthogonalization keeps redundant near-parallel rows harmless.
                 for _ in 0..2 {
-                    let weight = other.dot(&normal);
-                    *other -= normal * weight;
-                    *value -= target * weight;
+                    let weight = other.jacobian.dot(&normal);
+                    other.jacobian -= normal * weight;
+                    other.rhs -= target * weight;
                 }
             }
         }

@@ -12,10 +12,15 @@
 //! length `L`. Rods use their length. Ball joints and welds use the largest
 //! absolute component of the attachment offsets or prescribed translation
 //! and the difference of the two home origins. If all vanish, `L = 1`.
-//! Angular rows stay in radians. Numerical rank uses a `√ε` cutoff relative
-//! to the largest entry of this scaled Jacobian. Dynamics requires closure
-//! to `√ε` in these same units. After integration, reassemble and project
-//! the new velocity to avoid accumulating drift.
+//! Angular rows stay in radians. Dynamics requires closure to `√ε` in these
+//! units. After integration, reassemble and project the new velocity to
+//! avoid accumulating drift.
+//!
+//! For the rank test, measure prismatic joint displacements in units of each
+//! loop's own `L`. Each loop uses a `√ε` cutoff relative to the largest entry
+//! of its scaled Jacobian. Rows indistinguishable from rounding in the
+//! chain rule contribute no rank. Orthogonal projection and the dynamics
+//! solve use the original joint coordinates.
 //!
 //! ```
 //! use liebe::{Se3, Vec3, Vector};
@@ -124,6 +129,9 @@ pub struct Equation<S, const N: usize> {
     scale: S,
     // Only needed for dynamics and only valid at closed, tangent states.
     curvature: S,
+    // Keep the local rank test separate from the physical equation.
+    ends_loop: bool,
+    resolved: bool,
 }
 
 impl<S: Scalar, const N: usize> Equation<S, N> {
@@ -328,7 +336,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     /// # Errors
     /// A non-finite or open configuration.
     pub fn projector(&self, q: &Vector<S, N>) -> Result<Matrix<S, N, N>, ClosureError> {
-        Ok(Basis::new(&self.linearize(q)?)?.projector())
+        Ok(Basis::new(&self.tree, &self.linearize(q)?)?.projector())
     }
 
     /// `J_body P`, mapping an arbitrary joint rate to the link twist after projection.
@@ -363,7 +371,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         q: &Vector<S, N>,
         driven: [JointId; A],
     ) -> Result<Matrix<S, N, A>, ClosureError> {
-        Basis::new(&self.linearize(q)?)?.actuation(driven)
+        Basis::new(&self.tree, &self.linearize(q)?)?.actuation(driven)
     }
 
     fn equations(

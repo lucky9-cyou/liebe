@@ -63,7 +63,7 @@ impl<S: Scalar, const N: usize> ClosedDynamics<'_, S, N> {
         torque: &Vector<S, N>,
     ) -> Result<ConstrainedAcceleration<S, N>, ClosureError> {
         let rows = self.mechanism.equations(q, velocity)?;
-        let basis = Basis::new(&rows)?;
+        let basis = Basis::new(&self.mechanism.tree, &rows)?;
         for row in &rows {
             row.check_rate(velocity, S::ZERO)?;
         }

@@ -60,7 +60,7 @@ trait Measure<S: Scalar, const R: usize>: 'static {
     ) {
         let c = self.residual(&a.pose, &b.pose);
         let (da, db) = self.derivatives(&a.pose, &b.pose);
-        append_rows(c, da * a.jacobian + db * b.jacobian, self.curvature(a, b), scale, rows);
+        append_rows(c, (da, a), (db, b), self.curvature(a, b), scale, rows);
     }
 }
 
@@ -74,18 +74,26 @@ fn append_weld<S: Scalar, const N: usize>(
     let (c, da, db) = task::relative(&a.pose, &b.pose, a_from_b);
     // Both dlog and Ad_{T_b⁻¹ T_a} are constant along a welded motion.
     let drift = da * a.drift + db * b.drift;
-    append_rows(c, da * a.jacobian + db * b.jacobian, drift, scale, rows);
+    append_rows(c, (da, a), (db, b), drift, scale, rows);
 }
 
 fn append_rows<S: Scalar, const N: usize, const R: usize>(
     c: Vector<S, R>,
-    jacobian: Matrix<S, R, N>,
+    (da, a): (Matrix<S, R, 6>, &Link<S, N>),
+    (db, b): (Matrix<S, R, 6>, &Link<S, N>),
     drift: Vector<S, R>,
     scale: S,
     rows: &mut Vec<Equation<S, N>>,
 ) {
+    let jacobian = da * a.jacobian + db * b.jacobian;
+    // Bound the roundoff of the two six-term dot products before cancellation.
+    // A small coefficient with no cancellation still carries rank information.
+    let error = |x: S| S::lit(16.0) * S::EPSILON * x.abs();
+    let noise = da.map(error) * a.jacobian.map(S::abs) + db.map(error) * b.jacobian.map(S::abs);
     rows.extend((0..R).map(|i| Equation {
         residual: c[i],
+        ends_loop: i + 1 == R,
+        resolved: (0..N).any(|j| jacobian[i][j].abs() > noise[i][j]),
         jacobian: Vector(jacobian[i]),
         curvature: drift[i],
         scale: if i < 3 { scale } else { S::ONE },

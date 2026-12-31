@@ -309,6 +309,114 @@ fn f32_massless_follower_transmits_the_applied_force() {
     assert!((response.reaction() - Vector([3.0, -3.0])).norm() < 16.0 * f32::EPSILON);
 }
 
+// Each pair of slides shares a velocity, whatever the distance between them.
+fn coupled_slides(length: f32) -> (ClosedChain<f32, 4>, [JointId; 2]) {
+    let mut tree = Tree::new();
+    let x = Vec3::unit(0);
+    let [a, b, c, d] = [0.0, 1.0, 0.0, length]
+        .map(|s| tree.add(None, Screw::prismatic(x), Se3::from_translation(x * s)).unwrap());
+    let mut chain = ClosedChain::new(&tree);
+    chain.add_rod(a, Vec3::zeros(), b, Vec3::zeros(), 1.0).unwrap();
+    chain.add_rod(c, Vec3::zeros(), d, Vec3::zeros(), length).unwrap();
+    (chain, [a, c])
+}
+
+#[test]
+fn a_short_rod_preserves_the_projection_of_an_independent_pair() {
+    let (chain, _) = coupled_slides(1e-4);
+    let p = chain.projector(&Vector::zeros()).unwrap();
+    // Orthogonal projection averages each pair. Allow for normalizing by √2
+    // and taking the outer product at unit scale.
+    let average = Matrix::from_fn(|i, j| if i / 2 == j / 2 { 0.5 } else { 0.0 });
+    assert!((p - average).max_abs() < 4.0 * f32::EPSILON);
+}
+
+#[test]
+fn each_rod_transmits_its_driven_rate_at_different_scales() {
+    let (chain, driven) = coupled_slides(1e-4);
+    let t = chain.actuation(&Vector::zeros(), driven).unwrap();
+    // Two projections and the actuator normalization cost a few ulps.
+    assert!(
+        (t * Vector([1.0, -1.0]) - Vector([1.0, 1.0, -1.0, -1.0])).max_abs() < 8.0 * f32::EPSILON
+    );
+}
+
+#[test]
+fn each_rod_shares_its_load_between_equal_masses_at_different_scales() {
+    let (chain, _) = coupled_slides(1e4);
+    let inertias = [SpatialInertia::point(1.0, Vec3::zeros()); 4];
+    let dynamics = chain.dynamics(&inertias, Vec3::zeros());
+    let forces = Vector([0.0, 2.0, 0.0, -2.0]);
+    let response = dynamics.forward_dynamics(&Vector::zeros(), &Vector::zeros(), &forces).unwrap();
+    // The two-dimensional reduced mass is the identity up to roundoff in
+    // the tangent basis and its two projections.
+    assert!(
+        (response.acceleration() - Vector([1.0, 1.0, -1.0, -1.0])).max_abs() < 16.0 * f32::EPSILON
+    );
+}
+
+fn slide_and_rotor(length: f32) -> (ClosedChain<f32, 2>, JointId, JointId, Vec3<f32>) {
+    let mut tree = Tree::new();
+    let offset = Vec3::unit(0) * length;
+    let z = Vec3::unit(2);
+    let slide = tree.add(None, Screw::prismatic(z), Se3::IDENTITY).unwrap();
+    let rotor = tree.add(None, Screw::revolute(z, offset), Se3::from_translation(offset)).unwrap();
+    (ClosedChain::new(&tree), slide, rotor, offset)
+}
+
+#[test]
+fn a_weld_locks_a_slide_and_a_rotor_in_any_length_unit() {
+    for length in [1e-4, 1e4] {
+        let (mut chain, slide, rotor, offset) = slide_and_rotor(length);
+        chain.add_weld(slide, rotor, Se3::from_translation(offset)).unwrap();
+        // The two nonzero rows are signed coordinate vectors.
+        assert_eq!(chain.projector(&Vector::zeros()).unwrap(), Matrix::zeros());
+    }
+}
+
+#[test]
+fn a_ball_joint_locks_perpendicular_slide_and_rotor_velocities_in_any_length_unit() {
+    for length in [1e-4, 1e4] {
+        let (mut chain, slide, rotor, offset) = slide_and_rotor(length);
+        chain.add_ball(slide, Vec3::zeros(), rotor, -offset).unwrap();
+        // The ball moves along z on the slide and along y on the rotor.
+        assert_eq!(chain.projector(&Vector::zeros()).unwrap(), Matrix::zeros());
+    }
+}
+
+#[test]
+fn a_ball_at_both_rotation_centres_leaves_both_joints_free() {
+    let mut tree = Tree::new();
+    let centre = Vector([0.3, 0.4, 0.7]);
+    let rotation = So3::exp(Vector([0.12, -0.04, 0.28]));
+    let [pa, pb] = [Vector([0.1, -0.4, 0.5]), Vector([0.2, 0.3, -0.9])];
+    let mut pivot = |axis, point| {
+        let home = Se3::new(rotation, centre - rotation * point);
+        tree.add(None, Screw::revolute(axis, centre), home).unwrap()
+    };
+    let (a, b) = (pivot(Z, pa), pivot(Y, pb));
+    let mut chain = ClosedChain::<_, 2>::new(&tree);
+    chain.add_ball(a, pa, b, pb).unwrap();
+    // Body translation cancels rotation about the attachment. Any surviving
+    // coefficient comes from rounding and must not seed a row-space basis.
+    assert_eq!(chain.projector(&Vector([0.3, -0.5])).unwrap(), Matrix::identity());
+}
+
+#[test]
+fn a_shallow_rod_angle_preserves_a_small_but_resolved_constraint() {
+    let mut tree = Tree::new();
+    let span = Vector([1e-7_f32, 1.0, 0.0]);
+    let slide = Screw::prismatic(Vec3::unit(0));
+    let a = tree.add(None, slide, Se3::IDENTITY).unwrap();
+    let b = tree.add(None, slide, Se3::from_translation(span)).unwrap();
+    let mut chain = ClosedChain::<_, 2>::new(&tree);
+    chain.add_rod(a, Vec3::zeros(), b, Vec3::zeros(), span.norm()).unwrap();
+    // Both slides still have the same rate. A small dot product without
+    // cancellation supports the same relative accuracy as a horizontal rod.
+    let p = chain.projector(&Vector::zeros()).unwrap();
+    assert!((p - Matrix([[0.5; 2]; 2])).max_abs() < 4.0 * f32::EPSILON);
+}
+
 fn perpendicular_slides(length: f64) -> ClosedChain<f64, 2> {
     let mut tree = Tree::new();
     let a = tree.add(None, Screw::prismatic(X), Se3::IDENTITY).unwrap();
