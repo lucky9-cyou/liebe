@@ -76,6 +76,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Guide and crate examples use `assert_close!` with the IK translation tolerance or a rounding budget in units of machine epsilon.
 - `GoalResidual.translation`, `rotation` and `distance` → read-only methods. Python keeps its attributes. Test the sign of distances for overlapping spheres.
 - Lean replay coverage now identifies the API as well as the case, precision and field. Only successful comparisons can register a result. CI mutates replay data to check the gate.
 - The spline tests now diagnose stale unused-code expectations in the shared fixture loader.

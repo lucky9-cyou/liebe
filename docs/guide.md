@@ -88,11 +88,12 @@ circle takes you one metre forward and one metre left.
 
 ```rust
 use core::f64::consts::FRAC_PI_2;
-use liebe::{Bivector, LieGroup, Motor, Se3, Vec3, Vector};
+use liebe::{Bivector, LieGroup, Motor, Se3, Vec3, Vector, assert_close};
 
 let arc = Vector([FRAC_PI_2, 0.0, 0.0, 0.0, 0.0, FRAC_PI_2]);
 let pose = Se3::exp(arc);
-assert!((pose.translation() - Vec3::new(1.0, 1.0, 0.0)).norm() < 1e-15);
+// Allow four rounding units at the metre scale for the arc and its translation.
+assert_close!((pose.translation() - Vec3::new(1.0, 1.0, 0.0)).norm(), 0.0, 4.0 * f64::EPSILON);
 assert_eq!(pose.motor(), Motor::exp(Bivector::from_twist(arc)));
 ```
 
@@ -115,15 +116,17 @@ moves it along world y.
 ```rust
 use core::f64::consts::FRAC_PI_2;
 use liebe::frames::{In, Transform, frames};
-use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector, assert_close};
 
 frames!(World, Camera);
 let yaw = So3::exp(Vec3::unit(2) * FRAC_PI_2);
 let pose = Transform::<World, Camera>::new(Se3::from_rotation(yaw));
 let step = In::<Camera, _>::new(Vector([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
 let moved = pose.boxplus(step);
-assert!((moved.get().translation() - Vec3::unit(1)).norm() < 1e-15);
-assert!((*moved.boxminus(&pose).get() - *step.get()).norm() < 1e-15);
+// Both checks measure a unit step after rotation and translation.
+let tolerance = 4.0 * f64::EPSILON;
+assert_close!((moved.get().translation() - Vec3::unit(1)).norm(), 0.0, tolerance);
+assert_close!((*moved.boxminus(&pose).get() - *step.get()).norm(), 0.0, tolerance);
 ```
 
 To differentiate `exp` under this convention, use the right Jacobian
@@ -173,11 +176,12 @@ represent the same rotation. `PartialEq` compares the stored components
 
 ```rust
 use core::f64::consts::PI;
-use liebe::{LieGroup, So3, Vec3};
+use liebe::{LieGroup, So3, Vec3, assert_close};
 
 let z = Vec3::unit(2);
 let turn = So3::exp(z * 190_f64.to_radians());
-assert!((turn.log() + z * 170_f64.to_radians()).norm() < 1e-15);
+// Two ulps near π cover the conversion to radians and the principal logarithm.
+assert_close!((turn.log() + z * 170_f64.to_radians()).norm(), 0.0, 4.0 * f64::EPSILON);
 
 let a = So3::from_quaternion([0.0, 0.0, 0.0, 1.0]);
 let b = So3::from_quaternion([0.0, 0.0, 0.0, -1.0]);
@@ -314,13 +318,13 @@ rotation. The scalar `s` must be positive, and its logarithm is the last
 component of the tangent.
 
 ```rust
-use liebe::{LieGroup, Sim3, So3, Vec3};
+use liebe::{LieGroup, Sim3, So3, Vec3, assert_close};
 
 let x = Vec3::<f64>::unit(0);
 let map = Sim3::try_new(So3::IDENTITY, x * 3.0, 2.0).unwrap();
 assert_eq!(map * x, x * 5.0);
 assert_eq!(map.rigid_part() * x, x * 4.0);
-assert!((map.log()[6] - 2_f64.ln()).abs() < 1e-15);
+assert_close!(map.log()[6], 2_f64.ln(), f64::EPSILON);
 assert!(Sim3::try_new(So3::IDENTITY, x, 0.0).is_none());
 ```
 
@@ -336,7 +340,7 @@ A sliding joint at 0.9 m seeks a target at 2 m. Its 1 m stop leaves only
 
 ```rust
 use liebe::kinematics::{Chain, Screw, differential::DifferentialIk};
-use liebe::{Se3, Vec3, Vector};
+use liebe::{Se3, Vec3, Vector, assert_close};
 
 let x = Vec3::<f64>::unit(0);
 let slide = Chain::new([Screw::prismatic(x)], Se3::IDENTITY)
@@ -347,9 +351,11 @@ let step = DifferentialIk::new(&slide, &q, dt);
 let task = step.linearize(&Se3::from_translation(x * 2.0));
 let (rate, report) = step.solve(&[task.objective()]).unwrap();
 assert_eq!(report.active_count(), 1);
-assert!((report.task_residuals()[0] - 1.1).abs() < 1e-15);
-assert!((rate[0] - 0.5).abs() < 1e-15);
-assert!(((q + rate * dt)[0] - 1.0).abs() < 1e-15);
+// The stop, rate and residual are near one after subtraction and division by dt.
+let tolerance = 4.0 * f64::EPSILON;
+assert_close!(report.task_residuals()[0], 1.1, tolerance);
+assert_close!(rate[0], 0.5, tolerance);
+assert_close!((q + rate * dt)[0], 1.0, tolerance);
 ```
 
 For a pose or orientation target, `step.linearize(&target)` uses

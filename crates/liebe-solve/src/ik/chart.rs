@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn distant_limits_preserve_the_coordinate_and_its_slope() {
         fn check<S: Scalar>() {
-            let inf = S::lit(f64::INFINITY);
+            let inf = S::INFINITY;
             for bound in [S::MAX, S::lit(1e20)] {
                 for chart in [
                     Chart::new(-bound, bound),

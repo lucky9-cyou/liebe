@@ -781,7 +781,7 @@ fn a_target_in_the_weak_gram_range_has_a_finite_minimum() {
         let b = Vector([6.0, 10.0, -1.0].map(S::lit));
         let h = a.outer(&a) + b.outer(&b) * weight;
         let optimum = Vector([S::ONE, -S::ONE, -S::ONE]);
-        let upper = Vector([S::lit(f64::INFINITY); 3]);
+        let upper = Vector([S::INFINITY; 3]);
         let g = -(h * optimum);
         let answer = solve(&h, &g, &-upper, &upper, &[], &[]).unwrap();
         let delta = answer.x() - optimum;
@@ -806,7 +806,7 @@ fn a_linear_cost_along_the_gram_kernel_is_unbounded() {
         let h = a.outer(&a) + b.outer(&b) * (S::lit(32.0) * S::EPSILON);
         let kernel = Vector([-4.0, 3.0, 6.0].map(S::lit));
         assert_eq!(h * kernel, Vector::zeros());
-        let upper = Vector([S::lit(f64::INFINITY); 3]);
+        let upper = Vector([S::INFINITY; 3]);
         for i in 0..3 {
             let g = Vector::unit(i);
             assert_ne!(g.dot(&kernel), S::ZERO);

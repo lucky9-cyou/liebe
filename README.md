@@ -23,7 +23,7 @@ A vertical slide carries a tool. Four control poses define a cubic trajectory.
 At **0.5 s**, inverse kinematics should put the tool tip on the plane **z = 0.3 m**.
 
 ```rust
-use liebe::{Plane, Point, Se3, Vec3, Vector};
+use liebe::{Plane, Point, Se3, Vec3, Vector, assert_close};
 use liebe::frames::{In, frames};
 use liebe::kinematics::{Chain, IkOptions, Screw};
 use liebe::spline::{CubicSpline, Knots};
@@ -36,13 +36,15 @@ let poses = [0.0, 0.2, 0.4, 0.6].into_iter()
     .map(|z| lift.forward(&Vector([z]))).collect();
 let path = CubicSpline::new(Knots::new(0.0, 1.0, 4), poses);
 let mut q = Vector([0.0]);
-let report = lift.solve_ik(&path.evaluate(0.5), &mut q, &IkOptions::default());
+let options = IkOptions::default();
+let report = lift.solve_ik(&path.evaluate(0.5), &mut q, &options);
 assert!(report.converged());
 
 let tip = In::<Tool, _>::new(Point::new(0.0, 0.0, 0.0));
 let base_tip = lift.forward(&q) * tip;
 let plane = Plane::new(0.0, 0.0, 1.0, -0.3);
-assert!((plane ^ base_tip.into_inner()).abs() < 1e-9);
+// The plane has a unit normal, so the incidence is a signed distance in metres.
+assert_close!(plane ^ base_tip.into_inner(), 0.0, options.translation_tolerance);
 ```
 
 The last line uses the [PGA incidence product](docs/guide.md#build-flat-geometry-from-planes). Run this page as a test with `cargo test -p liebe --doc readme`.

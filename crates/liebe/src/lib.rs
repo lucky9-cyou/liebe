@@ -39,11 +39,12 @@
 //!
 //! use liebe::frames::{In, Transform, frames};
 //! use liebe::spline::{Knots, So3Spline};
-//! use liebe::{LieGroup, Plane, Point, So3, Vec3};
+//! use liebe::{LieGroup, Plane, Point, So3, Vec3, assert_close};
 //!
 //! // The principal logarithm includes a half turn.
 //! let half_turn = So3::exp(Vec3::new(0.0, 0.0, PI));
-//! assert!((half_turn.log().norm() - PI).abs() < 1e-15);
+//! // Allow two ulps at π for the exp/log round trip.
+//! assert_close!(half_turn.log().norm(), PI, 4.0 * f64::EPSILON);
 //!
 //! // Intersect three planes to find a corner.
 //! let (x1, y2, z0) = (
@@ -59,12 +60,13 @@
 //! let world_from_camera: Transform<World, Camera, So3<f64>> = Transform::new(half_turn);
 //! let forward = In::<Camera, _>::new(Vec3::new(1.0, 0.0, 0.0));
 //! let in_world: In<World, Vec3<f64>> = world_from_camera * forward;
-//! assert!((in_world.get()[0] + 1.0).abs() < 1e-15);
+//! assert_close!(in_world.get()[0], -1.0, 4.0 * f64::EPSILON);
 //!
 //! // Sample a C² rotation spline with analytic body velocity.
-//! let spin = (0..6).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * k as f64))).collect();
+//! let spin = (0..6).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * f64::from(k)))).collect();
 //! let spline = So3Spline::new(Knots::new(0.0, 0.1, 6), spin);
-//! assert!((spline.sample(0.15).velocity()[2] - 2.0).abs() < 1e-12);
+//! // Three increments share a span of 0.1 s, which scales the derivative by ten.
+//! assert_close!(spline.sample(0.15).velocity()[2], 2.0, 3.0 * 10.0 * 4.0 * f64::EPSILON);
 //! ```
 //!
 //! See the [guide](https://github.com/lucky9-cyou/liebe/blob/main/docs/guide.md) for frame
