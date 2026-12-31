@@ -212,7 +212,7 @@ pub fn solve<S: Scalar, const N: usize>(
     equalities: &[(Vector<S, N>, S)],
 ) -> Result<Solution<S, N>, QpError> {
     let constraints = Constraints { lower, upper, inequalities };
-    constraints.solve(h, g, equalities, None)
+    constraints.solve(h, g, &Vector::zeros(), equalities, None)
 }
 
 /// [`solve`] starting from a known feasible point, skipping the projection phase.
@@ -234,7 +234,7 @@ pub fn solve_from<S: Scalar, const N: usize>(
     feasible: &Vector<S, N>,
 ) -> Result<Solution<S, N>, QpError> {
     let constraints = Constraints { lower, upper, inequalities };
-    constraints.solve(h, g, equalities, Some(*feasible))
+    constraints.solve(h, g, &Vector::zeros(), equalities, Some(*feasible))
 }
 
 // Dot products and Givens rotations contribute O(N ε) rounding error.
@@ -532,6 +532,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         h: &Matrix<S, N, N>,
         gradient: &Vector<S, N>,
         gradient_scale: &Vector<S, N>,
+        g_error: &Vector<S, N>,
         reblocked: bool,
     ) -> Result<Step<S, N>, QpError> {
         if self.rank == 0 {
@@ -585,12 +586,21 @@ impl<S: Scalar, const N: usize> Active<S, N> {
             }
             if rank == self.rank {
                 // The entire face is flat, so no positive pivot needs correction.
+                let assembly = Vector(self.q[index]).map(S::abs).dot(g_error) / scale[index];
+                if !assembly.is_finite() {
+                    return Err(QpError::NumericalFailure);
+                }
+                if rhs[index].abs() - error[index] <= assembly {
+                    continue;
+                }
                 ray = true;
                 break;
             }
             let z = self.kernel_vector(h, &factor, &scale, index)?;
             let slope = gradient.dot(&z);
-            let bound = error[index] + tolerance * gradient_scale.dot(&z.map(S::abs));
+            let bound = error[index]
+                + tolerance * gradient_scale.dot(&z.map(S::abs))
+                + g_error.dot(&z.map(S::abs));
             if !slope.is_finite() || !bound.is_finite() {
                 return Err(QpError::NumericalFailure);
             }
@@ -624,10 +634,10 @@ impl<S: Scalar, const N: usize> Active<S, N> {
     }
 }
 
-struct Constraints<'a, S, const N: usize> {
-    lower: &'a Vector<S, N>,
-    upper: &'a Vector<S, N>,
-    inequalities: &'a [(Vector<S, N>, S)],
+pub(super) struct Constraints<'a, S, const N: usize> {
+    pub(super) lower: &'a Vector<S, N>,
+    pub(super) upper: &'a Vector<S, N>,
+    pub(super) inequalities: &'a [(Vector<S, N>, S)],
 }
 
 struct Row<S, const N: usize> {
@@ -828,15 +838,18 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         })
     }
 
-    fn solve(
+    /// A supplied linear term has no assembly error. For least squares,
+    /// account for cancellation in Jᵀr when deciding whether a ray exists.
+    pub(super) fn solve(
         &self,
         h: &Matrix<S, N, N>,
         g: &Vector<S, N>,
+        g_error: &Vector<S, N>,
         equalities: &[(Vector<S, N>, S)],
         feasible: Option<Vector<S, N>>,
     ) -> Result<Solution<S, N>, QpError> {
         let tolerance = precision::<S, N>();
-        if !g.is_finite() || !h.max_abs().is_finite() {
+        if !g.is_finite() || !g_error.is_finite() || !h.max_abs().is_finite() {
             return Err(QpError::NonFinite);
         }
         // A zero diagonal requires an exactly zero row, even if the whole
@@ -849,7 +862,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         let mut active = Active::new();
         // Check convexity on the whole space, including directions that may
         // later disappear under an equality or an active bound.
-        let mut first = Some(active.step(h, g, &g.map(S::abs), false)?);
+        let mut first = Some(active.step(h, g, &g.map(S::abs), g_error, false)?);
         // Warm starts have already passed a check against the original rows.
         let cold_rows = if feasible.is_none() { equalities } else { &[] };
         let mut x = self.initial_face(&mut active, &mut fixed, cold_rows)?;
@@ -882,7 +895,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                 step
             } else {
                 let scale = h.map(S::abs) * x.map(S::abs) + g.map(S::abs);
-                active.step(h, &(*h * x + *g), &scale, reblocked)?
+                active.step(h, &(*h * x + *g), &scale, g_error, reblocked)?
             };
             if self.advance(&mut x, &mut active, &step)? {
                 reblocked = released.take() == Some(active.ids[active.rank - 1]);

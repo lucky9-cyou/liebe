@@ -385,3 +385,55 @@ fn braking_cannot_override_an_infeasible_acceleration_bound() {
         Err(DifferentialError::QuadraticProgram(QpError::Infeasible))
     );
 }
+
+#[test]
+fn cancelling_task_rows_do_not_create_a_descent_ray() {
+    let joint = Screw::prismatic(Vec3::unit(0));
+    let arm = Chain::new([joint; 2], Se3::IDENTITY);
+    let step = DifferentialIk::new(&arm, &Vector::zeros(), DT).damping(0.0);
+    let task = Linearization::new(Vector([0.1, 0.2, -0.3]), Matrix([[1.0, 3.0]; 3]));
+    let (v, _) = step.solve(&[task.objective()]).unwrap();
+    // The mean target vanishes to rounding in the three-term sum.
+    assert!((v[0] + 3.0 * v[1]).abs() < 4.0 * f64::EPSILON);
+}
+
+#[test]
+fn a_resolved_task_after_cancellation_releases_the_bound() {
+    let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT)
+        .damping(0.0)
+        .velocity_limits(Vector([1.0]), Vector([4.0]));
+    let task = Linearization::new(Vector([1e16, -1e16, -6.0]), Matrix([[1.0]; 3]));
+    let (v, _) = step.solve(&[task.objective()]).unwrap();
+    // The large terms cancel exactly, leaving 3 v − 6 = 0.
+    // Four roundings at speed 2 cover scaling, division and the final step.
+    assert!((v[0] - 2.0).abs() < 8.0 * f64::EPSILON);
+}
+
+#[test]
+fn opposite_large_gains_cancel_before_solving() {
+    let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT).damping(0.0);
+    let task = Linearization::new(Vector([1.0, -1.0]), Matrix([[1.0]; 2]));
+    let (v, _) = step.solve(&[task.objective().gain(f64::MAX)]).unwrap();
+    assert_eq!(v[0], 0.0);
+}
+
+#[test]
+fn repeated_half_ulp_additions_cannot_create_a_descent_ray() {
+    fn check<S: liebe::Scalar>() {
+        let joint = Screw::prismatic(Vec3::unit(0));
+        let arm = Chain::new([joint; 2], Se3::IDENTITY);
+        let step = DifferentialIk::new(&arm, &Vector::zeros(), S::lit(DT)).damping(S::ZERO);
+        // At 1 a half-ulp term rounds away, but three times that term rounds
+        // up at 3. The two running sums no longer cancel proportionally.
+        let mut residual = Vector([S::HALF * S::EPSILON; 34]);
+        residual[0] = S::ONE;
+        residual[33] = -S::ONE;
+        let task = Linearization::new(residual, Matrix([[S::ONE, S::lit(3.)]; 34]));
+        let (v, _) = step.solve(&[task.objective()]).unwrap();
+        let mean = S::lit(16. / 34.) * S::EPSILON;
+        // Average at most one ulp per term and allow a two-term dot product.
+        assert!((v[0] + S::lit(3.) * v[1] + mean).abs() < S::lit(4.) * S::EPSILON);
+    }
+    check::<f64>();
+    check::<f32>();
+}

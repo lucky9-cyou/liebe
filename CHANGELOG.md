@@ -72,6 +72,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Hierarchical least squares no longer reports an unbounded direction when cancelling rows leave a rounding residual.
 - `Mat3::solve` and Sim3 inverse blocks retain small minors near rank one. Regressions include gaps just above the determinant threshold.
 - General6R now returns the documented positive representative of an exact half-turn.
 - General6R keeps its start paths and fold solutions when a chain is expressed in different length units.

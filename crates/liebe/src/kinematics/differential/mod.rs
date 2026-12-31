@@ -325,6 +325,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     ) -> Result<qp::Solution<S, N>, DifferentialError> {
         let mut h = Matrix::identity() * self.damping;
         let mut g = Vector::zeros();
+        let mut g_error = Vector::zeros();
         for (index, task) in tasks.iter().enumerate() {
             let (w, k) = (task.weight, task.gain);
             if !w.is_finite() || !k.is_finite() || w < S::ZERO || k < S::ZERO {
@@ -334,7 +335,12 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             for (&r, &row) in task.residual.iter().zip(task.jacobian) {
                 let j = Vector(row);
                 h += j.outer(&j) * w;
-                g += j * (w * k * r);
+                // Rounding the product and the running sum can leave a
+                // component in ker J. Scale each term before addition to
+                // keep the error finite even for opposite, near-maximum rows.
+                let gradient = j * (w * k * r);
+                g += gradient;
+                g_error += gradient.map(S::abs) * S::EPSILON + g.map(S::abs) * S::EPSILON;
                 error_squared += r.squared();
             }
             if !error_squared.is_finite() {
@@ -342,18 +348,12 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             }
             report(index, error_squared.sqrt());
         }
-        if let Some(previous) = initial {
-            return Ok(qp::solve_from(
-                &h,
-                &g,
-                &bounds.lower,
-                &bounds.upper,
-                self.inequalities,
-                equalities,
-                previous,
-            )?);
-        }
-        Ok(qp::solve(&h, &g, &bounds.lower, &bounds.upper, self.inequalities, equalities)?)
+        let constraints = qp::Constraints {
+            lower: &bounds.lower,
+            upper: &bounds.upper,
+            inequalities: self.inequalities,
+        };
+        Ok(constraints.solve(&h, &g, &g_error, equalities, initial.copied())?)
     }
 }
 
