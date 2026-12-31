@@ -5,6 +5,7 @@ use liebe::linalg::max_abs;
 use liebe::{Matrix, Scalar, Vector};
 
 use super::{ClosureError, Equation};
+use crate::global::binary_scale;
 
 /// Orthonormal rows spanning `C` and the minimum-norm solution of `C q̈ = −Ċ q̇`.
 #[derive(Debug)]
@@ -27,11 +28,27 @@ struct Row<S, const N: usize> {
 impl<S: Scalar, const N: usize> Row<S, N> {
     /// Measure displacements in loop lengths and rotations in radians. The
     /// Euclidean projector itself must still use the original coordinates.
-    fn relative_norm(&self, slides: &[bool; N]) -> S {
-        Vector::<_, N>::from_fn(|j| {
-            self.jacobian[j] * if slides[j] { self.slide } else { self.angle }
-        })
-        .scaled_norm()
+    fn relative_norm(&self, row: &Vector<S, N>, slides: &[bool; N]) -> Result<S, ClosureError> {
+        let size =
+            Vector::<_, N>::from_fn(|j| row[j] * if slides[j] { self.slide } else { self.angle })
+                .scaled_norm();
+        if !size.is_finite() {
+            return Err(ClosureError::NonFinite);
+        }
+        Ok(size)
+    }
+
+    /// Rescale around the largest entry. A resolved angular difference
+    /// can still be subnormal, even when both original rows are O(1).
+    fn rescale_pivot(&mut self) -> usize {
+        let column = (1..N)
+            .fold(0, |k, j| if self.jacobian[j].abs() > self.jacobian[k].abs() { j } else { k });
+        let scale = S::lit(binary_scale([self.jacobian[column].abs().to_f64()]));
+        self.jacobian = self.jacobian.map(|x| x / scale);
+        self.rhs /= scale;
+        self.slide *= scale;
+        self.angle *= scale;
+        column
     }
 
     /// For this loop, use the peak of `Cᵢⱼ Dⱼ / Lᵢ` as the common reference.
@@ -55,9 +72,9 @@ impl<S: Scalar, const N: usize> Row<S, N> {
             return Ok(());
         }
         for row in resolved() {
-            // Divide the physical row and curvature together before taking
-            // norms. Dividing curvature by a tiny loop length can overflow.
-            let magnitude = row.jacobian.max_abs();
+            // A binary scale preserves cancellations between rows. Dividing
+            // curvature by a tiny loop length instead could overflow.
+            let magnitude = S::lit(binary_scale([row.jacobian.max_abs().to_f64()]));
             remaining.push(Self {
                 jacobian: row.jacobian.map(|x| x / magnitude),
                 rhs: -row.curvature / magnitude,
@@ -109,32 +126,36 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
             let mut pivot = None;
             let mut largest = S::EPSILON.sqrt();
             for (i, row) in remaining.iter().enumerate() {
-                let size = row.relative_norm(slides);
-                if !size.is_finite() {
-                    return Err(ClosureError::NonFinite);
-                }
+                let size = row.relative_norm(&row.jacobian, slides)?;
                 if size > largest {
                     largest = size;
                     pivot = Some(i);
                 }
             }
             let Some(i) = pivot else { break };
-            let row = remaining.swap_remove(i);
-            let length = row.jacobian.scaled_norm();
-            let normal = row.jacobian.map(|x| x / length);
-            let target = row.rhs / length;
+            let mut row = remaining.swap_remove(i);
+            let column = row.rescale_pivot();
+            let residual = orthogonalize(row.jacobian, normals);
+            // Test the orthogonal residual too, since elimination can enlarge a row.
+            if row.relative_norm(&residual, slides)? <= S::EPSILON.sqrt() {
+                continue;
+            }
+            let length = residual.norm();
+            let normal = residual.map(|x| x / length);
+            let target = (row.rhs - row.jacobian.dot(particular)) / length;
             if !target.is_finite() {
                 return Err(ClosureError::NonFinite);
             }
             normals.push(normal);
             *particular += normal * target;
+            // Eliminate with the unprojected pivot. A rounded unit normal
+            // could leave more noise in shared slide terms than the entire
+            // angular difference between two short rods.
             for other in remaining.iter_mut() {
-                // Reorthogonalization keeps redundant near-parallel rows harmless.
-                for _ in 0..2 {
-                    let weight = other.jacobian.dot(&normal);
-                    other.jacobian -= normal * weight;
-                    other.rhs -= target * weight;
-                }
+                let weight = other.jacobian[column] / row.jacobian[column];
+                other.jacobian -= row.jacobian * weight;
+                other.jacobian[column] = S::ZERO;
+                other.rhs -= row.rhs * weight;
             }
         }
         Ok(())
@@ -147,13 +168,7 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
 
     /// Unit direction and length of `(I − Σ uᵢ uᵢᵀ)eⱼ` for an independent coordinate.
     fn projected_coordinate(&self, j: usize) -> Option<(Vector<S, N>, S)> {
-        let mut row = Vector::unit(j);
-        for _ in 0..2 {
-            for u in &self.normals {
-                let coefficient = row.dot(u);
-                row -= *u * coefficient;
-            }
-        }
+        let row = orthogonalize(Vector::unit(j), &self.normals);
         let squared = row.norm_squared();
         // As in the closure rank test, here relative to the unit coordinate.
         if squared <= S::EPSILON {
@@ -202,4 +217,17 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
         }
         Ok(t)
     }
+}
+
+/// Two passes remove the components along the previously accepted normals.
+fn orthogonalize<S: Scalar, const N: usize>(
+    mut row: Vector<S, N>,
+    normals: &[Vector<S, N>],
+) -> Vector<S, N> {
+    for _ in 0..2 {
+        for u in normals {
+            row -= *u * row.dot(u);
+        }
+    }
+    row
 }

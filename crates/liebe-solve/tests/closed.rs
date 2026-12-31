@@ -355,6 +355,67 @@ fn each_rod_shares_its_load_between_equal_masses_at_different_scales() {
     );
 }
 
+#[test]
+fn two_short_rods_lock_rotation_but_allow_the_slides_to_move_together() {
+    fn check<S: Scalar>(length: S, axis: Vec3<S>) {
+        let mut tree = Tree::new();
+        let x = Vec3::unit(0);
+        let home = Se3::from_translation(x * length);
+        let a = tree.add(None, Screw::prismatic(x), Se3::IDENTITY).unwrap();
+        let b = tree.add(None, Screw::prismatic(axis), home).unwrap();
+        let rotor = tree.add(Some(b), Screw::revolute(Vec3::unit(2), x * length), home).unwrap();
+        let mut chain = ClosedChain::<_, 3>::new(&tree);
+        let pin = Vec3::unit(1) * length;
+        chain.add_rod(a, Vec3::zeros(), b, Vec3::zeros(), length).unwrap();
+        chain.add_rod(a, pin, rotor, pin, length).unwrap();
+
+        // The rows [−1, axis.x, 0] and [−1, axis.x, −length] differ only
+        // in their last entry. Their common null direction is independent of length.
+        let tangent = Vector([axis[0], S::ONE, S::ZERO]);
+        let expected = tangent.outer(&tangent) * (S::ONE / tangent.norm_squared());
+        let p = chain.projector(&Vector::zeros()).unwrap();
+        // Two normalizations, two outer products and a 3-term dot product.
+        let tolerance = S::lit(16.0) * S::EPSILON;
+        assert!((p - expected).max_abs() < tolerance, "{p:?}");
+        assert!((p * p - p).max_abs() < tolerance);
+    }
+
+    check(1e-6_f32, Vector([0.8, 0.6, 0.0]));
+    check(1e-15_f32, Vec3::unit(0));
+    check(1e-36_f64, Vec3::unit(0));
+}
+
+#[test]
+fn three_short_rods_resolve_a_subnormal_angular_difference() {
+    let length = f32::MIN_POSITIVE;
+    let x = Vec3::unit(0);
+    let mut tree = Tree::new();
+    let [a, b, c] =
+        [(x, 0.0), (Vector([0.8, 0.6, 0.0]), length), (Vector([0.6, 0.8, 0.0]), 2.0 * length)].map(
+            |(axis, d)| {
+                tree.add(None, Screw::prismatic(axis), Se3::from_translation(x * d)).unwrap()
+            },
+        );
+    let span = x * (2.0 * length);
+    let joint = Screw::revolute(Vec3::unit(2), span);
+    let rotor = tree.add(Some(c), joint, Se3::from_translation(span)).unwrap();
+    let tip = tree.add(Some(rotor), joint, Se3::from_translation(span)).unwrap();
+    let mut chain = ClosedChain::<_, 5>::new(&tree);
+    let pin = Vec3::unit(1) * (length * 0.001);
+    chain.add_rod(a, Vec3::zeros(), b, Vec3::zeros(), length).unwrap();
+    chain.add_rod(b, Vec3::zeros(), c, Vec3::zeros(), length).unwrap();
+    chain.add_rod(a, pin, tip, pin, 2.0 * length).unwrap();
+
+    // The first two rods equate the horizontal slide speeds. Subtracting
+    // their sum from the third row constrains the sum of the two angles.
+    let slide = Vector([1.0, 1.0 / 0.8, 1.0 / 0.6, 0.0, 0.0]);
+    let spin = Vector([0.0, 0.0, 0.0, 1.0, -1.0]);
+    let expected = slide.outer(&slide) * (1.0 / slide.norm_squared()) + spin.outer(&spin) * 0.5;
+    let p = chain.projector(&Vector::zeros()).unwrap();
+    // A few ulps per normalization and outer product of the three normals.
+    assert!((p - expected).max_abs() < 16.0 * f32::EPSILON);
+}
+
 fn slide_and_rotor(length: f32) -> (ClosedChain<f32, 2>, JointId, JointId, Vec3<f32>) {
     let mut tree = Tree::new();
     let offset = Vec3::unit(0) * length;

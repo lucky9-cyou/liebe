@@ -102,6 +102,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Closed-chain projections retain rotation constraints shared by very short rods. Tests cover coupled slides and subnormal angular differences.
 - Recheck small LM steps at rank-deficient optima without declaring a damped step stationary.
 - Wrench transforms use the rotated force in the moment arm term. Tests include a distant origin and half-turns.
 - A tiny damped LM step no longer suffices for convergence when a stiff residual masks motion along an equality constraint.
