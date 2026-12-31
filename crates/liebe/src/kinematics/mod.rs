@@ -41,7 +41,7 @@
 //! ```
 pub mod analytic;
 mod chain;
-mod dense;
+pub(crate) mod dense;
 pub mod differential;
 mod framed;
 mod ik;

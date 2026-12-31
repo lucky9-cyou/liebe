@@ -1,14 +1,15 @@
 //! `liebe`: singularity-free 3D spatial computing.
 //!
-//! The crate to depend on. It re-exports all of [`liebe_core`] at the root and adds the parts
-//! that need an allocator:
+//! The crate to depend on. It re-exports all of [`liebe_core`] at the root and adds
+//! estimation, trajectory and robotics algorithms:
 //!
-//! - the core: plane-based PGA `R(3,0,1)`, the Lie groups `SO(3)` / `SE(3)` / `Sim(3)` with
+//! - the core: plane-based PGA `R(3,0,1)`, the Lie groups `SO(3)` / `SE(3)` / `SE₂(3)` / `Sim(3)` with
 //!   closed-form Jacobians, the `Rot6D` / `Rot9D` learning representations and the
 //!   zero-cost coordinate [`frames`];
 //! - `cga` (feature `cga`, on by default): conformal geometric algebra `R(4,1)` — spheres,
 //!   circles, point pairs, inversions and similarity versors, always written `cga::Point` etc.
 //!   because the bare names belong to PGA;
+//! - [`estimation`]: a fixed-size invariant Kalman filter on [`Se23`] for IMU and position data;
 //! - [`spline`]: continuous-time cumulative B-splines on any Lie group;
 //! - [`kinematics`]: product-of-exponentials chains and trees, damped IK and closed-form
 //!   Paden–Kahan IK;
@@ -80,6 +81,7 @@ extern crate std;
 pub use liebe_core::*;
 
 pub mod dynamics;
+pub mod estimation;
 pub mod kinematics;
 pub mod spline;
 

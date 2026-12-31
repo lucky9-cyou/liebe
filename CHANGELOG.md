@@ -14,6 +14,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `estimation::InEkf` propagates a bias-corrected IMU and accepts absolute position fixes using a fixed-size, right-invariant covariance on `Se23`.
+
 - `Se23` represents attitude, velocity and position with tangent order `[v; p; ω]`. Lean checks the two SE(3) projections and adjoint. Twelve new rational fixtures cover the extended pose in both precisions.
 
 - `ik::closed` assembles constrained mechanisms from ball joints, rods and welds. It provides forward and inverse kinematics, projected Jacobians and constrained multibody dynamics.

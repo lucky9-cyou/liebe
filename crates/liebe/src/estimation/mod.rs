@@ -1,0 +1,331 @@
+//! Inertial navigation on `SE₂(3)` with absolute position fixes.
+//!
+//! [Hartley et al. (2020)](https://arxiv.org/abs/1904.09251) use right-invariant errors for
+//! inertial navigation. Here the IMU is bias-compensated and its position is observed directly.
+//! Both steps use fixed-size matrices without heap allocation.
+//!
+//! The covariance describes `ξ = log(X X̂⁻¹) = [δv; δp; δθ]`. Thus `X = exp(ξ) X̂` and the
+//! correction multiplies the estimate on the **left**. To convert a covariance of the
+//! library's usual body-frame perturbation, use `P = Ad_X̂ P_body Ad_X̂ᵀ`.
+//!
+//! For two states driven by the same IMU, the noise-free error evolves exactly as
+//! `δθ̇ = 0`, `δv̇ = g × δθ`, `δṗ = δv`. The transition depends only on gravity and time.
+//! The IMU noise map and the absolute-position observation do depend on the estimate.
+//!
+//! Input covariances must be finite and exactly symmetric. The diagonal-pivoted LDLᵀ
+//! check accepts zero-variance directions and rejects negative pivots, including those
+//! caused by rounding near a rank deficiency.
+//!
+//! ```
+//! use liebe::{Mat3, Matrix, Se23, Vec3};
+//! use liebe::estimation::InEkf;
+//!
+//! let gravity = Vec3::new(0., 0., -9.81);
+//! let mut filter = InEkf::new(Se23::IDENTITY, Matrix::identity() * 0.01, gravity);
+//! let force_at_rest = -gravity;
+//! filter.predict(force_at_rest, Vec3::zeros(), 0.01, Matrix::identity() * 1e-4)?;
+//! assert_eq!(filter.state().velocity(), Vec3::zeros());
+//! filter.update_position(Vec3::new(0.1, 0., 0.), Mat3::identity() * 0.001)?;
+//! assert!(filter.state().position()[0] > 0.09);
+//! # Ok::<(), liebe::estimation::FilterError>(())
+//! ```
+
+use core::fmt;
+
+use crate::kinematics::dense::Cholesky;
+use crate::series::{one_minus_cos_over_sq, se3_q, sin_minus_cos_over_cube, sinc};
+use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se23, So3, Vec3, Vector};
+
+#[cfg(test)]
+mod tests;
+
+/// A failed initialization, IMU prediction or position correction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterError {
+    /// The sampling interval must be finite and strictly positive.
+    InvalidTimeStep,
+    /// A supplied covariance is asymmetric, non-finite or fails a semidefinite factorization.
+    InvalidCovariance,
+    /// The innovation covariance has no usable positive-definite Cholesky factor.
+    SingularInnovation,
+    /// A state, measurement or computed result has a non-finite component.
+    NonFinite,
+}
+
+impl fmt::Display for FilterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidTimeStep => "IMU interval must be finite and positive",
+            Self::InvalidCovariance => {
+                "expected a finite symmetric positive semidefinite covariance"
+            }
+            Self::SingularInnovation => "innovation covariance is not positive definite",
+            Self::NonFinite => "non-finite navigation state, measurement or computation",
+        })
+    }
+}
+
+impl core::error::Error for FilterError {}
+
+/// A right-invariant extended Kalman filter with state `(R, v, p)` and known world gravity.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InEkf<S: Scalar> {
+    state: Se23<S>,
+    covariance: Matrix<S, 9, 9>,
+    gravity: Vec3<S>,
+}
+
+impl<S: Scalar> InEkf<S> {
+    /// Initializes from an extended pose and the covariance of `log(X X̂⁻¹)`.
+    ///
+    /// # Panics
+    ///
+    /// If [`try_new`](Self::try_new) rejects an input.
+    pub fn new(state: Se23<S>, covariance: Matrix<S, 9, 9>, gravity: Vec3<S>) -> Self {
+        Self::try_new(state, covariance, gravity).expect("invalid InEKF initialization")
+    }
+
+    /// Checks a prior with covariance in the world-frame order `[δv; δp; δθ]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterError::InvalidCovariance`] for an invalid covariance or
+    /// [`FilterError::NonFinite`] for non-finite gravity or state.
+    pub fn try_new(
+        state: Se23<S>,
+        covariance: Matrix<S, 9, 9>,
+        gravity: Vec3<S>,
+    ) -> Result<Self, FilterError> {
+        covariance_rank(covariance)?;
+        if !gravity.iter().all(|x| x.is_finite()) || !state.to_matrix().max_abs().is_finite() {
+            return Err(FilterError::NonFinite);
+        }
+        Ok(Self { state, covariance, gravity })
+    }
+
+    /// Estimated body-to-world rotation, world velocity and world position.
+    pub const fn state(&self) -> Se23<S> {
+        self.state
+    }
+
+    /// `P = Cov(log(X X̂⁻¹))` in `[δv; δp; δθ]` order.
+    pub const fn covariance(&self) -> Matrix<S, 9, 9> {
+        self.covariance
+    }
+
+    /// Integrates `Ṙ = R[ω]×`, `v̇ = g + R f`, `ṗ = v` for one constant body IMU sample.
+    ///
+    /// `specific_force` is in m/s², `angular_velocity` in rad/s and `dt` in seconds.
+    /// `noise` is the covariance of the **sample** `[f; ω]`, assumed independent between
+    /// calls. For interval averages of white noise with spectral density `Q` use `Q / dt`.
+    ///
+    /// # Errors
+    ///
+    /// A nonpositive or non-finite interval, invalid noise covariance or non-finite result
+    /// returns a [`FilterError`] and leaves the estimate unchanged.
+    pub fn predict(
+        &mut self,
+        specific_force: Vec3<S>,
+        angular_velocity: Vec3<S>,
+        dt: S,
+        noise: Matrix<S, 6, 6>,
+    ) -> Result<(), FilterError> {
+        if !(dt.is_finite() && dt > S::ZERO) {
+            return Err(FilterError::InvalidTimeStep);
+        }
+        covariance_rank(noise)?;
+        let phi = transition(self.gravity, dt);
+        let (next, b) = propagate(self.state, self.gravity, specific_force, angular_velocity, dt);
+        let covariance = phi * self.covariance * phi.transpose() + b * noise * b.transpose();
+        self.replace(next, covariance)
+    }
+
+    /// Conditions on an independent world-frame measurement `z = p + n` with `Cov(n) = noise`.
+    ///
+    /// # Errors
+    ///
+    /// An invalid covariance, a singular innovation or a non-finite measurement or result
+    /// returns a [`FilterError`] and leaves the estimate unchanged.
+    pub fn update_position(&mut self, z: Vec3<S>, noise: Mat3<S>) -> Result<(), FilterError> {
+        covariance_rank(noise)?;
+        let p = self.state.position();
+        let (delta, posterior) = condition(self.covariance, observation(p), z - p, noise)?;
+        // log(exp(δ + e) exp(−δ)) = J_l(δ) e + O(‖e‖²) at the corrected mean.
+        let reset = Se23::left_jacobian(delta);
+        self.replace(Se23::exp(delta) * self.state, reset * posterior * reset.transpose())
+    }
+
+    fn replace(&mut self, state: Se23<S>, covariance: Matrix<S, 9, 9>) -> Result<(), FilterError> {
+        let state = state.normalized();
+        if !state.to_matrix().max_abs().is_finite() || !covariance.max_abs().is_finite() {
+            return Err(FilterError::NonFinite);
+        }
+        self.state = state;
+        self.covariance = symmetrize(covariance);
+        Ok(())
+    }
+}
+
+/// `Φ = exp(A dt) = I + A dt + A² dt²/2` since `A³ = 0`.
+fn transition<S: Scalar>(gravity: Vec3<S>, dt: S) -> Matrix<S, 9, 9> {
+    let mut phi = Matrix::identity();
+    phi.set_block(0, 6, &(gravity.skew() * dt));
+    phi.set_block(3, 0, &(Mat3::identity() * dt));
+    phi.set_block(3, 6, &(gravity.skew() * (S::HALF * dt.squared())));
+    phi
+}
+
+/// `p(exp(ξ) X) ≈ p + δp − [p]× δθ`.
+fn observation<S: Scalar>(position: Vec3<S>) -> Matrix<S, 3, 9> {
+    let mut h = Matrix::zeros();
+    h.set_block(0, 3, &Mat3::identity());
+    h.set_block(0, 6, &-position.skew());
+    h
+}
+
+/// `K = P Hᵀ (H P Hᵀ + N)⁻¹` and the Joseph covariance in the prior tangent space.
+fn condition<S: Scalar>(
+    p: Matrix<S, 9, 9>,
+    h: Matrix<S, 3, 9>,
+    residual: Vec3<S>,
+    noise: Mat3<S>,
+) -> Result<(Vector<S, 9>, Matrix<S, 9, 9>), FilterError> {
+    let cross = p * h.transpose();
+    let innovation = h * cross + noise;
+    // An infinite diagonal can yield a finite zero gain after triangular solves.
+    if !innovation.max_abs().is_finite() || !residual.iter().all(|r| r.is_finite()) {
+        return Err(FilterError::NonFinite);
+    }
+    // A rounded square root in Cholesky can turn a zero pivot into a small
+    // positive one. Detect exact dependence before taking square roots.
+    let innovation = symmetrize(innovation);
+    if covariance_rank(innovation) != Ok(3) {
+        return Err(FilterError::SingularInnovation);
+    }
+    let innovation = Cholesky::new(innovation);
+    let k = Matrix(cross.0.map(|row| innovation.solve(Vector(row)).0));
+    if !k.max_abs().is_finite() {
+        return Err(FilterError::SingularInnovation);
+    }
+    let a = Matrix::identity() - k * h;
+    Ok((k * residual, a * p * a.transpose() + k * noise * k.transpose()))
+}
+
+/// `Γⱼ(φ) = Σ [φ]×ⁿ/(n+j)!` integrates body vectors once (j = 1) or twice (j = 2).
+///
+/// The two matrices are `Γⱼ = I/j! + cⱼ K + cⱼ₊₁ K²` with `K = [φ]×`.
+/// Each pair contains `Γⱼ` and `∂(Γⱼ f)/∂φ`.
+fn integrals<S: Scalar>(phi: Vec3<S>, f: Vec3<S>) -> [(Mat3<S>, Mat3<S>); 2] {
+    let theta = phi.norm();
+    let k = phi.skew();
+    let kf = k * f;
+    let c1 = one_minus_cos_over_sq(theta);
+    let (c2, c3, c4) = se3_q(theta);
+    // dⱼ = cⱼ′(θ)/θ. Half-angle forms c₁ = sinc²(x)/2, c₃ = (1+sinc(x)) c₂(x)/8
+    // with x = θ/2 avoid the cancellation in (c₂ − 4 c₃)/θ².
+    let x = theta * S::HALF;
+    let (half_c2, _, half_c4) = se3_q(x);
+    let j = sin_minus_cos_over_cube(x);
+    let d1 = -sinc(x) * j / S::lit(4.);
+    let d2 = -S::TWO * c4;
+    let d3 = -(j * half_c2 + S::TWO * (S::ONE + sinc(x)) * half_c4) / S::lit(32.);
+
+    let integral = |a: S, b: S, c: S, db: S, dc: S| {
+        let gamma = Mat3::identity() * a + k * b + k * k * c;
+        let radial = (kf * db + (k * kf) * dc).outer(&phi);
+        let derivative = radial - f.skew() * b - (kf.skew() + k * f.skew()) * c;
+        (gamma, derivative)
+    };
+    [integral(S::ONE, c1, c2, d1, d2), integral(S::HALF, c2, c3, d2, d3)]
+}
+
+/// `v⁺ = v + g dt + R Γ₁ f dt`, `p⁺ = p + v dt + (g/2 + R Γ₂ f) dt²`
+/// and `B = ∂ log(X⁺(u + δu) X⁺(u)⁻¹) / ∂δu` at `δu = 0`.
+fn propagate<S: Scalar>(
+    state: Se23<S>,
+    gravity: Vec3<S>,
+    f: Vec3<S>,
+    omega: Vec3<S>,
+    dt: S,
+) -> (Se23<S>, Matrix<S, 9, 6>) {
+    let phi = omega * dt;
+    let [(gamma1, d1), (gamma2, d2)] = integrals(phi, f);
+    let r = state.rotation().adjoint();
+    let velocity = state.velocity() + (gravity + r * gamma1 * f) * dt;
+    let position = state.position()
+        + state.velocity() * dt
+        + (gravity * S::HALF + r * gamma2 * f) * dt.squared();
+    let next = Se23::new(state.rotation() * So3::exp(phi), velocity, position);
+
+    // A left perturbation has δv = dv + [v⁺]× δθ and likewise for position.
+    let attitude = r * gamma1 * dt;
+    let mut b = Matrix::zeros();
+    b.set_block(0, 0, &attitude);
+    b.set_block(3, 0, &(r * gamma2 * dt.squared()));
+    b.set_block(6, 3, &attitude);
+    b.set_block(0, 3, &(r * d1 * dt.squared() + velocity.skew() * attitude));
+    b.set_block(3, 3, &(r * d2 * (dt * dt.squared()) + position.skew() * attitude));
+    (next, b)
+}
+
+/// Average roundoff in the two triangles of a computed covariance.
+fn symmetrize<S: Scalar, const N: usize>(mut p: Matrix<S, N, N>) -> Matrix<S, N, N> {
+    for i in 0..N {
+        for j in 0..i {
+            let (a, b) = (p[i][j], p[j][i]);
+            // Halving first can erase subnormal terms. Split only if the sum overflows.
+            let sum = a + b;
+            let mean = if sum.is_finite() { sum * S::HALF } else { a * S::HALF + b * S::HALF };
+            p[i][j] = mean;
+            p[j][i] = mean;
+        }
+    }
+    p
+}
+
+/// Returns the number of positive pivots in a diagonally pivoted LDLᵀ. Dividing
+/// by the largest pivot before multiplying keeps all multipliers bounded by one
+/// for a valid covariance and avoids taking two rounded square roots.
+fn covariance_rank<S: Scalar, const N: usize>(
+    mut p: Matrix<S, N, N>,
+) -> Result<usize, FilterError> {
+    if p != p.transpose() || !p.max_abs().is_finite() {
+        return Err(FilterError::InvalidCovariance);
+    }
+    for k in 0..N {
+        let largest = (k + 1..N).fold(k, |j, i| if p[i][i] > p[j][j] { i } else { j });
+        if largest != k {
+            p.swap(largest, k);
+            for row in &mut p[k..] {
+                row.swap(largest, k);
+            }
+        }
+        let pivot = p[k][k];
+        if pivot < S::ZERO || !pivot.is_finite() {
+            return Err(FilterError::InvalidCovariance);
+        }
+        if pivot == S::ZERO {
+            // A positive semidefinite matrix with zero diagonal is identically zero.
+            return if p[k..].iter().all(|row| row[k..].iter().all(|&x| x == S::ZERO)) {
+                Ok(k)
+            } else {
+                Err(FilterError::InvalidCovariance)
+            };
+        }
+        for i in k + 1..N {
+            // A zero-variance coordinate cannot covary with any other coordinate.
+            // Check this before its squared covariance can underflow to zero.
+            if p[i][i] == S::ZERO && p[i][k] != S::ZERO {
+                return Err(FilterError::InvalidCovariance);
+            }
+            let multiplier = p[i][k] / pivot;
+            for j in k + 1..=i {
+                let reduced = p[i][j] - multiplier * p[j][k];
+                p[i][j] = reduced;
+                p[j][i] = reduced;
+            }
+        }
+    }
+    Ok(N)
+}
