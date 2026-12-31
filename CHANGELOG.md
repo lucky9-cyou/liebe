@@ -80,6 +80,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Very large plane offsets and subnormal look-at targets retain finite distances and translation Jacobians when the final result fits.
 - LGVI preserves small angular impulses on bodies with subnormal inertia, even if one component of the applied torque cannot be rescaled.
 - Registration and means accept finite weights whose sum would overflow. Convergence reports keep representable step lengths for very large translations.
 - ALM computes its curvature ratio without overflowing either trace. A 32-variable regression keeps a finite penalty near the upper scalar limit.

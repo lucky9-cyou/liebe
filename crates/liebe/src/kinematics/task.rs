@@ -181,7 +181,14 @@ impl<S: Scalar, const D: usize> Direction<S, D> {
     /// `x/‖v‖` even when `1/‖v‖` would overflow.
     #[inline]
     fn per_length(&self, x: S) -> S {
-        (x / self.scale) * self.inverse_scaled_norm
+        let scaled = x / self.scale;
+        if scaled.is_finite() {
+            scaled * self.inverse_scaled_norm
+        } else {
+            // ‖v / scale‖ ≥ 1. Apply its reciprocal before the division
+            // when the intermediate ratio is outside the scalar range.
+            (x * self.inverse_scaled_norm) / self.scale
+        }
     }
 }
 

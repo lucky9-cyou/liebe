@@ -79,3 +79,24 @@ fn exact_half_turn_uses_the_canonical_logarithm_and_its_branch_jacobian() {
     check::<f32>();
     check::<f64>();
 }
+
+#[test]
+fn a_large_plane_offset_can_have_a_finite_signed_distance() {
+    let normal = Vector([0.75; 3]);
+    let plane = liebe::Plane::from_normal(normal, f64::MAX);
+    let (Vector([distance]), _) = task::on_plane(&Se3::IDENTITY, Vec3::zeros(), plane);
+    // Three equal components give ‖n‖ = ¾√3. Compare after scaling to
+    // avoid overflow, allowing rounding in the square root and division.
+    assert_close!(distance / f64::MAX, 1.0 / (0.75 * 3.0_f64.sqrt()), 4.0 * f64::EPSILON);
+}
+
+#[test]
+fn a_subnormal_bearing_keeps_the_inverse_length_scale() {
+    let jacobian = |x| task::look_at(&Se3::IDENTITY, Vec3::unit(0), Vector([x; 3])).1;
+    let length = 5.0e-309_f64;
+    // Only translation columns scale with inverse range. Eight roundings
+    // cover normalization, angular differentiation and rescaling.
+    let expected = jacobian(1.0).block::<2, 3>(0, 0);
+    let actual = jacobian(length).block::<2, 3>(0, 0) * length;
+    assert_close!(actual, expected, 8.0 * f64::EPSILON);
+}
