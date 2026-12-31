@@ -343,3 +343,47 @@ fn the_swivel_chart_is_the_same_for_the_configuration_and_its_target() {
         assert!(intervals.iter().any(|(lo, hi)| lo <= psi + tolerance && psi <= hi + tolerance));
     }
 }
+
+/// Equal elbow radii put the folded shoulder-to-wrist line on the hinge.
+fn axial_arm(offset: f64) -> Chain<f64, 7> {
+    let [a, b, c, elbow, ..] = *arm7().screws();
+    let wrist = Vec3::new(0.0, offset, 1.1);
+    let [e, f, g] = [2, 1, 0].map(|i| Screw::revolute(Vec3::unit(i), wrist));
+    Chain::new([a, b, c, elbow, e, f, g], Se3::from_translation(Vec3::new(0.0, offset, 1.2)))
+}
+
+#[test]
+fn folding_through_the_hinge_keeps_one_continuous_swivel() {
+    for offset in [0.1, -0.1] {
+        let arm = axial_arm(offset);
+        let solver = SevenSrs::new(&arm).unwrap();
+        let q = Vector([0.2, -0.2, 0.2, PI, -0.5, 0.4, 0.2]);
+        let psi = solver.psi(&q).unwrap();
+        // The arm length to offset ratio is four. Allow its amplification
+        // through both reference rotations and a few dozen ulps of FK.
+        let step = f64::EPSILON.sqrt();
+        for bend in [PI - step, PI + step] {
+            let mut nearby = q;
+            nearby[3] = bend;
+            let delta = solver.psi(&nearby).unwrap() - psi;
+            assert!(delta.sin().atan2(delta.cos()).abs() <= 16.0 * step + 64.0 * f64::EPSILON);
+        }
+    }
+}
+
+#[test]
+fn an_axial_fold_cannot_admit_the_opposite_swivel_in_a_tight_joint_box() {
+    let arm = axial_arm(0.1);
+    let solver = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.2, -0.2, 0.2, PI, -0.5, 0.4, 0.2]);
+    let target = arm.forward(&q);
+    let psi = solver.psi(&q).unwrap();
+    let margin = Vector([1e-6; 7]);
+    let limits = (q - margin, q + margin);
+    assert!(!solver.solve_with_limits(&target, psi, limits).is_empty());
+    assert!(solver.solve_with_limits(&target, psi + PI, limits).is_empty());
+    let intervals = solver.feasible_psi(&target, limits);
+    assert_eq!(intervals.len(), 1);
+    let (lo, hi) = intervals.get(0).unwrap();
+    assert!(lo <= psi && psi <= hi);
+}

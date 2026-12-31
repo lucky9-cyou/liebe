@@ -63,6 +63,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- For SRS arms with axial offsets, recompute saved swivel angles. Parallel transport removes a half-turn discontinuity and a duplicate feasible interval near folding.
 - Rank-deficient Gram objectives no longer fail as nonconvex after cancellation during pivoting. Check suspect rays before advancing.
 - Avoid intermediate overflow and cancellation in camera projections and their Jacobians.
 - Screen nearly parallel wrist axes by their physical separation and verify analytic poses on the input chain.

@@ -5,7 +5,7 @@ use liebe_core::{LieGroup, Mat3, Scalar, Se3, So3, Vec3, Vector};
 use super::super::subproblem::{principal, roundoff};
 use super::{
     Axis, Chain, Fit, Solutions, StructureError, perpendicular, require, rotate, rotate_into_plane,
-    rotate_onto, tolerance, wrap,
+    rotate_onto, wrap,
 };
 
 /// Closed-form inverse kinematics for seven revolute joints with spherical shoulder and
@@ -20,7 +20,9 @@ use super::{
 ///
 /// For `u = (G w − s) / ‖G w − s‖`, swivel is the azimuth of `u × k₄` with `k₄`
 /// the moved elbow axis. In a planar arm this measures the arm plane with a consistent
-/// sign through elbow extension. If `u ∥ k₄`, the upper arm supplies the azimuth.
+/// sign through elbow extension. On arms that fold close to the hinge direction,
+/// the cross product can vanish and change sign. For these arms the azimuth uses
+/// the upper arm transported from the nearer hinge pole to `u` at every elbow angle.
 /// The right-handed reference basis is `(x, u × x, u)`, where the shortest rotation
 /// taking `e₃` to `u` carries `e₂` to `x`. For `u₃ < −½ − 64ε` the transport starts
 /// at `−e₃` instead. This keeps a downward reach regular. The two charts can differ
@@ -302,14 +304,22 @@ impl<S: Scalar> Elbow<S> {
         ((direction - self.wrist_reach(q4)).norm() <= self.precision).then_some(q4)
     }
 
-    /// The oriented hinge remains defined even when the elbow lies on the reach line.
+    /// A smooth elbow reference over one full turn of this arm.
     fn reference(&self, u: Vec3<S>) -> Vec3<S> {
-        let x = u.cross(&self.hinge);
-        if x.norm() <= tolerance::<S>() {
-            u.cross(&self.upper).cross(&u).normalized()
-        } else {
-            x.normalized()
+        let k = self.hinge;
+        let height = k.dot(&self.lower);
+        let radius = (self.lower - k * height).norm();
+        // Choose by geometry, never by the current bend. A transverse reach
+        // of at least |height| bounds ‖u × k‖ below by 1/√2 at every bend.
+        // Unresolvable heights are smaller than half the shortest valid reach.
+        if height.abs() <= self.precision * S::HALF
+            || height.abs() < (self.upper.norm() - radius).abs()
+        {
+            return u.cross(&k).normalized();
         }
+        let pole = k * S::ONE.copysign(height);
+        let upper = k.cross(&self.upper).cross(&k).normalized();
+        transport(upper, pole, u)
     }
 
     /// SP3 written in half angles, so nearly folded arms retain the small reach directly.
@@ -369,10 +379,14 @@ impl<S: Scalar> Elbow<S> {
 /// chart bounds the reciprocal below two up to rounding. Give the common
 /// 120° inclination a roundoff band so both FK and IK choose the north chart.
 fn meridian<S: Scalar>(u: Vec3<S>, reach: Vec3<S>) -> Vec3<S> {
-    let [x, y, z] = u.0;
     let cos_inclination = reach[2] / reach.norm();
     let pole = if cos_inclination < -S::HALF - roundoff::<S>() { -S::ONE } else { S::ONE };
-    Vec3::unit(1) - Vec3::new(x, y, z + pole) * (y / (S::ONE + pole * z))
+    transport(Vec3::unit(1), Vec3::unit(2) * pole, u)
+}
+
+/// Rotate `x ⟂ pole` along the shortest arc from `pole` to `u`.
+fn transport<S: Scalar>(x: Vec3<S>, pole: Vec3<S>, u: Vec3<S>) -> Vec3<S> {
+    x - (pole + u) * (x.dot(&u) / (S::ONE + pole.dot(&u)))
 }
 
 /// A spherical joint, with axis directions in product order.
