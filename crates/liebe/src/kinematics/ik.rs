@@ -166,10 +166,10 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
                 return current.report(false, iterations);
             }
 
-            let settled =
-                length <= options.step_tolerance * Vector([q.scaled_norm(), S::ONE]).max_abs();
-            if (current.reached && settled) || iterations == options.max_iterations {
-                return current.report(current.reached && settled, iterations);
+            let converged =
+                current.reached && length <= absolute_tolerance(q, options.step_tolerance);
+            if converged || iterations == options.max_iterations {
+                return current.report(converged, iterations);
             }
             iterations += 1;
 
@@ -207,8 +207,8 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
         let translation = target.translation();
         let translation_error = (pose.translation() - translation).scaled_norm();
         let rotation_error = (pose.rotation().inverse() * target.rotation()).angle();
-        let scale = Vector([translation.scaled_norm(), S::ONE]).max_abs();
-        let reached = translation_error <= options.translation_tolerance * scale
+        let reached = translation_error
+            <= absolute_tolerance(&translation, options.translation_tolerance)
             && rotation_error <= options.rotation_tolerance;
         Self { kinematics, error, translation_error, rotation_error, reached }
     }
@@ -222,6 +222,19 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
             manipulability: self.kinematics.manipulability(),
         }
     }
+}
+
+/// `τ max(1, ‖x‖₂)` for a relative tolerance `τ`.
+#[inline]
+fn absolute_tolerance<S: Scalar, const N: usize>(x: &Vector<S, N>, tolerance: S) -> S {
+    let scale = Vector([x.scaled_norm(), S::ONE]).max_abs();
+    if scale.is_finite() {
+        return tolerance * scale;
+    }
+    // The length can overflow even when every component is finite.
+    // Apply τ before restoring the length, including when τ is zero.
+    let largest = x.max_abs();
+    (tolerance * largest) * x.map(|component| component / largest).norm()
 }
 
 /// Factor `J Jᵀ + μΛ + ½‖e‖² I`, allowing for a rank-deficient task when

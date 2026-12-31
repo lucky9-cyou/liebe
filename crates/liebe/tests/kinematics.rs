@@ -352,6 +352,47 @@ fn ik_scales_the_translation_tolerance_by_a_large_finite_target() {
 }
 
 #[test]
+fn ik_accepts_an_exact_pose_at_zero_tolerance_when_the_target_norm_overflows() {
+    let home = translation(1.3e308, 1.3e308, 0.0);
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], home);
+    let options =
+        IkOptions { translation_tolerance: 0.0, max_iterations: 1, ..IkOptions::default() };
+    let report = slider.solve_ik(&home, &mut Vector::zeros(), &options);
+    assert_eq!(report.translation_error(), 0.0);
+    assert!(report.converged() && report.iterations() == 0, "{report:?}");
+}
+
+#[test]
+fn ik_preserves_the_translation_tolerance_when_the_target_norm_overflows() {
+    let home = translation(1.3e308, 1.3e308, 0.0);
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], home);
+    let options =
+        IkOptions { translation_tolerance: 1e-310, max_iterations: 1, ..IkOptions::default() };
+    // The absolute tolerance is 0.013 √2, strictly between these offsets.
+    for (z, reached) in [(1.0, false), (0.015, true)] {
+        let target = translation(1.3e308, 1.3e308, z);
+        let report = slider.solve_ik(&target, &mut Vector::zeros(), &options);
+        assert_eq!(report.translation_error(), z);
+        assert_eq!(report.converged(), reached, "{report:?}");
+    }
+}
+
+#[test]
+fn ik_preserves_the_step_tolerance_when_the_joint_norm_overflows() {
+    let slide = Screw::prismatic(Vec3::unit(0));
+    let chain = Chain::new([slide; 2], Se3::IDENTITY);
+    let mut q = Vector([1.3e308, -1.3e308]);
+    for (step_tolerance, step, settled) in
+        [(1e-310, 1.0, false), (1e-310, 0.01, true), (0.0, 0.0, true)]
+    {
+        let options = IkOptions { step_tolerance, max_iterations: 0, ..IkOptions::default() };
+        let report =
+            chain.solve_ik_with(&Se3::IDENTITY, &mut q, &options, |_| Vector([step, -step]));
+        assert_eq!(report.converged(), settled, "{report:?}");
+    }
+}
+
+#[test]
 fn ik_resolves_null_space_steps_across_joint_scales() {
     let slide = Screw::prismatic(Vec3::unit(0));
     let chain = Chain::new([slide; 2], Se3::IDENTITY);
