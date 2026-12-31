@@ -400,12 +400,7 @@ def orthogonalPairs : List (List Rat × List Rat) :=
 /-- `Rot6D` Gram–Schmidt and `⟨G, dR⟩` along all six input basis directions.
 The fixture evaluates the forward derivative independently of the reverse pass.
 The squared ratio `‖a₂‖²/‖u₂‖²` is rational even when `‖a₂‖` is irrational. -/
-def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
-  let (a, p) ← choose orthogonalPairs
-  let flip ← signed 1
-  let a := a.map (flip * ·)
-  let α ← dyadic
-  let β ← nonzeroDyadic
+private def rot6dCase (i : Nat) (a p : List Rat) (α β : Rat) : Case :=
   let a₁ := v3Of a
   let a₂ := (a₁.smul α).add ((v3Of p).smul β)
   let n₁ := 1 / (ratSqrt? (Rot.dot a₁ a₁)).get!
@@ -420,8 +415,7 @@ def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
     let df := Rot.gramSchmidtDerivative a₁ a₂ n₁ n₂ (v3Of e) (v3Of (e.drop 3))
     Rot.M3.inner g.matrix df.matrix
   let (ga₁, ga₂) := Rot.gramSchmidtGradient a₁ a₂ n₁ n₂ g
-  return {
-    name := s!"rot6d/{i}"
+  { name := s!"rot6d/{i}"
     inputs := [("a1", a), ("a2", v3List a₂), ("grad", m3List g.matrix)]
     outputs := [("matrix", m3List f.matrix), ("gradient", gradient),
       ("condition_sq", [n₂ * n₂ * Rot.dot a₂ a₂])]
@@ -429,6 +423,20 @@ def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
       ("hypothesis h₂", n₂ * n₂ * Rot.dot u₂ u₂ == 1), ("det = 1", f.det == 1),
       ("positive inverse norms", n₁ > 0 && n₂ > 0),
       ("forward and reverse derivatives", gradient == v3List ga₁ ++ v3List ga₂)] }
+
+def rot6d : Gen (List Case) := (List.range 24).mapM fun i => do
+  let (a, p) ← choose orthogonalPairs
+  let flip ← signed 1
+  let a := a.map (flip * ·)
+  let α ← dyadic
+  let β ← nonzeroDyadic
+  return rot6dCase i a p α β
+
+/-- Both signs of a nearly cancelled orthogonal component. Choosing the same plane for
+both columns keeps their components exact even in binary32. -/
+def rot6dNear : List Case :=
+  let offsets : List Rat := [1/2^8, -1/2^8, 1/2^12, -1/2^12, 1/2^16, -1/2^16]
+  offsets.zipIdx.map fun (β, i) => rot6dCase (24 + i) [3, 4, 0] [-4, 3, 0] 1 β
 
 /-- `Rot9D`: `M = R V Σ̃ Vᵀ` with exact rotations, the projection `R` and the gradient
 `Rot.gradient` for a dyadic upstream gradient `G`. -/
@@ -450,6 +458,34 @@ def rot9d : Gen (List Case) := (List.range 16).mapM fun i => do
     inputs := [("matrix", m3List M), ("grad", g), ("signed_singular_values", sigmas)]
     outputs := [("rotation", m3List R), ("gradient", m3List grad)]
     checks := [("R ∈ SO(3)", isOrthogonal R), ("V ∈ SO(3)", isOrthogonal V)] }
+
+/-- Two sides of the negative-determinant cut. The smallest singular direction swaps
+between the last two axes, so the nearest rotation changes by π. With G supported on
+that plane only its Sylvester weight varies. Multiply the VJP by the effective divisor
+to compare both precisions with the same exact numerator, even inside the clamp. -/
+def rot9dCut : List Case :=
+  let gaps : List Rat := [1/2^10, 1/2^11, 1/2^12, 1/2^25, 1/2^26, 1/2^27, 1/2^30]
+  let spectra := [2, 1/2].flatMap fun (s₁ : Rat) => gaps.flatMap fun gap =>
+    [true, false].map fun swap => (s₁, gap, swap)
+  spectra.zipIdx.map fun ((s₁, gap, swap), i) =>
+    let s₂ : Rat := 1/2^8
+    let s₃ := gap - s₂
+    let R := if swap then Rot.M3.diag 1 (-1) (-1) else Lie.M3.one
+    let V := if swap then rotationMatrix [0, 0, 1, 1] else Lie.M3.one
+    let M := R.mul (V.mul ((Rot.M3.diag s₁ s₂ s₃).mul V.transpose))
+    let G := R.mul (Rot.M3.skewOf 0 0 1)
+    let gradient := Rot.gradient R V G (1 / (s₁ + s₂)) (1 / (s₁ + s₃)) (1 / gap)
+    let numerator := gradient.smul gap
+    -- sqrt(2⁻²³) to 80 binary places by integer square root. sqrt(2⁻⁵²) is exact.
+    let floor32 := (Nat.sqrt (2^137) : Rat) / 2^80 * max s₁ 1
+    let floor64 := max s₁ 1 / 2^26
+    { name := s!"rot9d_cut/{i}"
+      inputs := [("matrix", m3List M), ("grad", m3List G),
+        ("divisor_f32", [max gap floor32]), ("divisor_f64", [max gap floor64])]
+      outputs := [("rotation", m3List R), ("scaled_gradient", m3List numerator)]
+      checks := [("ordered singular values", s₁ > s₂ && s₂ > -s₃ && s₃ < 0),
+        ("R ∈ SO(3)", isOrthogonal R), ("V ∈ SO(3)", isOrthogonal V),
+        ("single skew component", m3List numerator == m3List (G.smul 2))] }
 
 /-! ## Truncated polynomials and rigorous remainder bounds
 
@@ -1183,8 +1219,10 @@ def categories : List (String × String × List Case) :=
    ("adjoint", "SE(3) and Sim(3) adjoint matrices, row-major, tangent order [v; ω; σ]",
       run adjoint 8),
    ("spline_basis", "Cumulative cubic basis B̃₁..₃ and its u-derivatives", splineBasis),
-   ("rot6d", "Rot6D Gram–Schmidt and exact VJP on inputs with rational norms", run rot6d 9),
+   ("rot6d", "Rot6D Gram–Schmidt and exact VJP on inputs with rational norms",
+      run rot6d 9 ++ rot6dNear),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
+   ("rot9d_cut", "Rot9D projection and scaled VJP on either side of the cut", rot9dCut),
    ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series),
    ("series_full", "Rotation and Jacobian coefficients in both series.rs branches",
       seriesFull),

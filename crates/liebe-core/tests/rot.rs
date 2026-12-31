@@ -192,6 +192,24 @@ proptest! {
     }
 }
 
+/// For a₂ = e₁ + δ e₃, d(b₂·e₂)/d(a₂·e₂) = 1/|δ| until the guard selects e₂.
+/// At the guard the second column has no dependence on a₂. All values are dyadic.
+#[test]
+fn rot6d_vjp_changes_to_zero_at_the_parallel_guard() {
+    fn check<S: Scalar>() {
+        let [x, y, z] = [0, 1, 2].map(Vec3::<S>::unit);
+        let gradient = y.outer(&y);
+        for delta in [S::EPSILON * S::TWO, -S::EPSILON * S::TWO] {
+            let smooth = Rot6D::new(x, x + z * delta);
+            assert_eq!(smooth.vjp(&gradient).segment::<3>(3) * delta.abs(), y);
+            let guarded = Rot6D::new(x, x + z * (delta * S::HALF));
+            assert_eq!(guarded.vjp(&gradient).segment::<3>(3), Vec3::zeros());
+        }
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
 /// Recorded by the numerics review: `a₁ = (0, 1e-8, 0)` in `f32` (and `1e-20` in `f64`) fell
 /// below the absolute `‖a₁‖ > ε` guard, so `b₁` became `e₁` instead of `e₂`, and the VJP
 /// divided by `ε` where the forward pass divided by `‖a₁‖`.

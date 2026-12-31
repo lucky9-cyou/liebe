@@ -242,6 +242,20 @@ fn rot9d_matches_the_oracle() {
     });
 }
 
+/// The axis-aligned factors are signed permutations. The only amplification is
+/// the reciprocal gap in the 23-plane, cancelled by the oracle's divisor for
+/// this precision. Budget one division and the final rescaling.
+#[test]
+fn rot9d_projection_and_scaled_vjp_match_both_sides_of_the_cut() {
+    for_each_case("rot9d_cut", |c| {
+        let projection = Rot9D::from_matrix(&mat3(c.input("matrix"))).project();
+        c.check::<9>("rotation", flatten(&projection.rotation()), EXACT);
+        let gradient = projection.vjp(&mat3(c.input("grad")));
+        let scaled = gradient * c.input_scalar("divisor_f64");
+        c.check::<9>("scaled_gradient", flatten(&scaled), DIVIDED);
+    });
+}
+
 // ---- Series ---------------------------------------------------------------------------------------
 
 /// The truncated polynomials of `series.rs` below their switches. `series.rs` evaluates the

@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Replay SO(3) exp and log directly and compare 6D and 9D rotations close to degenerate inputs in both precisions.
 - The rational oracle exercises closed trigonometric branches, negative-x atan2 and intermediate motor half angles. Series checks use independent enclosures.
 - Lean relates the similarity and extended-pose oracle to matrix exponentials and formalizes the rotation, half-turn and twist conventions used by the fixtures.
 - Lean connects both angular Jacobian inverse compositions to the identity in the rational series limit when θ² = ω·ω ≤ 12.

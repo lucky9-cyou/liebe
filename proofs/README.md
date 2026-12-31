@@ -113,10 +113,18 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   the directional derivative over dual numbers and the VJP adjoint identity.
   The oracle takes six directional derivatives to check the Rust pullback.
   Its tolerance is `8 + 8‖a₂‖/‖u₂‖` ulp, where u₂ is the orthogonal residual.
-  The degenerate fallback is outside the theorem.
+  Six cases perturb parallel columns in both directions down to a relative
+  orthogonal component of about `2⁻¹⁶`. A separate Rust test uses dyadic
+  columns at ε and 2ε to check the cutoff. The degenerate fallback is
+  outside the theorem.
 - The same file verifies the `Rot9D` Sylvester solution, the
   first-order polar decomposition `dM = dR S + R dS`, and the exact VJP
-  `⟨G, dR⟩ = ⟨R V Ω Vᵀ, dM⟩`.
+  `⟨G, dR⟩ = ⟨R V Ω Vᵀ, dM⟩`. The `rot9d_cut` cases swap the two
+  smallest axes of a reflection, with gaps from `2⁻¹⁰` to `2⁻³⁰`.
+  Only one skew component is active. Multiplying the Rust gradient by
+  the specified divisor for each precision checks the clamp against
+  the same exact Sylvester numerator. Inside the clamp this checks
+  the regularization rule, which differs from the derivative.
 - `Series.lean`: the small-angle Taylor coefficients in `series.rs` and §3.4, recomputed from
   exact rational power series (`γ` through its defining relation). For the integrated
   rotation coefficients, `se3_radial_term` proves the coefficient rule for `cⱼ′(θ)/θ`
@@ -181,7 +189,7 @@ definitions the theorems above are stated about (`MV.gp`, `MV.wedge`, `MV.join`,
 cargo test --workspace --all-features
 ```
 
-Both precisions replay all 21 categories, including the feature-gated CGA tests.
+Both precisions replay all 22 categories, including the feature-gated CGA tests.
 The general PGA products are checked twice, against a bitmask implementation and
 against the typed Rust operators on the even and odd parts. The spline tests
 differentiate the basis at two knot spacings. These are numerical checks at
