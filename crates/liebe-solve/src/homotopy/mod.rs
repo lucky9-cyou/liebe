@@ -50,8 +50,6 @@ mod system;
 mod track;
 
 pub use complex::Complex;
-#[cfg(test)]
-pub(crate) use complex::max_abs as complex_max_abs;
 pub use ring::{Jet, Ring};
 pub use start::LinearProduct;
 #[cfg(test)]
@@ -60,3 +58,7 @@ pub use system::{
     Evaluation, Homotopy, Instance, ParameterPath, ParametricSystem, StraightLine, System,
 };
 pub use track::{Endpoint, Tracker, TrackerOptions};
+#[cfg(test)]
+pub(crate) use {
+    complex::max_abs as complex_max_abs, dense::solve as solve_linear, system::linearize,
+};

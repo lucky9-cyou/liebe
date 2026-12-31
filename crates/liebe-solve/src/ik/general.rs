@@ -468,8 +468,8 @@ mod tests {
 
     use super::{JOINTS, PARAMETERS_LEN, Placement, SOLUTIONS, UNKNOWNS};
     use crate::homotopy::{
-        Complex, Endpoint, Instance, LinearProduct, ParametricSystem, Rng, StraightLine, Tracker,
-        complex_max_abs,
+        Complex, Endpoint, Instance, LinearProduct, ParametricSystem, Rng, StraightLine, System,
+        Tracker, complex_max_abs, linearize, solve_linear,
     };
 
     /// A generic member: directions, patches, parameters.
@@ -528,8 +528,27 @@ mod tests {
         let start = LinearProduct::multihomogeneous(&groups, &degrees, seed);
         let system = member.placement();
         let target = Instance::new(&system, member.parameters);
-        let ends =
-            Tracker::default().track_all(&StraightLine::new(&start, &target), &start.solutions());
+        let tracker = Tracker::default();
+        let ends = tracker.track_all(&StraightLine::new(&start, &target), &start.solutions());
+        // Near the spurious branch the two projected direction equations are ill-conditioned
+        // on the tangent plane. Refine the same root with Cartesian direction equations.
+        // Only a correction within the tracker's convergence radius belongs to this branch.
+        let xy = member.system(
+            [Complex::ONE, Complex::ZERO, Complex::ZERO],
+            [Complex::ZERO, Complex::ONE, Complex::ZERO],
+        );
+        let cartesian = Instance::new(&xy, member.parameters);
+        let refine = |x: [Complex<f64>; UNKNOWNS]| {
+            let (r, j) = linearize(|a| cartesian.evaluate(a), &x);
+            if let Some((step, _)) = solve_linear(&j, &r)
+                && complex_max_abs(&step)
+                    <= tracker.options.corrector_tolerance * (1.0 + complex_max_abs(&x))
+            {
+                core::array::from_fn(|i| x[i] - step[i])
+            } else {
+                x
+            }
+        };
         let mut found: Vec<[Complex<f64>; UNKNOWNS]> = Vec::new();
         for end in ends {
             if let Endpoint::Regular(x) = end
@@ -537,7 +556,7 @@ mod tests {
                     complex_max_abs(&core::array::from_fn::<_, UNKNOWNS, _>(|i| x[i] - y[i])) > 1e-6
                 })
             {
-                found.push(x);
+                found.push(refine(x));
             }
         }
         found
