@@ -138,9 +138,9 @@ kernels! {
     /// The closest unit motor (Study normalization).
     fn pga_normalize(m): (MOTOR, MOTOR) => |m| from_motor(motor(m).normalized());
     /// `[..., 6]` twists `[v; ω]` → `[..., 8]` unit motors.
-    fn pga_exp(xi): (PGA6, MOTOR) => |xi| from_motor(Motor::exp(Bivector::from_twist(xi)));
+    fn pga_exp(xi): (PGA6, MOTOR) => |xi| from_motor(Motor::exp(Bivector::from_twist(Vector(xi))));
     /// `[..., 8]` unit motors → `[..., 6]` twists `[v; ω]`, rotation angle in `[0, π]`.
-    fn pga_log(m): (MOTOR, PGA6) => |m| motor(m).log().twist();
+    fn pga_log(m): (MOTOR, PGA6) => |m| motor(m).log().twist().0;
     /// The motor of `p ↦ R(q) p + t` from `[..., 4]` quaternions and `[..., 3]` translations.
     fn pga_from_rotation_translation(q, t): (QUAT, VEC3, MOTOR) => |q, t| {
         from_motor(Motor::new(so3(q), Vector(t)))

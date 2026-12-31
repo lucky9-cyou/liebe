@@ -31,6 +31,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- The `[S; 6]` input and output of `Bivector::from_twist` and `twist` → `Vector<S, 6>` in `[v; ω]` order.
+
 - `Motor::rotation()` → `Motor::quaternion()` for the Hamilton components `[w, x, y, z]`.
 
 - `Motor::from_rotation_translation(q, t)` → `Motor::new(rotation, translation)` with a typed `So3`.

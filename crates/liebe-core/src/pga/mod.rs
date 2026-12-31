@@ -20,7 +20,7 @@ mod ops;
 pub use ops::Reflect;
 
 use crate::Scalar;
-use crate::linalg::Vec3;
+use crate::linalg::{Vec3, Vector};
 
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -100,16 +100,15 @@ impl<S: Scalar> Bivector<S> {
     /// The `se(3)` twist `ξ = [v; ω]` as `B = −½ (v·e0i + ω·e_jk)`, so that `exp(B)` moves
     /// points by `exp([ξ]^)`.
     #[inline]
-    pub fn from_twist(xi: [S; 6]) -> Self {
-        let [vx, vy, vz, wx, wy, wz] = xi;
-        Self::new(Vec3::new(wx, wy, wz), Vec3::new(vx, vy, vz)) * -S::HALF
+    pub fn from_twist(xi: Vector<S, 6>) -> Self {
+        Self::new(xi.segment(3), xi.segment(0)) * -S::HALF
     }
 
     /// The twist `[v; ω]` of this bivector, inverse of [`Bivector::from_twist`].
     #[inline]
-    pub fn twist(&self) -> [S; 6] {
+    pub fn twist(&self) -> Vector<S, 6> {
         let ([wx, wy, wz], [vx, vy, vz]) = ((self.euclidean * -S::TWO).0, (self.ideal * -S::TWO).0);
-        [vx, vy, vz, wx, wy, wz]
+        Vector([vx, vy, vz, wx, wy, wz])
     }
 }
 

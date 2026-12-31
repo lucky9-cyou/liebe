@@ -99,13 +99,13 @@ impl<S: Scalar> LieGroup<6> for Se3<S> {
     /// `exp(ξ) = exp(−½ (v·e0i + ω·e_jk))`.
     #[inline]
     fn exp(xi: Vector<S, 6>) -> Self {
-        Self(Motor::exp(Bivector::from_twist(xi.0)))
+        Self(Motor::exp(Bivector::from_twist(xi)))
     }
 
     /// The twist of the canonical bivector logarithm, rotation angle in `[0, π]`.
     #[inline]
     fn log(&self) -> Vector<S, 6> {
-        Vector(self.0.log().twist())
+        self.0.log().twist()
     }
 
     /// `Ad = [[R, [t]×R], [0, R]]` on `[v; ω]`.

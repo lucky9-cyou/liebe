@@ -74,7 +74,7 @@ impl<S: Scalar> Screw<S> {
     /// The screw as a PGA bivector `B`, so that `Motor::exp(B · q)` is the joint motion.
     #[inline]
     pub fn bivector(&self) -> Bivector<S> {
-        Bivector::from_twist(self.0.0)
+        Bivector::from_twist(self.0)
     }
 
     /// The joint motion `exp(S q)`.
@@ -93,5 +93,5 @@ impl<S: Scalar> Screw<S> {
 /// `Ad_g ξ`, computed in PGA as the sandwich of the twist's bivector.
 #[inline(always)]
 pub(crate) fn transport<S: Scalar>(g: &Se3<S>, xi: Vector<S, 6>) -> Vector<S, 6> {
-    Vector((*g * Bivector::from_twist(xi.0)).twist())
+    (*g * Bivector::from_twist(xi)).twist()
 }

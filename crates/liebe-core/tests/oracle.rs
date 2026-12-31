@@ -323,10 +323,10 @@ fn sim3_w_matches_the_oracle() {
 fn motor_exponential_matches_the_oracle() {
     for_each_case("motor_exp", |c| {
         let xi = c.input::<6>("twist");
-        c.check("motor", motor_array(Motor::exp(Bivector::from_twist(xi))), DIVIDED);
+        c.check("motor", motor_array(Motor::exp(Bivector::from_twist(Vector(xi)))), DIVIDED);
         c.check("motor", motor_array(Se3::exp(Vector(xi)).motor()), DIVIDED);
         let exact = motor(c.output("motor"));
-        assert_ulps(&exact.log().twist(), &xi, DIVIDED, &format!("{} log", c.name));
+        assert_ulps(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log", c.name));
         let se3 = Se3::from_motor(exact).log();
         assert_ulps(&se3.0, &xi, DIVIDED, &format!("{} Se3::log", c.name));
     });
@@ -381,7 +381,7 @@ fn half_turn_logarithms_match_the_oracle() {
         let t = vec3(c.input("translation"));
         let m = Motor::new(rotation, t);
         c.check("motor", motor_array(m), DIVIDED);
-        c.check("twist", m.log().twist(), DIVIDED);
+        c.check("twist", m.log().twist().0, DIVIDED);
         c.check("twist", Se3::new(rotation, t).log().0, DIVIDED);
     });
 }

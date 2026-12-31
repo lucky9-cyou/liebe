@@ -197,16 +197,16 @@ fn jacobians_match_the_oracle_in_f32() {
 fn exponentials_and_half_turns_match_the_oracle_in_f32() {
     for_each_case("motor_exp", |c| {
         let xi = c.input_f32::<6>("twist");
-        c.check_f32("motor", motor_array(Motor::exp(Bivector::from_twist(xi))), DIVIDED);
+        c.check_f32("motor", motor_array(Motor::exp(Bivector::from_twist(Vector(xi)))), DIVIDED);
         let exact = motor(c.output_f32("motor"));
-        assert_ulps_f32(&exact.log().twist(), &xi, DIVIDED, &format!("{} log (f32)", c.name));
+        assert_ulps_f32(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log (f32)", c.name));
     });
     for_each_case("half_turn", |c| {
         let q = c.input_f32::<4>("quaternion");
         let rotation = So3::from_quaternion(q);
         c.check_f32("so3_log", rotation.log().0, DIVIDED);
         let m = Motor::new(rotation, vec3(c.input_f32("translation")));
-        c.check_f32("twist", m.log().twist(), DIVIDED);
+        c.check_f32("twist", m.log().twist().0, DIVIDED);
     });
 }
 

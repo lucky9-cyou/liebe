@@ -505,11 +505,11 @@ proptest! {
 
     #[test]
     fn twist_exp_matches_the_se3_matrix_exponential(v in vec3(3.0), omega in vec3(3.0), x in vec3(2.0)) {
-        let xi = [v[0], v[1], v[2], omega[0], omega[1], omega[2]];
+        let xi = Vector([v[0], v[1], v[2], omega[0], omega[1], omega[2]]);
         let m = Motor::exp(Bivector::from_twist(xi));
         let (rotation, translation) = se3_exp(v, omega);
         assert_close!((m * Point::from_parts(x, 1.0)).xyz(), rotation(x) + translation, 1e-11);
-        assert_close!(Vector(Bivector::from_twist(xi).twist()), Vector(xi), 1e-15);
+        assert_close!(Bivector::from_twist(xi).twist(), xi, 1e-15);
     }
 }
 
@@ -528,10 +528,11 @@ fn log_is_exact_near_the_branch_points() {
 #[test]
 fn pure_translation_roundtrips_through_exp_and_log() {
     let t = Vec3::new(2.0, -3.0, 4.0);
-    let m = Motor::exp(Bivector::from_twist([t[0], t[1], t[2], 0.0, 0.0, 0.0]));
+    let xi = Vector([t[0], t[1], t[2], 0.0, 0.0, 0.0]);
+    let m = Motor::exp(Bivector::from_twist(xi));
     assert_close!(m.translation(), t, 1e-15);
-    assert_close!(Vector(Bivector::from_twist([0.0; 6]).twist()), Vector([0.0; 6]), 0.0);
-    assert_close!(Vector(m.log().twist()), Vector([t[0], t[1], t[2], 0.0, 0.0, 0.0]), 1e-15);
+    assert_close!(Bivector::from_twist(Vector::zeros()).twist(), Vector::<f64, 6>::zeros(), 0.0);
+    assert_close!(m.log().twist(), xi, 1e-15);
 }
 
 #[test]
@@ -539,7 +540,7 @@ fn half_turn_log_uses_the_canonical_axis() {
     // A rotation by π about z has w = 0; both ±M must log to ω = +π ẑ.
     let m = Motor::new(So3::from_quaternion([0.0, 0.0, 0.0, 1.0]), Vec3::zeros());
     for m in [m, -m] {
-        let [.., wx, wy, wz] = m.log().twist();
+        let [.., wx, wy, wz] = m.log().twist().0;
         assert_close!(Vec3::new(wx, wy, wz), Vec3::new(0.0, 0.0, core::f64::consts::PI), 1e-15);
     }
 }
