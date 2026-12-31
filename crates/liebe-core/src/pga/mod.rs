@@ -21,6 +21,7 @@ pub use ops::Reflect;
 
 use crate::Scalar;
 use crate::linalg::{Vec3, Vector};
+use crate::scalar::power_of_two_near;
 
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,7 +41,7 @@ pub struct Bivector<S: Scalar> {
 /// A line: a simple bivector, `direction · moment = 0`.
 ///
 /// Built by joining points, meeting planes, [`Line::through`] or the checked
-/// [`Line::from_plucker`].
+/// [`Line::try_from_plucker`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
 pub struct Line<S: Scalar>(Bivector<S>);
@@ -120,10 +121,22 @@ impl<S: Scalar> Line<S> {
     }
 
     /// A line from Plücker coordinates, or `None` unless `|d · m| ≤ tol · ‖d‖ ‖m‖`.
+    /// Both vectors and the nonnegative tolerance must be finite.
     #[inline]
-    pub fn from_plucker(direction: Vec3<S>, moment: Vec3<S>, tol: S) -> Option<Self> {
-        let scale = (direction.norm_squared() * moment.norm_squared()).sqrt();
-        (direction.dot(&moment).abs() <= tol * scale)
+    pub fn try_from_plucker(direction: Vec3<S>, moment: Vec3<S>, tol: S) -> Option<Self> {
+        if !tol.is_finite()
+            || tol < S::ZERO
+            || !direction.iter().chain(moment.iter()).all(|x| x.is_finite())
+        {
+            return None;
+        }
+        // Independent binary scales keep both products representable and preserve exact incidence.
+        let scaled = |v: Vec3<S>| {
+            let largest = v.0.into_iter().map(S::abs).fold(S::MIN_POSITIVE, S::max);
+            v * (S::ONE / power_of_two_near(largest))
+        };
+        let (d, m) = (scaled(direction), scaled(moment));
+        (d.dot(&m).abs() <= tol * (d.norm_squared() * m.norm_squared()).sqrt())
             .then_some(Self(Bivector::new(direction, moment)))
     }
 

@@ -41,7 +41,7 @@ const fn motor_array(m: Motor<f32>) -> [f32; 8] {
 }
 
 fn line(l: [f32; 6]) -> Line<f32> {
-    Line::from_plucker(vec3([l[0], l[1], l[2]]), vec3([l[3], l[4], l[5]]), 0.0)
+    Line::try_from_plucker(vec3([l[0], l[1], l[2]]), vec3([l[3], l[4], l[5]]), 0.0)
         .expect("fixture lines are simple")
 }
 

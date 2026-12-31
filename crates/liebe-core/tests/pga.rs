@@ -406,8 +406,8 @@ fn point_join_runs_from_first_to_second() {
 #[test]
 fn plucker_constructor_rejects_screws() {
     let (d, m) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-    assert!(Line::from_plucker(d, m, 1e-12).is_some());
-    assert!(Line::from_plucker(d, m + d * 1e-3, 1e-12).is_none());
+    assert!(Line::try_from_plucker(d, m, 1e-12).is_some());
+    assert!(Line::try_from_plucker(d, m + d * 1e-3, 1e-12).is_none());
 }
 
 // ---- Study condition ------------------------------------------------------------------------
@@ -599,4 +599,17 @@ fn reference_algebra_matches_the_lean_oracle() {
         c.check("involute", lean(a.involute()), 0.0);
         c.check("rcomp", lean(a.complement()), 0.0);
     }
+}
+
+#[test]
+fn plucker_validation_is_invariant_under_extreme_scaling() {
+    for scale in [f64::from_bits(1), 1e-200, 1e200, f64::MAX] {
+        let d = Vec3::new(scale, 0.0, 0.0);
+        let m = Vec3::new(0.0, scale, 0.0);
+        assert!(Line::try_from_plucker(d, d, 1e-12).is_none());
+        assert!(Line::try_from_plucker(d, m, 0.0).is_some());
+    }
+    let d = Vec3::new(1.0, 0.0, 0.0);
+    assert!(Line::try_from_plucker(d, d, f64::INFINITY).is_none());
+    assert!(Line::try_from_plucker(d, d * f64::NAN, 0.0).is_none());
 }

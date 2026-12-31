@@ -270,3 +270,15 @@ impl LibmSinCos for f32 {
         libm::sincosf(self)
     }
 }
+
+/// The power of two `2ᵏ ≤ x < 2ᵏ⁺¹`, or one when `x` is zero, not finite, or so small that `2⁻ᵏ`
+/// would overflow (dividing by it must stay exact and finite).
+#[inline(always)]
+pub(crate) fn power_of_two_near<S: Scalar>(x: S) -> S {
+    const EXPONENT: u64 = 0x7ff0_0000_0000_0000;
+    if !(x > S::ZERO && x.is_finite()) {
+        return S::ONE;
+    }
+    let p = S::lit(f64::from_bits(x.to_f64().to_bits() & EXPONENT));
+    if p > S::ZERO && (S::ONE / p).is_finite() { p } else { S::ONE }
+}

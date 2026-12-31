@@ -31,6 +31,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- PGA `Line::from_plucker` → `Line::try_from_plucker`. The orthogonality check now handles extreme scales and rejects non-finite inputs.
+
 - The `[S; 6]` input and output of `Bivector::from_twist` and `twist` → `Vector<S, 6>` in `[v; ω]` order.
 
 - `Motor::rotation()` → `Motor::quaternion()` for the Hamilton components `[w, x, y, z]`.

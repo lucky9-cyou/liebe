@@ -237,7 +237,7 @@ const fn from_motor<S: Scalar>(
 #[inline(always)]
 fn line<S: Scalar>([dx, dy, dz, mx, my, mz]: [S; 6]) -> Line<S> {
     let (d, m) = (Vector([dx, dy, dz]), Vector([mx, my, mz]));
-    Line::from_plucker(d, m, S::TWO).unwrap_or_else(|| Line::through(d * S::lit(f64::NAN), d))
+    Line::try_from_plucker(d, m, S::TWO).unwrap_or_else(|| Line::through(d * S::lit(f64::NAN), d))
 }
 
 /// A line as `[d; m]`.
