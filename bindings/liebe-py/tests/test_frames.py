@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import ast
-import inspect
-from importlib.resources import files
-
 import numpy as np
 import pytest
-from conftest import unit_quaternions
+from _stubs import assert_native_stub
+from conftest import EPS, assert_close, unit_quaternions
 
 from liebe import _liebe, frames, se3
 
@@ -50,7 +47,7 @@ def test_transform_matches_homogeneous_matrices_between_all_branches(rng):
         for src, world_from_src in enumerate(world_from):
             expected = np.linalg.solve(world_from_dst, world_from_src)
             actual = se3.to_matrix(tree.transform(dst=dst, src=src))
-            np.testing.assert_allclose(actual, expected, rtol=0, atol=64 * np.finfo(float).eps)
+            assert_close(actual, expected, 64 * EPS)
         np.testing.assert_array_equal(tree.transform(dst, dst), IDENTITY)
 
 
@@ -191,14 +188,4 @@ def test_wrapper_aligns_poses_and_native_tree_validates_storage():
 
 
 def test_native_frame_stubs_match_the_wheel():
-    stub = files("liebe").joinpath("_frames_native.pyi").read_text(encoding="utf-8")
-    (declaration,) = (node for node in ast.parse(stub).body if isinstance(node, ast.ClassDef))
-    native = getattr(_liebe._frames, declaration.name)
-    methods = {node.name: node for node in declaration.body if isinstance(node, ast.FunctionDef)}
-    assert {name for name in methods if not name.startswith("_")} == {
-        name for name in dir(native) if not name.startswith("_")
-    }
-    for name, method in methods.items():
-        if not name.startswith("_"):
-            signature = inspect.signature(getattr(native, name))
-            assert list(signature.parameters) == [arg.arg for arg in method.args.args]
+    assert_native_stub(_liebe._frames)

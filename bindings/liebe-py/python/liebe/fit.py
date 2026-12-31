@@ -211,6 +211,11 @@ class SplitSe3Fitter(_Fitter):
     The time domain is ``[start, start + (point_count − 3) * step]``. Pose
     rows have order ``[w, x, y, z, tx, ty, tz]``. Inertial readings have
     three body-frame components and use 3 × 3 weighting matrices.
+
+    For world positions alone, call ``add_pose`` with
+    ``sqrt_information=np.diag([1, 1, 1, 0, 0, 0])``. Supply valid quaternions
+    for initialization. With zero rotation weights, positions leave attitude
+    unobserved.
     """
 
     def __init__(self, point_count: int, *, start: float = 0.0, step: float = 1.0) -> None:

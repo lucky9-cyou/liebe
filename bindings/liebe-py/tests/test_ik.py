@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 import inspect
-from importlib.resources import files
 
 import numpy as np
 import pytest
+from _stubs import assert_native_stub
+from conftest import EPS, IK_BRANCH_TOL, assert_close
 from scipy.spatial.transform import Rotation
 
 from liebe import _liebe, ik, pga, se3
@@ -19,6 +19,8 @@ IDENTITY = np.array([1.0, 0, 0, 0, 0, 0, 0])
 # These unit-scale systems have well-conditioned Jacobians. The default
 # double-precision LM gradient and absolute step tolerances are both 1e-10.
 LM_TOL = 1e-10
+# Squared norms of a few residuals, optionally followed by a robust loss.
+COST_RTOL = 8 * EPS
 
 
 def slides():
@@ -39,16 +41,17 @@ def test_weighted_branches_relative_pose_and_prior_match_direct_least_squares():
     q = np.linalg.lstsq(matrix, rhs, rcond=None)[0]
     assert solution.summary.converged()
     assert solution.q.dtype == np.float64
-    np.testing.assert_allclose(solution.q, q, atol=LM_TOL, rtol=0)
+    assert_close(solution.q, q, LM_TOL)
     residual = matrix @ solution.q - rhs
-    np.testing.assert_allclose(
+    assert_close(
         [r.translation for r in solution.residuals], np.abs(residual[:3]) / [2, 3, 1],
-        atol=8 * np.finfo(float).eps, rtol=0,
+        8 * EPS,
     )
     assert [r.rotation for r in solution.residuals] == [None, 0.0, None]
     assert solution.worst_residual() == (solution.residuals[2].translation, 0.0)
     assert solution.summary.initial_cost == rhs @ rhs / 2
-    assert solution.summary.final_cost == pytest.approx(residual @ residual / 2, rel=2e-15, abs=0)
+    expected_cost = residual @ residual / 2
+    assert solution.summary.final_cost == pytest.approx(expected_cost, rel=COST_RTOL, abs=0)
 
 
 def test_first_lm_step_matches_a_central_difference_of_the_weighted_residual(rng):
@@ -56,7 +59,7 @@ def test_first_lm_step_matches_a_central_difference_of_the_weighted_residual(rng
     options = ik.LmOptions(max_iterations=1, initial_lambda=0.2)
     # For the unit circle the centered difference balances round-off and
     # second-order truncation at h = ε^(1/3). Its error is O(h²).
-    h = np.cbrt(np.finfo(float).eps)
+    h = np.cbrt(EPS)
 
     def tip(angle):
         return np.array([np.cos(angle), np.sin(angle), 0])
@@ -75,7 +78,7 @@ def test_first_lm_step_matches_a_central_difference_of_the_weighted_residual(rng
         expected = start - gradient / ((1 + options.initial_lambda) * curvature)
         solution = problem.solve([start], options)
         assert solution.summary.successful_steps == 1
-        np.testing.assert_allclose(solution.q, [expected], atol=4 * h**2, rtol=0)
+        assert_close(solution.q, [expected], 4 * h**2)
 
 
 def test_tree_and_target_snapshots_survive_later_edits():
@@ -90,7 +93,7 @@ def test_tree_and_target_snapshots_survive_later_edits():
     start = np.array([10, -2], dtype=np.float32)
     assert original.solve(start).residuals == (ik.GoalResidual(0.75, None, None),)
     updated = original.limit(a, -np.inf, np.inf).limit(b, -1, np.inf)
-    np.testing.assert_allclose(updated.solve(start).q, [1, -1], atol=LM_TOL, rtol=0)
+    assert_close(updated.solve(start).q, [1, -1], LM_TOL)
     np.testing.assert_array_equal(original.solve(start).q, [0.25, -2])
     np.testing.assert_array_equal(start, [10, -2])
 
@@ -106,7 +109,7 @@ def test_wide_joint_limits_preserve_interior_coordinates(lo, hi):
     np.testing.assert_array_equal(idle.q, [1.0])
     moved = problem.position(0, X).solve([0.0])
     assert moved.summary.converged()
-    np.testing.assert_allclose(moved.q, [1.0], rtol=0, atol=LM_TOL)
+    assert_close(moved.q, [1.0], LM_TOL)
 
 
 def test_limited_planar_arm_multistart_keeps_lowest_cost_solve():
@@ -124,7 +127,7 @@ def test_limited_planar_arm_multistart_keeps_lowest_cost_solve():
     np.testing.assert_array_equal(best.q, expected.q)
     assert best.summary == expected.summary
     assert best.residuals == expected.residuals
-    np.testing.assert_allclose(best.q, [0, np.pi / 2], atol=LM_TOL, rtol=0)
+    assert_close(best.q, [0, np.pi / 2], LM_TOL)
     np.testing.assert_array_equal(starts, before)
 
 
@@ -166,8 +169,8 @@ def test_robust_loss_applies_after_separate_pose_weights(loss):
     }[loss]
     assert result.summary.termination == "max_iterations"
     assert not result.summary.converged()
-    assert result.summary.final_cost == pytest.approx(expected / 2, rel=2e-15, abs=0)
-    np.testing.assert_allclose(result.worst_residual(), [2, angle], atol=2e-15, rtol=0)
+    assert result.summary.final_cost == pytest.approx(expected / 2, rel=COST_RTOL, abs=0)
+    assert_close(result.worst_residual(), [2, angle], 8 * EPS)
 
 
 @pytest.mark.parametrize("scale", [1e156, 1e-156])
@@ -206,7 +209,7 @@ def test_quarter_turn_aligns_the_selected_axis(kind):
         problem = problem.goal(ik.Goal.look_at(link=0, axis=X, target=-4 * Z))
     solution = problem.solve([0])
     assert solution.summary.converged()
-    np.testing.assert_allclose(solution.q, [np.pi / 2], atol=LM_TOL, rtol=0)
+    assert_close(solution.q, [np.pi / 2], LM_TOL)
     assert solution.residuals[0].rotation < LM_TOL
 
 
@@ -218,7 +221,7 @@ def test_local_point_meets_a_line_and_plane_at_their_intersection():
     on_line = ik.Goal.on_line(link=2, local_point=local, plucker=line)
     on_plane = ik.Goal.on_plane(link=2, local_point=local, plane=plane)
     result = ik.IkProblem(chain).goal(on_line).goal(on_plane).solve([0, 0, 0])
-    np.testing.assert_allclose(result.q + local, [4, 2, 3], atol=LM_TOL, rtol=0)
+    assert_close(result.q + local, [4, 2, 3], LM_TOL)
     assert result.worst_residual()[0] < LM_TOL
 
 
@@ -229,9 +232,9 @@ def test_capsule_and_world_sphere_report_signed_distance_and_hinge_cost():
     goal = ik.Goal.separation(0, None, capsule, sphere, 0.2).weight(2)
     solution = ik.IkProblem(chain).position(0, X).goal(goal).solve([0])
     # The active objective is ((q − 1)² + 4(q − 0.5)²)/2.
-    np.testing.assert_allclose(solution.q, [0.6], atol=LM_TOL, rtol=0)
+    assert_close(solution.q, [0.6], LM_TOL)
     assert solution.residuals[1].distance == pytest.approx(0.1, abs=LM_TOL, rel=0)
-    assert solution.summary.final_cost == pytest.approx(0.1, rel=2e-15, abs=0)
+    assert solution.summary.final_cost == pytest.approx(0.1, rel=COST_RTOL, abs=0)
 
 
 def test_hard_relative_pose_preserves_spacing_despite_conflicting_soft_goals():
@@ -243,7 +246,7 @@ def test_hard_relative_pose_preserves_spacing_despite_conflicting_soft_goals():
     assert result.summary.violation <= ik.AlmOptions().constraint_tolerance
     assert result.residuals[1].translation == result.summary.violation
     # Minimizing (a − 1)² + b² along b = a + 0.75 gives a = 0.125.
-    np.testing.assert_allclose(result.q, [0.125, 0.875], atol=LM_TOL, rtol=0)
+    assert_close(result.q, [0.125, 0.875], LM_TOL)
     assert result.summary.final_cost == pytest.approx(0.875**2, abs=LM_TOL, rel=0)
     assert result.summary.inner.final_cost > result.summary.final_cost
 
@@ -254,7 +257,7 @@ def test_stiff_goal_reaches_a_hard_position_with_half_the_default_outer_budget()
     outer = ik.AlmOptions(max_iterations=ik.AlmOptions().max_iterations // 2)
     result = problem.solve_constrained([0], outer=outer)
     assert result.summary.converged()
-    np.testing.assert_allclose(result.q, [1.0], rtol=0, atol=outer.constraint_tolerance)
+    assert_close(result.q, [1.0], outer.constraint_tolerance)
 
 
 def test_infeasible_constraints_keep_their_violation_in_the_outer_report():
@@ -294,10 +297,10 @@ def test_spherical_wrist_seeds_include_turns_selected_by_the_joint_limits():
     target = arm.forward(q)
     starts = ik.AnalyticSeeds(arm).starts(target)
     assert starts.shape[1] == 6
-    assert (np.linalg.norm(starts - q, axis=1) < 1e-12).any()
+    assert (np.linalg.norm(starts - q, axis=1) < IK_BRANCH_TOL).any()
     result = ik.IkProblem(arm).pose(arm.end_effector(), target).solve_multistart(starts)
     assert result.summary.converged()
-    np.testing.assert_allclose(result.q, q, rtol=0, atol=1e-12)
+    assert_close(result.q, q, IK_BRANCH_TOL)
 
 
 def test_general_six_axis_solutions_reproduce_the_target_and_include_the_original():
@@ -322,11 +325,11 @@ def test_general_six_axis_solutions_reproduce_the_target_and_include_the_origina
     assert solver.paths() == 48
     roots = solver.solve(target)
     assert roots.shape[1] == 6 and 1 <= len(roots) <= 16
-    assert (np.linalg.norm(roots - q, axis=1) < 1e-12).any()
+    assert (np.linalg.norm(roots - q, axis=1) < IK_BRANCH_TOL).any()
     # Comparing matrices removes the quaternion sign ambiguity.
     poses = se3.to_matrix(chain.forward(roots))
     expected = np.broadcast_to(se3.to_matrix(target), poses.shape)
-    np.testing.assert_allclose(poses, expected, rtol=0, atol=1e-12)
+    assert_close(poses, expected, IK_BRANCH_TOL)
     assert solver.solve([1, 0, 0, 0, 20, 20, 20]).shape == (0, 6)
 
 
@@ -462,18 +465,4 @@ def test_native_goal_and_shape_factories_share_public_keywords(cls):
 
 
 def test_ik_wheel_stubs_match_native_classes_and_keywords():
-    source = files("liebe").joinpath("_ik_native.pyi").read_text(encoding="utf-8")
-    classes = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
-    assert set(classes) == {name for name in dir(_liebe._ik) if not name.startswith("_")}
-    for name, cls in classes.items():
-        native = getattr(_liebe._ik, name)
-        methods = {m.name: m for m in cls.body if isinstance(m, ast.FunctionDef)}
-        assert {m for m in methods if not m.startswith("_")} == {
-            m for m in dir(native) if not m.startswith("_")
-        }
-        for method, stub in methods.items():
-            args = [arg.arg for arg in stub.args.args]
-            if method == "__init__":
-                assert list(inspect.signature(native).parameters) == args[1:]
-            else:
-                assert list(inspect.signature(getattr(native, method)).parameters) == args
+    assert_native_stub(_liebe._ik)

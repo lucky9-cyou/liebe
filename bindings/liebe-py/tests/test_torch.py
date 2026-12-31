@@ -6,6 +6,7 @@ import os
 
 import numpy as np
 import pytest
+from conftest import MOTION_TOL, assert_close
 
 # CI sets LIEBE_REQUIRE_TORCH so a missing torch fails instead of silently skipping gradcheck.
 if os.environ.get("LIEBE_REQUIRE_TORCH"):
@@ -36,7 +37,9 @@ def test_so3_exp_matrix_gradcheck():
 
 def test_so3_log_matrix_gradcheck_on_the_group():
     """``so3_log_matrix``'s gradient is defined along ``SO(3)``, so perturb through a 6D chart."""
-    assert torch.autograd.gradcheck(lambda a: lt.so3_log_matrix(lt.rot6d_to_matrix(a)), (double(4, 6),))
+    assert torch.autograd.gradcheck(
+        lambda a: lt.so3_log_matrix(lt.rot6d_to_matrix(a)), (double(4, 6),)
+    )
 
 
 def test_se3_exp_gradcheck():
@@ -56,17 +59,23 @@ def test_se3_log_gradcheck_on_the_group():
     assert torch.autograd.gradcheck(lambda a: lt.se3_log(homogeneous(a)), (double(4, 9),))
 
 
-def test_se3_forward_matches_numpy():
+def test_se3_matrix_exponential_equals_numpy_pose_matrix():
     xi = double(8, 6)
     expected = se3.to_matrix(se3.exp(xi.detach().numpy()))
-    assert np.allclose(lt.se3_exp(xi).detach().numpy(), expected)
-    assert np.allclose(lt.se3_log(lt.se3_exp(xi)).detach().numpy(), se3.log(se3.exp(xi.detach().numpy())))
+    assert np.array_equal(lt.se3_exp(xi).detach().numpy(), expected)
 
 
-def test_forward_matches_numpy():
+def test_se3_matrix_logarithm_agrees_with_numpy_pose_logarithm():
+    xi = double(8, 6)
+    expected = se3.log(se3.exp(xi.detach().numpy()))
+    # PyTorch takes the additional round trip through homogeneous matrices.
+    assert_close(lt.se3_log(lt.se3_exp(xi)).detach().numpy(), expected, MOTION_TOL)
+
+
+def test_so3_matrix_exponential_equals_numpy_rotation_matrix():
     omega = double(8, 3)
     expected = so3.to_matrix(so3.exp(omega.detach().numpy()))
-    assert np.allclose(lt.so3_exp_matrix(omega).detach().numpy(), expected)
+    assert np.array_equal(lt.so3_exp_matrix(omega).detach().numpy(), expected)
 
 
 def test_float32_stays_float32():
@@ -92,7 +101,8 @@ def test_trains_toward_a_target_rotation():
         loss = lt.so3_log_matrix(lt.rot6d_to_matrix(a).mT @ target).square().sum()
         loss.backward()
         optimizer.step()
-    assert loss.item() < 1e-6
+    # The loss is squared angular distance. Target less than one milliradian.
+    assert loss.item() < 1e-3**2
 
 
 def test_se3_log_backward_uses_the_rigid_inverse():
@@ -101,4 +111,6 @@ def test_se3_log_backward_uses_the_rigid_inverse():
     t = lt.se3_exp(double(5, 6, seed=3)).detach()
     inverse = lt._rigid_inverse(t)
     assert torch.equal(inverse[..., :3, :3], t[..., :3, :3].mT)
-    assert torch.allclose(inverse @ t, torch.eye(4, dtype=t.dtype).expand_as(t), atol=1e-14)
+    # Both the translation and each three-term rotation product round.
+    identity = torch.eye(4, dtype=t.dtype).expand_as(t)
+    assert torch.allclose(inverse @ t, identity, atol=32 * torch.finfo(t.dtype).eps, rtol=0)

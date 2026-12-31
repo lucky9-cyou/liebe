@@ -6,7 +6,7 @@ Use the wrappers in :mod:`liebe.so3`, :mod:`liebe.se3`, :mod:`liebe.sim3`, :mod:
 which promote, broadcast and copy as needed.
 """
 
-from typing import TypeVar
+from typing import Final, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -17,6 +17,7 @@ from . import _ik_native as _ik
 from . import _kinematics_native as _kinematics
 from . import _spline_native as _spline
 
+_PARALLEL_THRESHOLD: Final[int]
 F = TypeVar("F", np.float32, np.float64)
 Array = NDArray[F]
 

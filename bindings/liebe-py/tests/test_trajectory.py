@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from conftest import assert_close, control_tolerance
 
 from liebe import fit, frames, ik, kinematics, se3, spline
 
@@ -28,10 +29,8 @@ def test_fitted_controls_reproduce_motion_at_new_times(dtype, split):
     queries = (times[:-1] + times[1:]) / 2
     poses = path.evaluate(queries)
     assert poses.dtype == dtype
-    # The end controls can amplify the LM stopping tolerance by the inverse endpoint weight (6).
-    tolerance = 8 * (1e-5 if dtype is np.float32 else 1e-10)
     expected = se3.new(rotation, (queries[:, None] - 2) * velocity)
-    np.testing.assert_allclose(poses, expected, atol=tolerance, rtol=0)
+    assert_close(poses, expected, control_tolerance(dtype))
 
 
 def test_slide_reaches_a_fitted_target_in_a_rotated_base_frame():
@@ -56,4 +55,4 @@ def test_slide_reaches_a_fitted_target_in_a_rotated_base_frame():
     assert solution.summary.converged()
     reached = se3.translation(chain.forward(solution.q))
     # Allow for the two LM stopping tolerances and the cubic endpoint basis weight.
-    np.testing.assert_allclose(tree.act(world, base, reached), [0, 0.4, 1], atol=1e-11, rtol=0)
+    assert_close(tree.act(world, base, reached), [0, 0.4, 1], 8 * options.step_tolerance)

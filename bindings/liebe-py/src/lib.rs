@@ -270,6 +270,7 @@ kernels! {
 /// The native half of the `liebe` Python package.
 #[pymodule]
 fn _liebe(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("_PARALLEL_THRESHOLD", batch::PARALLEL_THRESHOLD)?;
     register(module)?;
     submodule(module, "_fit", fit::register)?;
     submodule(module, "_frames", frames::register)?;

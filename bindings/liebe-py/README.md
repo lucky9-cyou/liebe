@@ -20,16 +20,18 @@ points = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
 poses = se3.new(q, t)
 moved = se3.act(poses[:, None], points)
 assert moved.shape == (2, 3, 3)
-assert np.allclose(moved[1, 0], [1, 3, 3])
+# Allow for quaternion normalization and products on these unit-scale vectors.
+tol = 32 * np.finfo(float).eps
+assert np.allclose(moved[1, 0], [1, 3, 3], atol=tol, rtol=0)
 
 motors = pga.motor_new(q, t)
 homogeneous = pga.act_point(motors[:, None], pga.point(points))
-assert np.allclose(pga.xyz(homogeneous), moved)
+np.testing.assert_array_equal(pga.xyz(homogeneous), moved)
 similarities = sim3.new(q, t, 2)
-assert np.allclose(sim3.act(similarities[:, None], points), 2 * moved - t)
-assert np.allclose(sim3.to_matrix(similarities)[:, :3, :3], 2 * so3.to_matrix(q))
+assert np.allclose(sim3.act(similarities[:, None], points), 2 * moved - t, atol=tol, rtol=0)
+np.testing.assert_array_equal(sim3.to_matrix(similarities)[:, :3, :3], 2 * so3.to_matrix(q))
 features = rot.rot6d_from_matrix(so3.to_matrix(q))
-assert np.allclose(rot.rot6d_to_matrix(features), so3.to_matrix(q))
+assert np.allclose(rot.rot6d_to_matrix(features), so3.to_matrix(q), atol=tol, rtol=0)
 ```
 
 Use `pga.act_plane` for planes and `pga.act_line` for Plücker lines.
@@ -65,7 +67,9 @@ assert tree.name(world) == "world"
 world_from_camera = tree.transform(world, camera)
 np.testing.assert_array_equal(se3.translation(world_from_camera), [1, 0, 2])
 tree.set(rig, se3.new(so3.exp([0, 0, np.pi / 2]), [0, 0, 2]))
-np.testing.assert_allclose(tree.act(world, camera, [0, 0, 0]), [0, 1, 2], atol=1e-15)
+# The quarter turn and its action introduce a few rounding errors.
+tol = 4 * np.finfo(float).eps
+assert np.allclose(tree.act(world, camera, [0, 0, 0]), [0, 1, 2], atol=tol, rtol=0)
 ```
 
 `transform(dst, src)` returns a fresh pose mapping source coordinates into the
@@ -91,14 +95,17 @@ from liebe import se3, spline
 points = se3.new([1, 0, 0, 0], np.arange(4)[:, None] * [1, 0, 0])
 path = spline.Se3Spline(points, start=1.0, step=0.5)
 motion = path.sample([path.start, 1.25, path.end])
-assert np.allclose(se3.translation(motion.pose)[:, 0], [1, 1.5, 2])
-assert np.allclose(motion.velocity, [2, 0, 0, 0, 0, 0])
-assert np.allclose(motion.acceleration, 0)
+# Four cubic basis terms, with time derivatives scaled by 1 / step and 1 / step².
+tol = 32 * np.finfo(float).eps
+assert np.allclose(se3.translation(motion.pose)[:, 0], [1, 1.5, 2], atol=tol, rtol=0)
+assert np.allclose(motion.velocity, [2, 0, 0, 0, 0, 0], atol=tol, rtol=0)
+assert np.allclose(motion.acceleration, 0, atol=tol, rtol=0)
 
 pose = path.linearize(1.25)
 assert pose.first == 0 and pose.pose_jacobians.shape == (4, 6, 6)
 imu = spline.SplitSe3Spline(points, start=1.0, step=0.5)
-assert np.allclose(imu.sample(1.25).specific_force([0, 0, -9.81]), [0, 0, 9.81])
+force = imu.sample(1.25).specific_force([0, 0, -9.81])
+assert np.allclose(force, [0, 0, 9.81], atol=tol, rtol=0)
 ```
 
 All four constructors take `points` and keyword arguments `start=0.0` and
@@ -141,7 +148,7 @@ arm has two one-metre links. Its tip is at `[2, 0, 0]` when both angles are zero
 
 ```python
 import numpy as np
-from liebe.kinematics import Chain, Screw
+from liebe.kinematics import Chain, IkOptions, Screw
 
 z = [0, 0, 1]
 arm = Chain(
@@ -154,14 +161,14 @@ np.testing.assert_array_equal(point, [1, 0, 0])
 poses = arm.forward([[0, 0], [0.3, 0.9]])
 report = arm.solve_ik(poses[1], [0.1, 0.5])
 assert report.converged()
-np.testing.assert_allclose(report.q, [0.3, 0.9], atol=1e-9, rtol=0)
+np.testing.assert_allclose(report.q, [0.3, 0.9], atol=IkOptions().step_tolerance, rtol=0)
 
 tree = arm.to_tree()
 tip = arm.end_effector()
 state = tree.kinematics(tip, report.q)
 assert state.path == (0, 1)
 assert state.body_jacobian.shape == (6, 2)
-np.testing.assert_allclose(state.pose, poses[1], atol=1e-9, rtol=0)
+np.testing.assert_allclose(state.pose, poses[1], atol=IkOptions().translation_tolerance, rtol=0)
 ```
 
 A `Tree` can branch. Call `tree.add(parent, screw, home)` with `None` for a root.
@@ -208,7 +215,8 @@ psi = solver.psi(q)
 assert psi is not None
 assert any(lo <= psi <= hi for lo, hi in solver.feasible_psi(target))
 solutions = solver.solve_with_limits(target, psi)
-np.testing.assert_allclose(solutions.angles, q[None], atol=1e-12, rtol=0)
+# Seven rotations in each direction, away from a singular posture.
+np.testing.assert_allclose(solutions.angles, q[None], atol=512 * np.finfo(float).eps, rtol=0)
 ```
 
 ## Fit a trajectory to asynchronous observations
@@ -229,7 +237,8 @@ spin.add_velocity(t, np.eye(3), np.tile([0, 0, 0.4], (t.size, 1)))
 result = spin.solve()
 assert result.summary.converged()
 centers = (np.arange(5) - 1) * result.step
-assert np.allclose(so3.log(result.points)[:, 2], 0.4 * centers)
+# Default double-precision LM step tolerance.
+assert np.allclose(so3.log(result.points)[:, 2], 0.4 * centers, atol=1e-10, rtol=0)
 ```
 
 `add_velocity(times, h, z)` uses the residual `H ξ_body − z`. For `d`
@@ -237,8 +246,28 @@ tangent components, `H` has shape `(r, d)` with `1 ≤ r ≤ d`. Include any
 whitening in both `H` and `z`. For example, an SE(3) gyroscope observes the
 last three components of a twist with `H = [0 I] / σ` and `z = ω / σ`.
 
-`fit.SplitSe3Fitter` fits attitude and world position separately. Here a
-level IMU moves at 1 m/s and turns about world z. It measures body angular
+`fit.SplitSe3Fitter` fits attitude and world position separately. To fit
+positions alone, set the last three diagonal weights to zero. The fitter
+uses the supplied quaternions for initialization. Positions alone leave
+attitude unobserved.
+
+```python
+import numpy as np
+from liebe import fit, se3, spline
+
+times = np.linspace(0, 1, 17)
+positions = times[:, None] * [1, -0.5, 0.25]
+poses = se3.new([1, 0, 0, 0], positions)
+path = fit.SplitSe3Fitter(point_count=5, step=0.5)
+path.add_pose(times, poses, sqrt_information=np.diag([1, 1, 1, 0, 0, 0]))
+result = path.solve()
+assert result.summary.converged()
+curve = spline.SplitSe3Spline(result.points, step=result.step)
+# Check the midpoint to the default LM step tolerance.
+assert np.allclose(curve.evaluate(0.5)[4:], [0.5, -0.25, 0.125], atol=1e-10, rtol=0)
+```
+
+A level IMU moves at 1 m/s and turns about world z. It measures body angular
 velocity and specific force `Rᵀ(p̈ − g)`, with gravity `g` in world axes.
 
 ```python
@@ -255,9 +284,10 @@ path.add_accelerometer(np.linspace(0, 1, 11), np.tile(-g, (11, 1)), gravity=g)
 path.add_smoothness(weight=1e-5, samples=4)
 result = path.solve(fit.LmOptions(max_iterations=50))
 assert result.summary.converged()
-assert np.allclose(result.points[:, 4], [-0.5, 0, 0.5, 1, 1.5])
+# Default double-precision LM step tolerance.
+assert np.allclose(result.points[:, 4], [-0.5, 0, 0.5, 1, 1.5], atol=1e-10, rtol=0)
 trajectory = spline.SplitSe3Spline(result.points, start=result.start, step=result.step)
-assert np.allclose(trajectory.sample(0.5).linear_velocity, [1, 0, 0])
+assert np.allclose(trajectory.sample(0.5).linear_velocity, [1, 0, 0], atol=1e-10, rtol=0)
 ```
 
 The LM report gives initial and final cost, iteration and accepted step counts,
@@ -307,6 +337,7 @@ assert best.residuals[2].translation > 0.09
 rigid = problem.constraint(spacing).solve_constrained([0.25, 0.75])
 assert rigid.summary.converged()
 assert rigid.summary.violation <= ik.AlmOptions().constraint_tolerance
+# Compare with the constrained minimizer to the inner LM step tolerance.
 np.testing.assert_allclose(rigid.q, [0.125, 0.875], atol=1e-10, rtol=0)
 ```
 

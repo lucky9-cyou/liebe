@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 import doctest
-import inspect
-from importlib.resources import files
 
 import numpy as np
 import pytest
+from _stubs import assert_native_stub
+from conftest import EPS, assert_close
 from scipy.interpolate import BSpline
 from scipy.linalg import fractional_matrix_power
 
@@ -20,7 +19,6 @@ CUMULATIVE = [
     (spline.Sim3Spline, sim3, 7),
 ]
 TRAJECTORIES = [*CUMULATIVE, (spline.SplitSe3Spline, se3, 6)]
-EPS = np.finfo(float).eps
 # A centered difference has error O(h² + ε/h). The largest blocks include
 # four products and the acceleration factor 1 / step² = 4.
 H = np.cbrt(EPS)
@@ -52,7 +50,7 @@ def test_cumulative_pose_matches_principal_matrix_powers(rng, curve, group, d):
             expected = expected @ fractional_matrix_power(relative, weights[j:].sum())
         pose = path.evaluate(path.start + path.step * s)
         # Five fractional matrix powers and products near the identity.
-        np.testing.assert_allclose(group.to_matrix(pose), expected, rtol=0, atol=256 * EPS)
+        assert_close(group.to_matrix(pose), expected, 256 * EPS)
 
 
 @pytest.mark.parametrize(("curve", "group", "d"), CUMULATIVE)
@@ -64,8 +62,8 @@ def test_sample_is_body_velocity_and_its_time_derivative(rng, curve, group, d):
     minus = path.sample(t - H)
     velocity = _difference(group, plus.pose, minus.pose, sample.pose)
     acceleration = (plus.velocity - minus.velocity) / (2 * H)
-    np.testing.assert_allclose(sample.velocity, velocity, rtol=0, atol=DIFFERENCE_TOL)
-    np.testing.assert_allclose(sample.acceleration, acceleration, rtol=0, atol=DIFFERENCE_TOL)
+    assert_close(sample.velocity, velocity, DIFFERENCE_TOL)
+    assert_close(sample.acceleration, acceleration, DIFFERENCE_TOL)
 
 
 @pytest.mark.parametrize(("curve", "group", "d"), CUMULATIVE)
@@ -94,8 +92,8 @@ def test_all_four_right_control_jacobians_match_centered_differences(rng, curve,
                 (motion.velocity_jacobians, (plus.velocity - minus.velocity) / (2 * H)),
                 (motion.acceleration_jacobians, (plus.acceleration - minus.acceleration) / (2 * H)),
             ]:
-                np.testing.assert_allclose(
-                    jacobians[block, :, column], derivative, atol=DIFFERENCE_TOL, rtol=0
+                assert_close(
+                    jacobians[block, :, column], derivative, DIFFERENCE_TOL
                 )
 
 
@@ -111,9 +109,9 @@ def test_split_world_derivatives_and_position_weights_match_scipy(rng):
         basis = _basis(6)((times - path.start) / path.step, nu=order) / path.step**order
         active = np.stack([row[i:i + 4] for row, i in zip(basis, result.first)])
         # Four weighted positions and the pose's quaternion-to-motor round trip.
-        np.testing.assert_allclose(weights, active, rtol=0, atol=16 * EPS / path.step**order)
-        np.testing.assert_allclose(
-            actual, basis @ points[:, 4:], rtol=0, atol=32 * EPS / path.step**order
+        assert_close(weights, active, 16 * EPS / path.step**order)
+        assert_close(
+            actual, basis @ points[:, 4:], 32 * EPS / path.step**order
         )
 
 
@@ -129,7 +127,9 @@ def test_split_angular_jacobians_are_independent_of_position(rng):
     np.testing.assert_array_equal(result.angular.first, result.first)
     np.testing.assert_array_equal(result.rotation_jacobians, attitude.pose_jacobians)
     np.testing.assert_array_equal(result.angular.velocity_jacobians, angular.velocity_jacobians)
-    np.testing.assert_array_equal(result.angular.acceleration_jacobians, angular.acceleration_jacobians)
+    np.testing.assert_array_equal(
+        result.angular.acceleration_jacobians, angular.acceleration_jacobians
+    )
     for actual, expected in zip(result.angular.sample, angular.sample):
         np.testing.assert_array_equal(actual, expected)
     for actual, expected in zip(result.sample, path.sample(t)):
@@ -143,7 +143,7 @@ def test_split_specific_force_rotates_world_acceleration_minus_gravity(rng):
     attitude = so3.to_matrix(se3.rotation(sample.pose))
     expected = np.einsum("nji,nj->ni", attitude, sample.linear_acceleration - gravity)
     # Rotating a vector of magnitude about 10 costs a few dozen ulp.
-    np.testing.assert_allclose(sample.specific_force(gravity), expected, rtol=0, atol=256 * EPS)
+    assert_close(sample.specific_force(gravity), expected, 256 * EPS)
     with pytest.raises(ValueError, match="3"):
         sample.specific_force([9.81])
 
@@ -264,30 +264,14 @@ def test_native_queries_require_matching_aligned_c_arrays():
 
 def test_parallel_samples_preserve_order_and_bits(rng):
     path = spline.Se3Spline(se3.exp(rng.normal(size=(6, 6)) * 0.1))
-    t = rng.uniform(path.start, path.end, size=4099)
+    t = rng.uniform(path.start, path.end, size=_liebe._PARALLEL_THRESHOLD + 3)
     serial = [path.sample(chunk) for chunk in np.array_split(t, 2)]
     for actual, *pieces in zip(path.sample(t), *serial):
         np.testing.assert_array_equal(actual, np.concatenate(pieces))
 
 
 def test_native_stubs_match_trajectory_class_signatures():
-    stub = ast.parse(files("liebe").joinpath("_spline_native.pyi").read_text(encoding="utf-8"))
-    classes = {node.name: node for node in stub.body if isinstance(node, ast.ClassDef)}
-    native = _liebe._spline
-    assert {name for name in classes if not name.startswith("_")} == {
-        name for name in dir(native) if not name.startswith("_")
-    }
-    for curve, _, _ in TRAJECTORIES:
-        cls = getattr(native, curve.__name__)
-        declaration = classes[curve.__name__]
-        while declaration:
-            for method in declaration.body:
-                if isinstance(method, ast.FunctionDef) and not method.decorator_list:
-                    constructor = method.name == "__init__"
-                    target = cls if constructor else getattr(cls, method.name)
-                    parameters = list(inspect.signature(target).parameters)
-                    assert parameters == [arg.arg for arg in method.args.args[int(constructor):]]
-            declaration = classes[declaration.bases[0].id] if declaration.bases else None
+    assert_native_stub(_liebe._spline)
 
 
 def test_spline_doc_example():
@@ -352,7 +336,7 @@ def test_alternating_quaternion_signs_follow_short_arcs_through_pi(dtype):
     velocity = spin.sample([0, 0.25, 0.5]).velocity
     expected = np.broadcast_to([0, 0, np.deg2rad(10)], velocity.shape)
     # Three relative logs, normalized quaternions and a factor two in the rate.
-    np.testing.assert_allclose(velocity, expected, atol=16 * np.finfo(dtype).eps, rtol=0)
+    assert_close(velocity, expected, 16 * np.finfo(dtype).eps)
 
 
 def test_control_and_time_arrays_require_real_values():

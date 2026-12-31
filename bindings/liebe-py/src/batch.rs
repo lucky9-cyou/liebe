@@ -15,8 +15,9 @@ use rayon::prelude::*;
 /// Keep validation independent of Python while the GIL is released.
 pub type InputResult<T> = Result<T, &'static str>;
 
-/// Batches with at least this many elements are split across threads.
-const PARALLEL_THRESHOLD: usize = 4096;
+/// Avoid Rayon scheduling for small jobs. The first parallel batch has
+/// enough rows for two full column chunks (see docs/decisions.md).
+pub(super) const PARALLEL_THRESHOLD: usize = 4096;
 
 /// The trailing shape of one element.
 pub type Tail = &'static [usize];
@@ -102,6 +103,7 @@ pub fn columns<'py, S: Element + Send + Sync, const N: usize>(
         if len < PARALLEL_THRESHOLD {
             return kernel(slices);
         }
+        // Bound the transpose workspace. Eight f64 motor columns take 128 KiB per chunk.
         const CHUNK: usize = PARALLEL_THRESHOLD / 2;
         let chunks = (0..len)
             .into_par_iter()

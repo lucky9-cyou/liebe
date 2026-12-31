@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import ast
-import inspect
-from importlib.resources import files
-
 import numpy as np
 import pytest
+from _stubs import assert_native_stub
+from conftest import EPS, assert_close, control_tolerance
 
-from liebe import _liebe, fit
+from liebe import _liebe, fit, se3, spline
 
 
 def yaw(angle):
@@ -47,10 +45,7 @@ def test_constant_body_velocity_controls_are_at_knot_centers(group, dtype):
     assert result.summary.final_cost < result.summary.initial_cost
     assert 0 < result.summary.successful_steps <= result.summary.iterations
     centers = step * (np.arange(count) - 1)
-    # Edge control values amplify the solver's stopping tolerance through
-    # their small basis weight (1/6 at the endpoint).
-    tolerance = 8 * (1e-5 if dtype is np.float32 else 1e-10)
-    np.testing.assert_allclose(result.points, trajectory(group, centers), rtol=0, atol=tolerance)
+    assert_close(result.points, trajectory(group, centers), control_tolerance(dtype))
 
 
 def test_projected_velocity_recovers_yaw_from_one_pose():
@@ -61,11 +56,33 @@ def test_projected_velocity_recovers_yaw_from_one_pose():
     h = np.zeros((len(t), 1, 6))
     h[:, 0, 5] = 2 + t
     fitter.add_velocity(t, h, (0.4 * (2 + t))[:, None])
-    result = fitter.solve(fit.LmOptions(gradient_tolerance=1e-13))
+    options = fit.LmOptions(gradient_tolerance=1e-13)
+    result = fitter.solve(options)
     assert result.summary.converged()
     centers = 0.5 * (np.arange(5) - 1)
-    np.testing.assert_allclose(result.points[:, :4], yaw(0.4 * centers), atol=1e-11, rtol=0)
+    # Recover the endpoint controls through a cubic basis with weight 1/6.
+    assert_close(result.points[:, :4], yaw(0.4 * centers), 8 * options.gradient_tolerance)
     np.testing.assert_array_equal(result.points[:, 4:], 0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_split_position_observations_ignore_conflicting_orientations(dtype):
+    times = np.linspace(0, 1, 17, dtype=dtype)
+    positions = times[:, None] * np.array([1, -0.5, 0.25], dtype=dtype)
+    weights = np.diag([1, 1, 1, 0, 0, 0]).astype(dtype)
+    fitter = fit.SplitSe3Fitter(point_count=5, step=0.5)
+    # The two pose streams disagree by π/2 at every timestamp.
+    for q in ([1, 0, 0, 0], [1, 0, 0, 1]):
+        poses = se3.new(np.array(q, dtype=dtype), positions)
+        fitter.add_pose(times, poses, sqrt_information=weights)
+    result = fitter.solve()
+    assert result.summary.converged()
+    assert result.points.dtype == dtype
+    path = spline.SplitSe3Spline(result.points, step=result.step)
+    tolerance = control_tolerance(dtype)
+    assert_close(path.evaluate(times)[:, 4:], positions, tolerance)
+    # Half the squared norm for two identical three-coordinate residual streams.
+    assert result.summary.final_cost <= positions.size * tolerance**2
 
 
 def test_asynchronous_imu_recovers_rotating_parabola():
@@ -95,14 +112,18 @@ def test_asynchronous_imu_recovers_rotating_parabola():
     fitter.add_gyroscope(gyro_times, gyro, np.eye(3))
     fitter.add_accelerometer(t, force, gravity)
     fitter.add_pose(anchors, poses, 10 * np.eye(6))
-    result = fitter.solve(fit.LmOptions(gradient_tolerance=1e-12, step_tolerance=1e-12))
+    options = fit.LmOptions(gradient_tolerance=1e-12, step_tolerance=1e-12)
+    result = fitter.solve(options)
     assert result.summary.converged()
-    assert result.summary.final_cost < 1e-20
+    # A 1/6 endpoint basis weight amplifies the absolute LM step tolerance.
+    tolerance = 8 * options.step_tolerance
+    dimensions = 6 * len(anchors) + gyro.size + force.size
+    assert result.summary.final_cost < 0.5 * dimensions * tolerance**2
     centers = step * (np.arange(count) - 1)
     # A uniform cubic basis has second central moment step² / 3.
     controls = position(centers) - acceleration * step**2 / 6
-    np.testing.assert_allclose(result.points[:, :4], yaw(rate * centers), atol=1e-11, rtol=0)
-    np.testing.assert_allclose(result.points[:, 4:], controls, atol=1e-11, rtol=0)
+    assert_close(result.points[:, :4], yaw(rate * centers), tolerance)
+    assert_close(result.points[:, 4:], controls, tolerance)
 
 
 @pytest.mark.parametrize("split", [False, True])
@@ -116,7 +137,7 @@ def test_smoothness_uses_midpoints_and_time_scale(split):
     fitter.add_smoothness(4.0, samples=2)
     after = fitter.solve(initial).summary
     expected = 0.5 * 4.0 * step * (0.5 / step**2) ** 2
-    assert abs(after.initial_cost - before.initial_cost - expected) <= 4 * np.finfo(float).eps
+    assert abs(after.initial_cost - before.initial_cost - expected) <= 4 * EPS
 
 
 @pytest.mark.parametrize("split", [False, True])
@@ -250,7 +271,7 @@ def test_coupled_group_and_velocity_dimensions_are_checked():
         fitter.add_velocity(0, np.eye(3), np.ones(3))
 
 
-@pytest.mark.parametrize("t", [-np.finfo(float).eps, np.nextafter(1.0, 2.0)])
+@pytest.mark.parametrize("t", [-EPS, np.nextafter(1.0, 2.0)])
 def test_out_of_domain_raises_value_error_before_creating_a_factor(t):
     fitter = fit.SplitSe3Fitter(4)
     fitter.add_gyroscope(t, [0, 0, 0])
@@ -276,13 +297,7 @@ def test_solver_rejects_invalid_options(options):
 
 
 def test_fit_stub_matches_private_native_module():
-    stub = ast.parse(files("liebe").joinpath("_fit_native.pyi").read_text(encoding="utf-8"))
-    declared = {node.name: node for node in stub.body if isinstance(node, ast.FunctionDef)}
-    native = _liebe._fit
-    assert set(declared) == {name for name in dir(native) if not name.startswith("_")}
-    for name, node in declared.items():
-        signature = inspect.signature(getattr(native, name))
-        assert list(signature.parameters) == [arg.arg for arg in node.args.args]
+    assert_native_stub(_liebe._fit)
 
 
 def test_shared_projection_and_per_reading_matrices_give_identical_results():

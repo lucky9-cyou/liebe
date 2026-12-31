@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 import inspect
-from importlib.resources import files
 
 import numpy as np
 import pytest
-from conftest import rotation_vectors, unit_quaternions
+from _stubs import assert_native_stub
+from conftest import assert_close, rotation_vectors, unit_quaternions
 
 from liebe import _liebe, pga, rot, se3, sim3, so3
 
@@ -17,7 +16,7 @@ def test_batch_dims_broadcast(rng):
     a, b = unit_quaternions(rng, 5)[:, None], unit_quaternions(rng, 3)
     out = so3.compose(a, b)
     assert out.shape == (5, 3, 4)
-    assert np.allclose(out[2, 1], so3.compose(a[2, 0], b[1]))
+    assert np.array_equal(out[2, 1], so3.compose(a[2, 0], b[1]))
 
 
 def test_single_elements_have_no_batch_dims():
@@ -64,7 +63,8 @@ def test_float32_agrees_with_float64(rng):
     omega = rotation_vectors(rng, 64)
     single = so3.log(so3.exp(omega.astype(np.float32)))
     assert single.dtype == np.float32
-    assert np.allclose(single, omega, atol=1e-5)
+    # The angle is bounded by π. Account for casting, normalization and both maps.
+    assert_close(single, omega, 16 * np.finfo(np.float32).eps * np.pi)
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_float32_agrees_with_float64(rng):
 def test_non_contiguous_inputs(rng, layout):
     q = unit_quaternions(rng, 16)
     view = layout(q)
-    assert np.allclose(so3.to_matrix(view), so3.to_matrix(np.ascontiguousarray(view)))
+    assert np.array_equal(so3.to_matrix(view), so3.to_matrix(np.ascontiguousarray(view)))
 
 
 def test_wrong_element_shape_is_a_value_error():
@@ -100,17 +100,7 @@ def test_native_kernels_are_strict():
 
 
 def test_wheel_stubs_match_native_kernels():
-    stub = ast.parse(files("liebe").joinpath("_liebe.pyi").read_text(encoding="utf-8"))
-    declared = {node.name: node for node in stub.body if isinstance(node, ast.FunctionDef)}
-    assert set(declared) == {name for name in dir(_liebe) if not name.startswith("_")}
-    for name, node in declared.items():
-        native = inspect.signature(getattr(_liebe, name))
-        assert not node.args.posonlyargs
-        assert list(native.parameters) == [arg.arg for arg in node.args.args]
-        assert all(
-            parameter.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
-            for parameter in native.parameters.values()
-        )
+    assert_native_stub(_liebe)
 
 
 def test_array_wrappers_accept_the_same_keywords_as_native_kernels():
@@ -119,9 +109,12 @@ def test_array_wrappers_accept_the_same_keywords_as_native_kernels():
         if name.startswith("_"):
             continue
         group, _, operation = name.partition("_")
-        wrapper = getattr(rot, name) if name.startswith("rot") else getattr(groups[group], operation)
+        wrapper = (
+            getattr(rot, name) if name.startswith("rot") else getattr(groups[group], operation)
+        )
         native = getattr(_liebe, name)
-        assert list(inspect.signature(wrapper).parameters) == list(inspect.signature(native).parameters), name
+        keywords = inspect.signature(native).parameters
+        assert list(inspect.signature(wrapper).parameters) == list(keywords), name
 
 
 @pytest.mark.parametrize("name", ["_fit", "_frames", "_ik", "_kinematics", "_spline"])
@@ -143,12 +136,14 @@ def test_native_keyword_arguments():
     assert np.array_equal(_liebe.so3_compose(b=r, a=q), _liebe.so3_compose(q, r))
 
 
-def test_parallel_path_matches_serial(rng):
-    """Batches above the threading threshold give the same answers element by element."""
-    omega = rotation_vectors(rng, 50_000)
+def test_parallel_exp_preserves_multiple_batch_dimensions(rng):
+    """The flattened batch crosses the threshold, each 500-row slice stays serial."""
+    omega = rotation_vectors(rng, 50_000).reshape(100, 500, 3)
+    assert omega.shape[1] < _liebe._PARALLEL_THRESHOLD <= np.prod(omega.shape[:-1])
     whole = so3.exp(omega)
-    pieces = np.concatenate([so3.exp(chunk) for chunk in np.array_split(omega, 100)])
+    pieces = np.stack([so3.exp(chunk) for chunk in omega])
     assert np.array_equal(whole, pieces)
+    assert np.array_equal(so3.exp(omega.reshape(-1, 3)), pieces.reshape(-1, 4))
 
 
 @pytest.mark.parametrize("kernel", [_liebe.so3_log, _liebe.so3_to_matrix])
@@ -169,7 +164,8 @@ def test_unaligned_arrays_are_copied():
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_parallel_kernels_preserve_row_order_and_bits(rng, dtype):
     """Strided arrays and a short tail exercise both branches of the batch dispatch."""
-    n = 4099
+    # Two full column chunks at the Rayon threshold, then a three-row tail.
+    n = _liebe._PARALLEL_THRESHOLD + 3
     omega = rotation_vectors(rng, n).astype(dtype)[::-1]
     q = unit_quaternions(rng, n).astype(dtype)
     q[:3] = [[1, 0, 0, 0], [0, -3, 0, 0], [0, 0, 0, 7]]
@@ -182,6 +178,9 @@ def test_parallel_kernels_preserve_row_order_and_bits(rng, dtype):
         (so3.compose, (q, q[::-1])),
         (so3.act, (q, v)),
         (se3.act, (g, v)),
+        # The scalar unary and binary kernels split rows directly.
+        (so3.to_matrix, (q,)),
+        (pga.act_point, (se3.to_motor(g), pga.point(v))),
     ):
         whole = kernel(*args)
         assert whole.dtype == dtype
@@ -191,8 +190,9 @@ def test_parallel_kernels_preserve_row_order_and_bits(rng, dtype):
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_rigid_batch_matches_motor_sandwich(rng, dtype):
-    g = rng.normal(size=(4101, 7)).astype(dtype)
-    p = rng.normal(size=(4101, 3)).astype(dtype)
+    n = _liebe._PARALLEL_THRESHOLD + 5
+    g = rng.normal(size=(n, 7)).astype(dtype)
+    p = rng.normal(size=(n, 3)).astype(dtype)
     moved = pga.act_point(se3.to_motor(g), pga.point(p))
     assert se3.act(g, p).tobytes() == moved[..., :3].tobytes()
 
@@ -271,7 +271,9 @@ def test_extreme_quaternions_normalize_in_all_representations(dtype):
         np.testing.assert_array_equal(act(scaled), act(q))
 
 
-@pytest.mark.parametrize("n", [1, 4099])
+@pytest.mark.parametrize("n", [
+    1, _liebe._PARALLEL_THRESHOLD - 1, _liebe._PARALLEL_THRESHOLD, _liebe._PARALLEL_THRESHOLD + 3,
+])
 @pytest.mark.parametrize("q", [[0, 0, 0, 0], [1, np.inf, 0, 0], [np.nan, 0, 0, 0]])
 def test_invalid_quaternions_reject_the_batch(n, q):
     rotations = np.tile([1.0, 0, 0, 0], (n, 1))

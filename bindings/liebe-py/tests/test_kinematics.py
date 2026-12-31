@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import ast
 import inspect
 import re
-from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
 import pytest
+from _stubs import assert_native_stub
+from conftest import EPS, IK_BRANCH_TOL, assert_close
 from scipy.spatial.transform import Rotation
 
 from liebe import _liebe, ik
@@ -19,7 +19,6 @@ from liebe import se3
 X, Y, Z = np.eye(3)
 ORIGIN = np.zeros(3)
 IDENTITY = np.array([1.0, 0, 0, 0, 0, 0, 0])
-EPS = np.finfo(float).eps
 
 
 def matrix(pose):
@@ -55,7 +54,7 @@ def test_helical_twist_and_pga_line_match_the_axis():
     np.testing.assert_array_equal(screw.axis(), np.r_[Z, -Y])
     assert screw.pitch() == 0.25
     motion = translation(0.25 * 1.2 * Z) @ rotation(Z, 1.2, X)
-    np.testing.assert_allclose(matrix(screw.motion(1.2)), motion, atol=8 * EPS, rtol=0)
+    assert_close(matrix(screw.motion(1.2)), motion, 8 * EPS)
     slide = kin.Screw.prismatic(X)
     assert slide.axis() is None and np.isnan(slide.pitch())
     np.testing.assert_array_equal(matrix(slide.motion(-0.375)), translation(-0.375 * X))
@@ -99,8 +98,8 @@ def test_strided_batch_fk_matches_scipy_products(dtype, rng):
     np.testing.assert_array_equal(poses, np.stack([chain.forward(row) for row in q]))
     for index in np.ndindex(q.shape[:-1]):
         # Products of four transforms and normalization of the tool quaternion.
-        np.testing.assert_allclose(
-            matrix(poses[index]), mixed_pose(q[index].astype(float)), atol=64 * EPS, rtol=0
+        assert_close(
+            matrix(poses[index]), mixed_pose(q[index].astype(float)), 64 * EPS
         )
     np.testing.assert_array_equal(chain.forward(np.zeros(3)), chain.home())
     assert chain.forward(np.empty((2, 0, 3))).shape == (2, 0, 7)
@@ -122,7 +121,7 @@ def test_jacobians_are_the_trivialized_matrix_derivatives(rng):
                 (state.body_jacobian, twist(inverse @ derivative)),
                 (state.space_jacobian, twist(derivative @ inverse)),
             ):
-                np.testing.assert_allclose(jacobian[:, i], expected, atol=24 * h**2, rtol=0)
+                assert_close(jacobian[:, i], expected, 24 * h**2)
 
 
 def test_tree_columns_follow_ancestors_and_home_poses_are_absolute():
@@ -140,9 +139,9 @@ def test_tree_columns_follow_ancestors_and_home_poses_are_absolute():
     assert tree.path(right) == state.path == (root, right)
     np.testing.assert_array_equal(tree.home(root)[4:], 3 * X)
     np.testing.assert_array_equal(tree.screw(right).twist(), np.r_[Y, ORIGIN])
-    np.testing.assert_allclose(state.pose, poses[right], atol=8 * EPS, rtol=0)
+    assert_close(state.pose, poses[right], 8 * EPS)
     expected = rotation(Z, q[root]) @ translation(2 * X + 0.3 * Y)
-    np.testing.assert_allclose(matrix(state.pose), expected, atol=8 * EPS, rtol=0)
+    assert_close(matrix(state.pose), expected, 8 * EPS)
     np.testing.assert_array_equal(tree.forward(q + 10 * Y)[right], poses[right])
     h = EPS ** (1 / 3)
     inverse = np.linalg.inv(matrix(state.pose))
@@ -155,7 +154,7 @@ def test_tree_columns_follow_ancestors_and_home_poses_are_absolute():
             (state.body_jacobian, twist(inverse @ derivative)),
             (state.space_jacobian, twist(derivative @ inverse)),
         ):
-            np.testing.assert_allclose(jacobian[:, col], expected, atol=24 * h**2, rtol=0)
+            assert_close(jacobian[:, col], expected, 24 * h**2)
 
 
 def test_chain_to_tree_copies_limits_and_home_pose():
@@ -175,7 +174,7 @@ def test_chain_to_tree_copies_limits_and_home_pose():
     np.testing.assert_array_equal(tree.home(2), chain.home())
     np.testing.assert_array_equal(tree.home(1), IDENTITY)
     q = np.array([[0.3, 0.2, -0.1], [0, 0, 0]])
-    np.testing.assert_allclose(tree.forward(q)[:, 2], chain.forward(q), atol=16 * EPS, rtol=0)
+    assert_close(tree.forward(q)[:, 2], chain.forward(q), 16 * EPS)
 
 
 def test_damped_solve_recovers_configuration_and_preserves_seed():
@@ -189,8 +188,11 @@ def test_damped_solve_recovers_configuration_and_preserves_seed():
     report = chain.solve_ik(target, seed, options)
     np.testing.assert_array_equal(seed, np.zeros(3))
     assert report.converged() and 0 < report.iterations <= options.max_iterations
-    assert report.translation_error < 2e-12 and report.rotation_error < 1e-12
-    np.testing.assert_allclose(report.q, q, atol=2e-12, rtol=0)
+    # The step and translation tolerances scale with joint and target norms.
+    # Both norms here are below two.
+    assert report.translation_error < 2 * options.translation_tolerance
+    assert report.rotation_error < options.rotation_tolerance
+    assert_close(report.q, q, 2 * options.step_tolerance)
     singular = np.linalg.svd(chain.body_jacobian(report.q), compute_uv=False)
     np.testing.assert_allclose(report.manipulability, singular.prod(), rtol=32 * EPS, atol=0)
 
@@ -214,7 +216,7 @@ def test_zero_damping_recognizes_an_exact_slider_pose(v, w):
     np.testing.assert_array_equal(exact.q, [0.2])
     moved = slider.solve_ik(target, [0], options)
     assert moved.converged()
-    np.testing.assert_allclose(moved.q, [0.2], atol=options.translation_tolerance, rtol=0)
+    assert_close(moved.q, [0.2], options.translation_tolerance)
 
 
 def test_zero_damping_allows_rounding_in_a_revolute_pose():
@@ -280,10 +282,10 @@ def test_all_six_axis_branches_reproduce_the_target(model, solver):
     roots = solver(chain).solve(target)
     assert roots.fit is kin.Fit.EXACT and roots.angles.shape == (8, 6)
     # These regular poses are away from merging branches.
-    assert np.min(np.linalg.norm(roots.angles - q, axis=1)) < 1e-12
+    assert np.min(np.linalg.norm(roots.angles - q, axis=1)) < IK_BRANCH_TOL
     for solution in roots:
         actual = matrix(chain.forward(solution))
-        np.testing.assert_allclose(actual, matrix(target), atol=1e-12, rtol=0)
+        assert_close(actual, matrix(target), IK_BRANCH_TOL)
 
 
 @pytest.mark.parametrize(
@@ -306,9 +308,9 @@ def test_swivel_intervals_track_the_limited_joint_branch():
     assert roots.fit is kin.Fit.EXACT and roots.angles.shape == (8, 7)
     for solution in roots:
         actual = matrix(chain.forward(solution))
-        np.testing.assert_allclose(actual, matrix(target), atol=1e-12, rtol=0)
+        assert_close(actual, matrix(target), IK_BRANCH_TOL)
     limited = solver.solve_with_limits(target, psi)
-    np.testing.assert_allclose(limited.angles, q[None], atol=1e-12, rtol=0)
+    assert_close(limited.angles, q[None], IK_BRANCH_TOL)
     intervals = solver.feasible_psi(target)
     assert any(lo <= psi <= hi for lo, hi in intervals)
     assert np.all(intervals[:-1, 1] < intervals[1:, 0])
@@ -327,7 +329,7 @@ def test_locked_joints_keep_a_single_swivel_and_the_original_joint_order():
     lo, hi = intervals[0]
     assert lo == hi
     # SP1 recovers the isolated angle after a forward sweep and two rotations.
-    assert abs(lo - solver.psi(q)) <= 64 * np.finfo(float).eps
+    assert abs(lo - solver.psi(q)) <= 64 * EPS
     np.testing.assert_array_equal(solver.solve_with_limits(target, lo).angles, q[None])
 
 
@@ -357,7 +359,7 @@ def test_sp2_finds_both_circle_intersections():
     roots = kin.rotate_both_onto(X, Z, Y, Z)
     assert roots.fit is kin.Fit.EXACT and roots.angles.shape == (2, 2)
     for a, b in roots:
-        np.testing.assert_allclose(rotate(X, a, Z), rotate(Y, b, Z), atol=2 * EPS, rtol=0)
+        assert_close(rotate(X, a, Z), rotate(Y, b, Z), 2 * EPS)
 
 
 def test_sp1_and_sp2_resolve_a_radial_miss_at_the_pole():
@@ -374,7 +376,7 @@ def test_sp1_and_sp2_work_at_extreme_length_scales(scale):
     pairs = kin.rotate_both_onto(Z, scale * X, X, scale * Z)
     assert pairs.fit is kin.Fit.EXACT and pairs.angles.shape == (2, 2)
     for a, b in pairs:
-        np.testing.assert_allclose(rotate(Z, a, X), rotate(X, b, Z), atol=2 * EPS, rtol=0)
+        assert_close(rotate(Z, a, X), rotate(X, b, Z), 2 * EPS)
 
 
 def test_sp3_and_sp4_hit_the_circle_at_the_prescribed_distance_and_height():
@@ -409,11 +411,11 @@ def test_sp5_closes_all_three_rotations():
     p0 = rotate(Y, q[1], p2 + rotate(X, q[2], p3)) - rotate(Z, q[0], p1)
     roots = kin.rotate_three_onto(p0, Z, p1, Y, p2, X, p3)
     assert roots.fit is kin.Fit.EXACT
-    assert np.min(np.linalg.norm(roots.angles - q, axis=1)) < 1e-12
+    assert np.min(np.linalg.norm(roots.angles - q, axis=1)) < IK_BRANCH_TOL
     for a, b, c in roots:
         lhs = p0 + rotate(Z, a, p1)
         rhs = rotate(Y, b, p2 + rotate(X, c, p3))
-        np.testing.assert_allclose(lhs, rhs, atol=1e-12, rtol=0)
+        assert_close(lhs, rhs, IK_BRANCH_TOL)
 
 
 def test_sp6_pairs_rows_into_two_equations(rng):
@@ -428,7 +430,7 @@ def test_sp6_pairs_rows_into_two_equations(rng):
     roots = kin.rotate_pairs_into_planes(h, k, p, d)
     assert roots.fit is kin.Fit.EXACT and 0 < len(roots) <= 4
     for a, b in roots:
-        np.testing.assert_allclose(projections(a, b), d, atol=1e-12, rtol=0)
+        assert_close(projections(a, b), d, IK_BRANCH_TOL)
     degenerate = kin.rotate_pairs_into_planes([Z] * 4, [Z] * 4, p, [0, 0])
     assert degenerate.angles.shape == (0, 2)
 
@@ -440,7 +442,7 @@ def test_sp6_small_circle_keeps_both_intersections(d):
     for theta, phi in roots:
         row1 = np.cos(theta) + d * np.cos(phi)
         row2 = np.cos(theta) + d * np.sin(phi)
-        np.testing.assert_allclose([row1, row2], [d, 0], rtol=0, atol=32 * EPS)
+        assert_close([row1, row2], [d, 0], 32 * EPS)
     for theta, phi in [(np.pi / 2, 0), (np.arccos(d), -np.pi / 2)]:
         for sign in (-1, 1):
             gap = np.abs(roots.angles - [sign * theta, phi])
@@ -587,7 +589,8 @@ def test_native_screw_motion_rejects_complex_displacement():
 
 
 @pytest.mark.parametrize("cls", [
-    kin.ThreeParallel, kin.SphericalWrist, kin.SevenSrs, ik.AnalyticSeeds, ik.General6R, ik.IkProblem,
+    kin.ThreeParallel, kin.SphericalWrist, kin.SevenSrs,
+    ik.AnalyticSeeds, ik.General6R, ik.IkProblem,
 ])
 def test_solver_constructors_share_public_and_native_keywords(cls):
     module = _liebe._ik if cls.__module__ == "liebe.ik" else _liebe._kinematics
@@ -596,24 +599,7 @@ def test_solver_constructors_share_public_and_native_keywords(cls):
 
 
 def test_kinematics_stubs_match_the_installed_native_signatures():
-    stub = ast.parse(files("liebe").joinpath("_kinematics_native.pyi").read_text(encoding="utf-8"))
-    native = _liebe._kinematics
-    api = [node for node in stub.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
-    assert {node.name for node in api} == {name for name in dir(native) if not name.startswith("_")}
-    for node in api:
-        obj = getattr(native, node.name)
-        if isinstance(node, ast.FunctionDef):
-            assert list(inspect.signature(obj).parameters) == [arg.arg for arg in node.args.args]
-            continue
-        methods = [member for member in node.body if isinstance(member, ast.FunctionDef)]
-        declared = {m.name for m in methods if not m.name.startswith("_")}
-        assert declared == {name for name in dir(obj) if not name.startswith("_")}
-        for method in methods:
-            params = [arg.arg for arg in method.args.args]
-            if method.name == "__init__":
-                assert list(inspect.signature(obj).parameters) == params[1:]
-            else:
-                assert list(inspect.signature(getattr(obj, method.name)).parameters) == params
+    assert_native_stub(_liebe._kinematics)
 
 
 def test_kinematics_readme_examples_run_independently():

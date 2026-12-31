@@ -15,7 +15,9 @@ must be finite. An interior knot selects the segment on its right, and
 >>> import numpy as np
 >>> from liebe import so3, spline
 >>> spin = spline.So3Spline(so3.exp(np.arange(6)[:, None] * [0, 0, 0.2]), step=0.1)
->>> np.allclose(spin.sample([0.0, 0.15, spin.end]).velocity, [0, 0, 2])
+>>> # Three relative rotations and division by the 0.1 knot interval.
+>>> velocity = spin.sample([0.0, 0.15, spin.end]).velocity
+>>> np.allclose(velocity, [0, 0, 2], atol=64 * np.finfo(float).eps, rtol=0)
 True
 >>> spin.linearize(0.15).pose_jacobians.shape
 (4, 3, 3)
