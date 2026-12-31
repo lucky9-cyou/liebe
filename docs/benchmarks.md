@@ -104,6 +104,8 @@ allocation between samples, and the compiled loop copies each quaternion
 pair through a 64-byte stack slot for `black_box`. Benchmark these short
 kernels in the calling context of your application.
 
+### Earlier compiler flag checks
+
 The inverse left Jacobian also slowed down with `target-cpu=native`.
 To isolate code generation, the following runs added one flag at a time to
 the native build and selected `left_jacobian_inv/liebe` in the benchmark.
@@ -123,6 +125,74 @@ target for this kernel. The native `f64` loop used 512-bit permutations
 to assemble the output matrix. The build without SLP kept those operations
 scalar. These runs cover one kernel and give no estimate of the cost of
 disabling SLP across an application.
+
+### SO(3) Jacobians and the input to `black_box`
+
+On the same EPYC 9K65, the native `f64` inverse took **47.60 ns** when
+`black_box` received the rotation vector and **20.36 ns** when it received
+a reference. Both cases pass a `Vec3` by value to the same
+[`So3` implementation](../crates/liebe-core/src/so3.rs) and pass the
+resulting matrix to `black_box`. The [benchmark](../crates/liebe-core/benches/rotations.rs)
+keeps the original measurements and adds `_ref` controls that copy each
+vector **after** the input barrier, using `*black_box(w)` in place of
+`black_box(*w)` for a borrowed `w`.
+
+These are separate three-run medians in ns per operation on logical CPU 119
+with the [same sampling settings](#method) and LLVM 23.1.8. The final
+column adds `-C no-vectorize-slp` to the native flags for diagnosis.
+
+| Scalar | Benchmark | Generic | Native | Native without SLP |
+| :--- | :--- | ---: | ---: | ---: |
+| `f64` | `left_jacobian` | 21.96 | 19.83 | 22.58 |
+| `f64` | `left_jacobian_ref` | 20.91 | 19.81 | 23.04 |
+| `f64` | `left_jacobian_inv` | 20.95 | 47.60 | 21.76 |
+| `f64` | `left_jacobian_inv_ref` | 19.41 | 20.36 | 20.32 |
+| `f32` | `left_jacobian` | 16.26 | 11.71 | 15.04 |
+| `f32` | `left_jacobian_ref` | 16.22 | 11.72 | 14.95 |
+| `f32` | `left_jacobian_inv` | 13.37 | 37.39 | 13.29 |
+| `f32` | `left_jacobian_inv_ref` | 13.30 | 12.99 | 13.32 |
+
+Both native `f64` inverse loops still used two 512-bit `vpermt2pd`
+instructions to assemble the output. The original loop stored `x, y`
+together and `z` separately on the stack, then loaded `y, z` as a pair.
+That 16-byte load crossed the boundary between the two stores. The
+`_ref` loop loaded the same pair straight from the input slice. Disabling
+SLP changed both the input loads and the output assembly. The reference
+control shows that the output permutations alone cannot explain the
+slowdown. The three native `f64` inverse medians ranged from 47.50 to
+47.63 ns by value and from 20.32 to 25.57 ns by reference.
+
+Changing `Mat3::diagonal(...)` to a scaled identity in `quadratic_in_skew`
+brought the native `f64` inverse down to 21.51 ns by value but raised the
+generic `f32` forward Jacobian from 16.26 to 34.17 ns. Its input load then
+spanned two stack stores as well. We kept the formula and build settings
+unchanged. Use the control closest to how the application supplies its
+input, and measure the surrounding loop before tuning this kernel.
+
+In separate correctness tests, the [Lean oracle](decisions.md#lean-oracle)
+checked left and right Jacobians and their inverses on 24 SO(3) inputs.
+The largest reported errors were 1.00 ulp for `f64` and 1.05 ulp for
+`f32` in each of the generic, native and generic `libm` builds.
+
+Run the following in the workspace root to reproduce the timings. Replace
+119 with an available CPU number. To inspect the loads, run
+`objdump -Cd -Mintel` on the executable printed by `cargo bench --no-run`
+with the same target, flags and benchmark selection.
+
+```bash
+for run in 1 2 3
+do
+  for mode in generic native noslp
+  do
+    flags=""
+    if [ "$mode" != generic ]; then flags="-C target-cpu=native"; fi
+    if [ "$mode" = noslp ]; then flags="$flags -C no-vectorize-slp"; fi
+    CARGO_TARGET_DIR="target/$mode" CRITERION_HOME="$PWD/target/jacobian-$mode-$run" \
+      RUSTFLAGS="$flags" taskset -c 119 cargo bench --locked -p liebe-core --bench rotations -- \
+      left_jacobian --sample-size 20 --warm-up-time 0.3 --measurement-time 1
+  done
+done
+```
 
 ## Sparse normal equations
 

@@ -3,7 +3,8 @@
 //! Every benchmark maps a fixed batch of pseudo-random inputs through one operation, so
 //! the reported time is per batch of [`BATCH`] calls. Inputs and outputs pass through
 //! `black_box` per element, which keeps the compiler from folding or eliding the work
-//! while still letting it inline the kernel.
+//! while still letting it inline the kernel. The `_ref` controls pass an input reference
+//! through `black_box` before copying the vector to isolate the cost of a stack copy.
 
 use core::hint::black_box;
 
@@ -43,10 +44,21 @@ fn bench<M: criterion::measurement::Measurement, I: Copy, O>(
     inputs: &[I],
     op: impl Fn(I) -> O,
 ) {
+    bench_input(group, name, inputs, |x| op(black_box(*x)));
+}
+
+/// The caller chooses whether to pass the input or its address through `black_box`.
+/// Copying a three-vector first can produce a packed load spanning two stack stores.
+fn bench_input<M: criterion::measurement::Measurement, I, O>(
+    group: &mut BenchmarkGroup<'_, M>,
+    name: &str,
+    inputs: &[I],
+    op: impl Fn(&I) -> O,
+) {
     group.bench_function(name, |b| {
         b.iter(|| {
-            for &x in inputs {
-                black_box(op(black_box(x)));
+            for x in inputs {
+                black_box(op(x));
             }
         });
     });
@@ -119,6 +131,12 @@ macro_rules! rotation_benches {
             bench(&mut group, "left_jacobian/liebe", &omegas, |w| So3::left_jacobian(Vector(w)));
             bench(&mut group, "left_jacobian_inv/liebe", &omegas, |w| {
                 So3::left_jacobian_inv(Vector(w))
+            });
+            bench_input(&mut group, "left_jacobian_ref/liebe", &omegas, |w| {
+                So3::left_jacobian(Vector(*black_box(w)))
+            });
+            bench_input(&mut group, "left_jacobian_inv_ref/liebe", &omegas, |w| {
+                So3::left_jacobian_inv(Vector(*black_box(w)))
             });
             group.finish();
 
