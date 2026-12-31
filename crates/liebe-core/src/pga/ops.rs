@@ -11,6 +11,7 @@ use core::ops::{Add, BitAnd, BitXor, Mul, Neg, Not, Sub};
 
 use super::{Bivector, Line, Motor, Plane, Point};
 use crate::Scalar;
+use crate::linalg::{Vector, compensated_cross, compensated_dot};
 
 // ---- Meet: the outer product ----------------------------------------------------------
 
@@ -20,8 +21,8 @@ impl<S: Scalar> BitXor for Plane<S> {
     /// `P ∧ Q`: direction `N_P × N_Q`, moment `d_P N_Q − d_Q N_P`.
     #[inline]
     fn bitxor(self, rhs: Self) -> Line<S> {
-        let ((n, d), (k, e)) = (self.parts(), rhs.parts());
-        Line::new_unchecked(n.cross(&k), k * d - n * e)
+        // Duality swaps the same six compensated minors as a point join.
+        !(!self & !rhs)
     }
 }
 
@@ -87,7 +88,8 @@ impl<S: Scalar> BitAnd for Point<S> {
     #[inline]
     fn bitand(self, rhs: Self) -> Line<S> {
         let ((x, w), (y, v)) = (self.parts(), rhs.parts());
-        Line::new_unchecked(y * w - x * v, x.cross(&y))
+        let direction = x.zip_map(y, |a, b| compensated_dot(Vector([w, -v]), Vector([b, a])));
+        Line::new_unchecked(direction, compensated_cross(&x, &y))
     }
 }
 

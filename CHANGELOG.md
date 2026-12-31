@@ -102,6 +102,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Build line coordinates from compensated minors in Rust and Python so nearly collinear points and directions survive validation. Clarify Study normalization.
 - DLS and `So3::angle` preserve tiny and large representable errors. Test convergence and progress at zero tolerance through Rust and Python.
 - Closed-chain projections retain rotation constraints shared by very short rods. Tests cover coupled slides and subnormal angular differences.
 - Recheck small LM steps at rank-deficient optima without declaring a damped step stationary.

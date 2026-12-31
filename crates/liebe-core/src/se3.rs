@@ -59,7 +59,7 @@ impl<S: Scalar> Se3<S> {
         Self::new(So3::IDENTITY, translation)
     }
 
-    /// The rigid motion nearest to `motor`, by the closed-form Study projection.
+    /// The rigid motion obtained by [Study normalization](Motor::normalized) of `motor`.
     #[inline]
     pub fn from_motor(motor: Motor<S>) -> Self {
         Self(motor.normalized())

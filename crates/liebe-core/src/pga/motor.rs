@@ -83,7 +83,7 @@ impl<S: Scalar> Motor<S> {
         [n2 - S::ONE, beta]
     }
 
-    /// The nearest rigid motion, `M (M M̃)^{−1/2}`, in closed form (§3.2).
+    /// Study normalization `M (M M̃)^{−1/2}` for a motor with a nonzero rotor (§3.2).
     ///
     /// Since `e0123² = 0`, `(n² + 2β e0123)^{−1/2} = (1 − β/n² e0123)/n` exactly.
     #[inline]

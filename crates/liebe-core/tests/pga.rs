@@ -316,6 +316,44 @@ fn line_array_preserves_the_plucker_condition() {
     assert!(Line::try_from_array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 0.0).is_none());
 }
 
+#[test]
+fn line_through_preserves_a_one_ulp_offset_from_the_axis() {
+    fn check<S: Scalar>() {
+        let direction = Vec3::new(S::ONE, S::lit(3.0), S::lit(5.0));
+        let point = direction + Vec3::unit(0) * S::EPSILON;
+        // (d + ε e₁) × d = ε (0, −5, 3), exactly representable in both precisions.
+        let moment = Vec3::new(S::ZERO, -S::lit(5.0), S::lit(3.0)) * S::EPSILON;
+        let line = Line::through(point, direction);
+        assert_eq!(line.moment(), moment);
+        assert_eq!(Line::try_from_array(line.to_array(), S::ZERO), Some(line));
+        #[cfg(feature = "cga")]
+        assert_eq!(liebe_core::cga::Line::through(point, direction).plucker(), (direction, moment));
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn point_joins_and_dual_plane_meets_retain_small_plucker_coordinates() {
+    fn check<S: Scalar>() {
+        let (three, five) = (S::lit(3.0), S::lit(5.0));
+        let d = Vec3::new(S::ONE, three, five);
+        let p = d + Vec3::unit(0) * S::EPSILON;
+        let moment = Vec3::new(S::ZERO, -five, three) * S::EPSILON;
+        // For w = 1 + ε and v = 1, w d − v p = ε (0, 3, 5) is also exact.
+        let offset = Vec3::new(S::ZERO, three, five) * S::EPSILON;
+        for (w, v, direction) in [(S::ONE, S::ZERO, d), (S::ONE + S::EPSILON, S::ONE, offset)] {
+            let x = Point::from_homogeneous(p, w);
+            let y = Point::from_homogeneous(d, v);
+            let line = x & y;
+            assert_eq!((line.direction(), line.moment()), (direction, moment));
+            assert_eq!(!x ^ !y, !line);
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
 // ---- Products match the reference algebra ---------------------------------------------------
 
 proptest! {

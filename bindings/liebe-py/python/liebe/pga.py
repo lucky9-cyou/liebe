@@ -43,9 +43,12 @@ def plane(normal: ArrayLike, offset: ArrayLike) -> Floats:
 
 
 def line(through: ArrayLike, direction: ArrayLike) -> Floats:
-    """The line through points ``[..., 3]`` along directions ``[..., 3]``, as ``[..., 6]``."""
-    p, u = np.broadcast_arrays(vector(through, 3), vector(direction, 3))
-    return np.concatenate([u, np.cross(p, u)], axis=-1)
+    """Plücker lines ``[u; p × u]`` through points ``p`` along directions ``u``.
+
+    Broadcast two ``[..., 3]`` inputs to ``[..., 6]`` lines. Compensated products
+    retain small moments for lines close to the origin.
+    """
+    return call(_liebe.pga_line, (through, 1), (direction, 1))
 
 
 # ---- Motors ----------------------------------------------------------------------------
@@ -67,7 +70,7 @@ def inverse(m: ArrayLike) -> Floats:
 
 
 def normalize(m: ArrayLike) -> Floats:
-    """The closest unit motor (closed-form Study normalization)."""
+    """Study normalization ``M (M M̃)^{−1/2}`` for motors with a nonzero rotor."""
     return call(_liebe.pga_normalize, (m, 1))
 
 

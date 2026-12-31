@@ -22,7 +22,7 @@ mod serialization;
 pub use ops::Reflect;
 
 use crate::Scalar;
-use crate::linalg::{Vec3, Vector};
+use crate::linalg::{Vec3, Vector, compensated_cross};
 
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
 ///
@@ -226,10 +226,12 @@ impl<S: Scalar> Line<S> {
         self.0.to_array()
     }
 
-    /// The line through `point` along `direction`: moment `point × direction`.
+    /// The line `[direction; point × direction]` through `point`.
+    ///
+    /// Compensated products preserve small moments when the line passes near the origin.
     #[inline]
     pub fn through(point: Vec3<S>, direction: Vec3<S>) -> Self {
-        Self(Bivector::new(direction, point.cross(&direction)))
+        Self(Bivector::new(direction, compensated_cross(&point, &direction)))
     }
 
     /// A line from Plücker coordinates, or `None` unless `|d · m| ≤ tol · ‖d‖ ‖m‖`.

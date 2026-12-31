@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from conftest import rotation_vectors, same_rotation, unit_quaternions
 
-from liebe import _liebe, pga, so3
+from liebe import _liebe, ik, pga, so3
 
 
 def random_motors(rng: np.random.Generator, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -244,6 +244,18 @@ def test_screws_are_not_lines():
 
 def test_lines_through_the_origin_pass_validation():
     assert np.allclose(pga.act_line(np.eye(8)[0], [0.0, 0, 1, 0, 0, 0]), [0, 0, 1, 0, 0, 0])
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_line_with_one_ulp_offset_preserves_its_moment_and_passes_validation(dtype):
+    direction = np.array([1, 3, 5], dtype=dtype)
+    point = direction.copy()
+    point[0] = np.nextafter(dtype(1), dtype(2))
+    line = pga.line(through=point, direction=direction)
+    moment = np.array([0, -5, 3], dtype=dtype) * np.finfo(dtype).eps
+    np.testing.assert_array_equal(line, np.concatenate((direction, moment)))
+    np.testing.assert_array_equal(pga.act_line(np.eye(8, dtype=dtype)[0], line), line)
+    ik.Goal.on_line(0, np.zeros(3), line)
 
 
 def test_float32_geometry(rng):

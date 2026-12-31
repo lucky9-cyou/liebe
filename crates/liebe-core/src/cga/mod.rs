@@ -464,7 +464,7 @@ impl<S: Scalar> Line<S> {
     /// The line through `point` along `direction`.
     #[inline]
     pub fn through(point: Vec3<S>, direction: Vec3<S>) -> Self {
-        Self::from_plucker(direction, point.cross(&direction))
+        Self::from(crate::pga::Line::through(point, direction))
     }
 
     /// The line through two points, `!(p ∧ q ∧ ei)`.

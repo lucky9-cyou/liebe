@@ -199,6 +199,10 @@ kernels! {
     /// Backward pass of `rot9d_to_matrix`: `(M, ∂L/∂R)` → `∂L/∂M`.
     fn rot9d_vjp(m, grad): (MAT3, MAT3, MAT3) => |m, g| flat(Rot9D::from_matrix(&mat3(m)).vjp(&mat3(g)));
 
+    /// Plücker lines `[u; p × u]` through points `p` along directions `u`.
+    fn pga_line(through, direction): (VEC3, VEC3, PGA6) => |p, u| {
+        Line::through(Vector(p), Vector(u)).to_array()
+    };
     /// Geometric product `a b` of `[..., 8]` motors (apply `b` first).
     fn pga_compose(a, b): (MOTOR, MOTOR, MOTOR) => |a, b| {
         (Motor::from_array(a) * Motor::from_array(b)).to_array()
@@ -207,7 +211,7 @@ kernels! {
     fn pga_reverse(m): (MOTOR, MOTOR) => |m| Motor::from_array(m).reverse().to_array();
     /// Inverse `M⁻¹ = M̃ (M M̃)⁻¹` of an invertible motor.
     fn pga_inverse(m): (MOTOR, MOTOR) => |m| Motor::from_array(m).inverse().to_array();
-    /// The closest unit motor (Study normalization).
+    /// Study normalization `M (M M̃)^{−1/2}` for motors with a nonzero rotor.
     fn pga_normalize(m): (MOTOR, MOTOR) => |m| Motor::from_array(m).normalized().to_array();
     /// `[..., 6]` twists `[v; ω]` → `[..., 8]` unit motors.
     fn pga_exp(xi): (PGA6, MOTOR) => |xi| Motor::exp(Bivector::from_twist(Vector(xi))).to_array();

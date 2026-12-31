@@ -576,7 +576,8 @@ impl<S: Scalar> Mat3<S> {
 }
 
 /// `a × b` with compensated 2 × 2 minors.
-fn compensated_cross<S: Scalar>(a: &Vec3<S>, b: &Vec3<S>) -> Vec3<S> {
+#[inline]
+pub(crate) fn compensated_cross<S: Scalar>(a: &Vec3<S>, b: &Vec3<S>) -> Vec3<S> {
     let [x, y, z] = a.0;
     let [u, v, w] = b.0;
     Vector([
