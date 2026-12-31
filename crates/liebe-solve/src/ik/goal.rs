@@ -221,9 +221,12 @@ impl<S: Scalar> Target<S> {
         let none = GoalResidual { translation: None, rotation: None, distance: None };
         let translation = |pose: &Se3<S>, p: &Vec3<S>| {
             let (r, _) = task::position(pose, *p);
-            Some(r.norm())
+            Some(r.scaled_norm())
         };
-        let rotation = |pose: &Se3<S>, r: &So3<S>| Some((r.inverse() * pose.rotation()).angle());
+        let rotation = |pose: &Se3<S>, target: &So3<S>| {
+            let (r, _) = task::orientation(pose, target);
+            Some(r.scaled_norm())
+        };
         let pose_residual = |pose: &Se3<S>, target: &Se3<S>| GoalResidual {
             translation: translation(pose, &target.translation()),
             rotation: rotation(pose, &target.rotation()),
@@ -250,18 +253,18 @@ impl<S: Scalar> Target<S> {
             Self::Axis { link, local, point, axis } => {
                 let (r, _) = task::axis_with(&poses[link.index()], *local, *point, *axis);
                 GoalResidual {
-                    translation: Some(r.segment::<3>(0).norm()),
-                    rotation: Some(r.segment::<2>(3).norm()),
+                    translation: Some(r.segment::<3>(0).scaled_norm()),
+                    rotation: Some(r.segment::<2>(3).scaled_norm()),
                     ..none
                 }
             }
             Self::LookAt { link, local, target } => {
                 let (r, _) = task::look_at(&poses[link.index()], *local, *target);
-                GoalResidual { rotation: Some(r.norm()), ..none }
+                GoalResidual { rotation: Some(r.scaled_norm()), ..none }
             }
             Self::OnLine(link, local, line) => {
                 let (r, _) = task::on_line(&poses[link.index()], *local, *line);
-                GoalResidual { translation: Some(r.norm()), ..none }
+                GoalResidual { translation: Some(r.scaled_norm()), ..none }
             }
             Self::OnPlane(link, local, plane) => {
                 let (Vector([distance]), _) = task::on_plane(&poses[link.index()], *local, *plane);

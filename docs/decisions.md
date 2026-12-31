@@ -240,7 +240,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `SevenOffset` 采用 [He 与 Liu (2021)](https://doi.org/10.1109/ICCMA54375.2021.9646185) 的第七轴参数，适用于 Franka Panda。第 1–3 轴共点于 `s`，第 5、6 轴交于 `w`，第 4 轴避开这两点。第 7 轴可任意偏置。固定 `q₇` 后，令 `G = T* M⁻¹ exp(−S₇ q₇)`，由 `‖G w − s‖` 解肘角，再把 `R_Gᵀ(G w − s)` 经第 6、5 轴转到肘系的肩腕向量，最后分解剩余的球肩转动。两种肘形、两种腕形、两种肩姿给出至多 8 组解。`solve_with_limits` 保持给定的 `q₇`，为前 6 轴选择限位内的整圈代表。腕部有一轴自由时按肩部角界和分支端点选可行代表。肩腕重合时此分解无定义。
 - `IkProblem` 在关节区间内原样使用坐标。超出限位一个区间宽度以内时按越界距离反射，跨多个周期时分别对坐标和下界取模后相减，避免大坐标吞掉小偏移。仅周期计算用双精度，防止单精度中间量溢出。双精度周期溢出时先按二分之一缩放。关节值和雅可比斜率取同一反射分支。
 - `IkProblem::solve_multistart` 用 `Arc` 共享只读模型。启用 `rayon` 时并行求解，关闭时顺序求解。非 NaN 代价优先，再按代价从小到大、输入序号从小到大选解，全为 NaN 时保留第一个结果。起点元素须满足 `Send`，距离查询须满足 `Send + Sync`。
-- Rust 和 Python 的 `IkSolution.residuals` 按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
+- Rust 和 Python 的 `IkSolution.residuals` 按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。向量残差用 `scaled_norm` 计算长度，避免平方溢出或下溢改变报告值。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
 - 可选的 `liebe_solve::parry` 适配器用 `parry_pose` 导出位姿，用 `se3_from_parry` 和 `vec3_from_parry` 导入位姿和向量。转换时在 `[w, x, y, z]` 和 `[x, y, z, w]` 之间重排四元数分量。
 - `Goal` 的权重乘在残差上，代价按权重平方缩放。`Problem::add_constraint` 登记必须为零的 `Constraint`。IK 用 `constraint` 配合 `solve_constrained`，例如以双手相对位姿为硬约束，箱子位姿为软目标。约束权重须正且有限，影响可行性判定的尺度，不能使用鲁棒核。普通 `LevenbergMarquardt::solve` 对含硬约束的问题会 panic。
 - `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。报告的 `final_cost` 为原始目标，`violation` 为约束违反量。

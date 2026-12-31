@@ -34,6 +34,45 @@ fn weighted_pose_and_partial_goals_distinguish_log_translation_from_world_displa
 }
 
 #[test]
+fn partial_goals_report_lengths_even_when_their_squares_are_out_of_range() {
+    let z = Vec3::unit(2);
+    let arm = Chain::new([Screw::revolute(z, Vec3::zeros())], Se3::IDENTITY);
+    let tip = arm.end_effector();
+    // A 3–4–5 triangle scaled by powers of two keeps every length exact.
+    for length in [2.0_f64.powi(-700), 2.0_f64.powi(700)] {
+        let target = Vec3::new(3.0, 4.0, 0.0) * length;
+        let weight = 1.0 / length;
+        let solution = IkProblem::from(&arm)
+            .position(tip, target, weight)
+            .axis(tip, target, z, weight)
+            .on_line(tip, Vec3::zeros(), Line::through(target, z), weight)
+            .solve(&[0.0], &LmOptions::default());
+        assert!(solution.summary.converged(), "{solution:?}");
+        for r in solution.residuals {
+            assert_eq!(r.translation, Some(5.0 * length));
+        }
+    }
+}
+
+#[test]
+fn angular_goals_report_tiny_turns_in_radians() {
+    let z = Vec3::unit(2);
+    let arm = Chain::new([Screw::revolute(z, Vec3::zeros())], Se3::IDENTITY);
+    let tip = arm.end_effector();
+    let angle = 1e-200;
+    let rotation = So3::exp(Vec3::unit(1) * angle);
+    let solution = IkProblem::from(&arm)
+        .orientation(tip, rotation, 1.0)
+        .axis(tip, Vec3::zeros(), rotation * z, 1.0)
+        .look_at(tip, z, rotation * z, 1.0)
+        .solve(&[0.0], &LmOptions::default());
+    assert!(solution.summary.converged(), "{solution:?}");
+    for r in solution.residuals {
+        assert_eq!(r.rotation, Some(angle));
+    }
+}
+
+#[test]
 fn axis_locks_position_and_direction_but_leaves_roll_free() {
     let arm = arm7();
     let target = arm.forward(&Vector([0.2, -0.6, 0.4, 1.2, 0.0, 0.0, 0.0]));

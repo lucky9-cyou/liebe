@@ -532,6 +532,26 @@ fn a_non_finite_weld_leaves_the_mechanism_unchanged() {
 }
 
 #[test]
+fn a_weld_reports_the_unscaled_gap_across_length_units() {
+    for length in [1e-200, 1.0, 1e200] {
+        let mut tree = Tree::new();
+        let slide = Screw::prismatic(Z);
+        let offset = translated(X * length);
+        let a = tree.add(None, slide, Se3::IDENTITY).unwrap();
+        let b = tree.add(None, slide, offset).unwrap();
+        let mut chain = ClosedChain::<_, 2>::new(&tree);
+        chain.add_weld(a, b, offset).unwrap();
+
+        // The relative gap is already below tolerance, so neither slide moves.
+        let gap = length * 1e-20;
+        let solution =
+            chain.ik().solve_constrained(&[0.0, gap], &mut AugmentedLagrangian::default());
+        assert!(solution.summary.converged(), "{solution:?}");
+        assert_eq!(solution.residuals[0].translation, Some(gap));
+    }
+}
+
+#[test]
 fn a_weld_keeps_its_angular_constraint_on_large_mechanisms() {
     // Both rotations must stop: translation alone restricts only a.
     let mut tree = Tree::new();
