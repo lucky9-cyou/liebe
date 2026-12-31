@@ -6,7 +6,7 @@ Every output below is computed by evaluating, at `Rat`, the very definitions the
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`, `Basis.cumulative`,
 `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`, `Exp.wCoeffs`/`Exp.kpow`,
-`Exp.expSeries`). Arithmetic is exact; inputs are
+`Exp.expSeries`, `Jacobian.jlApply`, `Jacobian.ad`). Arithmetic is exact; inputs are
 deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
 representable in `f64`. `crates/liebe-core/tests/oracle.rs` replays every case.
 
@@ -610,6 +610,182 @@ def motorExp : Gen (List Case) := (List.range 24).mapM fun i => do
       ("bound is far below f64", bound < 1 / 10 ^ 40),
       ("exp is a rigid motion", absQ (unit.s - 1) < 1 / 10 ^ 40 && absQ unit.e0123 < 1 / 10 ^ 40)] }
 
+/-! ## Rotations near and at the half turn
+
+`motorExpNearPi` extends `motor_exp` to rotation angles just below `π` (down to `π − 1.5e-7`),
+where `log`'s `atan2` and the `sinc` division are closest to their singular behaviour.
+`halfTurn` covers the exact half turn `w = 0`, where `log`'s tie-break picks the axis sign: a
+Pythagorean quaternion `(0, x, y, z)/n` with a dyadic translation `t`. Its logarithm has
+`ω = π â` with `â = ±(x, y, z)/n` signed so its first nonzero component is positive
+(`docs/decisions.md`), and, from `v = V(ω)⁻¹ t` with `γ(π) = 1/π²`,
+`v = â (â · t) − (π/2) â × t`. `π` comes from Machin's formula summed far past `f64`; the
+oracle checks that the proven exponential series maps the twist back to `±` the motor. -/
+
+/-- `atan(1/x) = Σ (−1)ᵏ/((2k + 1) x^{2k+1})`, summed through `k < terms`. -/
+def atanInv (x : Nat) (terms : Nat) : Rat :=
+  (List.range terms).foldl (fun acc k =>
+    acc + (if k % 2 == 0 then 1 else -1) / ((2 * k + 1 : Nat) * (x : Rat) ^ (2 * k + 1))) 0
+
+/-- `π = 16 atan(1/5) − 4 atan(1/239)` (error below `5^{−120}`), rounded down to a multiple of
+`2^{−160}` so that the series below stay cheap; the total error is below `10^{−48}`. -/
+def piQ : Rat :=
+  let pi := 16 * atanInv 5 60 - 4 * atanInv 239 60
+  let scale : Nat := 2 ^ 160
+  ((pi * scale).floor : Rat) / scale
+
+/-- The fewest terms `N ≥ 2` with `2Mᴺ/(N + shift)! < 10^{−45}` and `2M ≤ N + 1`: past `N` the
+terms of `Σ Mⁿ/(n + shift)!` at least halve, so twice the term at `N` bounds the tail. -/
+def termsFor (M : Rat) (shift : Nat) : Nat := Id.run do
+  let mut n := 2
+  while !(2 * M ≤ (n + 1 : Nat) && 2 * M ^ n / (Series.factorial (n + shift) : Rat) < 1 / 10 ^ 45) do
+    n := n + 1
+  return n
+
+/-- Dyadic rotation vectors with angle just below `π`. -/
+def nearPiRotations : List (List Rat) :=
+  [[15/8, 5/2, 0], [0, 0, 201/64], [0, 6588397/2097152, 0], [-6588397/2097152, 0, 0],
+   [5/2, 0, -15/8], [0, -201/64, 0]]
+
+def motorExpNearPi : Gen (List Case) := nearPiRotations.zipIdx.mapM fun (ω, i) => do
+  let v ← dyadics 3
+  let xi := v ++ ω
+  let B := Pga.MV.line (-ω[0]! / 2) (-ω[1]! / 2) (-ω[2]! / 2) (-v[0]! / 2) (-v[1]! / 2) (-v[2]! / 2)
+  let l1 := (mvList B).foldl (fun s x => s + absQ x) 0
+  let N := termsFor l1 0
+  let m := Exp.expSeries B N
+  let bound := 2 * l1 ^ N / (Series.factorial N : Rat)
+  let unit := m * Pga.MV.reverse m
+  return {
+    name := s!"motor_exp/near_pi_{i}"
+    inputs := [("twist", xi)]
+    outputs := [("motor", motorList m), ("bound", [bound])]
+    checks := [("angle below π", ω.foldl (fun s x => s + x * x) 0 < piQ * piQ),
+      ("motor is even", onlyIn evenIdx m), ("tail ratio ≤ ½", 2 * l1 ≤ (N + 1 : Nat)),
+      ("bound is far below f64", bound < 1 / 10 ^ 40),
+      ("exp is a rigid motion", absQ (unit.s - 1) < 1 / 10 ^ 40 && absQ unit.e0123 < 1 / 10 ^ 40)] }
+
+/-- Pythagorean half turns `(0, x, y, z)` with norm `n`, in both axis orientations. -/
+def halfTurnQuaternions : List (List Rat × Rat) :=
+  [([0, 3, 4, 12], 13), ([0, -3, 4, 12], 13), ([0, 0, -2, 0], 2), ([0, 0, 0, -1], 1),
+   ([0, 2, -3, 6], 7), ([0, -2, 3, -6], 7), ([0, 0, 3, -4], 5), ([0, 0, -3, 4], 5),
+   ([0, 1, 4, 8], 9), ([0, -4, -4, 7], 9)]
+
+def halfTurn : Gen (List Case) := halfTurnQuaternions.zipIdx.mapM fun ((q, n), i) => do
+  let t ← dyadics 3
+  let axis := (q.drop 1).map (· / n)
+  let firstNonzero := (axis.find? (· != 0)).getD 1
+  let a := if firstNonzero < 0 then axis.map (-·) else axis
+  let ω := a.map (piQ * ·)
+  let aDotT := a[0]! * t[0]! + a[1]! * t[1]! + a[2]! * t[2]!
+  let aCrossT := v3List ((v3Of a).cross (v3Of t))
+  let v := (List.range 3).map fun k => a[k]! * aDotT - piQ / 2 * aCrossT[k]!
+  let rigid := Pga.MV.translator (-t[0]! / 2) (-t[1]! / 2) (-t[2]! / 2) *
+    Pga.MV.rotor (q[0]! / n) (q[1]! / n) (q[2]! / n) (q[3]! / n)
+  let B := Pga.MV.line (-ω[0]! / 2) (-ω[1]! / 2) (-ω[2]! / 2) (-v[0]! / 2) (-v[1]! / 2) (-v[2]! / 2)
+  let l1 := (mvList B).foldl (fun s x => s + absQ x) 0
+  let N := termsFor l1 0
+  let m := Exp.expSeries B N
+  let close (x y : List Rat) := (x.zip y).all fun (p, r) => absQ (p - r) < 1 / 10 ^ 40
+  return {
+    name := s!"half_turn/{i}"
+    inputs := [("quaternion", q.map (· / n)), ("translation", t)]
+    outputs := [("so3_log", ω), ("motor", motorList rigid), ("twist", v ++ ω)]
+    checks := [("tail ratio ≤ ½", 2 * l1 ≤ (N + 1 : Nat)),
+      ("2‖B‖₁ᴺ/N! is far below f64", 2 * l1 ^ N / (Series.factorial N : Rat) < 1 / 10 ^ 40),
+      ("exp(twist) = ±motor", close (motorList m) (motorList rigid) ||
+        close (motorList m) ((motorList rigid).map (-·)))] }
+
+/-! ## Jacobians: `J_l(ζ) = Σ ad_ζⁿ/(n + 1)!` (`Jacobian.jlApply`)
+
+Each case evaluates the `sim(3)` series on basis tangents and keeps the block of its group
+(`so3`: rows and columns `ω`; `se3`: `[v; ω]`; `sim3`: all of `[v; ω; σ]`); `Jacobian`'s
+module docs explain why the blocks are the smaller groups' Jacobians. `J_r(ζ) = J_l(−ζ)`.
+Inverses are exact rational inverses (Gauss–Jordan) of the summed matrices, checked to give
+`J J⁻¹ = I` exactly. With `M = ‖ad_ζ‖∞` and `M ≤ (N + 2)/2`, the tail after `N` terms is at
+most `τ = 2 Mᴺ/(N + 1)!`, and the inverses' error at most `2 ‖J⁻¹‖∞² τ`; `bound` is the larger.
+`condition` is `‖J‖∞ ‖J⁻¹‖∞`. -/
+
+def tangentList (a : Jacobian.Tangent Rat) : List Rat := v3List a.v ++ v3List a.ω ++ [a.σ]
+
+def tangentOf (l : List Rat) : Jacobian.Tangent Rat :=
+  ⟨v3Of (l.take 3), v3Of ((l.drop 3).take 3), l.getD 6 0⟩
+
+/-- Row-major 7 × 7 matrix of a linear map on `[v; ω; σ]`, from its columns. -/
+def matrixOf (f : Jacobian.Tangent Rat → Jacobian.Tangent Rat) : List (List Rat) :=
+  let cols := (List.range 7).map fun k => tangentList (f (tangentOf (basisVector 7 k)))
+  (List.range 7).map fun i => cols.map fun c => c[i]!
+
+def block (m : List (List Rat)) (idx : List Nat) : List (List Rat) :=
+  idx.map fun i => idx.map fun j => m[i]![j]!
+
+def normInf (m : List (List Rat)) : Rat :=
+  m.foldl (fun acc row => max acc (row.foldl (fun s x => s + absQ x) 0)) 0
+
+def matMul (a b : List (List Rat)) : List (List Rat) :=
+  a.map fun row => (List.range (b.headD []).length).map fun j =>
+    (row.zip b).foldl (fun s (x, brow) => s + x * brow[j]!) 0
+
+def identity (n : Nat) : List (List Rat) := (List.range n).map (basisVector n)
+
+/-- Exact Gauss–Jordan inverse, or `none` if singular. -/
+def inverse (m : List (List Rat)) : Option (List (List Rat)) := Id.run do
+  let n := m.length
+  let mut a : Array (Array Rat) :=
+    (m.zipIdx.map fun (row, i) => (row ++ basisVector n i).toArray).toArray
+  for k in [0:n] do
+    let mut p := n
+    for r in [k:n] do
+      if p == n && a[r]![k]! != 0 then p := r
+    if p == n then return none
+    let pivotRow := a[p]!
+    a := (a.set! p a[k]!).set! k pivotRow
+    let piv := a[k]![k]!
+    a := a.set! k (a[k]!.map (· / piv))
+    for r in [0:n] do
+      let f := a[r]![k]!
+      if r != k && f != 0 then
+        a := a.set! r ((a[r]!.zip a[k]!).map fun (x, y) => x - f * y)
+  return some (a.toList.map fun row => row.toList.drop n)
+
+/-- Dyadic rotation vectors across the series switches and up to just below `π`. -/
+def jacobianRotations : List (List Rat) :=
+  [[0, 0, 0], [1/2^20, 0, 0], [1/2^12, -1/2^13, 1/2^14], [1/32, 1/64, -1/16],
+   [1/8, -1/16, 1/16], [1/2, 1/4, -1/4], [1, -1/2, 3/4], [3/2, 1, -1/2], [2, -1, 1],
+   [15/8, 5/2, 0], [0, 0, 201/64], [0, 6588397/2097152, 0]]
+
+def jacobianScales : List Rat := [0, 1/2^20, 1/8, -1/2, 1, -3/2, 2, -2]
+
+def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
+  let group := i / 24
+  let ω := jacobianRotations[i % 12]!
+  let v ← dyadics 3
+  let v := if group == 0 then [0, 0, 0] else v
+  let σ := if group == 2 then jacobianScales[i % 8]! else 0
+  let (name, idx) := match group with
+    | 0 => ("so3", [3, 4, 5])
+    | 1 => ("se3", [0, 1, 2, 3, 4, 5])
+    | _ => ("sim3", [0, 1, 2, 3, 4, 5, 6])
+  let ζ := tangentOf (v ++ ω ++ [σ])
+  let N := termsFor (normInf (matrixOf (Jacobian.ad ζ))) 1
+  let jl := block (matrixOf (Jacobian.jlApply N ζ)) idx
+  let jr := block (matrixOf (Jacobian.jlApply N (tangentOf ((v ++ ω ++ [σ]).map (-·))))) idx
+  let jlInv := (inverse jl).getD []
+  let jrInv := (inverse jr).getD []
+  let M := normInf (matrixOf (Jacobian.ad ζ))
+  let τ := 2 * M ^ N / (Series.factorial (N + 1) : Rat)
+  let bound := max τ (2 * (max (normInf jlInv) (normInf jrInv)) ^ 2 * τ)
+  let d := idx.length
+  return {
+    name := s!"{name}/{i % 24}"
+    inputs := [("tangent", idx.map fun k => (v ++ ω ++ [σ])[k]!)]
+    outputs := [("jl", jl.flatten), ("jl_inv", jlInv.flatten), ("jr", jr.flatten),
+      ("jr_inv", jrInv.flatten), ("condition", [normInf jl * normInf jlInv]),
+      ("condition_r", [normInf jr * normInf jrInv]), ("bound", [bound])]
+    checks := [("J_l is invertible", jlInv.length == d), ("J_r is invertible", jrInv.length == d),
+      ("J_l J_l⁻¹ = I", matMul jl jlInv == identity d),
+      ("J_r J_r⁻¹ = I", matMul jr jrInv == identity d),
+      ("tail ratio ≤ ½", 2 * M ≤ (N + 2 : Nat)), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
+
 /-! ## Driver -/
 
 def run (gen : Gen (List Case)) (seed : Nat) : List Case := (gen.run seed).1
@@ -634,7 +810,10 @@ def categories : List (String × String × List Case) :=
       seriesFull),
    ("sim3_w", "Sim(3) translation factor W(σ, θ) = A I + B K + C K², both branches", sim3W),
    ("motor_exp", "Motor exponential of twists [v; ω] as the geometric-product series",
-      run motorExp 11)]
+      run motorExp 11 ++ run motorExpNearPi 12),
+   ("half_turn", "Exact half turns (w = 0): canonical log axis, motor and twist", run halfTurn 13),
+   ("jacobians", "Left/right Jacobians Σ ad_ζⁿ/(n+1)! and their inverses, row-major, per group",
+      run jacobians 14)]
 
 end Oracle
 

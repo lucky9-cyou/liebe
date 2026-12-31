@@ -21,6 +21,12 @@
 //! makes in its series branch, plus `8κ + 4` ulp for the cancellation `κ` of the evaluated
 //! expression. Measured: at most 0.7 of that budget (27 ulp for `sin_minus_cos_over_cube` just
 //! below its `0.1` switch, almost all truncation); motor `exp`/`log` within 2 ulp.
+//!
+//! Jacobians (`jacobians`) are compared against `Σ ad_ζⁿ/(n + 1)!` and its exact inverse with
+//! `8 + 8 κ` ulp, `κ = ‖J‖∞ ‖J⁻¹‖∞` from the fixture (measured: at most 8 ulp, against budgets of
+//! 16 to 150). The half turn and rotations just below `π` stay within 3 ulp. A `1e-12` relative
+//! perturbation of Barfoot's `c₄` fails the Jacobian replay. `oracle_f32.rs` replays the same
+//! fixtures in `f32`.
 
 mod common;
 
@@ -323,5 +329,62 @@ fn motor_exponential_matches_the_oracle() {
         assert_ulps(&exact.log().twist(), &xi, DIVIDED, &format!("{} log", c.name));
         let se3 = Se3::from_motor(exact).log();
         assert_ulps(&se3.0, &xi, DIVIDED, &format!("{} Se3::log", c.name));
+    });
+}
+
+// ---- Jacobians and the half turn --------------------------------------------------------------
+
+/// The tolerance for a Jacobian or its inverse: `8 + 8 κ` ulp of the largest exact entry, with
+/// `κ = ‖J‖∞ ‖J⁻¹‖∞` from the fixture. The closed forms (and `Sim3`'s scaling and squaring)
+/// are backward stable, so their entrywise error scales with the condition number; the `8`
+/// covers the few roundings of the coefficient functions when `κ ≈ 1`.
+fn jacobian_tolerance(condition: f64) -> f64 {
+    8.0 + 8.0 * condition
+}
+
+fn check_jacobians<G, const D: usize, const N: usize>(c: &Case)
+where
+    G: liebe_core::LieJacobian<D, Scalar = f64>,
+{
+    let xi = Vector(c.input::<D>("tangent"));
+    let (cl, cr) = (c.output_scalar("condition"), c.output_scalar("condition_r"));
+    c.check::<N>("jl", flatten(&G::left_jacobian(xi)), jacobian_tolerance(cl));
+    c.check::<N>("jl_inv", flatten(&G::left_jacobian_inv(xi)), jacobian_tolerance(cl));
+    c.check::<N>("jr", flatten(&G::right_jacobian(xi)), jacobian_tolerance(cr));
+    c.check::<N>("jr_inv", flatten(&G::right_jacobian_inv(xi)), jacobian_tolerance(cr));
+}
+
+/// `So3`, `Se3` and `Sim3` Jacobians against `Σ ad_ζⁿ/(n + 1)!` (`Jacobian.jlApply`) and its
+/// exact inverse, from `θ = 0` through both series switches to `π − 1.5·10⁻⁷`, with `σ` up
+/// to `±2`.
+#[test]
+fn jacobians_match_the_oracle() {
+    for_each_case("jacobians", |c| match c.name.split_once('/').expect("`group/index`").0 {
+        "so3" => check_jacobians::<So3<f64>, 3, 9>(c),
+        "se3" => check_jacobians::<Se3<f64>, 6, 36>(c),
+        "sim3" => check_jacobians::<Sim3<f64>, 7, 49>(c),
+        other => panic!("unknown group `{other}`"),
+    });
+}
+
+/// The exact half turn `w = 0`: `So3::log` and the motor logarithm take the axis whose first
+/// nonzero component is positive (`docs/decisions.md`), whichever sign the quaternion carries.
+/// The quaternion `(0, x, y, z)/n` is rounded on the way in, so the axis is off by `≲ 1` ulp
+/// before `log` multiplies it by `π` (`DIVIDED`).
+#[test]
+fn half_turn_logarithms_match_the_oracle() {
+    for_each_case("half_turn", |c| {
+        let q = c.input::<4>("quaternion");
+        assert_eq!(q[0], 0.0, "{}: a half turn has w = 0", c.name);
+        c.check("so3_log", So3::from_quaternion(q).log().0, DIVIDED);
+        let t = vec3(c.input("translation"));
+        let m = Motor::from_rotation_translation(q, t);
+        c.check("motor", motor_array(m), DIVIDED);
+        c.check("twist", m.log().twist(), DIVIDED);
+        c.check(
+            "twist",
+            Se3::from_rotation_translation(So3::from_quaternion(q), t).log().0,
+            DIVIDED,
+        );
     });
 }

@@ -17,6 +17,13 @@ python3 gen/pga.py > LiebeProofs/Pga/Algebra.lean    # after changing the basis 
 - `LiebeProofs/Pga.lean`: duality, meet/join, Study condition and normalization, rotor and
   translator actions, reflections, similarity scaling.
 - `LiebeProofs/LieSim3.lean`: `Sim(3)` group laws and action, `SE(3)`/`Sim(3)` adjoints.
+- `LiebeProofs/Jacobian.lean`: the small adjoint `ad` on `[v; ω; σ]` is the bracket of the
+  generators (`ad_is_bracket`), `ad_ζⁿ ζ = 0` (`adPow_self`), and `J_l(ζ) = Σ ad_ζⁿ/(n + 1)!`
+  (`jlApply`, with `jlStep_power` pinning the carried power to `ad_ζⁿ`).
+
+Reflections in an arbitrary plane are proven in general: points map to their Householder image
+with weight `−‖n‖² w` (`reflect_point_general`), meets are preserved
+(`reflect_meet_planes`) and joins are negated (`reflect_join_points`).
 
 ## Tier 2: derivatives (`LiebeProofs/Diff/`)
 
@@ -44,12 +51,12 @@ Proving formulas does not stop the Rust code from drifting away from them after 
 a SIMD rewrite. `lake exe oracle` closes that gap: it evaluates, at exact `Rat`, the very
 definitions the theorems above are stated about (`MV.gp`, `MV.wedge`, `MV.join`,
 `MV.sandwich`, `MV.reflect`, `MV.normalized`, `Sim3.mul`/`act`/`inv`, `conj`,
-`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs`), and writes the
-results to `fixtures/*.json`.
+`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs`, `Exp.*`,
+`Jacobian.jlApply`), and writes the results to `fixtures/*.json`.
 
 ```bash
 cd proofs && lake exe oracle      # regenerates fixtures/; output is deterministic
-cargo test --workspace            # replays them (tests/oracle.rs, tests/pga.rs, spline basis)
+cargo test --workspace            # replays them in f64 (tests/oracle.rs) and f32 (tests/oracle_f32.rs)
 ```
 
 - Inputs come from a fixed-seed LCG and are small dyadics (`k/4`), so they are exact in
@@ -73,3 +80,13 @@ cargo test --workspace            # replays them (tests/oracle.rs, tests/pga.rs,
   where Lean's multivector field order is mapped to blades. Tolerances are given in ulp of
   the largest exact component, and are 0 ulp for polynomial formulas. Set
   `LIEBE_ORACLE_REPORT=1` with `--nocapture` to print the measured error of every check.
+- `jacobians` evaluates `J_l` and `J_r = J_l(−ζ)` for `So3`, `Se3` and `Sim3` from the
+  `sim(3)` series (the smaller groups are its leading blocks), with exact Gauss–Jordan
+  inverses and per-case condition numbers, from `θ = 0` to `π − 1.5·10⁻⁷` and `σ ∈ [−2, 2]`.
+  The number of terms adapts to `‖ad_ζ‖` so the tail stays below `10⁻⁴⁵`.
+- `motor_exp` reaches rotation angles just below `π`, and `half_turn` covers `w = 0`: the
+  canonical axis sign of `log`, with `π` from Machin's formula (rounded to `2⁻¹⁶⁰`) and the
+  twist checked against the proven exponential series up to `±` the motor.
+- `tests/oracle_f32.rs` replays the fixtures in `f32` (each exact value rounded once to
+  `f32`), so the `f32` switches and the 12-term unit-disc sums are covered too. Cutting those
+  sums to 6 terms fails it while the `f64` replay stays green.
