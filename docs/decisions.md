@@ -23,7 +23,7 @@
 | `bindings/liebe-py` | PyO3 `abi3`，CPython ≥ 3.10 | NumPy 运算和 PyTorch 一阶自动微分 |
 
 - `liebe-core` 和 `liebe` 默认启用 `std`、`cga`。数学函数至少需要 `std`、`libm` 之一，两者同时启用时使用 `std`。`liebe-core/std` 包含 `alloc`，`liebe` 始终启用 `liebe-core/alloc`。批处理和动态坐标树需要 `alloc`，定长微分 IK 与滤波步骤本身无需堆分配。
-- `liebe-solve` 默认启用 `rayon`，仅用于并行求解多个 IK 起点。`faer` 提供带 AMD 排序的稀疏 Cholesky，`parry` 接入外部距离查询，`clarabel` 用于全局 IK 的二阶锥规划，三者默认关闭。确需新增运行时依赖时，在提交信息中说明理由，按可选依赖引入并用 `=x.y.z` 锁定版本。
+- `liebe-solve` 默认启用 `rayon`，多个 IK 起点和独立同伦路径共用当前线程池。关闭时两者都在调用线程上顺序求解。`Tracker::track_all` 始终按起点顺序返回，便于逐条重试。`faer` 提供带 AMD 排序的稀疏 Cholesky，`parry` 接入外部距离查询，`clarabel` 用于全局 IK 的二阶锥规划，三者默认关闭。确需新增运行时依赖时，在提交信息中说明理由，按可选依赖引入并用 `=x.y.z` 锁定版本。
 
 ## 存储与基底
 

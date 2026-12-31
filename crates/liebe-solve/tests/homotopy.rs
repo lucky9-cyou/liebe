@@ -87,6 +87,47 @@ impl ParametricSystem<f64, 1, 1> for Square {
 }
 
 #[test]
+fn tracking_all_paths_preserves_start_order_and_endpoint_bits() {
+    let start = LinearProduct::total_degree([3], 1);
+    let path = StraightLine::new(&start, &Cubic);
+    let roots = start.solutions();
+    let starts = [roots[2], roots[0], roots[2], roots[1]];
+    let tracker = Tracker::default();
+    let bits = |endpoint| {
+        let Endpoint::Regular([z]): Endpoint<f64, 1> = endpoint else {
+            panic!("the cubic has three simple roots");
+        };
+        (z.re.to_bits(), z.im.to_bits())
+    };
+    let endpoints = tracker.track_all(&path, &starts);
+    let serial = starts.map(|x| bits(tracker.track(&path, x)));
+    assert_eq!(endpoints.into_iter().map(bits).collect::<Vec<_>>(), serial);
+    assert!(tracker.track_all(&path, &[]).is_empty());
+}
+
+#[test]
+fn tracking_all_paths_respects_the_callers_single_worker() {
+    struct OnWorker(std::thread::ThreadId);
+
+    impl System<f64, 1> for OnWorker {
+        fn evaluate<T: Ring<f64>>(&self, x: &[T; 1]) -> [T; 1] {
+            assert_eq!(std::thread::current().id(), self.0);
+            Cubic.evaluate(x)
+        }
+    }
+
+    let run = || {
+        let start = LinearProduct::total_degree([3], 1);
+        let target = OnWorker(std::thread::current().id());
+        assert_eq!(regular(&ends(&start, &target)).len(), 3);
+    };
+    #[cfg(feature = "rayon")]
+    rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap().install(run);
+    #[cfg(not(feature = "rayon"))]
+    run();
+}
+
+#[test]
 fn total_degree_finds_every_root() {
     let start = LinearProduct::total_degree([3], 1);
     let roots = regular(&ends(&start, &Cubic));

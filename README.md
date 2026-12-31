@@ -122,7 +122,7 @@ cargo add liebe-solve --git ssh://git@github.com/lucky9-cyou/liebe.git --branch 
 | `libm` | core, liebe | Math for `no_std` builds with defaults off |
 | `simd` | core, liebe | Nightly portable SIMD for selected batch operations |
 | `cga` | core, liebe · default | Conformal geometric algebra |
-| `rayon` | solve · default | Independent IK starts in parallel |
+| `rayon` | solve · default | Independent IK starts and homotopy paths in parallel |
 | `faer` | solve | Sparse Cholesky with approximate minimum-degree ordering |
 | `parry` | solve | Distance queries for collision avoidance |
 

@@ -77,7 +77,7 @@ const TARGET: usize = 36;
 /// final forward checks use the chain's own precision.
 ///
 /// Construction tracks 48 paths once; every [`solve`](Self::solve) then tracks the regular
-/// ones to the target, on all cores (about 15 ms per query on a many-core machine). Paths
+/// ones to the target, using the current Rayon pool when `rayon` is enabled. Paths
 /// that fail or collide are re-tracked along bent routes. Construction also retries any
 /// singular or divergent endpoint, since only a regular start supports continuation.
 /// Special geometry can reduce the number of isolated starts. Arms with a closed-form

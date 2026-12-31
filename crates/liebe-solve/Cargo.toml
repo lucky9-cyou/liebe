@@ -15,7 +15,7 @@ revision = "25540f559592068d0c8a80e46ded1b21760212a1"
 
 [features]
 default = ["rayon"]
-# Independent IK solves in the current Rayon thread pool.
+# Independent IK starts and homotopy paths share the current Rayon thread pool.
 rayon = ["dep:rayon"]
 # Sparse Cholesky with AMD ordering through faer.
 faer = ["dep:faer"]

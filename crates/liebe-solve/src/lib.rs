@@ -21,7 +21,7 @@
 //! | Feature | Effect |
 //! | --- | --- |
 //! | Base | Dense and sparse LDLᵀ, calibration, spline fitting, IK, continuation, rotation averaging and pose graphs |
-//! | `rayon` (default) | Solve independent IK starts in parallel with deterministic selection |
+//! | `rayon` (default) | Parallel IK starts and homotopy paths with deterministic selection and ordering |
 //! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
 //! | `parry` | Distance queries for `parry3d-f64` shapes |
 //! | `clarabel` | SOCP relaxations and verifiable global bounds for joint-limited IK |

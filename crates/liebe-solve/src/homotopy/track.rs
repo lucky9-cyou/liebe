@@ -1,8 +1,8 @@
 //! Predictor–corrector path tracking with a Cauchy endgame.
 
-use std::vec::Vec;
-
 use liebe::Scalar;
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 use super::complex::max_abs;
 use super::dense::solve;
@@ -144,34 +144,26 @@ impl<S: Scalar> Tracker<S> {
         self.endgame(h, x, r, &mut steps)
     }
 
-    /// The endpoints of all paths, in order, tracked on all available cores: paths are
-    /// independent and each takes milliseconds, far more than a thread costs. Use
-    /// [`track`](Self::track) in a loop to stay on the calling thread.
+    /// The endpoint of each path in the order of `starts`.
+    ///
+    /// With the default `rayon` feature the paths share the current Rayon
+    /// pool. Disabling it tracks them in sequence on the calling thread.
     ///
     /// # Panics
-    /// If a tracking thread cannot be created or a path evaluation panics.
+    /// If path evaluation panics or Rayon cannot initialize its thread pool.
     pub fn track_all<const N: usize, H: Homotopy<S, N> + Sync>(
         &self,
         h: &H,
         starts: &[[Complex<S>; N]],
     ) -> Vec<Endpoint<S, N>> {
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        if starts.len() < 2 || threads == 1 {
-            return starts.iter().map(|&x| self.track(h, x)).collect();
-        }
-        let chunk = starts.len().div_ceil(threads);
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = starts
-                .chunks(chunk)
-                .map(|part| {
-                    scope.spawn(move || part.iter().map(|&x| self.track(h, x)).collect::<Vec<_>>())
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().expect("tracking thread panicked"))
-                .collect()
-        })
+        #[cfg(feature = "rayon")]
+        let paths = starts.par_iter();
+        #[cfg(not(feature = "rayon"))]
+        let paths = starts.iter();
+
+        // Indexed parallel collection preserves the path-to-start correspondence
+        // needed when retrying only a subset of endpoints along a bent route.
+        paths.map(|&x| self.track(h, x)).collect()
     }
 
     /// Newton at `t = 1` to full precision; `Some` only if it converges quadratically on a
