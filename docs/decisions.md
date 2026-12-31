@@ -535,7 +535,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 
 [证明目录](../proofs/README.md)列出 Lean 4 证明及其前提。代数恒等式在环上证明，导数用二阶 jet 和对偶数表示。指数映射的微分性质作为样条推导的前提。浮点舍入和迭代求解器的收敛性由数值测试另行检查。
 
-- `Pga.lean` 中 `reflect_point_general` 给出任意平面的点反射。反射后的点权重是 `−w`。反射保持 meet，join 则满足 `f(P ∨ Q) = −(f P ∨ f Q)`（`reflect_join_points`）。
+- [`Pga.lean`](../proofs/LiebeProofs/Pga.lean) 证明未归一化的夹乘 `F(X) = R X̂ R` 把点权重变为 `−‖n‖² w`，meet 和 join 等式左侧均带 `‖n‖²` 因子。法向量非零时，oracle 取 `f = F / ‖n‖²`，得到权重 `−w`。此时保持两平面的 meet，两点的 join 满足 `f(P ∨ Q) = −(f P ∨ f Q)`。
 - 对 `M = [s, b, c, m]`，令 `n² = s² + ‖b‖²`，`β = sc − b·m`，则 `M M̃ = n² + 2β e0123`，两项 Study 残差为 `[n² − 1, β]`。若 `R` 是 motor 的转子部分，平移为 `t = −2⟨M R̃⟩_{e0i}`。
 - [PGA 的运动约定](../proofs/LiebeProofs/Pga/Conventions.lean)给定转子平方范数的逆，验证了 motor 双侧逆、Hamilton 乘法和四元数的旋转作用。旋量对应的二向量对齐次点的一阶作用为 `ω × x + wv`，交换子等于旋量李括号对应的二向量。半圈取首个非零分量为正的单位轴 `a`。代入半角正弦为 1、余弦为 0 的端点值，`ω = πa`、`v = (a·t)a − (π/2)a×t` 恢复该旋转和平移。
 - `R[t]×Rᵀ = [cof(R)t]×`。取 `R ∈ SO(3)` 时右侧为 `[Rt]×`，这一步依赖 `det R = +1`。相似变换在 `[v; ω; σ]` 上的伴随是 `[[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
@@ -545,6 +545,9 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 - [矩阵指数](../proofs/LiebeProofs/MatrixExp.lean)对任意有限阶 `N` 验证了 Sim(3) 的平移列 `Wv` 以及 SE₂(3) 的 `(I + KJ, Jv, Jp)`。Sim(3) 的尺度与旋转级数按总次数截到 `N`，乘积等于齐次矩阵级数的线性块。各因子单独截断再相乘会包含更高次项。若 `M` 不小于生成元线性块的最大绝对行和与每个向量分量的绝对值，且 `2M ≤ N+2`，则[任意有限续和](../proofs/LiebeProofs/MatrixExpTail.lean)对每个矩阵元素的改变量至多为 `2 M^(N+1)/(N+1)!`。取极限仍需收敛性。
 - PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
 - `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
+- [一般阶系数](../proofs/LiebeProofs/Diff/Coefficients.lean)与[半角公式](../proofs/LiebeProofs/Diff/Trigonometry.lean)验证每一阶的形式恒等式。[极限](../proofs/LiebeProofs/Diff/Limits.lean)通过有理数下切定义，给出阶乘级数在有理输入上的收敛性和余项区间。[角速度块](../proofs/LiebeProofs/RotationSeries.lean)对任意有理向量逐坐标收敛，无需假定模长为有理数。
+- `wCoeffs_tail` 分别估计相似变换的三个平移系数。令 `M = max(1, |σ|, |θ|)`，当 `2(M² + M) ≤ N + 2` 时，任意有限续和引起的每个系数变化不超过第一项省略量的上界的两倍。θ 为零时仍成立。
+- [二连杆](../proofs/LiebeProofs/Multibody.lean)采用固定基座、两个转动关节、主惯量及基座系重力，无额外外力。给定末端主元和消元后根主元的逆，ABA 与 RNEA 双向互逆。CRBA 同时给出动能二次型和力矩对关节加速度的导数。
 - 对满足 `θ² ≤ 12` 的有理角度，[`gamma_series_limit`](../proofs/LiebeProofs/Diff/GammaLimit.lean) 证明 γ 级数绝对收敛到 oracle 的两个级数极限之商。证明使用 `sinc(θ/2)` 非常数项的绝对值之和不超过 `2/3` 以及绝对收敛级数的柯西乘积定理。这一区间包含零和两种精度的展开切换点。
 - 对满足 `θ² = ω·ω ≤ 12` 的有理角度和有理向量，[`jlApply_rotation_inverse`](../proofs/LiebeProofs/RotationInverse.lean) 证明 `jlApply` 角速度块的前 `n+2` 项和用 γ 前 `n` 项构成的逆块，无论按哪个顺序作用于输入向量，结果都逐坐标收敛到输入。项数差来自系数恒等式中的 `θ²`。
 
@@ -553,21 +556,23 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 [`Solver.lean`](../proofs/LiebeProofs/Solver.lean) 对任意有限维数验证下列代数恒等式。数值分解、浮点舍入与迭代收敛另由 Rust 测试检查。
 
 - LM 记 `D` 为包含阻尼系数的对角矩阵。在 `(H + D)δ = b` 下，`L(0) − L(δ) = ½δᵀ(b + Dδ)`。Nielsen 成功步因子 `f` 在有序域上满足 `f ≥ ⅓`，当 `0 ≤ x ≤ y` 时 `0 ≤ f(x) − f(y) ≤ 6(y − x)`。分支在 `(2ϱ − 1)³ = 2/3` 处相等，`ϱ ≥ 15/16` 时因子恒为 `⅓`。
-- 固定乘子和非零罚因子时，移位罚项的梯度为 `Jᵀ(λ + μc)`。平方损失、Huber、Cauchy 均满足 `d(½ρ) = ρ′rᵀdr`。Huber 外段需要正平方根，Cauchy 使用正数上的对数微分公式。
+- 固定乘子和非零罚因子时，移位罚项的梯度为 `Jᵀ(λ + μc)`。平方损失、Huber、Cauchy 均满足 `d(½ρ) = ρ′rᵀdr`。Huber 和 Cauchy 要求正尺度和非负的残差平方和。Huber 外段需要正平方根，Cauchy 使用正数上的对数微分公式。
 - Shonan 按 `Zᵢ = Rᵢᵀ` 存储。测量正交时，`tr(ZᵀLZ)` 等于加权弦距离平方和。精确测量给出 `(L − Λ)Z = 0`，权重非负时证书半正定。一般测量下，若 `L − Λ + ηI` 半正定，则 `tr Λ − 3nη` 为可行解代价下界。任意提升阶上，取法向加速度 `−ξᵢξᵢᵀZᵢ` 的二阶 jet 保持行正交约束，目标二阶变分为 `⟨ξ, P_Z(2(L − Λ)ξ)⟩`。
 
 ## Lean oracle
 
-在 `proofs/` 运行 `lake build` 和 `lake exe oracle`，使用有理数求值生成 [fixtures](../proofs/fixtures)。CI 核对生成源码、已有 fixture 的差异和新生成的文件。修改公式、重构或优化 SIMD 后，核对 Rust 的 [f64](../crates/liebe-core/tests/oracle.rs)、[f32](../crates/liebe-core/tests/oracle_f32.rs)、PGA、CGA 与样条测试。加 `LIEBE_ORACLE_REPORT=1` 并传 `--nocapture` 可查看逐项误差。
+在 `proofs/` 依次运行 `lake build`、`lake env lean CheckAxioms.lean` 和 `lake exe oracle`，检查定理的传递公理依赖，以有理数求值生成 [fixtures](../proofs/fixtures)。CI 核对生成源码、已有 fixture 的差异和新生成的文件。修改公式、重构或优化 SIMD 后，核对 Rust 的 [f64](../crates/liebe-core/tests/oracle.rs)、[f32](../crates/liebe-core/tests/oracle_f32.rs)、PGA、CGA、几何任务、样条和多体测试。加 `LIEBE_ORACLE_REPORT=1` 并传 `--nocapture` 可查看逐项误差。
 
 - [回放清单](../proofs/check_replay.py) 独立指定每类的用例数、字段和 API。Rust 按实际标量类型，在逐分量断言通过后才记录一次比对。反向映射与原始输入核对，按 `in.字段` 单独记录。CI 要求每项在两种精度下各出现一次，也拒绝重复的 JSON 键和同一运算的重复输入。
-- 误差单位是最大精确分量对应的 ulp。小二进制有理数上的精确多项式要求 0 ulp。`DIVIDED` 与 `NORMALIZED` 分别给除法或开方、浮点归一化后的短运算链 8 和 16 ulp。`motor_exp` 用 `DIVIDED`。
+- 误差单位是最大精确分量对应的 ulp。全零数组用 ulp(1)。已核验中间量可精确表示的多项式要求 0 ulp。`DIVIDED` 与 `NORMALIZED` 分别给除法或开方、浮点归一化后的短运算链 8 和 16 ulp。`motor_exp` 用 `DIVIDED`。
 - [容差检查](../proofs/test_oracle_tolerances.py) 以有理数核对 `Sim3` 指数与对数的局部条件数以及半圈附近选支的余量。指数旋转和平移允许 8 ulp，尺度允许 2 ulp，取对数允许 16 ulp。适用范围和一阶舍入模型见[推导](../proofs/README.md#replay-error-budgets)。
 - `pga_products` 和 CGA 的精确项清除二进制分母后，各中间和的分子绝对值均小于 `2²⁴`，单精度也要求 0 ulp。参考值为零时不区分正负零。共形旋转与膨胀涉及非二进制有理数，分别允许 8 ulp，复合时允许 16 ulp。
 - `series_full` 和 `sim3_w` 的双精度预算为该分支的截断误差加 `8κ + 4` ulp，`κ` 按表达式的抵消程度计算。单精度使用 `8κ + 4` ulp。Rot9D 投影与 VJP 的预算分别按 `16κ`、`32κ²` ulp 计算，此处 `κ` 由带符号奇异值之和决定。
 - `series` 先用省略项给出独立的误差预算，再核对高阶有理数区间。`series_full` 在两种精度的切换点及两侧检查旋转系数，包括 `γ` 接近 `2π` 的极点和 `atan2(y,x)/y` 在 `x < 0`、`y → 0⁺` 的情况。
 - `motor_exp` 在半角切换点与斜轴螺旋运动上核对指数级数。转子分量 `[s, b₁, b₂, b₃]` 对应四元数 `[s, −b₁, −b₂, −b₃]`，直接对拍 `So3::exp`。`So3::log` 分别从参考四元数及其相反数出发。
 - `rot6d` 的近平行样本沿两个方向加入 `2⁻⁸` 至 `2⁻¹⁶` 的相对正交扰动，VJP 预算为 `8 + 8‖a₂‖/‖u₂‖` ulp。`rot9d_cut` 将反射矩阵的最小奇异方向在两轴间切换，间距取 `2⁻¹⁰` 至 `2⁻³⁰`。上游梯度只激发该平面，回放时用对应精度的分母乘回 VJP，按 `DIVIDED` 核对分子。进入分母下限后检查的是限幅规则。
+- `spline` 在 SO(3)、SE(3) 和 Sim(3) 各取四例，含距 π 不足 10⁻⁶ 弧度的增量。矩阵二阶 jet 对照速度和加速度递推，对偶数求四个控制点的位姿、速度与加速度雅可比。`bound` 限制复合前的级数及其逆，最终输出另按 2⁻¹⁶⁰ 量化，附加误差不超过 2⁻¹⁶¹。
+- `multibody` 的 12 例独立指定关节加速度和驱动力矩，逐例检查消元主元、ABA 与 RNEA 的双向复合、质量阵及逆动力学的三个雅可比。
 - `direction` 由有理半角正切及反正切交错级数构造夹角。以子午线与方位角为坐标计算微分，分别核对 `axis_with`、`look_at` 的角残差与各列雅可比，按 `NORMALIZED` 计误差。精确反向时只检查选定的子午线和斜率。
 - [`Proximity.lean`](../proofs/LiebeProofs/Diff/Proximity.lean) 用端点所在的支撑半空间验证两条线段的最近点。以核心点的法向力和力矩核对表面见证点的速度梯度，覆盖球、胶囊、相交和平行情形。17 例距离均为小二进制有理数，要求 0 ulp。法向和见证点按 `DIVIDED`，梯度按 `NORMALIZED` 核对。非唯一处只验证选取规则。
 - `So3`、`Se3`、`Sim3`、`Se23` 的左右雅可比及其逆对拍 `Σ ad_ξⁿ/(n+1)!` 的高阶有理数和及其精确逆，预算为 `8 + 8κ` ulp，此处 `κ = ‖J‖∞ ‖J⁻¹‖∞`。`se23.json` 的 12 例独立变化速度和位置列，在九维空间求和。`half_turn` 检查 `w = 0` 的选支，`motor_exp` 覆盖逼近 `π` 的角度。

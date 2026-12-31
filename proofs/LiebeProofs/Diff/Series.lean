@@ -132,11 +132,10 @@ theorem exp_m1_over_x : agreeTo 3 (shiftDown 1 (sub exp one)) (poly expM1OverXCo
 
 /-! ## Full series of the coefficients that `series.rs` sums or evaluates in closed form
 
-Each closed form below is checked, coefficient by coefficient, against a power series given by
-an explicit term formula. The oracle evaluates these term formulas to high order at dyadic
-arguments (with a stated tail bound), so its values are the true functions, not truncations;
-`series.rs` must reproduce them in both of its branches. Agreement is checked through `x²⁰`,
-and through `x²²` for the twelve-term radial derivatives. -/
+These low-order checks compare the closed forms with explicit terms through
+`x²⁰`, and through `x²²` for the twelve-term radial derivatives.
+`Coefficients.lean` treats arbitrary orders. The oracle evaluates high-order
+rational approximations with remainder bounds for both Rust branches. -/
 
 /-- `(−1)ⁿ` as a rational. -/
 def altSign (n : Nat) : Rat := if n % 2 = 0 then 1 else -1

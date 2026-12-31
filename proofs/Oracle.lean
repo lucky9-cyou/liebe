@@ -2,21 +2,22 @@ import LiebeProofs
 
 /-! # `lake exe oracle`: golden fixtures from the proven definitions
 
-Every output below is computed by evaluating, at `Rat`, the very definitions the theorems in
-`LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
+The oracle evaluates definitions from `LiebeProofs` at `Rat`. These include
+`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `MV.motorInverse`, `MV.twistBivector`, `Pga.Quaternion.product`,
 `Pga.Quaternion.rotationMatrix`, `Pga.halfTurnLog`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`,
 `Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Direction.angular`/`differential`,
 `Proximity.contact`/`gradient`, `Series.*Coeffs` and `Series.*Term`,
 `Exp.wCoeffs`/`Exp.kpow`, `Exp.expSeries`, `Exp.sim3`, `Exp.se23`, `Jacobian.jlApply`,
 `Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA
-`Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact. Inputs are deterministic
-(a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly representable
-in `f64`. Both precisions replay the fixtures in the core and spline tests.
+`Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`. It also evaluates spline jets
+and the spatial two-link model. Inputs combine fixed-seed dyadics with
+chosen rational cases. Rust replays each category at both precisions.
 
-Output: `fixtures/<category>.json`. Each number is `["p/q", "d.ddd…e±x"]`: the exact rational
-and its value rounded half-up to 40 significant digits, which `str::parse::<f64>` rounds
-correctly. Arrays use the storage orders of `docs/decisions.md`; full multivectors use the
+Each number in `fixtures/<category>.json` stores the exact rational and
+its value rounded half-up to 40 significant digits. Selected angles and
+spline entries are quantized before serialization. Arrays follow the
+orders in `docs/decisions.md`. Full multivectors use the
 field order of `Pga.MV`. -/
 
 open Liebe
