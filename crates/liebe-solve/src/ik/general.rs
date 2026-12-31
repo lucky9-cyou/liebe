@@ -326,9 +326,11 @@ enum Destination {
 
 impl Destination {
     /// Construction runs once, so it can afford more bend angles than a query.
+    /// One third-turn in either direction also samples the opposite half-plane.
     const fn routes(self) -> &'static [f64] {
+        const THIRD_TURN: f64 = core::f64::consts::TAU / 3.0;
         match self {
-            Self::Generic => &[0.3, -0.3, 0.7, -0.7, 1.1, -1.1],
+            Self::Generic => &[0.3, -0.3, 0.7, -0.7, 1.1, -1.1, THIRD_TURN, -THIRD_TURN],
             Self::Pose => &[0.3, -0.3, 0.7],
         }
     }
@@ -369,9 +371,12 @@ fn track<S: Scalar>(
         let mut goal = to;
         if matches!(destination, Destination::Generic) {
             // Bending the path alone cannot improve a poorly conditioned endpoint.
-            // Rotate P* and the scalar part of g by γ while keeping the arm fixed.
-            for z in &mut goal[TARGET..TARGET + 4] {
-                *z = *z * gamma;
+            // Distinct powers of γ vary all seven target coordinates, keeping
+            // their magnitudes and the arm geometry fixed.
+            let mut phase = gamma;
+            for z in &mut goal[TARGET..] {
+                *z = *z * phase;
+                phase = phase * gamma;
             }
         }
         let route = ParameterPath::with_gamma(system, from, goal, gamma);

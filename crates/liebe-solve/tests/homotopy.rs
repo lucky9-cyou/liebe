@@ -239,15 +239,19 @@ fn general_arms_yield_every_generating_configuration() {
     }
 }
 
-#[test]
-fn a_singular_start_on_the_straight_route_is_recovered() {
-    // One genuine path reaches a winding-one endpoint that fails complex Newton polishing.
-    let mut samples = Samples(0x3e51_01c6_f0b6_965b);
+fn sampled_axes(seed: u64) -> Chain<f64, 6> {
+    let mut samples = Samples(seed);
     let screws = core::array::from_fn(|i| {
         let along = v3(0.3 * i as f64, 0.0, 0.0);
         Screw::revolute(samples.vector(1.0), along + samples.vector(1.0) * 0.4)
     });
-    let arm = Chain::new(screws, Se3::IDENTITY);
+    Chain::new(screws, Se3::IDENTITY)
+}
+
+#[test]
+fn a_singular_start_on_the_straight_route_is_recovered() {
+    // One genuine path reaches a winding-one endpoint that fails complex Newton polishing.
+    let arm = sampled_axes(0x3e51_01c6_f0b6_965b);
     let ik = General6R::new(&arm).expect("six skew axes");
     let q = Vector([0.5, 2.4, -2.9, -2.8, -2.5, 2.3]);
     let solutions = ik.solve(&arm.forward(&q));
@@ -255,6 +259,15 @@ fn a_singular_start_on_the_straight_route_is_recovered() {
     // complex correction and conversion to six real angles.
     assert!(solutions.iter().any(|s| angle_gap(&s, &q) < f64::EPSILON.sqrt()));
     assert_eq!(ik.paths(), 48);
+}
+
+#[test]
+fn a_persistently_ill_conditioned_start_is_recovered() {
+    for seed in [0x636b_6d81_d366_abe3, 0xde3c_32c4_cdb9_00e7, 0xfd6d_222b_a298_cf84] {
+        let arm = sampled_axes(seed);
+        let ik = General6R::new(&arm).expect("six skew axes");
+        assert_eq!(ik.paths(), 48, "{seed:#x}");
+    }
 }
 
 fn skew_arm<S: liebe::Scalar>() -> Chain<S, 6> {
