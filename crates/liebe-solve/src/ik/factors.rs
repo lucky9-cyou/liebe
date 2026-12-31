@@ -14,14 +14,14 @@
 //! | `w (q − q̄)` | `w q'` |
 //! | `w max(0, m − d)` | `−w (g_a · J_b,j^a q' + g_b · J_b,j^b q')`, with `g = ∂d/∂ξ` from the contact |
 //!
-//! A separation factor sees two branches; joints they share (the common ancestors) get the
-//! sum of both contributions.
+//! Relative poses and clearances depend on two branches. Shared ancestors get the sum
+//! of both contributions, which cancel for relative poses.
 
 use std::boxed::Box;
 use std::rc::Rc;
 
 use liebe::kinematics::proximity::Contact;
-use liebe::kinematics::{JointId, Tree};
+use liebe::kinematics::{JointId, Tree, task};
 use liebe::{LieGroup, LieJacobian, Matrix, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
@@ -212,6 +212,35 @@ where
         self.branch.for_each_column(x, |variable, column| {
             j.set(variable, column_matrix(weighted(&self.weight, derivative * column)));
         });
+    }
+}
+
+/// `W log((a_from_b)⁻¹ T_a⁻¹ T_b)` with separate translation and rotation weights.
+pub(crate) struct RelativeFactor<S: Scalar> {
+    pub(crate) a: Branch<S>,
+    pub(crate) b: Branch<S>,
+    pub(crate) a_from_b: Se3<S>,
+    pub(crate) weight: Vector<S, 6>,
+}
+
+impl<S: Scalar> Factor<S, 6> for RelativeFactor<S> {
+    fn keys(&self) -> impl Keys {
+        PairKeys(&self.a, &self.b)
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
+        let (error, ..) = task::relative(&self.a.pose(x), &self.b.pose(x), &self.a_from_b);
+        weighted(&self.weight, error)
+    }
+
+    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
+        let (a, b) = (self.a.pose(x), self.b.pose(x));
+        let (_, j_a, j_b) = task::relative(&a, &b, &self.a_from_b);
+        for (branch, derivative) in [(&self.a, j_a), (&self.b, j_b)] {
+            branch.for_each_column(x, |variable, column| {
+                j.add(variable, column_matrix(weighted(&self.weight, derivative * column)));
+            });
+        }
     }
 }
 

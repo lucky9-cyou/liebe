@@ -9,8 +9,8 @@ use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
 use super::factors::{
-    Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, SeparationFactor,
-    TaskFactor,
+    Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, RelativeFactor,
+    SeparationFactor, TaskFactor,
 };
 use super::goal::{Anchor, Goal, GoalResidual, Target};
 use crate::{LevenbergMarquardt, LinearSolver, LmOptions, LmSummary, Problem};
@@ -153,6 +153,15 @@ impl<S: Scalar> IkProblem<S> {
     #[must_use]
     pub fn on_plane(self, link: JointId, local: Vec3<S>, plane: Plane<S>, weight: S) -> Self {
         self.goal(Goal::on_plane(link, local, plane).weight(weight))
+    }
+
+    /// Keep the pose of `link_b` in `link_a` at `a_from_b`.
+    ///
+    /// # Panics
+    /// If either link is outside this tree.
+    #[must_use]
+    pub fn relative(self, link_a: JointId, link_b: JointId, a_from_b: Se3<S>, weight: S) -> Self {
+        self.goal(Goal::relative(link_a, link_b, a_from_b).weight(weight))
     }
 
     /// Keep the shapes of `query` on `a` and `b` at least `margin` apart; see
@@ -329,6 +338,15 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Rc<Model<S>>, goal: &Go
                 branch: branch(link),
                 weight: Vector([wt]),
                 task: move |pose: &Se3<S>| task::on_plane(pose, local, plane),
+            },
+            goal.loss,
+        ),
+        Target::Relative { a, b, a_from_b } => problem.add_robust_factor(
+            RelativeFactor {
+                a: branch(a),
+                b: branch(b),
+                a_from_b,
+                weight: Vector([wt, wt, wt, wr, wr, wr]),
             },
             goal.loss,
         ),

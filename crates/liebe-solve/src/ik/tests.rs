@@ -332,3 +332,29 @@ mod partial {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn relative_pose_jacobians_match_both_branches_and_common_ancestors(
+        phi in coordinates(), angle in -3.0..3.0,
+    ) {
+        use super::factors::RelativeFactor;
+
+        let (problem, model) = setup(phi);
+        let offset = Se3::new(
+            So3::from_axis_angle(Vec3::new(0.4, 0.2, -0.8), angle),
+            Vec3::new(-0.3, 0.6, 0.1),
+        );
+        for (i, j) in [(2, 4), (1, 2), (4, 0), (2, 2)] {
+            let a = Branch::new(model.clone(), model.tree.joint(i).unwrap());
+            let b = Branch::new(model.clone(), model.tree.joint(j).unwrap());
+            let current = a.pose(problem.values()).inverse() * b.pose(problem.values());
+            let factor = RelativeFactor {
+                a, b, a_from_b: current * offset.inverse(),
+                weight: Vector([1.5, 1.5, 1.5, 0.7, 0.7, 0.7]),
+            };
+            let error = max_jacobian_error(&factor, problem.values(), H);
+            prop_assert!(error < TOLERANCE, "links {i} and {j}, discrepancy {error:e}");
+        }
+    }
+}

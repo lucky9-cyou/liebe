@@ -49,6 +49,7 @@ pub(crate) enum Target<S: Scalar> {
     LookAt { link: JointId, local: Vec3<S>, target: Vec3<S> },
     OnLine(JointId, Vec3<S>, Line<S>),
     OnPlane(JointId, Vec3<S>, Plane<S>),
+    Relative { a: JointId, b: JointId, a_from_b: Se3<S> },
     Separation { a: Anchor, b: Anchor, query: Query<S>, margin: S },
 }
 
@@ -121,6 +122,15 @@ impl<S: Scalar> Goal<S> {
         Self::new(Target::OnPlane(link, local_point, plane))
     }
 
+    /// Keep the pose of `link_b` in `link_a` at `a_from_b`.
+    ///
+    /// With world poses `T_a` and `T_b`, the six residuals are
+    /// `log((a_from_b)⁻¹ T_a⁻¹ T_b)`. A shared motion of both links leaves them
+    /// unchanged. Pair this goal with a pose goal on one hand to carry a box.
+    pub const fn relative(link_a: JointId, link_b: JointId, a_from_b: Se3<S>) -> Self {
+        Self::new(Target::Relative { a: link_a, b: link_b, a_from_b })
+    }
+
     /// Keep the shapes of `query`, the first on `a` and the second on `b`, at least `margin`
     /// apart, with the hinge residual `max(0, margin − d)`.
     ///
@@ -189,6 +199,7 @@ impl<S: Scalar> Target<S> {
             | Self::LookAt { link, .. }
             | Self::OnLine(link, _, _)
             | Self::OnPlane(link, _, _) => (Some(*link), None),
+            Self::Relative { a, b, .. } => (Some(*a), Some(*b)),
             Self::Separation { a, b, .. } => (link(*a), link(*b)),
         };
         first.into_iter().chain(second)
@@ -199,14 +210,15 @@ impl<S: Scalar> Target<S> {
         let none = GoalResidual { translation: None, rotation: None, distance: None };
         let translation = |pose: &Se3<S>, p: &Vec3<S>| Some((pose.translation() - *p).norm());
         let rotation = |pose: &Se3<S>, r: &So3<S>| Some((r.inverse() * pose.rotation()).angle());
+        let pose_error = |pose: &Se3<S>, target: &Se3<S>| GoalResidual {
+            translation: translation(pose, &target.translation()),
+            rotation: rotation(pose, &target.rotation()),
+            ..none
+        };
         match self {
-            Self::Pose(link, t) => {
-                let pose = &poses[link.index()];
-                GoalResidual {
-                    translation: translation(pose, &t.translation()),
-                    rotation: rotation(pose, &t.rotation()),
-                    ..none
-                }
+            Self::Pose(link, t) => pose_error(&poses[link.index()], t),
+            Self::Relative { a, b, a_from_b } => {
+                pose_error(&(poses[a.index()].inverse() * poses[b.index()]), a_from_b)
             }
             Self::Position(link, p) => {
                 GoalResidual { translation: translation(&poses[link.index()], p), ..none }

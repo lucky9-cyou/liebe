@@ -16,7 +16,7 @@
 //! assert_eq!(j.column(5).norm(), 0.0); // roll about +z stays free
 //! ```
 
-use liebe_core::{Line, Mat3, Matrix, Plane, Scalar, Se3, Vec3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Line, Mat3, Matrix, Plane, Scalar, Se3, Vec3, Vector};
 
 /// Position error followed by the two angular components aligning the link's `+z` to `axis`.
 #[inline]
@@ -103,6 +103,23 @@ pub fn on_plane<S: Scalar>(
     let (unit, scale) = direction(normal);
     let distance = unit.dot(&(*pose * local_point)) + scale(offset);
     (Vector([distance]), Matrix([unit.0]) * point_jacobian(pose, local_point))
+}
+
+/// `e = log((a_from_b)⁻¹ T_a⁻¹ T_b)` and its two body Jacobians `(J_a, J_b)`.
+///
+/// Writing `C = T_a⁻¹ T_b`, the perturbed relative pose is `exp(−δ_a) C exp(δ_b)`.
+/// Moving both increments to the right gives `J_b = J_r⁻¹(e)` and `J_a = −J_b Ad_{C⁻¹}`.
+#[inline]
+pub fn relative<S: Scalar>(
+    world_from_a: &Se3<S>,
+    world_from_b: &Se3<S>,
+    a_from_b: &Se3<S>,
+) -> (Vector<S, 6>, Matrix<S, 6, 6>, Matrix<S, 6, 6>) {
+    let current = world_from_a.inverse() * *world_from_b;
+    let error = (a_from_b.inverse() * current).log();
+    let j_b = Se3::right_jacobian_inv(error);
+    let j_a = -j_b * current.inverse().adjoint();
+    (error, j_a, j_b)
 }
 
 /// `∂(T x)/∂δ = [R, −R [x]×]` for a link-local point `x`.
