@@ -6,6 +6,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{RngAlgorithm, TestRng};
 
 use super::*;
+use crate::assert_close;
 use crate::numeric::central_difference;
 
 mod contact;
@@ -13,6 +14,18 @@ mod subnormal;
 
 const GRAVITY: Vec3<f64> = Vec3::new(0., 0., -9.81);
 const FORCE: Vec3<f64> = Vec3::new(1.1, -0.2, 9.7);
+
+// Central differences balance O(h²) truncation against O(ε/h) roundoff.
+const H: f64 = 1e-5;
+
+const fn difference_error(h: f64) -> f64 {
+    h * h + f64::EPSILON / h
+}
+
+// The shared assertion uses ≤. Keep the original strict ulp budgets.
+const fn roundoff(ulps: f64, scale: f64) -> f64 {
+    (ulps * f64::EPSILON * scale).next_down()
+}
 
 fn initial() -> Se23<f64> {
     Se23::new(So3::exp(Vec3::new(0.8, -0.4, 0.2)), Vec3::new(0.3, -0.7, 2.), Vec3::new(1.5, 2., 4.))
@@ -42,17 +55,17 @@ fn imu_increments_and_noise_jacobian_match_independent_series() {
         let ImuStep { next: predicted, b, .. } = propagate(x, GRAVITY, FORCE, omega, dt);
         let exact = reference(x, FORCE, omega, dt);
         // Terms grow before cancelling in the series at 2π.
-        assert!((predicted * exact.inverse()).log().norm() < 512. * f64::EPSILON);
+        assert_close!((predicted * exact.inverse()).log().norm(), 0., roundoff(512., 1.));
+        let h = 2. * H;
         let numeric = central_difference(
             |d: Vector<f64, 6>| {
                 let moved = reference(x, FORCE + d.segment(0), omega + d.segment(3), dt);
                 (moved * exact.inverse()).log()
             },
-            2e-5,
+            h,
         );
-        // O(h²) truncation plus the series' roundoff divided by h.
-        let error = (b - numeric).max_abs();
-        assert!(error < 3e-9, "angle {angle}, Jacobian error {error:e}");
+        // Allow for cancellation in the series over a full 2π rotation.
+        assert_close!(b, numeric, 6. * difference_error(h), "angle {angle}");
     }
 }
 
@@ -71,15 +84,17 @@ proptest! {
         let advance = |state| propagate(state, GRAVITY, f, omega, dt).next;
         let measured = (advance(Se23::exp(xi) * x) * advance(x).inverse()).log();
         let expected = transition(GRAVITY, dt) * xi;
-        prop_assert!((measured - expected).norm() < 128. * f64::EPSILON * (1. + expected.norm()));
+        // Both trajectories accumulate rotation, integration and chart errors.
+        assert_close!((measured - expected).norm(), 0., roundoff(128., 1. + expected.norm()));
     }
 }
 
 #[test]
 fn position_jacobian_matches_left_perturbations() {
     let x = initial();
-    let numeric = central_difference(|delta| (Se23::exp(delta) * x).position(), 1e-5);
-    assert!((observation(x.position()) - numeric).max_abs() < 2e-10);
+    let numeric = central_difference(|delta| (Se23::exp(delta) * x).position(), H);
+    // The third derivative of the rotated position is bounded by ‖p‖.
+    assert_close!(observation(x.position()), numeric, 1.5 * difference_error(H));
 }
 
 #[test]
@@ -91,8 +106,9 @@ fn scalar_position_update_reduces_to_gaussian_conditioning() {
     let measured = Vec3::new(1., -1., 4.);
     filter.update_position(measured, Mat3::identity()).unwrap();
     let posterior = filter.covariance().block::<3, 3>(3, 3);
-    assert!((filter.state().position() - measured * 0.75).norm() < 8. * f64::EPSILON);
-    assert!((posterior - Mat3::identity() * 0.75).max_abs() < 8. * f64::EPSILON);
+    // The diagonal gain is 3/4. Budget the scalar solve and Joseph update.
+    assert_close!((filter.state().position() - measured * 0.75).norm(), 0., roundoff(8., 1.));
+    assert_close!(posterior, Mat3::identity() * 0.75, roundoff(8., 1.));
 }
 
 #[test]
@@ -107,11 +123,11 @@ fn position_injection_transports_the_covariance_to_the_new_origin() {
         condition(prior, observation(x.position()), measured - x.position(), noise).unwrap();
     let reset: Matrix<_, 9, 9> = central_difference(
         |error| (Se23::exp(delta + error) * x * filter.state().inverse()).log(),
-        1e-5,
+        H,
     );
-    // Two products with the numerical reset amplify the O(h²) derivative error.
+    // Two nine-column products amplify the numerical reset error.
     let expected = reset * posterior.to_matrix() * reset.transpose();
-    assert!((filter.covariance() - expected).max_abs() < 2e-9);
+    assert_close!(filter.covariance(), expected, 16. * difference_error(H));
 }
 
 #[test]
@@ -216,12 +232,10 @@ fn nees(error: Vector<f64, 9>, covariance: Matrix<f64, 9, 9>) -> f64 {
     error.dot(&Cholesky::try_new(covariance).unwrap().solve(error))
 }
 
-#[test]
-fn invariant_and_ordinary_ekf_nees_are_consistent_on_the_same_trajectories() {
-    const RUNS: u32 = 400;
-    let mut rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
-    let mut invariant_sum = 0.;
-    let mut ordinary_sum = 0.;
+const RUNS: usize = 400;
+
+/// One pair per trajectory shares the truth, IMU and position measurements.
+fn terminal_nees(mut rng: TestRng) -> [(f64, f64); RUNS] {
     let dt = 0.02;
     let initial_sigma =
         Matrix::diagonal(&Vector([0.05, 0.05, 0.05, 0.02, 0.02, 0.02, 0.01, 0.01, 0.01]));
@@ -230,7 +244,7 @@ fn invariant_and_ordinary_ekf_nees_are_consistent_on_the_same_trajectories() {
     let p = initial_sigma * initial_sigma;
     let q = imu_sigma * imu_sigma;
     let noise = Mat3::identity() * (position_sigma * position_sigma);
-    for _ in 0..RUNS {
+    core::array::from_fn(|_| {
         let mut truth = Se23::exp(initial_sigma * gaussian(&mut rng));
         let mut invariant = InEkf::new(Se23::IDENTITY, p, GRAVITY);
         let mut ordinary = Ordinary { x: Se23::IDENTITY, p };
@@ -251,16 +265,55 @@ fn invariant_and_ordinary_ekf_nees_are_consistent_on_the_same_trajectories() {
             }
         }
         let xi = (truth * invariant.state().inverse()).log();
-        invariant_sum += nees(xi, invariant.covariance());
-        ordinary_sum += nees(ordinary.error(truth), ordinary.p);
-    }
-    let invariant = invariant_sum / f64::from(RUNS);
-    let ordinary = ordinary_sum / f64::from(RUNS);
-    println!("NEES over {RUNS} trajectories: InEKF {invariant:.4}, ordinary EKF {ordinary:.4}");
-    // For a calibrated 9-state filter each independent NEES has variance 2 × 9.
-    let four_sigma = 4. * (18. / f64::from(RUNS)).sqrt();
-    assert!((invariant - 9.).abs() < four_sigma);
-    assert!((ordinary - 9.).abs() < four_sigma);
+        (nees(xi, invariant.covariance()), nees(ordinary.error(truth), ordinary.p))
+    })
+}
+
+/// Under the calibrated nine-state model, NEES has mean 9 and variance 18.
+fn check_consistency(mean: f64, count: f64) {
+    let four_sigma = 4. * (18. / count).sqrt();
+    assert_close!(mean, 9., four_sigma.next_down());
+}
+
+fn check_nees(samples: &[(f64, f64)]) {
+    let count = samples.len() as f64;
+    let invariant = samples.iter().map(|&(i, _)| i).sum::<f64>() / count;
+    let ordinary = samples.iter().map(|&(_, o)| o).sum::<f64>() / count;
+    println!("NEES over {count} trajectories: InEKF {invariant:.4}, ordinary EKF {ordinary:.4}");
+    check_consistency(invariant, count);
+    check_consistency(ordinary, count);
+}
+
+#[test]
+fn invariant_and_ordinary_ekf_nees_are_consistent_on_the_same_trajectories() {
+    let samples = terminal_nees(TestRng::deterministic_rng(RngAlgorithm::ChaCha));
+    check_nees(&samples);
+}
+
+#[test]
+fn paired_nees_means_agree_across_independent_seeds() {
+    let batches = [1, 2, 3].map(|seed| {
+        let samples = terminal_nees(TestRng::from_seed(RngAlgorithm::ChaCha, &[seed; 32]));
+        check_paired_nees(&samples);
+        samples
+    });
+    check_paired_nees(batches.as_flattened());
+}
+
+fn check_paired_nees(samples: &[(f64, f64)]) {
+    check_nees(samples);
+    // The two errors have strong common noise. Estimate the standard error
+    // of their mean difference from independent trajectory pairs.
+    let count = samples.len() as f64;
+    let differences = || samples.iter().map(|&(i, o)| i - o);
+    let mean = differences().sum::<f64>() / count;
+    let variance = differences().map(|d| (d - mean).powi(2)).sum::<f64>() / (count - 1.);
+    let standard_error = (variance / count).sqrt();
+    println!("Paired NEES difference {mean:.6}, standard error {standard_error:.6}");
+    // The charts differ for finite perturbations. Using the same NEES
+    // sample twice would make the comparison vacuous.
+    assert!(standard_error > 0.);
+    assert_close!(mean, 0., 4. * standard_error);
 }
 
 #[test]
@@ -304,11 +357,12 @@ fn f32_prediction_keeps_accelerometer_gyro_correlations() {
         };
         let base = at(0.).inverse();
         let derivative: Matrix<_, 9, 1> =
-            central_difference(|delta| (at(delta[0]) * base).log(), 1e-5);
+            central_difference(|delta| (at(delta[0]) * base).log(), H);
         let expected = derivative * derivative.transpose();
-        let error = Matrix(filter.covariance().0.map(|row| row.map(f64::from))) - expected;
+        let measured = Matrix(filter.covariance().0.map(|row| row.map(f64::from)));
         // The reference uses f64 gravity while the filter rounds every product in f32.
-        assert!(error.max_abs() < 32. * f64::from(f32::EPSILON) * expected.max_abs());
+        let tolerance = 32. * f64::from(f32::EPSILON) * expected.max_abs();
+        assert_close!(measured, expected, tolerance.next_down());
     }
 }
 

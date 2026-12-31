@@ -45,12 +45,13 @@ proptest! {
         let sigma = encoder_sigma();
         let foot = FootContact::try_new(&chain, &q, local, sigma * sigma.transpose()).unwrap();
         let at = |delta| chain.forward(&(q + delta)) * local;
-        let j: Mat3<_> = central_difference(at, 1e-5);
+        let j: Mat3<_> = central_difference(at, H);
         let expected = (j * sigma) * (j * sigma).transpose();
         // Two different orders of the four pose products. The derivative also has
         // O(h² + ε/h) error, scaled by the squared encoder standard deviation.
-        prop_assert!((foot.position() - at(Vec3::zeros())).norm() < 64. * f64::EPSILON);
-        prop_assert!((foot.covariance() - expected).max_abs() < 2e-9 * sigma.max_abs().powi(2));
+        assert_close!((foot.position() - at(Vec3::zeros())).norm(), 0., roundoff(64., 1.));
+        let tolerance = 16. * difference_error(H) * sigma.max_abs().powi(2);
+        assert_close!(foot.covariance(), expected, tolerance);
     }
 }
 
@@ -64,10 +65,10 @@ fn known_anchor_jacobian_differentiates_the_body_observation() {
             let y = moved.rotation().inverse() * (anchor - moved.position());
             anchor - x.position() - x.rotation() * y
         },
-        1e-5,
+        H,
     );
     // The derivative includes one world-to-body rotation and its inverse.
-    assert!((h - observation(anchor)).max_abs() < 4e-10);
+    assert_close!(h, observation(anchor), 3. * difference_error(H));
 }
 
 #[test]
@@ -92,10 +93,11 @@ fn known_anchor_conditions_on_rotated_correlated_encoder_noise() {
     let reset = Se23::left_jacobian(delta);
     let expected = Se23::exp(delta) * x;
     // The rotated 3×3 system and its inverse introduce a few dozen ulps.
-    assert!((filter.state() * expected.inverse()).log().norm() < 64. * f64::EPSILON);
-    assert!(
-        (filter.covariance() - reset * p.to_matrix() * reset.transpose()).max_abs()
-            < 64. * f64::EPSILON * prior.max_abs()
+    assert_close!((filter.state() * expected.inverse()).log().norm(), 0., roundoff(64., 1.));
+    assert_close!(
+        filter.covariance(),
+        reset * p.to_matrix() * reset.transpose(),
+        roundoff(64., prior.max_abs())
     );
 }
 
@@ -114,7 +116,7 @@ fn a_second_surveyed_foot_resolves_yaw_about_the_first() {
     assert_eq!(filter.covariance(), prior);
     filter.update_contact(foot(-1.), -x - z, Mat3::identity()).unwrap();
     // The baseline of two metres contributes four units of yaw information.
-    assert!((filter.covariance()[8][8] - 0.2).abs() < 4. * f64::EPSILON);
+    assert_close!(filter.covariance()[8][8], 0.2, roundoff(4., 1.));
 }
 
 #[test]
@@ -126,7 +128,8 @@ fn touchdown_and_lift_off_preserve_the_navigation_marginal() {
     let noise = r * foot.covariance() * r.transpose();
     let p = stance.covariance();
     assert_eq!(p.block::<9, 3>(0, 9), Matrix::zeros());
-    assert!((p.block::<3, 3>(9, 9) - noise).max_abs() < 4. * f64::EPSILON * noise.max_abs());
+    // Symmetrizing the rotated three-term products costs a few ulps.
+    assert_close!(p.block::<3, 3>(9, 9), noise, roundoff(4., noise.max_abs()));
     assert_eq!(stance.lift_off(), filter);
 }
 
@@ -162,13 +165,14 @@ fn fixed_foot_prediction_matches_differentiating_the_joint_flow() {
         (next, lever + start.position() - next.position())
     };
     let exact = advance(Vector::zeros(), Vector::zeros());
-    let phi = central_difference(|d| difference(advance(d, Vector::zeros()), exact), 1e-5);
-    let b = central_difference(|e| difference(advance(Vector::zeros(), e), exact), 1e-5);
+    let phi = central_difference(|d| difference(advance(d, Vector::zeros()), exact), H);
+    let b = central_difference(|e| difference(advance(Vector::zeros(), e), exact), H);
     let expected = phi * p * phi.transpose() + b * noise * b.transpose();
     stance.predict(FORCE, omega, dt, noise).unwrap();
     // The series and two poses in the difference each accumulate roundoff divided by h.
-    assert!((stance.covariance() - expected).max_abs() < 2e-9 * expected.max_abs());
-    assert!((stance.anchor() - (x.position() + u)).norm() < 16. * f64::EPSILON);
+    assert_close!(stance.covariance(), expected, 16. * difference_error(H) * expected.max_abs());
+    // Recovering the fixed point adds two rounded world-frame coordinates.
+    assert_close!((stance.anchor() - (x.position() + u)).norm(), 0., roundoff(16., 1.));
 }
 
 #[test]
@@ -191,13 +195,14 @@ fn stance_correction_transports_all_cross_covariances() {
     .unwrap();
     let exact = perturb(x, u, delta);
     let reset: Matrix<_, 12, 12> =
-        central_difference(|e| difference(perturb(x, u, delta + e), exact), 1e-5);
+        central_difference(|e| difference(perturb(x, u, delta + e), exact), H);
     let expected = reset * posterior.to_matrix() * reset.transpose();
     stance.update_contact(foot).unwrap();
     let corrected = (stance.state(), stance.anchor() - stance.state().position());
     // Subtracting the two world positions costs a few ulps, amplified by the gain.
-    assert!(difference(corrected, exact).norm() < 256. * f64::EPSILON);
-    assert!((stance.covariance() - expected).max_abs() < 2e-9 * expected.max_abs());
+    assert_close!(difference(corrected, exact).norm(), 0., roundoff(256., 1.));
+    // The finite-difference reset enters both sides of the covariance.
+    assert_close!(stance.covariance(), expected, 16. * difference_error(H) * expected.max_abs());
 }
 
 #[test]
@@ -272,7 +277,9 @@ fn a_small_f32_leg_variance_survives_a_large_translation_prior() {
     let x = Vec3::<f32>::unit(0);
     let z = Vec3::unit(2);
     let chain = Chain::new([Screw::revolute(x, Vec3::zeros())], Se3::IDENTITY);
-    let foot = FootContact::try_new(&chain, &Vector([0.]), -z, Matrix([[1e-8]])).unwrap();
+    let encoder_variance = 1e-8;
+    let foot =
+        FootContact::try_new(&chain, &Vector([0.]), -z, Matrix([[encoder_variance]])).unwrap();
     let filter = InEkf::new(Se23::IDENTITY, Matrix::identity(), -z);
     let mut stance = filter.touchdown(foot).unwrap();
     // Subtracting two absolute variances of order one would erase 1e−8 in f32.
@@ -285,7 +292,7 @@ fn a_small_f32_leg_variance_survives_a_large_translation_prior() {
     assert_eq!(stance.state(), Se23::IDENTITY);
     let p = stance.covariance();
     assert_eq!(p, p.transpose());
-    assert!(p[10][10] > 0. && p[10][10] < 1e-8);
+    assert!(p[10][10] > 0. && p[10][10] < encoder_variance);
 }
 
 /// Closed-form inverse geometry for the leg. Generates encoder angles without
@@ -331,8 +338,7 @@ impl Statistics {
         println!(
             "{name} over {count} walks: NEES {mean_nees:.4}, position {position:.6} m, velocity {velocity:.6} m/s"
         );
-        // One independent terminal sample per walk gives Var(NEES) = 2 × 9.
-        assert!((mean_nees - 9.).abs() < 4. * (18. / count).sqrt());
+        check_consistency(mean_nees, count);
         (position, velocity)
     }
 }
