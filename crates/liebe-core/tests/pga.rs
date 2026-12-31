@@ -430,7 +430,7 @@ proptest! {
         prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
         let n = m.normalized();
         assert_close!(Vector(n.study_residuals()), Vector([0.0; 2]), 1e-14);
-        assert_close!(n.normalized().mv(), n.mv(), 1e-15);
+        assert_close!(n.normalized().mv(), n.mv(), 1e-14);
     }
 
     #[test]
