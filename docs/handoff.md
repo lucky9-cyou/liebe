@@ -530,8 +530,6 @@ type(scope): summary（祈使语气，小写开头，不加句号，不超过 72
 
 做了什么，为什么这样做。关键取舍、数值结论（误差、性能前后对比）、
 测试覆盖。每行不超过 72 字符，可以用列表。
-
-Co-Authored-By: <如果是 AI 写的>
 ```
 
 - type 可选：`feat`、`fix`、`perf`、`refactor`、`test`、`docs`、`build`、`ci`、`chore`。
