@@ -3,7 +3,7 @@
 本文件是所有数学约定的单一真值源。改动任何一条之前先改这里，再改代码和 `proofs/`。
 
 ## 工具链
-- Rust nightly + edition 2024，尽量使用最新语言特性。不稳定 feature 必须用 cargo feature 单独门控，并在下面的表里登记。
+- Rust nightly + edition 2024，尽量使用最新语言特性。nightly 在 `rust-toolchain.toml` 里固定到具体日期（目前是 `nightly-2026-12-30`），这样 CI 缓存才能命中，构建也可复现；升级时有意识地改日期，并跑一遍全套检查。不稳定 feature 必须用 cargo feature 单独门控，并在下面的表里登记。
 - 性能：热路径无分支、`#[inline]`、固定大小数组；M1 写标量代码，SIMD 用 nightly `core::simd`（feature `simd`）。
 
 | 不稳定 feature | 用途 | 门控 |

@@ -1,3 +1,4 @@
 [toolchain]
-channel = "nightly"
+# Pinned so CI caches stay valid and builds are reproducible; bump deliberately (see docs/decisions.md).
+channel = "nightly-2026-12-30"
 components = ["clippy", "rustfmt", "rust-src"]

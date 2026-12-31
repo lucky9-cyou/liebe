@@ -121,7 +121,7 @@ impl<G: LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
     /// `T(u)` and its Jacobians with respect to the four control points.
     ///
     /// With suffix transports `Pⱼ = Ad((Aⱼ₊₁⋯A₃)⁻¹)` and `Dⱼ = B̃ⱼ Pⱼ J_r(B̃ⱼΩⱼ)`,
-    /// `∂T/∂Ωⱼ = Dⱼ` and `∂T/∂T₀ = P₀`; [`onto_points`](Self::onto_points) then gives
+    /// `∂T/∂Ωⱼ = Dⱼ` and `∂T/∂T₀ = P₀`; the chain rule through the increments then gives
     ///
     /// ```text
     /// ∂T/∂δ₀ = P₀ − D₁J_l⁻¹(Ω₁)
