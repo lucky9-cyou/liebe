@@ -2,9 +2,10 @@
 
 use core::fmt;
 
+use liebe::linalg::compensated_dot;
 use liebe::{LieGroup, LieJacobian, Manifold, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector};
 
-use crate::global::symmetric_eigen;
+use crate::global::{binary_scale, symmetric_eigen};
 use crate::{
     Factor, Jacobians, Key, Keys, LevenbergMarquardt, LmOptions, LmSummary, Problem, Values, VarId,
 };
@@ -48,7 +49,9 @@ enum Equation {
 /// Both initializers determine rotations before translations. The rotation
 /// measurements alone must select a unique solution to the linear relaxation.
 /// The rank checks detect numerical degeneracy. They cannot distinguish small
-/// physical motions from measurement noise.
+/// physical motions from measurement noise. For angular excitation `α` and
+/// translation scale `L` of `B` (centered for absolute poses), roundoff can
+/// perturb the estimated translation by `O(ε L / α²)`.
 ///
 /// With `A = base_from_hand` and `B = world_from_camera`, the unknowns are
 /// `X = hand_from_camera` and `Y = base_from_world`.
@@ -136,7 +139,8 @@ impl<'a, S: Scalar> HandEye<'a, S> {
     ///
     /// For [`Self::ax_xb`], `Y` is the same variable as `X`. Translation uses
     /// the input length unit and rotation uses radians. The best iterate is
-    /// retained even when [`LmSummary::converged`] is false.
+    /// retained even when [`LmSummary::converged`] is false. Convergence only
+    /// tests the stopping criteria, so weak excitation may still limit accuracy.
     pub fn refine(&mut self, options: &LmOptions<S>) -> LmSummary<S> {
         let mut problem = Problem::new();
         let x = problem.add_variable(self.x);
@@ -181,11 +185,13 @@ fn rotation<S: Scalar>(pose: &Se3<S>) -> Mat3<f64> {
     Matrix(pose.rotation().to_matrix().0.map(|row| row.map(S::to_f64)))
 }
 
-/// A relative rank test plus the energy of a few dozen ulp per observation
-/// from rotation products and centering when measurements nearly coincide.
+/// Allow a few dozen ulp per reading for rotation products and centering.
+const ROTATION_ROUNDOFF_ULPS: f64 = 64.0;
+
+/// A relative rank test plus the rounding energy when measurements nearly coincide.
 fn rank_threshold<S: Scalar>(n: usize, largest: f64) -> f64 {
     let epsilon = S::EPSILON.to_f64();
-    epsilon.sqrt() * largest + n as f64 * (64.0 * epsilon).powi(2)
+    epsilon.sqrt() * largest + n as f64 * (ROTATION_ROUNDOFF_ULPS * epsilon).powi(2)
 }
 
 /// `K vec(Z) = vec(R_A Z R_Bᵀ)` with row-major vectorization.
@@ -245,32 +251,61 @@ fn project<S: Scalar>(matrix: Mat3<f64>) -> Result<Mat3<f64>, HandEyeError> {
     Ok(rotation)
 }
 
+fn translation<S: Scalar>(pose: &Se3<S>) -> Vec3<f64> {
+    Vector(pose.translation().0.map(S::to_f64))
+}
+
+/// Local origins and one length unit for both streams. Taking differences
+/// first keeps a large, constant world offset out of the choice of unit.
+fn translation_frame<S: Scalar>(
+    pairs: &[(Se3<S>, Se3<S>)],
+    equation: Equation,
+    ry: Mat3<f64>,
+) -> (Vec3<f64>, Vec3<f64>, f64) {
+    let (a0, b0) = match equation {
+        Equation::AxXb => (Vec3::zeros(), Vec3::zeros()),
+        Equation::AxYb => (translation(&pairs[0].0), translation(&pairs[0].1)),
+    };
+    let offsets = pairs.iter().flat_map(|(a, b)| [translation(a) - a0, translation(b) - b0]);
+    let unit = binary_scale(offsets.flat_map(|t| t.0));
+    if unit.is_finite() && (a0 - ry * b0).is_finite() {
+        (a0, b0, unit)
+    } else {
+        // Opposite finite readings can differ by more than f64::MAX.
+        // Use the unshifted readings in units of 2¹⁰²², each component below 4.
+        (Vec3::zeros(), Vec3::zeros(), f64::MIN_POSITIVE.recip())
+    }
+}
+
 /// `(R_Aᵢ − I)t_X = dᵢ` or `R_Aᵢ t_X − t_Y = dᵢ`, with `dᵢ = R_Y t_Bᵢ − t_Aᵢ`.
 fn translations<S: Scalar>(
     pairs: &[(Se3<S>, Se3<S>)],
     equation: Equation,
     ry: Mat3<f64>,
 ) -> Result<(Vec3<f64>, Vec3<f64>), HandEyeError> {
+    let (a0, b0, unit) = translation_frame(pairs, equation, ry);
     let rows = pairs.iter().map(|(a, b)| {
-        let translation = |pose: &Se3<S>| Vector(pose.translation().0.map(S::to_f64));
-        (rotation(a), ry * translation(b) - translation(a))
+        let ta = (translation(a) - a0) * unit.recip();
+        let tb = (translation(b) - b0) * unit.recip();
+        (rotation(a), ry * tb - ta, tb)
     });
-    let (center, offset) = match equation {
-        Equation::AxXb => (Mat3::identity(), Vec3::zeros()),
-        Equation::AxYb => {
-            let mut center = Mat3::zeros();
-            let mut offset = Vec3::zeros();
-            for (i, (r, d)) in rows.clone().enumerate() {
-                let weight = 1.0 / (i + 1) as f64;
-                center += (r - center) * weight;
-                offset += (d - offset) * weight;
-            }
-            (center, offset)
+    let mut center = Mat3::identity();
+    let mut offset = Vec3::zeros();
+    let mut mean_b = Vec3::zeros();
+    if equation == Equation::AxYb {
+        center = Mat3::zeros();
+        for (i, (r, d, tb)) in rows.clone().enumerate() {
+            let weight = 1.0 / (i + 1) as f64;
+            center += (r - center) * weight;
+            offset += (d - offset) * weight;
+            mean_b += (tb - mean_b) * weight;
         }
-    };
+    }
     let mut normal = Mat3::zeros();
     let mut rhs = Vec3::zeros();
-    for (r, d) in rows {
+    let mut energy_b = 0.0;
+    for (r, d, tb) in rows {
+        energy_b += (tb - mean_b).norm_squared();
         let design = r - center;
         normal += design.transpose() * design;
         rhs += design.transpose() * (d - offset);
@@ -280,10 +315,26 @@ fn translations<S: Scalar>(
         return Err(HandEyeError::Degenerate);
     }
     let tx = svd.v * (svd.u.transpose() * rhs).zip_map(svd.sigma, |c, s| c / s);
-    Ok((tx, center * tx - offset))
+    // Rotation and translation each amplify roundoff by about 1/α.
+    // Below α² = ε even a unit-scale reading can mask the entire lever arm.
+    let n = pairs.len() as f64;
+    let alpha_sq = svd.sigma[2] / n;
+    let epsilon = S::EPSILON.to_f64();
+    if alpha_sq <= epsilon
+        && alpha_sq * tx.norm() < ROTATION_ROUNDOFF_ULPS * epsilon * (energy_b / n).sqrt()
+    {
+        return Err(HandEyeError::Degenerate);
+    }
+    // A fused multiply-add restores the units and origins in one rounding,
+    // even when the unshifted result alone would overflow.
+    let ty = (center * tx - offset).zip_map(a0 - ry * b0, |t, origin| t.mul_add(unit, origin));
+    Ok((tx * unit, ty))
 }
 
 /// `r = log((Y B)⁻¹ A X)`, one hand–eye measurement for a [`Problem`].
+///
+/// If the two sides nearly cancel, a compensated translation difference
+/// preserves small offsets still present in the input poses.
 ///
 /// Use [`Problem::add_robust_factor`] to fit observations with outliers.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -300,6 +351,43 @@ impl<S: Scalar> HandEyeFactor<S> {
     pub const fn new(x: VarId<Se3<S>>, y: VarId<Se3<S>>, a: Se3<S>, b: Se3<S>) -> Self {
         Self { x, y, a, b }
     }
+}
+
+/// `t_A + R_A t_X − t_Y − R_Y t_B` when cancellation threatens half the
+/// significant digits. Keep the rotation products inside each dot product.
+fn compensated_difference<S: Scalar>(
+    a: Se3<S>,
+    x: Se3<S>,
+    y: Se3<S>,
+    b: Se3<S>,
+) -> Option<Vec3<S>> {
+    let (ta, ty) = (a.translation(), y.translation());
+    let (ra, ry) = (a.rotation().to_matrix(), y.rotation().to_matrix());
+    let [xx, xy, xz] = x.translation().0;
+    let [bx, by, bz] = b.translation().0;
+    let t = Vector([S::ONE, S::ONE, xx, xy, xz, bx, by, bz]);
+    let row = |i: usize| {
+        let [ax, ay, az] = ra[i];
+        let [yx, yy, yz] = ry[i];
+        Vector([ta[i], -ty[i], ax, ay, az, -yx, -yy, -yz])
+    };
+    let cancellation = (0..3).any(|i| {
+        let r = row(i);
+        let bound = r.map(S::abs).dot(&t.map(S::abs));
+        !bound.is_finite() || r.dot(&t).abs() < S::EPSILON.sqrt() * bound
+    });
+    cancellation.then(|| {
+        Vec3::from_fn(|i| {
+            let r = row(i);
+            let d = compensated_dot(r, t);
+            if d.is_finite() {
+                return d;
+            }
+            // Allow for eight terms and rounding in the rotation entries.
+            let unit = S::lit(16.0);
+            compensated_dot(r, t * (S::ONE / unit)) * unit
+        })
+    })
 }
 
 struct PoseKeys(Key, Key);
@@ -319,7 +407,14 @@ impl<S: Scalar> Factor<S, 6> for HandEyeFactor<S> {
     }
 
     fn residual(&self, values: &Values<S>) -> Vector<S, 6> {
-        (self.a * values[self.x]).boxminus(&(values[self.y] * self.b))
+        let (x, y) = (values[self.x], values[self.y]);
+        if let Some(d) = compensated_difference(self.a, x, y, self.b) {
+            let inverse = (y.rotation() * self.b.rotation()).inverse();
+            let rotation = inverse * (self.a.rotation() * x.rotation());
+            // The quaternion action can double a component before cancellation.
+            return Se3::new(rotation, inverse.to_matrix() * d).log();
+        }
+        (self.a * x).boxminus(&(y * self.b))
     }
 
     /// `J_X = J_r⁻¹(r)`, `J_Y = −J_l⁻¹(r) Ad_{B⁻¹}`. Shared keys accumulate both paths.

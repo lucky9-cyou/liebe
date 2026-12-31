@@ -38,6 +38,7 @@ mod se_sync;
 mod shonan;
 mod trust_region;
 
+pub(crate) use eigen::binary_scale;
 pub use eigen::{Eigenpair, smallest_eigenpair, symmetric_eigen};
 pub use graph::{Edge, RotationGraph};
 pub use se_sync::{PoseCertificate, PoseGraph, SeSync, SeSyncError, SeSyncSolution};

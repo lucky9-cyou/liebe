@@ -12,18 +12,10 @@ use liebe::linalg::max_abs;
 /// # Panics
 /// If `a` contains fewer than `n²` entries.
 pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
-    // A binary scale protects squared norms even for subnormal matrices.
-    fn binary_scale(entries: &[f64]) -> f64 {
-        let exponent = entries
-            .iter()
-            .map(|x| x.to_bits() & f64::INFINITY.to_bits())
-            .fold(f64::MIN_POSITIVE.to_bits(), u64::max);
-        f64::from_bits(exponent)
-    }
     // Dividing all entries by the largest exponent would erase small
     // eigenvalues that are still representable in the original coordinates.
     let mut a = a[..n * n].to_vec();
-    let scale = binary_scale(&a);
+    let scale = binary_scale(a.iter().copied());
     let mut v: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n))).collect();
     for _ in 0..64 {
         // Subtracting diagonal energy from the total loses couplings below √ε.
@@ -47,7 +39,7 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
                 }
                 // The rotation that zeroes a_pq: t = tan φ, the smaller root of t² + 2τt − 1 = 0.
                 let (app, aqq) = (a[p * n + p], a[q * n + q]);
-                let pivot_scale = binary_scale(&[app, aqq, apq]);
+                let pivot_scale = binary_scale([app, aqq, apq]);
                 let tau = if app == aqq {
                     0.0
                 } else {
@@ -79,6 +71,16 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     let values = order.iter().map(|&i| a[i * n + i]).collect();
     let vectors = (0..n * n).map(|k| v[(k / n) * n + order[k % n]]).collect();
     (values, vectors)
+}
+
+/// Power of two near the largest absolute entry. The floor keeps the
+/// reciprocal finite even for a sequence of subnormal numbers.
+pub(crate) fn binary_scale(entries: impl IntoIterator<Item = f64>) -> f64 {
+    let exponent = entries
+        .into_iter()
+        .map(|x| x.to_bits() & f64::INFINITY.to_bits())
+        .fold(f64::MIN_POSITIVE.to_bits(), u64::max);
+    f64::from_bits(exponent)
 }
 
 /// The result of [`smallest_eigenpair`].
