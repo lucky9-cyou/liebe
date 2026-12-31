@@ -128,8 +128,10 @@ impl<S: Scalar> SevenSrs<S> {
     ///
     /// Pass [`Chain::limits`] to use a chain's limits. One admissible representative per
     /// branch is selected modulo full turns, including at a spherical singularity.
-    /// At very large stops a floating-point spacing larger than the phase
-    /// tolerance can leave a branch without a representable angle.
+    /// If the nearest turn misses the `64ε` phase budget, later turns can
+    /// still fit. At very large stops the entire interval may lack a
+    /// representable angle within budget. Phase comparisons at the threshold
+    /// depend on rounding in the trigonometric functions.
     /// A joint interval shorter than one full turn keeps distinct numerical
     /// bends near an extremum. A joint limit can distinguish them even if an
     /// unbounded solve would report a double root. Locking all three shoulder
@@ -170,6 +172,9 @@ impl<S: Scalar> SevenSrs<S> {
     /// single test per interval suffices, regardless of its width. A limiting
     /// double root contributes its own crossings when floating-point reach
     /// cannot distinguish it from the two regular branches.
+    /// At very large stops, gaps in representable joint phases can interrupt
+    /// a continuous interval between crossings. Check the desired swivel
+    /// with [`Self::solve_with_limits`] in that case.
     pub fn feasible_psi(
         &self,
         target: &Se3<S>,
@@ -711,14 +716,84 @@ impl<S: Scalar> Limit<S> {
         let turn = S::TWO * S::PI;
         let k = ((lo - theta) / turn).ceil();
         let lifted = near + sign * (theta - lo + turn * k);
-        // Correct a last-bit error in the lift. Once one ulp exceeds 2π
-        // either stop can be the only representable solution.
+        // Correct a last-bit error in the lift and check both closed stops.
         let gap = |q| wrap(theta - sign * principal(q));
         let corrected = lifted + sign * gap(lifted);
-        [near, lifted, corrected, far].into_iter().find(|&q| {
+        let fits = |&q: &S| {
             q.is_finite() && self.lo <= q && q <= self.hi && gap(q).abs() <= roundoff::<S>()
-        })
+        };
+        if let Some(q) = [near, lifted, corrected, far].into_iter().find(fits) {
+            return Some(q);
+        }
+        // A later turn can round closer to θ. Search only if the first
+        // turn was inside and the grid can actually lose that much phase.
+        let (lo, hi) = (sign * near, sign * far);
+        if sign * lifted < hi && lo * S::EPSILON > roundoff::<S>() {
+            return interior_turn(theta, lo, hi).map(|q| sign * q).filter(fits);
+        }
+        None
     }
+}
+
+/// Each interval between powers of two is a uniform grid, even when one
+/// grid step spans many turns. There are at most 1024 positive exponents.
+fn interior_turn<S: Scalar>(theta: S, mut lo: S, hi: S) -> Option<S> {
+    const EXPONENT: u64 = 0x7ff0_0000_0000_0000;
+    let hi = if hi.is_finite() { hi } else { S::MAX };
+    while lo < hi {
+        let base = S::lit(f64::from_bits(lo.to_f64().to_bits() & EXPONENT));
+        let end = hi.min(base * S::TWO);
+        if let Some(q) = grid_turn(theta, lo, end, base * S::EPSILON) {
+            return Some(q);
+        }
+        lo = end;
+    }
+    None
+}
+
+/// Find `q = lo + n·step` with phase θ by the Euclidean algorithm.
+///
+/// Two grid displacements advance the phase by +h and −H in the current
+/// direction. They start at one ulp and zero (a full turn in phase).
+/// Bracket θ with steps of +h. The first point past θ is the origin for
+/// the reverse search with displacement `previous + floor(H/h)·step`.
+/// This preserves the lattice and reduces the phase to `H mod h`.
+/// The steps grow at least as fast as Fibonacci numbers and there are
+/// at most 2⁵² grid gaps, so each grid needs at most 75 iterations.
+fn grid_turn<S: Scalar>(theta: S, mut q: S, hi: S, mut step: S) -> Option<S> {
+    let turn = S::TWO * S::PI;
+    let (mut previous, mut span) = (S::ZERO, turn);
+    let gap = |angle| wrap(theta - principal(angle));
+    let mut error = gap(q);
+    if error.abs() <= roundoff::<S>() {
+        return Some(q);
+    }
+    while step <= hi - q {
+        // Recompute both phases from exact grid displacements. Reusing
+        // rounded remainders would amplify error over many turns.
+        let phase = principal(step);
+        let directed = S::ONE.copysign(phase) * error;
+        let distance = if directed < S::ZERO { directed + turn } else { directed };
+        let count = (distance / phase.abs()).ceil();
+        let remaining = ((hi - q) / step).floor();
+        q += count.min(remaining) * step;
+        if gap(q - step).abs() <= roundoff::<S>() {
+            return Some(q - step);
+        }
+        error = gap(q);
+        if error.abs() <= roundoff::<S>() {
+            return Some(q);
+        }
+        if count > remaining {
+            break;
+        }
+        let next = previous + (span / phase.abs()).floor() * step;
+        if next <= step {
+            break;
+        }
+        (previous, step, span) = (step, next, phase.abs());
+    }
+    None
 }
 
 /// A spherical triple realizing `R(axis, ψ) home`.
@@ -882,7 +957,7 @@ impl<S: Scalar> Cuts<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, principal};
+    use super::{Limit, Scalar, principal};
     use crate::assert_close;
 
     #[test]
@@ -893,6 +968,47 @@ mod tests {
         let angle = limit.lift(-3.1).unwrap();
         assert_close!(principal(angle), -3.1, 64.0 * f64::EPSILON);
         assert!(limit.lo <= angle && angle <= limit.hi);
+    }
+
+    #[test]
+    fn an_interior_turn_can_fit_the_phase_budget_when_the_nearest_misses() {
+        fn check<S: Scalar>() {
+            // At both precisions the 52nd turn misses by more than 64ε,
+            // but the 53rd is representable within the same phase budget.
+            let limit = |lo, hi| Limit { lo: S::lit(lo), hi: S::lit(hi) };
+            assert_eq!(limit(326.0, 330.0).lift(S::HALF), None);
+            for (bounds, angle) in
+                [(limit(326.0, 337.0), S::HALF), (limit(-337.0, -326.0), -S::HALF)]
+            {
+                let lifted = bounds.lift(angle).unwrap();
+                assert!((S::lit(330.0)..=S::lit(337.0)).contains(&lifted.abs()));
+                assert_close!(
+                    principal(lifted).to_f64(),
+                    angle.to_f64(),
+                    64.0 * S::EPSILON.to_f64()
+                );
+            }
+        }
+        check::<f32>();
+        check::<f64>();
+    }
+
+    #[test]
+    fn known_phases_survive_every_spacing_above_the_roundoff_budget() {
+        fn check<S: Scalar>() {
+            let mut base = S::lit(128.0);
+            while base.is_finite() {
+                // Cross a grid boundary. The last interval has no upper stop.
+                let limit = Limit { lo: base * S::lit(0.99), hi: base * S::TWO };
+                let angle = principal(base * S::lit(1.37));
+                let q = limit.lift(angle).unwrap();
+                assert!(limit.lo <= q && q <= limit.hi);
+                assert_close!(principal(q).to_f64(), angle.to_f64(), 64.0 * S::EPSILON.to_f64());
+                base *= S::TWO;
+            }
+        }
+        check::<f32>();
+        check::<f64>();
     }
 
     #[test]

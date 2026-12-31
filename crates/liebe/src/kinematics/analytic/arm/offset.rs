@@ -88,6 +88,9 @@ impl<S: Scalar> SevenOffset<S> {
     ///
     /// Pass [`Chain::limits`] to use the chain's limits. The first six joints may
     /// shift by full turns. If the prescribed `q7` is out of bounds the set is empty.
+    /// At large stops the nearest turn can round outside the `64ε` phase
+    /// budget. Later turns are also searched, but the interval may contain
+    /// no representable angle within budget.
     /// A root just outside a stop can be recovered by fixing the joint to the
     /// stop and correcting the other axes once. All candidates must reproduce
     /// the target under forward kinematics of the original chain.

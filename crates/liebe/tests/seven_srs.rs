@@ -283,6 +283,26 @@ fn a_locked_straight_elbow_survives_roundoff_in_the_reach() {
 }
 
 #[test]
+fn widening_a_multi_turn_limit_preserves_an_interior_solution() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6, -0.5]);
+    let target = arm.forward(&q);
+    let psi = solver.psi(&q).unwrap();
+    let margin = Vector([0.1; 7]);
+    for stop in [332.0, 320.0] {
+        let (mut lo, mut hi) = (q - margin, q + margin);
+        lo[0] = stop;
+        hi[0] = 360.0;
+        let roots = solver.solve_with_limits(&target, psi, (lo, hi));
+        assert_eq!(roots.len(), 1, "stop = {stop}");
+        let joint = roots.get(0).unwrap();
+        assert!((0..7).all(|i| lo[i] <= joint[i] && joint[i] <= hi[i]));
+        assert_pose(&arm, target, joint);
+    }
+}
+
+#[test]
 fn a_large_limit_cannot_round_an_unrelated_angle_onto_the_bound() {
     let arm = arm7();
     let ik = SevenSrs::new(&arm).unwrap();
