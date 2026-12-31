@@ -1,6 +1,8 @@
 //! `liebe-core`: Layer 1 math kernel (design doc §3).
 //!
 //! - [`pga`]: plane-based 3D PGA `R(3,0,1)` — planes, lines, points, motors.
+//! - `cga` (feature `cga`, on by default): 3D conformal GA `R(4,1)` — spheres, circles, point
+//!   pairs, inversions, similarity versors.
 //! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
 //! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
 //! - [`frames`]: zero-cost compile-time coordinate frames; `FrameTree` with feature `alloc`.
@@ -21,6 +23,8 @@ extern crate alloc;
 
 #[cfg(feature = "alloc")]
 pub mod batch;
+#[cfg(feature = "cga")]
+pub mod cga;
 pub mod frames;
 pub mod lie;
 pub mod linalg;
