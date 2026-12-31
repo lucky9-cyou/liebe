@@ -86,11 +86,11 @@ proptest! {
         assert_close(ours, widen((quat(a32) * GVec3::from_array(v32)).to_array()), ulps32(16.0));
     }
 
-    /// f32 `matrix()` and `from_matrix` agree with glam's `Mat3::from_quat` / `Quat::from_mat3`.
+    /// f32 `to_matrix()` and `from_matrix` agree with glam's `Mat3::from_quat` / `Quat::from_mat3`.
     #[test]
     fn matrix_roundtrip_f32(q in quaternion()) {
         let q32 = narrow(q);
-        let ours = So3::<f32>::from_quaternion(q32).matrix();
+        let ours = So3::<f32>::from_quaternion(q32).to_matrix();
         let theirs = GMat3::from_quat(quat(q32));
         let theirs = Matrix::from_fn(|i, j| theirs.col(j)[i]);
         assert_close(widen(flat32(&ours)), widen(flat32(&theirs)), ulps32(8.0));

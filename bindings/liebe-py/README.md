@@ -26,7 +26,7 @@ loss.backward()                                  # gradients from the Rust VJPs
 | Rotation | `[..., 4]` | quaternion `[w, x, y, z]`, normalized on input |
 | Rotation vector | `[..., 3]` | `ω = θ·axis` |
 | Rigid motion | `[..., 7]` | `[w, x, y, z, tx, ty, tz]`, `p ↦ Rp + t` (`sim3` without the scale) |
-| Homogeneous matrix | `[..., 4, 4]` | `[[R, t], [0, 1]]`, row-major |
+| Homogeneous matrix | `[..., 4, 4]` | `se3.to_matrix` gives `[[R, t], [0, 1]]` and `sim3.to_matrix` gives `[[sR, t], [0, 1]]`, row-major |
 | Similarity | `[..., 8]` | `[w, x, y, z, tx, ty, tz, s]`, `p ↦ sRp + t`, `s > 0` |
 | `sim3` tangent | `[..., 7]` | `[v; ω; σ]`, `σ = ln s` |
 | Matrix | `[..., 3, 3]` | row-major |

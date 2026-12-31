@@ -15,11 +15,20 @@ use core::ops::Mul;
 use crate::Scalar;
 use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
-use crate::se3::Se3;
+use crate::se3::{Se3, homogeneous};
 use crate::series::sim3_w;
 use crate::so3::So3;
 
-/// A similarity transform. Invariant: `scale > 0`.
+/// A similarity transform `p ↦ sRp + t` with `s > 0`.
+///
+/// ```
+/// use liebe_core::{Sim3, So3, Vec3, Vector};
+///
+/// let g = Sim3::new(So3::IDENTITY, Vec3::new(3.0, 0.0, 0.0), 2.0);
+/// let m = g.to_matrix();
+/// assert_eq!(m * Vector([1.0, 0.0, 0.0, 1.0]), Vector([5.0, 0.0, 0.0, 1.0]));
+/// assert_eq!(m * Vector([1.0, 0.0, 0.0, 0.0]), Vector([2.0, 0.0, 0.0, 0.0]));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sim3<S: Scalar> {
     rotation: So3<S>,
@@ -90,6 +99,12 @@ impl<S: Scalar> Sim3<S> {
         self.scale
     }
 
+    /// The homogeneous matrix `[[sR, t], [0, 1]]`.
+    #[inline]
+    pub fn to_matrix(&self) -> Matrix<S, 4, 4> {
+        homogeneous(self.rotation.to_matrix() * self.scale, self.translation)
+    }
+
     /// The rigid part `p ↦ Rp + t`, dropping the scale.
     #[inline]
     pub fn project_se3(&self) -> Se3<S> {
@@ -130,7 +145,7 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
     /// `Ad = [[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`.
     #[inline]
     fn adjoint(&self) -> Matrix<S, 7, 7> {
-        let r = self.rotation.matrix();
+        let r = self.rotation.to_matrix();
         let t = self.translation;
         let mut ad = Matrix::zeros();
         ad.set_block(0, 0, &(r * self.scale));
@@ -151,7 +166,7 @@ impl<S: Scalar> LieJacobian<7> for Sim3<S> {
     /// back with the exact identity `J_l(2ζ) = ½ (I + Ad(exp ζ)) J_l(ζ)` has no such cancellation.
     #[inline]
     fn left_jacobian(zeta: Vector<S, 7>) -> Matrix<S, 7, 7> {
-        Blocks::left_jacobian(zeta).matrix()
+        Blocks::left_jacobian(zeta).to_matrix()
     }
 
     /// `J_l⁻¹(ζ) = [[W⁻¹, −W⁻¹ Q J⁻¹, −W⁻¹ c], [0, J⁻¹, 0], [0, 0, 1]]`, for rotation angle `< 2π`.
@@ -160,7 +175,7 @@ impl<S: Scalar> LieJacobian<7> for Sim3<S> {
         let (_, omega, _) = split(zeta);
         let Blocks { w, q, c, .. } = Blocks::left_jacobian(zeta);
         let (w_inv, j_inv) = (inverse(&w), So3::left_jacobian_inv(omega));
-        Blocks { w: w_inv, q: -(w_inv * q * j_inv), c: -(w_inv * c), j: j_inv }.matrix()
+        Blocks { w: w_inv, q: -(w_inv * q * j_inv), c: -(w_inv * c), j: j_inv }.to_matrix()
     }
 }
 
@@ -213,7 +228,7 @@ impl<S: Scalar> Blocks<S> {
     /// `½ (I + Ad(g)) H` with `Ad(g) = [[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`.
     #[inline]
     fn doubled(&self, g: &Sim3<S>) -> Self {
-        let r = g.rotation.matrix();
+        let r = g.rotation.to_matrix();
         let (sr, t) = (r * g.scale, g.translation);
         let half = |m: Mat3<S>| m * S::HALF;
         Self {
@@ -226,7 +241,7 @@ impl<S: Scalar> Blocks<S> {
 
     /// The full `7 × 7` matrix.
     #[inline]
-    fn matrix(&self) -> Matrix<S, 7, 7> {
+    fn to_matrix(self) -> Matrix<S, 7, 7> {
         let mut m = Matrix::zeros();
         m.set_block(0, 0, &self.w);
         m.set_block(0, 3, &self.q);

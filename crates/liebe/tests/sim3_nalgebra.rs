@@ -96,7 +96,7 @@ proptest! {
         let s = g.scale();
         let norm = 1.0 + zeta[6].abs() + Vector([zeta[3], zeta[4], zeta[5]]).norm();
         let tol = ulps(16.0) * norm;
-        assert_close(flat(&(g.rotation().matrix() * s)), flat(&s_r), tol * s.max(1.0));
+        assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * s.max(1.0));
         let v_norm = Vector([zeta[0], zeta[1], zeta[2]]).norm();
         assert_relative(g.translation(), t, v_norm * s.max(1.0), tol);
     }

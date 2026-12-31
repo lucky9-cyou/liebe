@@ -13,6 +13,16 @@ use crate::series::{
 };
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
+///
+/// ```
+/// use liebe_core::{So3, Vec3};
+///
+/// let half_turn = So3::from_quaternion([0.0, 0.0, 0.0, 1.0]);
+/// let r = half_turn.to_matrix();
+/// let x = Vec3::new(1.0, 0.0, 0.0);
+/// assert_eq!(r * x, -x);
+/// assert_eq!(So3::from_matrix(&r) * x, -x);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 #[repr(transparent)]
@@ -76,7 +86,13 @@ impl<S: Scalar> So3<S> {
 
     /// The rotation with matrix `r`, by Shepperd's method.
     ///
-    /// `r` must be a rotation matrix up to rounding; project arbitrary matrices with `Rot9D`.
+    /// `r` must be a rotation matrix up to rounding. Project arbitrary matrices
+    /// with [`crate::rot::Rot9D`].
+    ///
+    /// # Panics
+    ///
+    /// A non-finite matrix can trigger the debug assertion in [`So3::from_quaternion`].
+    /// Release builds skip this check.
     pub fn from_matrix(r: &Mat3<S>) -> Self {
         let [[m00, m01, m02], [m10, m11, m12], [m20, m21, m22]] = r.0;
         let trace = m00 + m11 + m22;
@@ -104,7 +120,7 @@ impl<S: Scalar> So3<S> {
     /// Products are taken against the doubled components `2x, 2y, 2z`, so no entry needs
     /// its own factor of two.
     #[inline]
-    pub fn matrix(&self) -> Mat3<S> {
+    pub fn to_matrix(&self) -> Mat3<S> {
         let [w, x, y, z] = self.q;
         let [x2, y2, z2] = [x + x, y + y, z + z];
         let (xx, yy, zz) = (x * x2, y * y2, z * z2);
@@ -179,7 +195,7 @@ impl<S: Scalar> LieGroup<3> for So3<S> {
     /// `Ad_R = R`.
     #[inline]
     fn adjoint(&self) -> Mat3<S> {
-        self.matrix()
+        self.to_matrix()
     }
 }
 

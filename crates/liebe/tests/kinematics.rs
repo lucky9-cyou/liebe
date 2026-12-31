@@ -94,7 +94,7 @@ fn check_jacobians<const N: usize>(chain: &Chain<f64, N>, q: &Vector<f64, N>) {
     assert!(max_abs(k.body_jacobian - numeric_jacobian(chain, q, true)) < 1e-8);
     assert!(max_abs(k.space_jacobian - numeric_jacobian(chain, q, false)) < 1e-8);
     assert!(max_abs(k.pose.adjoint() * k.body_jacobian - k.space_jacobian) < 1e-12);
-    assert!(max_abs(k.pose.matrix() - chain.forward(q).matrix()) < 1e-14);
+    assert!(max_abs(k.pose.to_matrix() - chain.forward(q).to_matrix()) < 1e-14);
 }
 
 proptest! {
@@ -105,9 +105,9 @@ proptest! {
             .screws()
             .iter()
             .zip(q.iter())
-            .fold(Matrix::identity(), |m, (s, &qi)| m * Se3::exp(s.0 * qi).matrix());
-        let expected = product * chain.home().matrix();
-        prop_assert!(max_abs(chain.forward(&q).matrix() - expected) < 1e-13);
+            .fold(Matrix::identity(), |m, (s, &qi)| m * Se3::exp(s.0 * qi).to_matrix());
+        let expected = product * chain.home().to_matrix();
+        prop_assert!(max_abs(chain.forward(&q).to_matrix() - expected) < 1e-13);
     }
 
     #[test]
@@ -185,7 +185,7 @@ proptest! {
         let poses = tree.forward(&qt);
         let first = Chain::new([s[0], s[1], s[2], s[3]], chain.home());
         let second = Chain::new([s[0], s[4], s[5], s[6]], chain.home());
-        let close = |a: Se3<f64>, b: Se3<f64>| max_abs(a.matrix() - b.matrix()) < 1e-13;
+        let close = |a: Se3<f64>, b: Se3<f64>| max_abs(a.to_matrix() - b.to_matrix()) < 1e-13;
         prop_assert!(close(poses[tip.0], first.forward(&Vector([q[0], q[1], q[2], q[3]]))));
         prop_assert!(close(poses[other.0], second.forward(&Vector([q[0], q[4], q[5], q[6]]))));
         prop_assert_eq!(tree.parent(tip), Some(JointId(2)));

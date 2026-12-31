@@ -456,7 +456,7 @@ struct Placement<S: Scalar> {
 impl<S: Scalar> From<Se3<S>> for Placement<S> {
     #[inline]
     fn from(pose: Se3<S>) -> Self {
-        Self { rotation: pose.rotation().matrix(), translation: pose.translation() }
+        Self { rotation: pose.rotation().to_matrix(), translation: pose.translation() }
     }
 }
 

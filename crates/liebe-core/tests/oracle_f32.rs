@@ -134,7 +134,7 @@ fn reflections_match_the_oracle_in_f32() {
 fn groups_match_the_oracle_in_f32() {
     for_each_case("so3", |c| {
         let (a, b) = (rotation(c.input_f32("a")), rotation(c.input_f32("b")));
-        c.check_f32::<9>("a_matrix", flatten(&a.matrix()), NORMALIZED);
+        c.check_f32::<9>("a_matrix", flatten(&a.to_matrix()), NORMALIZED);
         c.check_f32("a_times_b", (a * b).quaternion(), NORMALIZED);
         c.check_f32("a_times_vector", (a * vec3(c.input_f32("vector"))).0, NORMALIZED);
     });

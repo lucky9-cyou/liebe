@@ -221,7 +221,7 @@ impl<S: Scalar> Factor<S, 3> for Accelerometer<S> {
         let to_body = linear.pose.inverse();
         let weights = w.weights().acceleration;
         let force = to_body * (w.combine(x, weights) - self.gravity);
-        let to_body = to_body.matrix();
+        let to_body = to_body.to_matrix();
         for k in 0..4 {
             j.set(w.rotations[k], self.sqrt_information * force.skew() * linear.jacobians[k]);
             j.set(w.positions[k], self.sqrt_information * to_body * weights[k]);

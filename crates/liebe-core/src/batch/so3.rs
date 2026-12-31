@@ -98,7 +98,7 @@ impl<S: BatchScalar> MulAssign<&So3Batch<S>> for So3Batch<S> {
 impl<S: BatchScalar> Vec3Batch<S> {
     /// `vᵢ ← R vᵢ` for one rotation, through its matrix (a few ulp from `r * vᵢ`).
     pub fn rotate(&mut self, r: &So3<S>) {
-        run(&Transform(r.matrix(), [S::ZERO; 3]), self.0.slices_mut(), []);
+        run(&Transform(r.to_matrix(), [S::ZERO; 3]), self.0.slices_mut(), []);
     }
 
     /// `vᵢ ← Rᵢ vᵢ`, bit for bit `rᵢ * vᵢ`.

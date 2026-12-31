@@ -24,7 +24,7 @@ proptest! {
     #[test]
     fn exp_matches_the_matrix_exponential(omega in rotation_vector()) {
         let reference = mat(&hat(&na_vec(omega)).exp());
-        assert_close(flat(&So3::exp(omega).matrix()), flat(&reference), ulps(32.0));
+        assert_close(flat(&So3::exp(omega).to_matrix()), flat(&reference), ulps(32.0));
     }
 
     /// `log` agrees with nalgebra's `scaled_axis` (atan2-based, like liebe) off the half turn.
@@ -71,11 +71,11 @@ proptest! {
         assert_close(error, [0.0; 3], ulps(16.0));
     }
 
-    /// `matrix()` agrees with nalgebra's `to_rotation_matrix`.
+    /// `to_matrix()` agrees with nalgebra's `to_rotation_matrix`.
     #[test]
     fn matrix_matches_rotation3(q in quaternion()) {
         let reference = mat(unit_quaternion(q).to_rotation_matrix().matrix());
-        assert_close(flat(&So3::from_quaternion(q).matrix()), flat(&reference), ulps(8.0));
+        assert_close(flat(&So3::from_quaternion(q).to_matrix()), flat(&reference), ulps(8.0));
     }
 
     /// Shepperd's `from_matrix` agrees with nalgebra's `from_rotation_matrix`.
@@ -116,6 +116,6 @@ fn half_turns_about_coordinate_axes() {
     for k in 0..3 {
         let omega = Vector::unit(k) * core::f64::consts::PI;
         let reference = mat(&hat(&na_vec(omega)).exp());
-        assert_close(flat(&So3::exp(omega).matrix()), flat(&reference), ulps(32.0));
+        assert_close(flat(&So3::exp(omega).to_matrix()), flat(&reference), ulps(32.0));
     }
 }

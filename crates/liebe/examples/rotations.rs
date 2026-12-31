@@ -25,7 +25,7 @@ fn exp_log_through_the_half_turn() {
         let omega = r.log();
         let theta = omega.norm();
         let axis = if theta > 0.0 { omega * (1.0 / theta) } else { omega };
-        let roundtrip = (So3::exp(omega).matrix() - r.matrix()).max_abs();
+        let roundtrip = (So3::exp(omega).to_matrix() - r.to_matrix()).max_abs();
         println!("  {angle:>14.10}  {theta:>14.10}  {}  {roundtrip:>9.1e}", vec3(axis));
     }
 }
@@ -50,7 +50,7 @@ fn jacobians() {
 /// Networks regress 6 or 9 unconstrained numbers; both project continuously onto `SO(3)`.
 fn learning_representations() {
     println!("\nRot6D / Rot9D");
-    let target = So3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0), 2.5).matrix();
+    let target = So3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0), 2.5).to_matrix();
 
     let noisy = Rot6D::from_matrix(&target).0 + Vector([0.05, -0.02, 0.01, 0.03, 0.04, -0.06]);
     let r6 = Rot6D(noisy).to_matrix();

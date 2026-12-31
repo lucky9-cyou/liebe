@@ -17,7 +17,21 @@ use crate::so3::So3;
 /// A rigid motion `p ↦ R p + t`. Invariant: the motor satisfies the Study condition.
 ///
 /// Products are branch-free and do not renormalize. Rounding drifts off the Study condition
-/// by about `ε` per product; after long chains (say `10⁴` products) call [`Se3::normalized`].
+/// by about `ε` per product. After long chains (say `10⁴` products) call [`Se3::normalized`].
+///
+/// ```
+/// use liebe_core::{Matrix, Se3, Vec3};
+///
+/// let m = Matrix([
+///     [0.0, -1.0, 0.0, 1.0],
+///     [1.0,  0.0, 0.0, 2.0],
+///     [0.0,  0.0, 1.0, 3.0],
+///     [0.0,  0.0, 0.0, 1.0],
+/// ]);
+/// let g = Se3::from_matrix(&m);
+/// assert!((g.to_matrix() - m).max_abs() < 1e-15);
+/// assert!((g * Vec3::unit(0) - Vec3::new(1.0, 3.0, 3.0)).norm() < 2e-15);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
 pub struct Se3<S: Scalar>(Motor<S>);
@@ -89,14 +103,22 @@ impl<S: Scalar> Se3<S> {
 
     /// The homogeneous matrix `[[R, t], [0, 1]]`.
     #[inline]
-    pub fn matrix(&self) -> Matrix<S, 4, 4> {
-        let (r, t) = (self.rotation().matrix(), self.translation());
-        Matrix::from_fn(|i, j| match (i, j) {
-            (3, 3) => S::ONE,
-            (3, _) => S::ZERO,
-            (_, 3) => t[i],
-            _ => r[i][j],
-        })
+    pub fn to_matrix(&self) -> Matrix<S, 4, 4> {
+        homogeneous(self.rotation().to_matrix(), self.translation())
+    }
+
+    /// The rigid motion `p ↦ Rp + t` from the top three rows of `[[R, t], [0, 1]]`.
+    ///
+    /// The last row is ignored. As for [`So3::from_matrix`], the upper-left block must
+    /// already be a rotation up to rounding. Project a noisy block with [`crate::rot::Rot9D`].
+    ///
+    /// # Panics
+    ///
+    /// A non-finite rotation block can trigger a debug assertion in [`So3::from_matrix`].
+    /// Release builds skip this check.
+    #[inline]
+    pub fn from_matrix(m: &Matrix<S, 4, 4>) -> Self {
+        Self::new(So3::from_matrix(&m.block(0, 0)), m.column(3).segment(0))
     }
 
     /// Projects back onto the Study quadric, removing accumulated rounding drift.
@@ -130,7 +152,7 @@ impl<S: Scalar> LieGroup<6> for Se3<S> {
     /// `Ad = [[R, [t]×R], [0, R]]` on `[v; ω]`.
     #[inline]
     fn adjoint(&self) -> Matrix<S, 6, 6> {
-        let r = self.rotation().matrix();
+        let r = self.rotation().to_matrix();
         block_upper_triangular(&r, &(self.translation().skew() * r))
     }
 }
@@ -206,6 +228,17 @@ impl<S: Scalar> From<Se3<S>> for Sim3<S> {
     fn from(g: Se3<S>) -> Self {
         Sim3::new(g.rotation(), g.translation(), S::ONE)
     }
+}
+
+/// Homogeneous matrix `[[A, t], [0, 1]]` of the affine map `p ↦ A p + t`.
+#[inline]
+pub(crate) fn homogeneous<S: Scalar>(a: Mat3<S>, t: Vec3<S>) -> Matrix<S, 4, 4> {
+    Matrix::from_fn(|i, j| match (i, j) {
+        (3, 3) => S::ONE,
+        (3, _) => S::ZERO,
+        (_, 3) => t[i],
+        _ => a[i][j],
+    })
 }
 
 /// Barfoot's `Q(v, ω)` with `V = [v]×`, `W = [ω]×`:

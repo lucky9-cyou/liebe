@@ -145,7 +145,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         assert_eq!(initial.len(), graph.len(), "one rotation per node");
         let laplacian = graph.laplacian();
         let stop = self.stopping(graph);
-        let mut z = Lifted::from_rotations(&initial.iter().map(So3::matrix).collect::<Vec<_>>());
+        let mut z = Lifted::from_rotations(&initial.iter().map(So3::to_matrix).collect::<Vec<_>>());
         let mut levels = Vec::new();
         loop {
             let minimum = trust_region::minimize(&laplacian, z, &stop);
@@ -190,7 +190,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
     /// If `rotations.len() != graph.len()`.
     pub fn certify(&mut self, graph: &RotationGraph, rotations: &[So3<f64>]) -> Certificate {
         assert_eq!(rotations.len(), graph.len(), "one rotation per node");
-        let z = Lifted::from_rotations(&rotations.iter().map(So3::matrix).collect::<Vec<_>>());
+        let z = Lifted::from_rotations(&rotations.iter().map(So3::to_matrix).collect::<Vec<_>>());
         self.certify_lifted(graph, &graph.laplacian(), &z).0
     }
 
@@ -246,7 +246,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         }
         for e in graph.edges() {
             // L_from,to = −κ R̃; keep the block at or above the diagonal.
-            let block = e.rotation.matrix() * -e.weight;
+            let block = e.rotation.to_matrix() * -e.weight;
             let (row, col, block) = if e.from < e.to {
                 (e.from, e.to, block)
             } else {

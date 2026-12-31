@@ -78,7 +78,7 @@ impl RotationGraph {
         self.edges
             .iter()
             .map(|e| {
-                let d = (rotations[e.from] * e.rotation).matrix() - rotations[e.to].matrix();
+                let d = (rotations[e.from] * e.rotation).to_matrix() - rotations[e.to].to_matrix();
                 e.weight * d.iter().flatten().map(|x| x * x).sum::<f64>()
             })
             .sum()
@@ -130,7 +130,7 @@ impl RotationGraph {
             iterations: 1000,
             inner_iterations: 1000,
         };
-        let z = Lifted::from_rotations(&initial.iter().map(So3::matrix).collect::<Vec<_>>());
+        let z = Lifted::from_rotations(&initial.iter().map(So3::to_matrix).collect::<Vec<_>>());
         let minimum = trust_region::minimize(&self.laplacian(), z, &stop);
         anchored(
             &(0..self.len)
@@ -142,7 +142,7 @@ impl RotationGraph {
     pub(crate) fn laplacian(&self) -> Connection {
         Connection::new(
             self.len,
-            self.edges.iter().map(|e| (e.from, e.to, e.rotation.matrix(), e.weight)),
+            self.edges.iter().map(|e| (e.from, e.to, e.rotation.to_matrix(), e.weight)),
         )
     }
 

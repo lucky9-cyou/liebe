@@ -38,6 +38,11 @@ def act(g: ArrayLike, p: ArrayLike) -> Floats:
     return call(_liebe.sim3_act, (_checked(g), 1), (p, 1))
 
 
+def to_matrix(g: ArrayLike) -> Floats:
+    """``[..., 8]`` similarities → ``[..., 4, 4]`` matrices ``[[sR, t], [0, 1]]``."""
+    return call(_liebe.sim3_to_matrix, (_checked(g), 1))
+
+
 def from_parts(q: ArrayLike, t: ArrayLike, s: ArrayLike) -> Floats:
     """Packs quaternions ``[..., 4]``, translations ``[..., 3]`` and scales ``[...]``."""
     q, t, s = np.asarray(q), np.asarray(t), np.asarray(s)[..., None]

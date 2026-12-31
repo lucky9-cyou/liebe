@@ -158,9 +158,9 @@ fn so3_matches_the_oracle() {
     for_each_case("so3", |c| {
         let (a, b) = (rotation(c.input("a")), rotation(c.input("b")));
         c.check("a_unit", a.quaternion(), NORMALIZED);
-        c.check("a_matrix", mat3_array(&a.matrix()), NORMALIZED);
+        c.check("a_matrix", mat3_array(&a.to_matrix()), NORMALIZED);
         c.check("a_times_b", (a * b).quaternion(), NORMALIZED);
-        c.check("a_times_b_matrix", mat3_array(&(a * b).matrix()), NORMALIZED);
+        c.check("a_times_b_matrix", mat3_array(&(a * b).to_matrix()), NORMALIZED);
         c.check("a_times_vector", (a * vec3(c.input("vector"))).0, NORMALIZED);
     });
 }
@@ -178,12 +178,12 @@ fn sim3_matches_the_oracle() {
     for_each_case("sim3", |c| {
         let (a, b) = (sim3(c, "a"), sim3(c, "b"));
         let ab = a * b;
-        c.check("ab_rotation", mat3_array(&ab.rotation().matrix()), NORMALIZED);
+        c.check("ab_rotation", mat3_array(&ab.rotation().to_matrix()), NORMALIZED);
         c.check("ab_translation", ab.translation().0, NORMALIZED);
         c.check("ab_scale", [ab.scale()], EXACT);
         c.check("a_point", (a * vec3(c.input("point"))).0, NORMALIZED);
         let inverse = a.inverse();
-        c.check("a_inverse_rotation", mat3_array(&inverse.rotation().matrix()), NORMALIZED);
+        c.check("a_inverse_rotation", mat3_array(&inverse.rotation().to_matrix()), NORMALIZED);
         c.check("a_inverse_translation", inverse.translation().0, NORMALIZED);
         c.check("a_inverse_scale", [inverse.scale()], 1.0);
     });

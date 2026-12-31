@@ -68,7 +68,7 @@ kernels! {
     /// `[..., 3, 3]` rotation matrices → `[..., 4]` quaternions (Shepperd).
     fn so3_from_matrix(r): (MAT3, QUAT) => |r| So3::from_matrix(&mat3(r)).quaternion();
     /// `[..., 4]` quaternions → `[..., 3, 3]` rotation matrices.
-    fn so3_to_matrix(q): (QUAT, MAT3) => |q| flat(so3(q).matrix());
+    fn so3_to_matrix(q): (QUAT, MAT3) => |q| flat(so3(q).to_matrix());
     /// Left Jacobian `J_l(ω)`, `[..., 3]` → `[..., 3, 3]`.
     fn so3_left_jacobian(omega): (VEC3, MAT3) => |w| flat(So3::left_jacobian(Vector(w)));
     /// Inverse left Jacobian `J_l⁻¹(ω)`, `[..., 3]` → `[..., 3, 3]`.
@@ -89,9 +89,9 @@ kernels! {
     /// Applies `[..., 7]` rigid motions to `[..., 3]` points: `p ↦ Rp + t`.
     fn se3_act(g, p): (SE3, VEC3, VEC3) => |g, p| (se3(g) * Vector(p)).0;
     /// `[..., 7]` rigid motions → `[..., 4, 4]` homogeneous matrices `[[R, t], [0, 1]]`.
-    fn se3_to_matrix(g): (SE3, MAT4) => |g| flat4(se3(g).matrix());
+    fn se3_to_matrix(g): (SE3, MAT4) => |g| flat4(se3(g).to_matrix());
     /// `[..., 4, 4]` homogeneous matrices → `[..., 7]` rigid motions (the rotation block via Shepperd).
-    fn se3_from_matrix(m): (MAT4, SE3) => |m| from_se3(se3_of_matrix(m));
+    fn se3_from_matrix(m): (MAT4, SE3) => |m| from_se3(Se3::from_matrix(&mat4(m)));
     /// `[..., 7]` rigid motions → `[..., 8]` unit motors.
     fn se3_to_motor(g): (SE3, MOTOR) => |g| se3(g).motor().to_array();
     /// `[..., 8]` motors → `[..., 7]` rigid motions, after the Study projection.
@@ -117,6 +117,8 @@ kernels! {
     fn sim3_inverse(g): (SIM3, SIM3) => |g| from_sim3(sim3(g).inverse());
     /// Applies `[..., 8]` similarities to `[..., 3]` points: `p ↦ sRp + t`.
     fn sim3_act(g, p): (SIM3, VEC3, VEC3) => |g, p| (sim3(g) * Vector(p)).0;
+    /// `[..., 8]` similarities → `[..., 4, 4]` homogeneous matrices `[[sR, t], [0, 1]]`.
+    fn sim3_to_matrix(g): (SIM3, MAT4) => |g| flat4(sim3(g).to_matrix());
 
     /// Gram–Schmidt `[..., 6]` → `[..., 3, 3]` rotation matrices.
     fn rot6d_to_matrix(a): (VEC6, MAT3) => |a| flat(Rot6D(Vector(a)).to_matrix());
@@ -219,13 +221,6 @@ fn from_se3<S: Scalar>(g: Se3<S>) -> [S; 7] {
     [w, x, y, z, tx, ty, tz]
 }
 
-/// A row-major homogeneous `[[R, t], [0, 1]]` as a rigid motion; `R` must be a rotation.
-#[inline(always)]
-fn se3_of_matrix<S: Scalar>(m: [S; 16]) -> Se3<S> {
-    let rotation = So3::from_matrix(&Matrix::from_fn(|i, j| m[4 * i + j]));
-    Se3::new(rotation, Vector([m[3], m[7], m[11]]))
-}
-
 /// `[w, x, y, z, tx, ty, tz, s]` as a similarity.
 #[inline(always)]
 fn sim3<S: Scalar>([w, x, y, z, tx, ty, tz, s]: [S; 8]) -> Sim3<S> {
@@ -254,6 +249,12 @@ fn line<S: Scalar>(coordinates: [S; 6]) -> Line<S> {
 #[inline(always)]
 fn mat3<S: Scalar>(a: [S; 9]) -> Mat3<S> {
     Matrix::from_fn(|i, j| a[3 * i + j])
+}
+
+/// A row-major homogeneous matrix.
+#[inline(always)]
+fn mat4<S: Scalar>(a: [S; 16]) -> Matrix<S, 4, 4> {
+    Matrix::from_fn(|i, j| a[4 * i + j])
 }
 
 /// A 3 × 3 matrix as a row-major block.

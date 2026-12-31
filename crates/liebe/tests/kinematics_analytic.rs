@@ -30,7 +30,7 @@ fn same_joints(a: &Vector<f64, 6>, b: &Vector<f64, 6>, tol: f64) -> bool {
 }
 
 fn pose_gap(a: &Se3<f64>, b: &Se3<f64>) -> f64 {
-    (a.matrix() - b.matrix()).max_abs()
+    (a.to_matrix() - b.to_matrix()).max_abs()
 }
 
 /// The UR5 in its zero configuration (Lynch & Park, *Modern Robotics*, Example 4.5).
@@ -274,7 +274,7 @@ fn f32_solutions_reproduce_the_pose() {
         Screw(Vector::from_fn(|i| v[i] as f32))
     };
     let chain = ur5();
-    let home = chain.home().matrix();
+    let home = chain.home().to_matrix();
     let rotation = So3::from_matrix(&Matrix::from_fn(|i, j| home[i][j] as f32));
     let translation = Vec3::new(home[0][3] as f32, home[1][3] as f32, home[2][3] as f32);
     let chain32 = Chain::new(chain.screws().map(|s| cast(&s)), Se3::new(rotation, translation));
@@ -283,7 +283,7 @@ fn f32_solutions_reproduce_the_pose() {
     let solutions = ThreeParallel::new(&chain32).unwrap().solve(&target);
     assert_eq!(solutions.len(), 8);
     for s in solutions.iter() {
-        assert!((chain32.forward(&s).matrix() - target.matrix()).max_abs() < 2e-4);
+        assert!((chain32.forward(&s).to_matrix() - target.to_matrix()).max_abs() < 2e-4);
     }
 }
 

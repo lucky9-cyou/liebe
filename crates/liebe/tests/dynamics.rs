@@ -91,7 +91,7 @@ fn lgvi_solves_its_implicit_equation() {
     let step = Lgvi::default().step(&body, &Free, &state, h);
     assert!(step.converged() && step.iterations <= 6, "{} iterations", step.iterations);
 
-    let f = (state.attitude.inverse() * step.state.attitude).matrix();
+    let f = (state.attitude.inverse() * step.state.attitude).to_matrix();
     let j = body.inertia();
     let j_d = Mat3::identity() * (0.5 * j.trace()) - j;
     let lhs = (f * j_d - j_d * f.transpose()).vee();

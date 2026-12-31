@@ -111,6 +111,6 @@ pub fn chordal_mean<S: Scalar>(
     let sum = rotations
         .iter()
         .enumerate()
-        .fold(Mat3::zeros(), |acc, (i, r)| acc + r.matrix() * weight(weights, i));
+        .fold(Mat3::zeros(), |acc, (i, r)| acc + r.to_matrix() * weight(weights, i));
     best_rotation(&sum).map(|(rotation, _)| rotation)
 }

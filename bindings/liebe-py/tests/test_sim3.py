@@ -28,6 +28,18 @@ def test_act_is_scaled_rotation_plus_translation(rng):
     assert np.allclose(sim3.act(g, p), s * so3.act(sim3.rotation(g), p) + t, atol=1e-12)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_to_matrix_scales_only_the_rotation(rng, dtype):
+    g = random_sim3(rng, 24).astype(dtype).reshape(4, 6, 8)[:, ::2]
+    m = sim3.to_matrix(g)
+    assert m.dtype == dtype
+    assert m.shape == (4, 3, 4, 4)
+    expected = sim3.scale(g)[..., None, None] * so3.to_matrix(sim3.rotation(g))
+    np.testing.assert_array_equal(m[..., :3, :3], expected)
+    np.testing.assert_array_equal(m[..., :3, 3], sim3.translation(g))
+    np.testing.assert_array_equal(m[..., 3, :], np.broadcast_to([0, 0, 0, 1], (4, 3, 4)))
+
+
 def test_compose_is_the_action_homomorphism(rng):
     a, b, p = random_sim3(rng, 64), random_sim3(rng, 64), rng.normal(size=(64, 3))
     assert np.allclose(sim3.act(sim3.compose(a, b), p), sim3.act(a, sim3.act(b, p)), atol=1e-10)
@@ -50,3 +62,5 @@ def test_nonpositive_scale_is_rejected(scale):
     g = np.array([1.0, 0, 0, 0, 0, 0, 0, scale])
     with pytest.raises(ValueError, match="scale"):
         sim3.log(g)
+    with pytest.raises(ValueError, match="scale"):
+        sim3.to_matrix(g)

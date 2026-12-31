@@ -121,7 +121,7 @@ impl<S: Scalar> SpatialInertia<S> {
     /// Equals `Ad_{T_ba}ᵀ G Ad_{T_ba}`, so kinetic energy is unchanged:
     /// `m' = m`, `h' = R h + m p`, `I_o' = R I_o Rᵀ − [p]×[R h]× − [R h]×[p]× − m [p]×²`.
     pub fn transported(&self, pose: &Se3<S>) -> Self {
-        self.transported_by(&pose.rotation().matrix(), &pose.translation())
+        self.transported_by(&pose.rotation().to_matrix(), &pose.translation())
     }
 
     /// [`transported`](Self::transported) by `T_ab = (R, p)` given as a rotation matrix.

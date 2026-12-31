@@ -79,30 +79,30 @@ proptest! {
 
     #[test]
     fn action_matches_matrix(r in any_rotation(), v in common::any_vector::<3>(10.0)) {
-        assert_close!(r * v, r.matrix() * v, 1e-13);
+        assert_close!(r * v, r.to_matrix() * v, 1e-13);
     }
 
     #[test]
     fn product_matches_matrix_product(a in any_rotation(), b in any_rotation()) {
-        assert_close!((a * b).matrix(), a.matrix() * b.matrix(), 1e-14);
+        assert_close!((a * b).to_matrix(), a.to_matrix() * b.to_matrix(), 1e-14);
     }
 
     #[test]
     fn matrix_is_a_rotation(r in any_rotation()) {
-        let m = r.matrix();
+        let m = r.to_matrix();
         assert_close!(m.transpose() * m, Mat3::identity(), 1e-14);
         assert_close!(m.determinant(), 1.0, 1e-14);
     }
 
     #[test]
     fn from_matrix_inverts_matrix(r in any_rotation()) {
-        assert!(rotation_distance(So3::from_matrix(&r.matrix()), r) < 1e-14);
+        assert!(rotation_distance(So3::from_matrix(&r.to_matrix()), r) < 1e-14);
     }
 
     #[test]
     fn from_matrix_inverts_matrix_near_pi(omega in near_pi_rotation()) {
         let r = So3::exp(omega);
-        assert!(rotation_distance(So3::from_matrix(&r.matrix()), r) < 1e-14);
+        assert!(rotation_distance(So3::from_matrix(&r.to_matrix()), r) < 1e-14);
     }
 
     #[test]
@@ -125,7 +125,7 @@ proptest! {
 
     #[test]
     fn left_jacobian_is_rotated_right_jacobian(omega in rotation_vector(stress_angle())) {
-        let r = So3::exp(omega).matrix();
+        let r = So3::exp(omega).to_matrix();
         assert_close!(So3::left_jacobian(omega), r * So3::right_jacobian(omega), 1e-14);
     }
 
@@ -196,7 +196,7 @@ fn f32_smoke() {
             Mat3::identity(),
             1e-5
         );
-        let m = r.matrix();
-        assert_close!(So3::from_matrix(&m).matrix(), m, 1e-6);
+        let m = r.to_matrix();
+        assert_close!(So3::from_matrix(&m).to_matrix(), m, 1e-6);
     }
 }

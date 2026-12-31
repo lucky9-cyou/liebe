@@ -104,7 +104,7 @@ macro_rules! rotation_benches {
             bench(&mut group, "log/nalgebra", &na, |q| q.scaled_axis());
             bench(&mut group, "log/glam", &gl, |q| q.to_scaled_axis());
 
-            bench(&mut group, "matrix/liebe", &liebe, |q| q.matrix());
+            bench(&mut group, "matrix/liebe", &liebe, |q| q.to_matrix());
             bench(&mut group, "matrix/nalgebra", &na, |q| q.to_rotation_matrix());
             bench(&mut group, "matrix/glam", &gl, |q| <$gmat>::from_quat(q));
 

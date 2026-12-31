@@ -19,7 +19,7 @@ fn rotation() -> impl Strategy<Value = So3<f64>> {
 
 /// Rotations compared through their matrices, so `q` and `−q` agree.
 fn rotation_gap(a: So3<f64>, b: So3<f64>) -> f64 {
-    (a.matrix() - b.matrix()).max_abs()
+    (a.to_matrix() - b.to_matrix()).max_abs()
 }
 
 fn cost(g: impl Fn(Vec3<f64>) -> Vec3<f64>, source: &[Vec3<f64>], target: &[Vec3<f64>]) -> f64 {
@@ -185,7 +185,7 @@ fn mirrored_data_gets_the_best_proper_rotation_not_a_reflection() {
     let mirror = |p: Vec3<f64>| Vec3::new(p[0], p[1], -p[2]);
     let target: Vec<_> = source.iter().map(|&p| mirror(p)).collect();
     let estimate = Alignment::new(&source, &target, None).unwrap().rotation().unwrap();
-    assert_close!(estimate.matrix().determinant(), 1.0, 1e-12);
+    assert_close!(estimate.to_matrix().determinant(), 1.0, 1e-12);
     let best = cost(|p| estimate * p, &source, &target);
     for k in 0..500 {
         let other = So3::exp(noise(k + 100) * 3.0);
@@ -303,7 +303,7 @@ fn f32_alignment_and_mean_track_f64() {
     let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
     let estimate = Alignment::new(&source, &target, None).unwrap().similarity().unwrap();
     assert!((estimate.scale() - 3.0).abs() < 1e-5);
-    assert!((estimate.rotation().matrix() - r.matrix()).max_abs() < 1e-5);
+    assert!((estimate.rotation().to_matrix() - r.to_matrix()).max_abs() < 1e-5);
 
     let cluster: Vec<So3<f32>> =
         (0..10).map(|k| r * So3::exp(Vector(noise(k).0.map(|x| x as f32)) * 0.2)).collect();

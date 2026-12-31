@@ -39,7 +39,7 @@ fn expm(m: Mat4) -> Mat4 {
 
 /// `‖A − B‖∞` of the homogeneous matrices: no sign ambiguity, unlike motors.
 fn distance(a: Se3<f64>, b: Se3<f64>) -> f64 {
-    (a.matrix() - b.matrix()).max_abs()
+    (a.to_matrix() - b.to_matrix()).max_abs()
 }
 
 fn twist(angles: impl Strategy<Value = f64>) -> impl Strategy<Value = Vector<f64, 6>> {
@@ -65,7 +65,14 @@ fn any_point() -> impl Strategy<Value = Vec3<f64>> {
 proptest! {
     #[test]
     fn exp_matches_the_matrix_exponential(xi in twist(stress_angle())) {
-        assert_close!(Se3::exp(xi).matrix(), expm(hat(xi)), 1e-12);
+        assert_close!(Se3::exp(xi).to_matrix(), expm(hat(xi)), 1e-12);
+    }
+
+    #[test]
+    fn from_matrix_inverts_to_matrix(g in any_se3()) {
+        let m = g.to_matrix();
+        // Reconstructing both a unit rotor and its ideal lane costs a few ulps of t.
+        assert_close!(Se3::from_matrix(&m).to_matrix(), m, 16.0 * f64::EPSILON * m.max_abs());
     }
 
     #[test]
@@ -97,7 +104,7 @@ proptest! {
     fn rotation_and_translation_roundtrip(q in unit_quaternion(), t in any_point()) {
         let rotation = So3::from_quaternion(q);
         let g = Se3::new(rotation, t);
-        assert_close!(g.rotation().matrix(), rotation.matrix(), 1e-15);
+        assert_close!(g.rotation().to_matrix(), rotation.to_matrix(), 1e-15);
         assert_close!(g.translation(), t, 1e-13);
     }
 
@@ -269,4 +276,17 @@ fn f32_roundtrips() {
         let product = Se3::left_jacobian(xi) * Se3::left_jacobian_inv(xi);
         assert!((product - Matrix::identity()).max_abs() < 1e-5, "θ = {theta}");
     }
+}
+
+#[test]
+fn from_matrix_preserves_a_half_turn_and_translation_in_f32() {
+    let m = Matrix([
+        [-1.0_f32, 0.0, 0.0, 3.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, -1.0, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    let g = Se3::from_matrix(&m);
+    assert_eq!(g * Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 4.0, -2.0));
+    assert_eq!(g.to_matrix(), m);
 }

@@ -95,7 +95,7 @@ impl<S: Scalar> Contact<S> {
 /// `v(p) = [R, −R [y]×]` with `y = T⁻¹ p`: the world velocity of the body point `p` per unit
 /// right-perturbation twist of `T`.
 fn point_velocity<S: Scalar>(pose: &Se3<S>, point: Vec3<S>) -> Matrix<S, 3, 6> {
-    let rotation = pose.rotation().matrix();
+    let rotation = pose.rotation().to_matrix();
     let body = pose.inverse() * point;
     let mut v = Matrix::zeros();
     v.set_block(0, 0, &rotation);

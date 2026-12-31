@@ -102,7 +102,7 @@ proptest! {
             };
             let w = linear.weights;
             let force = numeric(&|d| moved(d).proper_acceleration(gravity));
-            let expected = linear.sample.pose.rotation().matrix().transpose()
+            let expected = linear.sample.pose.rotation().to_matrix().transpose()
                 * w.acceleration[k];
             prop_assert!((numeric(&|d| moved(d).pose.translation()) - Matrix::identity() * w.position[k]).max_abs() < 1e-6);
             prop_assert!((force - expected).max_abs() < 1e-5);

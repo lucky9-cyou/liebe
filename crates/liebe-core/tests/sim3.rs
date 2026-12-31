@@ -12,18 +12,6 @@ use proptest::prelude::*;
 
 type Mat4 = Matrix<f64, 4, 4>;
 
-/// The homogeneous matrix `[[sR, t], [0, 1]]`.
-fn homogeneous(g: Sim3<f64>) -> Mat4 {
-    let r = g.rotation().matrix() * g.scale();
-    let t = g.translation();
-    Matrix::from_fn(|i, j| match (i, j) {
-        (3, 3) => 1.0,
-        (3, _) => 0.0,
-        (_, 3) => t[i],
-        _ => r[i][j],
-    })
-}
-
 /// `ζ^ = [[[ω]× + σI, v], [0, 0]]`.
 fn hat(zeta: Vector<f64, 7>) -> Mat4 {
     let omega = zeta.segment::<3>(3).skew();
@@ -49,7 +37,7 @@ fn expm(m: Mat4) -> Mat4 {
 
 /// `‖A − B‖∞ / max(1, ‖A‖∞)`: relative where the transform is large (scales up to `10⁶`).
 fn distance(a: Sim3<f64>, b: Sim3<f64>) -> f64 {
-    let (ma, mb) = (homogeneous(a), homogeneous(b));
+    let (ma, mb) = (a.to_matrix(), b.to_matrix());
     (ma - mb).max_abs() / ma.max_abs().max(1.0)
 }
 
@@ -88,9 +76,16 @@ fn any_point() -> impl Strategy<Value = Vec3<f64>> {
 
 proptest! {
     #[test]
+    fn to_matrix_keeps_translation_unscaled(g in any_sim3()) {
+        let m = g.to_matrix();
+        prop_assert_eq!(m.column(3).segment::<3>(0), g.translation());
+        prop_assert_eq!(m[3], [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
     fn exp_matches_the_matrix_exponential(zeta in tangent(stress_angle())) {
         let expected = expm(hat(zeta));
-        let actual = homogeneous(Sim3::exp(zeta));
+        let actual = Sim3::exp(zeta).to_matrix();
         let error = (actual - expected).max_abs() / expected.max_abs().max(1.0);
         prop_assert!(error < 1e-12, "relative error {error:e}");
     }
@@ -147,15 +142,15 @@ proptest! {
     #[test]
     fn product_is_associative(a in any_sim3(), b in any_sim3(), c in any_sim3()) {
         let (left, right) = ((a * b) * c, a * (b * c));
-        let scale = homogeneous(left).max_abs().max(1.0);
-        prop_assert!((homogeneous(left) - homogeneous(right)).max_abs() / scale < 1e-12);
+        let scale = left.to_matrix().max_abs().max(1.0);
+        prop_assert!((left.to_matrix() - right.to_matrix()).max_abs() / scale < 1e-12);
     }
 
     #[test]
     fn action_is_scale_then_rigid_motion(g in any_sim3(), p in any_point()) {
         let expected = g.rotation() * p * g.scale() + g.translation();
         assert_close!(g * p, expected, 0.0);
-        let m = homogeneous(g);
+        let m = g.to_matrix();
         let via_matrix = Vector::from_fn(|i| (0..3).map(|j| m[i][j] * p[j]).sum::<f64>() + m[i][3]);
         assert_close!(g * p, via_matrix, 1e-9 * m.max_abs().max(1.0));
     }
