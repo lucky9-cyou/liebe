@@ -30,6 +30,7 @@ pub struct Fixture {
 
 /// One case: named input and output arrays.
 pub struct Case {
+    category: String,
     pub name: String,
     inputs: Value,
     outputs: Value,
@@ -48,6 +49,7 @@ pub fn load(category: &str) -> Fixture {
         .expect("fixture has cases")
         .iter()
         .map(|case| Case {
+            category: category.to_owned(),
             name: case["name"].as_str().expect("case has a name").to_owned(),
             inputs: case["in"].clone(),
             outputs: case["out"].clone(),
@@ -89,6 +91,18 @@ fn fixed<T, const N: usize>(values: Vec<T>, key: &str, case: &str) -> [T; N] {
 }
 
 impl Case {
+    /// Report a successful comparison, including checks with component-specific tolerances.
+    pub fn checked<S>(&self, key: &str) {
+        if std::env::var_os("LIEBE_ORACLE_COVERAGE").is_some() {
+            std::eprintln!(
+                "oracle-checked {} {} {} {key}",
+                std::any::type_name::<S>(),
+                self.category,
+                self.name,
+            );
+        }
+    }
+
     /// The input array `key`, which must have `N` entries.
     pub fn input<const N: usize>(&self, key: &str) -> [f64; N] {
         fixed(numbers(&self.inputs, key, &self.name), key, &self.name)
@@ -112,6 +126,7 @@ impl Case {
     /// Asserts that `actual` matches the exact output `key` within `ulps` (see [`assert_ulps`]).
     pub fn check<const N: usize>(&self, key: &str, actual: [f64; N], ulps: f64) {
         assert_ulps(&actual, &self.output::<N>(key), ulps, &format!("{} `{key}`", self.name));
+        self.checked::<f64>(key);
     }
 
     /// The input array `key` rounded to `f32`.
@@ -138,6 +153,7 @@ impl Case {
             ulps,
             &format!("{} `{key}` (f32)", self.name),
         );
+        self.checked::<f32>(key);
     }
 }
 

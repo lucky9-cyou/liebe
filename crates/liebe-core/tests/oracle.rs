@@ -294,6 +294,7 @@ fn sim3_w_matches_the_oracle() {
             let ulps = branch_tolerance(exact[k], truncation[k], condition[k]);
             assert_ulps(&[actual], &[exact[k]], ulps, &format!("{} `abc`[{k}]", c.name));
         }
+        c.checked::<f64>("abc");
     });
 }
 

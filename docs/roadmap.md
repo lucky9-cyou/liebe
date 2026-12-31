@@ -31,6 +31,7 @@
 | `Multibody::mass_matrix_into` | 复用质量阵缓冲区时清零不同分支之间的耦合项。 |
 | `global::symmetric_eigen` | 直接累计非对角元素的平方，分辨近重根。 |
 | [Lean oracle](../proofs/README.md) | `f32` 和 `f64` 均回放 21 类参考数据，PGA 全多向量乘积同时用独立实现和库中算子核对。 |
+| oracle 覆盖检查 | CI 用空目录重新生成数据，并逐精度检查每例数学输出数组的回放记录。 |
 
 ## 尚待解决
 

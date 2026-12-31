@@ -92,7 +92,11 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
 - The oracle also checks itself while it runs: expected grades, theorem hypotheses (unit
   motors, `m m⁻¹ = 1`, `R ∈ SO(3)`, Gram–Schmidt witnesses) and the reflection sign rules.
   A failed check makes it exit nonzero.
-- CI reruns the oracle and fails if `fixtures/` changes, so fixtures can never go stale.
+- CI regenerates into an empty directory to catch missing, stale and extra files.
+  To check result coverage locally, run
+  `LIEBE_ORACLE_COVERAGE=1 cargo test --workspace --all-features -- --show-output > replay.log && python3 proofs/check_replay.py < replay.log`.
+  Each successful array comparison records its precision, category, case and field.
+  The coverage check excludes bound, truncation and conditioning metadata.
 - Transcendental coefficients (`theta_minus_sin_over_cube`, `sin_minus_cos_over_cube`,
   `se3_q`, `sim3_w`) and the motor exponential are defined in `Diff/Series.lean` and
   `Exp.lean` by their power series: closed forms are checked against explicit term formulas

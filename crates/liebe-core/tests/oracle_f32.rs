@@ -320,5 +320,6 @@ fn series_match_the_oracle_in_f32() {
             let what = format!("{} `abc`[{k}] (f32)", c.name);
             assert_ulps_f32(&[actual], &[exact[k]], branch_tolerance(condition[k]), &what);
         }
+        c.checked::<f32>("abc");
     });
 }

@@ -70,7 +70,7 @@ fn typed_products<S: Scalar>(a: Mv<S>, b: Mv<S>) -> Products<S> {
     let incidence = (p ^ y) + (x ^ q) + (l ^ r0) + (l0 ^ r);
     let points = (p ^ r).mv() + (p ^ r0).mv() + (l ^ q).mv() + (l0 ^ q).mv();
     let planes = (x & r).mv() + (x & r0).mv() + (l & y).mv() + (l0 & y).mv();
-    // Each unit contributes from either side. Subtract their product once.
+    // The scalar is the unit for meet, e0123 for join. The unit pair occurs twice.
     let scalars = a * t + b * s + Mv::scalar(-s * t);
     let pseudoscalars = a * f + b * c + Mv::pseudoscalar(-c * f);
     let meet = scalars + (p ^ q).mv() + points + Mv::pseudoscalar(incidence);
@@ -96,13 +96,12 @@ fn typed_products_match_the_lean_oracle_in_f32() {
     super::replay_products_f32(typed_products);
 }
 
-/// Every product is bilinear, so a single erroneous basis coefficient must
-/// appear on one of the 16 × 16 blade pairs, even if it cancels on a fixture.
-#[test]
-fn typed_products_match_the_reference_on_every_blade_pair() {
+/// Bilinearity reduces each product to 16 × 16 blade pairs. Individual signs
+/// are observable here even if two bad terms cancel on a dense fixture.
+fn check_blade_pairs<S: Scalar>() {
     let blade = |i: usize| {
         let mut basis = Mv::zero();
-        basis.0[i] = 1.0_f64;
+        basis.0[i] = S::ONE;
         basis
     };
     for i in 0..16 {
@@ -114,4 +113,10 @@ fn typed_products_match_the_reference_on_every_blade_pair() {
             }
         }
     }
+}
+
+#[test]
+fn typed_products_match_the_reference_on_every_blade_pair() {
+    check_blade_pairs::<f64>();
+    check_blade_pairs::<f32>();
 }

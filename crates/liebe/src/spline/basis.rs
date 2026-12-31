@@ -136,6 +136,9 @@ mod tests {
                 assert_ulps(&basis.rate, &rate, 4.0, &what("rate"));
                 assert_ulps(&basis.curvature, &curvature, 4.0, &what("curvature"));
             }
+            for key in ["value", "du", "du2"] {
+                c.checked::<S>(key);
+            }
         }
     }
 
