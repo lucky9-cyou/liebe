@@ -9,10 +9,17 @@
 //! - `Sim(3)`: `[w, x, y, z, tx, ty, tz, s]`, acting as `p ↦ sRp + t`.
 //! - Tangents: `so3` `ω`, `sim3` `[v; ω; σ]`.
 //! - Matrices: row-major `[..., 3, 3]`; `Rot6D` is `[a₁; a₂]`, the first two **columns**.
+//! - PGA: plane `[d, a, b, c]` (`ax + by + cz + d = 0`), point `[x, y, z, w]`,
+//!   line `[d; m]` (direction `[e23, e31, e12]`, moment `[e01, e02, e03]`),
+//!   motor `[s, e23, e31, e12, e0123, e01, e02, e03]`, twist `[v; ω]`. Motors are used
+//!   as given: normalize them explicitly with `pga_normalize`.
 
 mod batch;
 
-use batch::{Floats, MAT3, QUAT, SIM3, VEC3, VEC6, VEC7, binary, dispatch, unary};
+use batch::{
+    Floats, MAT3, MOTOR, PGA4, PGA6, QUAT, SIM3, VEC3, VEC6, VEC7, binary, dispatch, unary,
+};
+use liebe_core::pga::{Bivector, Line, Motor, Plane, Point, Reflect};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Sim3, So3, Vector};
 use pyo3::prelude::*;
@@ -90,6 +97,47 @@ kernels! {
     fn rot9d_to_matrix(m): (MAT3, MAT3) => |m| flat(Rot9D(mat3(m)).to_matrix());
     /// Backward pass of `rot9d_to_matrix`: `(M, ∂L/∂R)` → `∂L/∂M`.
     fn rot9d_vjp(m, grad): (MAT3, MAT3, MAT3) => |m, g| flat(Rot9D(mat3(m)).vjp(&mat3(g)));
+
+    /// Geometric product `a b` of `[..., 8]` motors (apply `b` first).
+    fn pga_compose(a, b): (MOTOR, MOTOR, MOTOR) => |a, b| from_motor(motor(a) * motor(b));
+    /// Reverse `M̃`, the inverse of a unit motor.
+    fn pga_reverse(m): (MOTOR, MOTOR) => |m| from_motor(motor(m).reverse());
+    /// Inverse `M⁻¹ = M̃ (M M̃)⁻¹` of an invertible motor.
+    fn pga_inverse(m): (MOTOR, MOTOR) => |m| from_motor(motor(m).inverse());
+    /// The closest unit motor (Study normalization).
+    fn pga_normalize(m): (MOTOR, MOTOR) => |m| from_motor(motor(m).normalized());
+    /// `[..., 6]` twists `[v; ω]` → `[..., 8]` unit motors.
+    fn pga_exp(xi): (PGA6, MOTOR) => |xi| from_motor(Motor::exp(Bivector::from_twist(xi)));
+    /// `[..., 8]` unit motors → `[..., 6]` twists `[v; ω]`, rotation angle in `[0, π]`.
+    fn pga_log(m): (MOTOR, PGA6) => |m| motor(m).log().twist();
+    /// The motor of `p ↦ R(q) p + t` from `[..., 4]` quaternions and `[..., 3]` translations.
+    fn pga_from_rotation_translation(q, t): (QUAT, VEC3, MOTOR) => |q, t| {
+        from_motor(Motor::from_rotation_translation(so3(q).quaternion(), Vector(t)))
+    };
+    /// The rotation quaternions `[..., 4]` of motors.
+    fn pga_rotation(m): (MOTOR, QUAT) => |m| motor(m).rotation();
+    /// The translations `[..., 3]` of unit motors.
+    fn pga_translation(m): (MOTOR, VEC3) => |m| motor(m).translation().0;
+    /// The sandwich `M X M̃` on `[..., 4]` points.
+    fn pga_transform_point(m, x): (MOTOR, PGA4, PGA4) => |m, x| (motor(m) * Point(x)).0;
+    /// The sandwich `M P M̃` on `[..., 4]` planes.
+    fn pga_transform_plane(m, p): (MOTOR, PGA4, PGA4) => |m, p| (motor(m) * Plane(p)).0;
+    /// The sandwich `M L M̃` on `[..., 6]` lines.
+    fn pga_transform_line(m, l): (MOTOR, PGA6, PGA6) => |m, l| from_line(motor(m) * line(l));
+    /// Meet `P ∧ Q` of `[..., 4]` planes: their `[..., 6]` line of intersection.
+    fn pga_meet_planes(p, q): (PGA4, PGA4, PGA6) => |p, q| from_line(Plane(p) ^ Plane(q));
+    /// Meet `P ∧ L` of planes and lines: the `[..., 4]` point of intersection.
+    fn pga_meet_plane_line(p, l): (PGA4, PGA6, PGA4) => |p, l| (Plane(p) ^ line(l)).0;
+    /// Join `X ∨ Y` of `[..., 4]` points: the `[..., 6]` line from `X` to `Y`.
+    fn pga_join_points(x, y): (PGA4, PGA4, PGA6) => |x, y| from_line(Point(x) & Point(y));
+    /// Join `X ∨ L` of points and lines: the `[..., 4]` plane containing both.
+    fn pga_join_point_line(x, l): (PGA4, PGA6, PGA4) => |x, l| (Point(x) & line(l)).0;
+    /// Reflection of `[..., 4]` points in planes; the weight comes out as `−w`.
+    fn pga_reflect_point(p, x): (PGA4, PGA4, PGA4) => |p, x| Plane(p).reflect(Point(x)).0;
+    /// Reflection of `[..., 4]` planes in planes.
+    fn pga_reflect_plane(p, q): (PGA4, PGA4, PGA4) => |p, q| Plane(p).reflect(Plane(q)).0;
+    /// Reflection of `[..., 6]` lines in planes.
+    fn pga_reflect_line(p, l): (PGA4, PGA6, PGA6) => |p, l| from_line(Plane(p).reflect(line(l)));
 }
 
 /// The native half of the `liebe` Python package.
@@ -116,6 +164,33 @@ fn from_sim3<S: Scalar>(g: Sim3<S>) -> [S; 8] {
     let [w, x, y, z] = g.rotation().quaternion();
     let [tx, ty, tz] = g.translation().0;
     [w, x, y, z, tx, ty, tz, g.scale()]
+}
+
+/// `[s, e23, e31, e12, e0123, e01, e02, e03]` as a motor.
+#[inline(always)]
+fn motor<S: Scalar>([s, b1, b2, b3, c, m1, m2, m3]: [S; 8]) -> Motor<S> {
+    Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }
+}
+
+/// A motor as `[s, e23, e31, e12, e0123, e01, e02, e03]`.
+#[inline(always)]
+fn from_motor<S: Scalar>(Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }: Motor<S>) -> [S; 8] {
+    [s, b1, b2, b3, c, m1, m2, m3]
+}
+
+/// `[d; m]` as a line. The Python layer has checked `d · m ≈ 0`; a tolerance of 2 exceeds
+/// Cauchy–Schwarz, so only NaN input is refused, and it stays NaN.
+#[inline(always)]
+fn line<S: Scalar>([dx, dy, dz, mx, my, mz]: [S; 6]) -> Line<S> {
+    let (d, m) = (Vector([dx, dy, dz]), Vector([mx, my, mz]));
+    Line::from_plucker(d, m, S::TWO).unwrap_or_else(|| Line::through(d * S::lit(f64::NAN), d))
+}
+
+/// A line as `[d; m]`.
+#[inline(always)]
+fn from_line<S: Scalar>(l: Line<S>) -> [S; 6] {
+    let ([dx, dy, dz], [mx, my, mz]) = (l.direction().0, l.moment().0);
+    [dx, dy, dz, mx, my, mz]
 }
 
 /// A row-major block as a matrix.

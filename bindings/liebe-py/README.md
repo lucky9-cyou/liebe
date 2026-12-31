@@ -1,7 +1,7 @@
 # liebe (Python)
 
-Batched, multithreaded NumPy kernels for `SO(3)`, `Sim(3)` and continuous rotation
-representations, backed by the Rust crate `liebe-core`, plus PyTorch autograd functions.
+Batched, multithreaded NumPy kernels for `SO(3)`, `Sim(3)`, projective geometric algebra
+and continuous rotation representations, backed by the Rust crate `liebe-core`, plus PyTorch autograd functions.
 
 ```python
 import numpy as np
@@ -29,6 +29,11 @@ loss.backward()                                  # gradients from the Rust VJPs
 | `sim3` tangent | `[..., 7]` | `[v; ω; σ]`, `σ = ln s` |
 | Matrix | `[..., 3, 3]` | row-major |
 | 6D rotation | `[..., 6]` | first two **columns** `[a₁; a₂]` of `R` |
+| PGA plane | `[..., 4]` | `[d, a, b, c]` for `ax + by + cz + d = 0` |
+| PGA point | `[..., 4]` | homogeneous `[x, y, z, w]`, `w = 0` for directions |
+| PGA line | `[..., 6]` | `[d; m]`: direction `[e23, e31, e12]`, moment `[e01, e02, e03]`, `d · m = 0` |
+| PGA motor | `[..., 8]` | `[s, e23, e31, e12, e0123, e01, e02, e03]`, used as given (see `pga.normalize`) |
+| Twist | `[..., 6]` | `[v; ω]`; `pga.exp` gives the motor of `exp([ξ]^)` |
 
 Inputs of any float dtype are accepted: `float32` stays `float32`, everything else
 computes in `float64`. Non-contiguous inputs are copied once. Kernels release the GIL

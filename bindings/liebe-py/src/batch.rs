@@ -30,6 +30,12 @@ pub const VEC7: Tail = &[7];
 pub const SIM3: Tail = &[8];
 /// `[..., 3, 3]`: row-major matrices.
 pub const MAT3: Tail = &[3, 3];
+/// `[..., 4]`: PGA planes `[d, a, b, c]` and points `[x, y, z, w]`.
+pub const PGA4: Tail = &[4];
+/// `[..., 6]`: PGA lines `[d; m]` and twists `[v; ω]`.
+pub const PGA6: Tail = &[6];
+/// `[..., 8]`: motors `p1 ++ p2 = [s, e23, e31, e12, e0123, e01, e02, e03]`.
+pub const MOTOR: Tail = &[8];
 
 /// A float array of either supported precision.
 #[derive(FromPyObject)]
