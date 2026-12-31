@@ -9,7 +9,7 @@
 //!   [analytic IK](kinematics::analytic) or [bounded velocity IK](kinematics::differential).
 //! - [`dynamics`] integrates rigid bodies. Its [multibody](dynamics::multibody) module
 //!   computes inverse and forward dynamics, the mass matrix and centroidal momentum.
-//! - [`estimation`] fuses inertial and absolute position measurements on [`Se23`].
+//! - [`estimation`] fuses IMU, absolute position and foot contact measurements on [`Se23`].
 //!
 //! For sparse optimization, hard constraints, closed chains and spline fitting, use
 //! `liebe-solve` with `std`.

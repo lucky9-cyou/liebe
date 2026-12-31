@@ -362,6 +362,10 @@ The filter tracks the right-invariant error `log(X X̂⁻¹)` in
 To convert a body-frame covariance into this convention, use
 `P = Ad_X̂ P_body Ad_X̂ᵀ`. Position observations are in world coordinates.
 
+For [leg odometry](leg-odometry.md), use `FootContact::try_new` with a chain
+based at the IMU. Call `update_contact` for an independently surveyed world
+point or `touchdown` to estimate one unknown foothold during stance.
+
 ## Evaluate coefficients near zero
 
 In `(θ − sin θ) / θ³`, subtraction can erase the numerator even when

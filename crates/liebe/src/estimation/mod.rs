@@ -1,8 +1,12 @@
-//! Inertial navigation on `SE₂(3)` with absolute position fixes.
+//! Inertial navigation on `SE₂(3)` with absolute position fixes and leg kinematics.
 //!
 //! [Hartley et al. (2020)](https://arxiv.org/abs/1904.09251) use right-invariant errors for
-//! inertial navigation. Here the IMU is bias-compensated and its position is observed directly.
-//! Both steps use fixed-size matrices without heap allocation.
+//! inertial navigation. Here the IMU is bias-compensated. All steps use fixed-size
+//! matrices without heap allocation.
+//!
+//! For a foot on a surveyed point, pass a [kinematic sample](FootContact) and its
+//! world anchor to [`InEkf::update_contact`]. For an unknown foothold use
+//! [`InEkf::touchdown`] to track it jointly with the navigation state in [`Stance`].
 //!
 //! The covariance describes `ξ = log(X X̂⁻¹) = [δv; δp; δθ]`. Thus `X = exp(ξ) X̂` and the
 //! correction multiplies the estimate on the **left**. To convert a covariance of the
@@ -36,10 +40,13 @@ use crate::kinematics::dense::Cholesky;
 use crate::series::{one_minus_cos_over_sq, se3_q, sin_minus_cos_over_cube, sinc};
 use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se23, So3, Vec3, Vector};
 
+mod contact;
 #[cfg(test)]
 mod tests;
 
-/// A failed initialization, IMU prediction or position correction.
+pub use contact::{FootContact, Stance};
+
+/// A failed initialization, IMU prediction or measurement update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterError {
     /// The sampling interval must be finite and strictly positive.
@@ -131,12 +138,10 @@ impl<S: Scalar> InEkf<S> {
         dt: S,
         noise: Matrix<S, 6, 6>,
     ) -> Result<(), FilterError> {
-        if !(dt.is_finite() && dt > S::ZERO) {
-            return Err(FilterError::InvalidTimeStep);
-        }
-        covariance_rank(noise)?;
+        check_imu(dt, noise)?;
         let phi = transition(self.gravity, dt);
-        let (next, b) = propagate(self.state, self.gravity, specific_force, angular_velocity, dt);
+        let ImuStep { next, b, .. } =
+            propagate(self.state, self.gravity, specific_force, angular_velocity, dt);
         let covariance = phi * self.covariance * phi.transpose() + b * noise * b.transpose();
         self.replace(next, covariance)
     }
@@ -150,7 +155,16 @@ impl<S: Scalar> InEkf<S> {
     pub fn update_position(&mut self, z: Vec3<S>, noise: Mat3<S>) -> Result<(), FilterError> {
         covariance_rank(noise)?;
         let p = self.state.position();
-        let (delta, posterior) = condition(self.covariance, observation(p), z - p, noise)?;
+        self.correct(observation(p), z - p, noise)
+    }
+
+    fn correct(
+        &mut self,
+        h: Matrix<S, 3, 9>,
+        residual: Vec3<S>,
+        noise: Mat3<S>,
+    ) -> Result<(), FilterError> {
+        let (delta, posterior) = condition(self.covariance, h, residual, noise)?;
         // log(exp(δ + e) exp(−δ)) = J_l(δ) e + O(‖e‖²) at the corrected mean.
         let reset = Se23::left_jacobian(delta);
         self.replace(Se23::exp(delta) * self.state, reset * posterior * reset.transpose())
@@ -165,6 +179,14 @@ impl<S: Scalar> InEkf<S> {
         self.covariance = symmetrize(covariance);
         Ok(())
     }
+}
+
+fn check_imu<S: Scalar>(dt: S, noise: Matrix<S, 6, 6>) -> Result<(), FilterError> {
+    if !(dt.is_finite() && dt > S::ZERO) {
+        return Err(FilterError::InvalidTimeStep);
+    }
+    covariance_rank(noise)?;
+    Ok(())
 }
 
 /// `Φ = exp(A dt) = I + A dt + A² dt²/2` since `A³ = 0`.
@@ -185,12 +207,12 @@ fn observation<S: Scalar>(position: Vec3<S>) -> Matrix<S, 3, 9> {
 }
 
 /// `K = P Hᵀ (H P Hᵀ + N)⁻¹` and the Joseph covariance in the prior tangent space.
-fn condition<S: Scalar>(
-    p: Matrix<S, 9, 9>,
-    h: Matrix<S, 3, 9>,
+fn condition<S: Scalar, const D: usize>(
+    p: Matrix<S, D, D>,
+    h: Matrix<S, 3, D>,
     residual: Vec3<S>,
     noise: Mat3<S>,
-) -> Result<(Vector<S, 9>, Matrix<S, 9, 9>), FilterError> {
+) -> Result<(Vector<S, D>, Matrix<S, D, D>), FilterError> {
     let cross = p * h.transpose();
     let innovation = h * cross + noise;
     // An infinite diagonal can yield a finite zero gain after triangular solves.
@@ -240,6 +262,15 @@ fn integrals<S: Scalar>(phi: Vec3<S>, f: Vec3<S>) -> [(Mat3<S>, Mat3<S>); 2] {
     [integral(S::ONE, c1, c2, d1, d2), integral(S::HALF, c2, c3, d2, d3)]
 }
 
+/// Preserve the local displacement and its ordinary derivative for foot odometry.
+/// Recovering either from two large world quantities can lose the leg motion.
+struct ImuStep<S: Scalar> {
+    next: Se23<S>,
+    b: Matrix<S, 9, 6>,
+    displacement: Vec3<S>,
+    displacement_jacobian: Matrix<S, 3, 6>,
+}
+
 /// `v⁺ = v + g dt + R Γ₁ f dt`, `p⁺ = p + v dt + (g/2 + R Γ₂ f) dt²`
 /// and `B = ∂ log(X⁺(u + δu) X⁺(u)⁻¹) / ∂δu` at `δu = 0`.
 fn propagate<S: Scalar>(
@@ -248,25 +279,30 @@ fn propagate<S: Scalar>(
     f: Vec3<S>,
     omega: Vec3<S>,
     dt: S,
-) -> (Se23<S>, Matrix<S, 9, 6>) {
+) -> ImuStep<S> {
     let phi = omega * dt;
     let [(gamma1, d1), (gamma2, d2)] = integrals(phi, f);
     let r = state.rotation().adjoint();
     let velocity = state.velocity() + (gravity + r * gamma1 * f) * dt;
-    let position = state.position()
-        + state.velocity() * dt
-        + (gravity * S::HALF + r * gamma2 * f) * dt.squared();
+    let drift = state.velocity() * dt;
+    let acceleration_displacement = (gravity * S::HALF + r * gamma2 * f) * dt.squared();
+    let position = state.position() + drift + acceleration_displacement;
     let next = Se23::new(state.rotation() * So3::exp(phi), velocity, position);
 
     // A left perturbation has δv = dv + [v⁺]× δθ and likewise for position.
     let attitude = r * gamma1 * dt;
+    let force_jacobian = r * gamma2 * dt.squared();
+    let gyro_jacobian = r * d2 * (dt * dt.squared());
+    let mut displacement_jacobian = Matrix::zeros();
+    displacement_jacobian.set_block(0, 0, &force_jacobian);
+    displacement_jacobian.set_block(0, 3, &gyro_jacobian);
     let mut b = Matrix::zeros();
     b.set_block(0, 0, &attitude);
-    b.set_block(3, 0, &(r * gamma2 * dt.squared()));
+    b.set_block(3, 0, &force_jacobian);
     b.set_block(6, 3, &attitude);
     b.set_block(0, 3, &(r * d1 * dt.squared() + velocity.skew() * attitude));
-    b.set_block(3, 3, &(r * d2 * (dt * dt.squared()) + position.skew() * attitude));
-    (next, b)
+    b.set_block(3, 3, &(gyro_jacobian + position.skew() * attitude));
+    ImuStep { next, b, displacement: drift + acceleration_displacement, displacement_jacobian }
 }
 
 /// Average roundoff in the two triangles of a computed covariance.
@@ -329,3 +365,7 @@ fn covariance_rank<S: Scalar, const N: usize>(
     }
     Ok(N)
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../../docs/leg-odometry.md")]
+mod leg_odometry {}

@@ -8,6 +8,8 @@ use proptest::test_runner::{RngAlgorithm, TestRng};
 use super::*;
 use crate::numeric::central_difference;
 
+mod contact;
+
 const GRAVITY: Vec3<f64> = Vec3::new(0., 0., -9.81);
 const FORCE: Vec3<f64> = Vec3::new(1.1, -0.2, 9.7);
 
@@ -36,7 +38,7 @@ fn imu_increments_and_noise_jacobian_match_independent_series() {
     let axis = Vec3::new(1., -2., 3.).normalized();
     for angle in [0., 1e-14, 1e-4, 0.1, 0.19, 0.5, 1., 1.7, PI, TAU] {
         let omega = axis * (angle / dt);
-        let (predicted, b) = propagate(x, GRAVITY, FORCE, omega, dt);
+        let ImuStep { next: predicted, b, .. } = propagate(x, GRAVITY, FORCE, omega, dt);
         let exact = reference(x, FORCE, omega, dt);
         // Terms grow before cancelling in the series at 2π.
         assert!((predicted * exact.inverse()).log().norm() < 512. * f64::EPSILON);
@@ -65,7 +67,7 @@ proptest! {
     ) {
         let x = Se23::new(So3::exp(attitude), velocity, position);
         let xi = Vector([1.2, -0.3, 0.2, 1.0, 1.2, -3.1, 0.5, -1.8, 0.1]);
-        let advance = |state| propagate(state, GRAVITY, f, omega, dt).0;
+        let advance = |state| propagate(state, GRAVITY, f, omega, dt).next;
         let measured = (advance(Se23::exp(xi) * x) * advance(x).inverse()).log();
         let expected = transition(GRAVITY, dt) * xi;
         prop_assert!((measured - expected).norm() < 128. * f64::EPSILON * (1. + expected.norm()));
@@ -167,7 +169,7 @@ struct Ordinary {
 
 impl Ordinary {
     fn predict(&mut self, f: Vec3<f64>, omega: Vec3<f64>, dt: f64, q: Matrix<f64, 6, 6>) {
-        let (next, b) = propagate(self.x, GRAVITY, f, omega, dt);
+        let ImuStep { next, b, .. } = propagate(self.x, GRAVITY, f, omega, dt);
         let dv = next.velocity() - self.x.velocity() - GRAVITY * dt;
         let dp =
             next.position() - self.x.position() - (self.x.velocity() + GRAVITY * (dt * 0.5)) * dt;
