@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `GeneralizedAlpha` integrates fixed and floating trees with time-dependent feedback loads and adjustable high-frequency damping. Failed steps preserve the last accepted state.
 - `FloatingBase` adds one moving body shared by all roots, body Jacobians, mass matrices, inverse and forward dynamics, centroidal momentum and energy. The forward solve checks numerical rank in linear time.
 - `SevenOffset` solves seven-axis arms with an offset wrist at a prescribed seventh joint angle. It supports strict joint limits and returns representative solutions at singularities.
 - The 6R analytic solvers now handle skew elbows with a spherical wrist through SP5 and offset wrists after three parallel axes through SP6. The PUMA and UR shortcuts remain available.

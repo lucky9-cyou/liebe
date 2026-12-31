@@ -6,6 +6,7 @@
 //! (ABA), bias and gravity torques, and the centroidal momentum `h_G = A_G(q) q̇` with the
 //! composite rigid-body inertia about the centre of mass. A [`FloatingBase`] adds a
 //! six-degree-of-freedom rigid body carrying every root of the same tree.
+//! [`GeneralizedAlpha`] integrates either model under time-dependent feedback loads.
 //!
 //! ```
 //! use liebe::dynamics::multibody::{Multibody, SpatialInertia};
@@ -40,9 +41,11 @@
 //! let bias = bracket_dual(&velocity, &momentum);
 //! ```
 
+mod generalized_alpha;
 mod inertia;
 mod model;
 
+pub use generalized_alpha::{AlphaError, AlphaReport, GeneralizedAlpha, MultibodyState};
 pub use inertia::SpatialInertia;
 pub use model::{
     Base, Centroidal, FloatingBase, InverseDynamicsDerivatives, Multibody, Workspace, World,

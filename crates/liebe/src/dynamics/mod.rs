@@ -26,8 +26,8 @@
 //! of the loads is conserved to round-off.
 //!
 //! Articulated multibody dynamics (RNEA, CRBA, ABA, centroidal momentum) lives in
-//! [`multibody`]; integrating it with a Lie-group generalized-α scheme is deferred;
-//! contact and collision are a non-goal.
+//! [`multibody`]. [`multibody::GeneralizedAlpha`] integrates fixed and floating trees
+//! under time-, configuration- and velocity-dependent loads.
 
 mod explicit;
 mod lgvi;
