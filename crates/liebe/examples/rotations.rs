@@ -6,7 +6,7 @@
 use core::f64::consts::PI;
 
 use liebe::rot::{Rot6D, Rot9D};
-use liebe::{LieGroup, LieJacobian, Mat3, So3, Vec3, Vector};
+use liebe::{LieGroup, LieJacobian, Manifold, Mat3, So3, Vec3, Vector};
 
 fn main() {
     exp_log_through_the_half_turn();

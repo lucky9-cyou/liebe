@@ -1,7 +1,7 @@
 //! The split `SO(3) × ℝ³` spline.
 
 use liebe::spline::{CubicSpline, SplitSe3Spline};
-use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, Manifold, Matrix, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 /// A vector with entries in `[-r, r]`.

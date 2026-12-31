@@ -4,7 +4,7 @@ use liebe::spline::{CubicSpline, Knot, Knots};
 use liebe_core::{LieGroup, Matrix, Scalar, Vector};
 
 use super::factors::{Derivative, Motion, Pose, Window};
-use super::group::{Real, SplineGroup};
+use super::group::SplineGroup;
 use crate::linear::LinearSolver;
 use crate::lm::{LevenbergMarquardt, Summary};
 use crate::loss::Loss;
@@ -14,7 +14,7 @@ use crate::values::VarId;
 /// Fits a uniform cumulative cubic spline on `G` to timestamped measurements.
 ///
 /// ```
-/// use liebe_core::{LieGroup, Matrix, Se3, Vector};
+/// use liebe_core::{LieGroup, Manifold, Matrix, Se3, Vector};
 /// use liebe_solve::{LevenbergMarquardt, Loss, SplineFitter};
 /// use liebe::spline::Knots;
 ///
@@ -31,28 +31,28 @@ use crate::values::VarId;
 /// assert!(spline.evaluate(1.3).boxminus(&truth(1.3)).norm() < 1e-4);
 /// ```
 pub struct SplineFitter<G: SplineGroup<DOF>, const DOF: usize> {
-    knots: Knots<Real<G, DOF>>,
-    problem: Problem<Real<G, DOF>>,
+    knots: Knots<G::Scalar>,
+    problem: Problem<G::Scalar>,
     points: Vec<VarId<G>>,
-    poses: Vec<(Real<G, DOF>, G)>,
+    poses: Vec<(G::Scalar, G)>,
     initialized: bool,
 }
 
 impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     /// A fitter for a spline on `knots`, with every control point at the identity.
-    pub fn new(knots: Knots<Real<G, DOF>>) -> Self {
+    pub fn new(knots: Knots<G::Scalar>) -> Self {
         let mut problem = Problem::new();
         let points = (0..knots.count()).map(|_| problem.add_variable(G::identity())).collect();
         Self { knots, problem, points, poses: Vec::new(), initialized: false }
     }
 
     /// The knot vector.
-    pub const fn knots(&self) -> Knots<Real<G, DOF>> {
+    pub const fn knots(&self) -> Knots<G::Scalar> {
         self.knots
     }
 
     /// The underlying problem, for extra factors or to [`fix`](Problem::fix) the gauge.
-    pub const fn problem_mut(&mut self) -> &mut Problem<Real<G, DOF>> {
+    pub const fn problem_mut(&mut self) -> &mut Problem<G::Scalar> {
         &mut self.problem
     }
 
@@ -70,10 +70,10 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     /// If `t` lies outside the knot domain.
     pub fn add_pose(
         &mut self,
-        t: Real<G, DOF>,
+        t: G::Scalar,
         pose: G,
-        sqrt_information: Matrix<Real<G, DOF>, DOF, DOF>,
-        loss: Loss<Real<G, DOF>>,
+        sqrt_information: Matrix<G::Scalar, DOF, DOF>,
+        loss: Loss<G::Scalar>,
     ) {
         let (window, u) = self.window(t);
         self.poses.push((t, pose));
@@ -91,19 +91,19 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     /// If `t` lies outside the knot domain.
     pub fn add_velocity<const R: usize>(
         &mut self,
-        t: Real<G, DOF>,
-        h: Matrix<Real<G, DOF>, R, DOF>,
-        z: Vector<Real<G, DOF>, R>,
-        loss: Loss<Real<G, DOF>>,
+        t: G::Scalar,
+        h: Matrix<G::Scalar, R, DOF>,
+        z: Vector<G::Scalar, R>,
+        loss: Loss<G::Scalar>,
     ) {
         self.add_motion(t, Derivative::Velocity, h, z, loss);
     }
 
     /// Penalizes `weight · ∫‖ξ̇_b‖² dt`, by the midpoint rule with `samples`
     /// points per segment.
-    pub fn add_smoothness(&mut self, weight: Real<G, DOF>, samples: usize) {
-        let scale = (weight * self.knots.step() / <Real<G, DOF>>::lit(samples as f64)).sqrt();
-        let h = Matrix::<Real<G, DOF>, DOF, DOF>::identity() * scale;
+    pub fn add_smoothness(&mut self, weight: G::Scalar, samples: usize) {
+        let scale = (weight * self.knots.step() / G::Scalar::lit(samples as f64)).sqrt();
+        let h = Matrix::<G::Scalar, DOF, DOF>::identity() * scale;
         for t in midpoints(self.knots, samples) {
             self.add_motion(t, Derivative::Acceleration, h, Vector::zeros(), Loss::Squared);
         }
@@ -123,7 +123,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     }
 
     /// Starts control point `k` at `initial(center(k))`, e.g. from a prior trajectory.
-    pub fn initialize_with(&mut self, initial: impl Fn(Real<G, DOF>) -> G) {
+    pub fn initialize_with(&mut self, initial: impl Fn(G::Scalar) -> G) {
         for (k, &id) in self.points.iter().enumerate() {
             self.problem[id] = initial(self.knots.center(k));
         }
@@ -131,10 +131,10 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     }
 
     /// Runs `solver` and returns the fitted spline.
-    pub fn solve<L: LinearSolver<Real<G, DOF>>>(
+    pub fn solve<L: LinearSolver<G::Scalar>>(
         mut self,
-        solver: &mut LevenbergMarquardt<Real<G, DOF>, L>,
-    ) -> (CubicSpline<G, DOF>, Summary<Real<G, DOF>>) {
+        solver: &mut LevenbergMarquardt<G::Scalar, L>,
+    ) -> (CubicSpline<G, DOF>, Summary<G::Scalar>) {
         if !self.initialized {
             self.initialize_from_poses();
         }
@@ -145,18 +145,18 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
 
     fn add_motion<const R: usize>(
         &mut self,
-        t: Real<G, DOF>,
+        t: G::Scalar,
         derivative: Derivative,
-        h: Matrix<Real<G, DOF>, R, DOF>,
-        z: Vector<Real<G, DOF>, R>,
-        loss: Loss<Real<G, DOF>>,
+        h: Matrix<G::Scalar, R, DOF>,
+        z: Vector<G::Scalar, R>,
+        loss: Loss<G::Scalar>,
     ) {
         let (window, u) = self.window(t);
         let step = self.knots.step();
         self.problem.add_robust_factor(Motion { window, u, step, derivative, h, z }, loss);
     }
 
-    fn window(&self, t: Real<G, DOF>) -> (Window<G>, Real<G, DOF>) {
+    fn window(&self, t: G::Scalar) -> (Window<G>, G::Scalar) {
         assert!(self.knots.contains(t), "observation at {t:?} outside the knot domain");
         let Knot { segment, u } = self.knots.locate(t);
         (core::array::from_fn(|k| self.points[segment + k]), u)
@@ -194,6 +194,6 @@ pub(crate) fn interpolate<S: Scalar, T: Copy>(
 
 /// The geodesic `a ⊞ s·(b ⊟ a)`.
 #[inline]
-pub(crate) fn geodesic<G: LieGroup<DOF>, const DOF: usize>(a: G, b: G, s: Real<G, DOF>) -> G {
+pub(crate) fn geodesic<G: LieGroup<DOF>, const DOF: usize>(a: G, b: G, s: G::Scalar) -> G {
     a.boxplus(b.boxminus(&a) * s)
 }

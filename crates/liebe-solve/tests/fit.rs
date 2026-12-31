@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use common::Rng;
 use liebe::spline::Knots;
-use liebe_core::{LieGroup, Matrix, Se3, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
 use liebe_solve::{LevenbergMarquardt, Loss, Options, SparseLdlt, SplineFitter, SplitSe3Fitter};
 
 /// A helix with a nodding attitude: `p = (r cos ωt, r sin ωt, ct)`,

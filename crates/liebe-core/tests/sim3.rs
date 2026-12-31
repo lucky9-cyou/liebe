@@ -5,7 +5,9 @@ mod common;
 use core::f64::consts::PI;
 
 use common::{any_vector, assert_close, rotation_vector, stress_angle, unit_quaternion};
-use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Matrix, Se3, Sim3, So3, Vec3, Vector};
+use liebe_core::{
+    LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector,
+};
 use proptest::prelude::*;
 
 type Mat4 = Matrix<f64, 4, 4>;

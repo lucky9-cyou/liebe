@@ -1,10 +1,10 @@
 //! Regressions for solver edge cases found by the numerics review: non-finite
 //! inputs, steps that are never accepted, and precision-dependent defaults.
 
-use liebe_core::{Matrix, Scalar, Vec3, Vector};
+use liebe_core::{Manifold, Matrix, Scalar, Vec3, Vector};
 use liebe_solve::{
-    Factor, Jacobians, Keys, LevenbergMarquardt, Loss, Manifold, PositiveScalar, Problem, S2,
-    Termination, Values, VarId,
+    Factor, Jacobians, Keys, LevenbergMarquardt, Loss, PositiveScalar, Problem, S2, Termination,
+    Values, VarId,
 };
 
 /// `r = x − target`, with a Jacobian supplied by the test (possibly wrong).

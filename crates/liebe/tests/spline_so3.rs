@@ -1,7 +1,7 @@
 //! Cumulative cubic B-splines on `SO(3)`.
 
 use liebe::spline::CubicSpline;
-use liebe_core::{LieGroup, Matrix, So3, Vector};
+use liebe_core::{LieGroup, Manifold, Matrix, So3, Vector};
 use proptest::prelude::*;
 
 type Rotation = So3<f64>;

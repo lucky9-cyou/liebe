@@ -8,7 +8,8 @@ use common::{
     any_vector, assert_close, numeric_jacobian, rotation_vector, stress_angle, unit_quaternion,
 };
 use liebe_core::{
-    LieAlgebra, LieGroup, LieJacobian, Line, Matrix, Plane, Point, Se3, Sim3, So3, Vec3, Vector,
+    LieAlgebra, LieGroup, LieJacobian, Line, Manifold, Matrix, Plane, Point, Se3, Sim3, So3, Vec3,
+    Vector,
 };
 use proptest::prelude::*;
 

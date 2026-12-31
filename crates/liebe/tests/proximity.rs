@@ -1,7 +1,7 @@
 //! Sphere and capsule distances: brute-force minima, witnesses, gradients, degenerate cases.
 
 use liebe::kinematics::proximity::{Capsule, Contact, DistanceQuery, ShapePair, Sphere};
-use liebe::{LieGroup, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {

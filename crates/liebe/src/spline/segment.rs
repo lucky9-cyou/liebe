@@ -1,6 +1,6 @@
 //! One segment of a cumulative cubic B-spline and its derivatives (§5.2).
 
-use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Matrix, Scalar, Vector};
+use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Scalar, Vector};
 
 use crate::spline::basis::Basis;
 
@@ -61,7 +61,7 @@ pub struct MotionLinearization<G: LieGroup<DOF>, const DOF: usize> {
     pub acceleration: [Matrix<G::Scalar, DOF, DOF>; 4],
 }
 
-type Jacobian<G, const DOF: usize> = Matrix<<G as LieGroup<DOF>>::Scalar, DOF, DOF>;
+type Jacobian<G, const DOF: usize> = Matrix<<G as Manifold>::Scalar, DOF, DOF>;
 
 impl<G: LieGroup<DOF>, const DOF: usize> Segment<G, DOF> {
     /// The segment through four consecutive control points, numbered `0..4`.

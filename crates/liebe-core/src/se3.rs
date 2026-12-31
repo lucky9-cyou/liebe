@@ -76,8 +76,6 @@ impl<S: Scalar> Se3<S> {
 }
 
 impl<S: Scalar> LieGroup<6> for Se3<S> {
-    type Scalar = S;
-
     #[inline(always)]
     fn identity() -> Self {
         Self::IDENTITY

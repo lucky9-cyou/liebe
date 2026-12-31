@@ -10,14 +10,15 @@
 
 use core::ops::Mul;
 
-use crate::Scalar;
+use crate::Manifold;
 use crate::linalg::{Matrix, Vector};
 
 /// A matrix Lie group of dimension `DOF`.
-pub trait LieGroup<const DOF: usize>: Copy + Mul<Output = Self> {
-    /// Scalar type.
-    type Scalar: Scalar;
-
+///
+/// The [`Manifold`] operations are `x ⊞ δ = x · exp(δ)` and `x ⊟ y = log(y⁻¹ · x)`.
+pub trait LieGroup<const DOF: usize>:
+    Manifold<Tangent = Vector<<Self as Manifold>::Scalar, DOF>> + Mul<Output = Self>
+{
     /// The identity element.
     fn identity() -> Self;
 
@@ -32,18 +33,6 @@ pub trait LieGroup<const DOF: usize>: Copy + Mul<Output = Self> {
 
     /// The adjoint matrix `Ad_g`.
     fn adjoint(&self) -> Matrix<Self::Scalar, DOF, DOF>;
-
-    /// Right retraction `self · exp(δ)`.
-    #[inline]
-    fn boxplus(&self, delta: Vector<Self::Scalar, DOF>) -> Self {
-        *self * Self::exp(delta)
-    }
-
-    /// Inverse retraction `log(other⁻¹ · self)`, so `other ⊞ (self ⊟ other) = self`.
-    #[inline]
-    fn boxminus(&self, other: &Self) -> Vector<Self::Scalar, DOF> {
-        (other.inverse() * *self).log()
-    }
 }
 
 /// Closed-form Jacobians of the exponential map.

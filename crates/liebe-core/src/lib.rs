@@ -4,6 +4,7 @@
 //! - `cga` (feature `cga`, on by default): 3D conformal GA `R(4,1)` — spheres, circles, point
 //!   pairs, inversions, similarity versors.
 //! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
+//! - [`manifold`]: right perturbations on Lie groups and additive updates on vectors.
 //! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
 //! - [`align`]: Kabsch/Umeyama registration of paired points and means of group elements.
 //! - [`frames`]: zero-cost compile-time coordinate frames; `FrameTree` with feature `alloc`.
@@ -30,6 +31,7 @@ pub mod cga;
 pub mod frames;
 pub mod lie;
 pub mod linalg;
+pub mod manifold;
 pub mod pga;
 pub mod rot;
 pub mod scalar;
@@ -40,6 +42,7 @@ pub mod so3;
 
 pub use lie::{LieAlgebra, LieGroup, LieJacobian};
 pub use linalg::{Mat3, Matrix, Vec3, Vector};
+pub use manifold::{Manifold, Tangent};
 pub use pga::{Bivector, Line, Motor, Plane, Point, Reflect};
 pub use scalar::Scalar;
 pub use se3::Se3;

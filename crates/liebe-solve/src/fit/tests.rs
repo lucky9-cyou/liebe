@@ -1,6 +1,6 @@
 //! Every spline factor's analytic Jacobian against central differences on the manifold.
 
-use liebe_core::{LieGroup, LieJacobian, Matrix, Se3, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
 
 use super::factors::{
     Accelerometer, Derivative, Gyroscope, Motion, Pose, SplitPose, SplitSmoothness, SplitWindow,
@@ -16,7 +16,7 @@ fn tangent<const N: usize>(seed: usize, scale: f64) -> Vector<f64, N> {
 }
 
 /// A problem holding a random walk of four control points.
-fn window<G: SplineGroup<DOF> + LieGroup<DOF, Scalar = f64>, const DOF: usize>(
+fn window<G: SplineGroup<DOF, Scalar = f64>, const DOF: usize>(
     problem: &mut Problem<f64>,
     seed: usize,
 ) -> Window<G> {
@@ -40,7 +40,7 @@ fn split_window(problem: &mut Problem<f64>, u: f64) -> SplitWindow<f64> {
 
 const H: f64 = 1e-6;
 
-fn check_pose<G: SplineGroup<DOF> + LieGroup<DOF, Scalar = f64>, const DOF: usize>(tolerance: f64) {
+fn check_pose<G: SplineGroup<DOF, Scalar = f64>, const DOF: usize>(tolerance: f64) {
     for (seed, u) in [(1, 0.0), (2, 0.37), (3, 1.0)] {
         let mut problem = Problem::new();
         let window = window::<G, DOF>(&mut problem, seed);
@@ -55,9 +55,7 @@ fn check_pose<G: SplineGroup<DOF> + LieGroup<DOF, Scalar = f64>, const DOF: usiz
     }
 }
 
-fn check_motion<G: SplineGroup<DOF> + LieGroup<DOF, Scalar = f64>, const DOF: usize>(
-    derivative: Derivative,
-) {
+fn check_motion<G: SplineGroup<DOF, Scalar = f64>, const DOF: usize>(derivative: Derivative) {
     for (seed, u) in [(1, 0.0), (2, 0.61), (3, 1.0)] {
         let mut problem = Problem::new();
         let window = window::<G, DOF>(&mut problem, seed);

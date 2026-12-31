@@ -65,8 +65,6 @@ impl<S: Scalar> Sim3<S> {
 }
 
 impl<S: Scalar> LieGroup<7> for Sim3<S> {
-    type Scalar = S;
-
     #[inline(always)]
     fn identity() -> Self {
         Self::IDENTITY

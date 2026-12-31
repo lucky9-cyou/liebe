@@ -7,12 +7,11 @@
 use std::collections::HashSet;
 use std::ops::{Index, IndexMut, Range};
 
-use liebe_core::Scalar;
+use liebe_core::{Manifold, Scalar};
 
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::linear::{Block, NormalMatrix};
 use crate::loss::Loss;
-use crate::manifold::Manifold;
 use crate::pattern::Pattern;
 use crate::values::{Key, Values, VarId};
 

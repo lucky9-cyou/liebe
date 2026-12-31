@@ -1,8 +1,8 @@
 //! `⊞`/`⊟` laws for every manifold, with the sphere's hard cases: `−e₃`, the
 //! basis seam at `z = 0`, and near-antipodal pairs.
 
-use liebe_core::{So3, Vec3, Vector};
-use liebe_solve::{InverseDepth, Manifold, PositiveScalar, S2};
+use liebe_core::{Manifold, So3, Vec3, Vector};
+use liebe_solve::{InverseDepth, PositiveScalar, S2};
 use proptest::prelude::*;
 
 fn any_vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N>> {

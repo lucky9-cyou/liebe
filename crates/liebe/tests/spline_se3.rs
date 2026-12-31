@@ -1,7 +1,7 @@
 //! Cumulative cubic B-splines on `SE(3)`: the coupled screw interpolant.
 
 use liebe::spline::CubicSpline;
-use liebe_core::{LieGroup, Matrix, Se3, Vector};
+use liebe_core::{LieGroup, Manifold, Matrix, Se3, Vector};
 use proptest::prelude::*;
 
 type Pose = Se3<f64>;

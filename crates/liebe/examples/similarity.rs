@@ -4,7 +4,7 @@
 //! Run with `cargo run -p liebe --example similarity`.
 
 use liebe::align::Alignment;
-use liebe::{LieGroup, Sim3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Sim3, So3, Vec3, Vector};
 
 fn main() {
     // Ground truth: a helix. The "reconstruction" lives in its own frame, at 1/2.5 the

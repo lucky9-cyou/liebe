@@ -31,6 +31,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Rust `liebe_solve::{Manifold, Tangent}` → `liebe_core::{Manifold, Tangent}`. Import `Manifold` for `boxplus` and `boxminus` on concrete groups. Implement it before implementing `LieGroup`.
+
 - Python `liebe.torch.se3_log` backward inverts the pose in closed form (`[[Rᵀ, −Rᵀp], [0, 1]]`) instead of a general `torch.linalg.inv`.
 - `kinematics::proximity`: signed distances between spheres and capsules with world-frame witnesses (`Contact`), and the `DistanceQuery` trait through which any collision library can plug in. `Contact::gradient` differentiates the distance for both poses, so queries supply no derivatives.
 - `liebe_solve::ik`: `Goal::separation` / `IkProblem::separation` keep two bodies (links, or `Anchor::World` for fixed obstacles) at least a margin apart with the hinge residual `max(0, margin − d)`; `GoalError::distance` reports the clearance.

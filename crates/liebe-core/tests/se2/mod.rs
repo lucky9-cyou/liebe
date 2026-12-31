@@ -5,7 +5,7 @@
 
 use core::ops::Mul;
 
-use liebe_core::{LieGroup, Matrix, Vector};
+use liebe_core::{LieGroup, Manifold, Matrix, Vector};
 use proptest::prelude::*;
 
 /// Planar rigid motion `p ↦ R(θ) p + t`. Tangent `[v_x, v_y, ω]`.
@@ -53,9 +53,20 @@ impl Mul<Vector<f64, 2>> for Se2 {
     }
 }
 
-impl LieGroup<3> for Se2 {
+impl Manifold for Se2 {
     type Scalar = f64;
+    type Tangent = Vector<f64, 3>;
 
+    fn boxplus(&self, delta: Self::Tangent) -> Self {
+        *self * Self::exp(delta)
+    }
+
+    fn boxminus(&self, other: &Self) -> Self::Tangent {
+        (other.inverse() * *self).log()
+    }
+}
+
+impl LieGroup<3> for Se2 {
     fn identity() -> Self {
         Se2 { theta: 0.0, t: Vector::zeros() }
     }

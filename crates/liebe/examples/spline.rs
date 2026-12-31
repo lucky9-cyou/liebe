@@ -7,7 +7,7 @@
 //! optimization problem and belongs to `liebe_solve::fit`.
 
 use liebe::spline::CubicSpline;
-use liebe::{LieGroup, So3, Vec3};
+use liebe::{LieGroup, Manifold, So3, Vec3};
 
 /// Control points every 0.1 s of a tumbling motion: a steady spin about z plus a wobble.
 fn control_points(step: f64, count: usize) -> Vec<So3<f64>> {

@@ -7,7 +7,7 @@ use core::f64::consts::PI;
 use common::{
     Distance, assert_close, numeric_jacobian, rotation_vector, stress_angle, unit_quaternion,
 };
-use liebe_core::{LieGroup, LieJacobian, Mat3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Manifold, Mat3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 /// `min ‖q₁ ∓ q₂‖∞`: zero iff both are the same rotation.

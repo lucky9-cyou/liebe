@@ -1,8 +1,7 @@
 //! Residual factors and their Jacobian blocks.
 
-use liebe_core::{Matrix, Scalar, Vector};
+use liebe_core::{Manifold, Matrix, Scalar, Vector};
 
-use crate::manifold::Manifold;
 use crate::values::{Key, Values, VarId};
 
 /// A residual `r(x) ∈ ℝᴿ` over a few variables.

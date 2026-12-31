@@ -1,7 +1,7 @@
 //! `liebe-solve`: the solvers of liebe — nonlinear least squares on manifolds (design §6.1),
 //! spline fitting and optimization-based inverse kinematics. Everything here needs `std`.
 //!
-//! - [`Manifold`]: `⊞`/`⊟` with a fixed-size tangent; implemented for `So3`, `Se3`,
+//! - [`Manifold`](liebe_core::Manifold): `⊞`/`⊟` with a fixed-size tangent; implemented for `So3`, `Se3`,
 //!   `Sim3`, Euclidean [`Vector`](liebe_core::Vector)s, [`PositiveScalar`], [`S2`] and
 //!   [`InverseDepth`].
 //! - [`Problem`]: typed variables ([`VarId`]), [`Factor`]s and robust [`Loss`]es.
@@ -74,7 +74,7 @@ pub use linear::{
 };
 pub use lm::{LevenbergMarquardt, Options, Summary, Termination};
 pub use loss::Loss;
-pub use manifold::{InverseDepth, Manifold, PositiveScalar, S2, Tangent};
+pub use manifold::{InverseDepth, PositiveScalar, S2};
 pub use pattern::Pattern;
 pub use problem::Problem;
 pub use sparse::{SparseLdlt, SparseSymmetric};

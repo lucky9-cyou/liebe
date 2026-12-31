@@ -5,9 +5,9 @@
 //! the segment from the current control points is all evaluation needs.
 
 use liebe::spline::{Segment, Weights};
-use liebe_core::{LieGroup, Matrix, Scalar, So3, Vec3, Vector};
+use liebe_core::{LieGroup, Manifold, Matrix, Scalar, So3, Vec3, Vector};
 
-use super::group::{Real, SplineGroup};
+use super::group::SplineGroup;
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::values::{Values, VarId};
 
@@ -16,37 +16,37 @@ pub(crate) type Window<M> = [VarId<M>; 4];
 
 /// The current values of a window.
 #[inline(always)]
-fn read<M: crate::Manifold>(x: &Values<M::Scalar>, window: &Window<M>) -> [M; 4] {
+fn read<M: Manifold>(x: &Values<M::Scalar>, window: &Window<M>) -> [M; 4] {
     window.map(|id| x[id])
 }
 
 /// `W log(T̄⁻¹ T(t))`: a pose observation with the right-invariant residual.
 pub(crate) struct Pose<G: SplineGroup<DOF>, const DOF: usize> {
     pub window: Window<G>,
-    pub u: Real<G, DOF>,
+    pub u: G::Scalar,
     pub measured_inverse: G,
-    pub sqrt_information: Matrix<Real<G, DOF>, DOF, DOF>,
+    pub sqrt_information: Matrix<G::Scalar, DOF, DOF>,
 }
 
 impl<G: SplineGroup<DOF>, const DOF: usize> Pose<G, DOF> {
     #[inline]
-    fn error(&self, pose: G) -> Vector<Real<G, DOF>, DOF> {
+    fn error(&self, pose: G) -> Vector<G::Scalar, DOF> {
         (self.measured_inverse * pose).log()
     }
 }
 
-impl<G: SplineGroup<DOF>, const DOF: usize> Factor<Real<G, DOF>, DOF> for Pose<G, DOF> {
+impl<G: SplineGroup<DOF>, const DOF: usize> Factor<G::Scalar, DOF> for Pose<G, DOF> {
     fn keys(&self) -> impl Keys {
         self.window
     }
 
-    fn residual(&self, x: &Values<Real<G, DOF>>) -> Vector<Real<G, DOF>, DOF> {
+    fn residual(&self, x: &Values<G::Scalar>) -> Vector<G::Scalar, DOF> {
         self.sqrt_information
             * self.error(Segment::from_points(read(x, &self.window)).evaluate(self.u))
     }
 
     /// `∂r/∂δₖ = W J_r⁻¹(e) ∂T/∂δₖ`.
-    fn jacobians(&self, x: &Values<Real<G, DOF>>, j: &mut Jacobians<'_, Real<G, DOF>, DOF>) {
+    fn jacobians(&self, x: &Values<G::Scalar>, j: &mut Jacobians<'_, G::Scalar, DOF>) {
         let linear = G::linearize(read(x, &self.window), self.u);
         let chain = self.sqrt_information * G::right_jacobian_inv(self.error(linear.pose));
         for (id, block) in self.window.iter().zip(linear.jacobians) {
@@ -69,21 +69,21 @@ pub(crate) enum Derivative {
 /// or a smoothness prior (`H = √w I`, `z = 0`).
 pub(crate) struct Motion<G: SplineGroup<DOF>, const DOF: usize, const R: usize> {
     pub window: Window<G>,
-    pub u: Real<G, DOF>,
-    pub step: Real<G, DOF>,
+    pub u: G::Scalar,
+    pub step: G::Scalar,
     pub derivative: Derivative,
-    pub h: Matrix<Real<G, DOF>, R, DOF>,
-    pub z: Vector<Real<G, DOF>, R>,
+    pub h: Matrix<G::Scalar, R, DOF>,
+    pub z: Vector<G::Scalar, R>,
 }
 
-impl<G: SplineGroup<DOF>, const DOF: usize, const R: usize> Factor<Real<G, DOF>, R>
+impl<G: SplineGroup<DOF>, const DOF: usize, const R: usize> Factor<G::Scalar, R>
     for Motion<G, DOF, R>
 {
     fn keys(&self) -> impl Keys {
         self.window
     }
 
-    fn residual(&self, x: &Values<Real<G, DOF>>) -> Vector<Real<G, DOF>, R> {
+    fn residual(&self, x: &Values<G::Scalar>) -> Vector<G::Scalar, R> {
         let sample = Segment::from_points(read(x, &self.window)).sample(self.u, self.step);
         let observed = match self.derivative {
             Derivative::Velocity => sample.velocity,
@@ -92,7 +92,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize, const R: usize> Factor<Real<G, DOF>,
         self.h * observed - self.z
     }
 
-    fn jacobians(&self, x: &Values<Real<G, DOF>>, j: &mut Jacobians<'_, Real<G, DOF>, R>) {
+    fn jacobians(&self, x: &Values<G::Scalar>, j: &mut Jacobians<'_, G::Scalar, R>) {
         let linear = G::linearize_motion(read(x, &self.window), self.u, self.step);
         let blocks = match self.derivative {
             Derivative::Velocity => linear.velocity,

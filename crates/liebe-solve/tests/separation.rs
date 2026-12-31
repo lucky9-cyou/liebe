@@ -91,7 +91,7 @@ fn seven_dof_arm_keeps_its_forearm_clear_of_a_capsule() {
 
 #[cfg(feature = "parry")]
 mod parry {
-    use liebe_core::LieGroup;
+    use liebe_core::{LieGroup, Manifold};
     use liebe_solve::parry::{ParryPair, from_parry, pose_from_parry, to_parry};
     use parry3d_f64::math::Vector as Point;
     use parry3d_f64::shape::SharedShape;

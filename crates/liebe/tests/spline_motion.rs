@@ -1,7 +1,7 @@
 //! Control-point Jacobians of body velocity and acceleration, on `SO(3)` and `SE(3)`.
 
 use liebe::spline::Segment;
-use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Matrix, Se3, So3, Vector};
+use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Se3, So3, Vector};
 use proptest::prelude::*;
 
 /// A tangent vector with entries in `[-r, r]`.

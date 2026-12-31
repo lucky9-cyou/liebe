@@ -130,8 +130,6 @@ impl<S: Scalar> So3<S> {
 }
 
 impl<S: Scalar> LieGroup<3> for So3<S> {
-    type Scalar = S;
-
     #[inline(always)]
     fn identity() -> Self {
         Self::IDENTITY

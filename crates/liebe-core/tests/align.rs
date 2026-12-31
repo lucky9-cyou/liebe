@@ -6,7 +6,7 @@ use core::f64::consts::PI;
 
 use common::{any_vector, assert_close, rotation_vector};
 use liebe_core::align::{AlignError, Alignment, MeanOptions, chordal_mean, mean};
-use liebe_core::{LieGroup, Se3, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, Manifold, Se3, Sim3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 fn point_cloud() -> impl Strategy<Value = Vec<Vec3<f64>>> {
