@@ -3,8 +3,5 @@
 /proofs/.lake
 /proofs/lake-packages
 .DS_Store
-<<<<<<< HEAD
 /.claude
-=======
 __pycache__/
->>>>>>> worktree-agent-a1992b12bb33829e4
