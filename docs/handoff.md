@@ -45,7 +45,7 @@
 ```bash
 git clone git@github.com:lucky9-cyou/liebe.git && cd liebe
 source /workspace/yanglin/.toolchain-env.sh     # Rust nightly + Lean(elan)，带 USTC 镜像
-cargo test --workspace --all-features           # 当前约 510 个测试，必须全绿
+cargo test --workspace --all-features           # 当前约 530 个测试，必须全绿
 cargo run -p liebe --example rotations          # 另有 pga_geometry / frames / spline / similarity
 ```
 
@@ -65,7 +65,7 @@ cargo run -p liebe --example rotations          # 另有 pga_geometry / frames /
   - 如果不设这些环境变量就跑 cargo，rustup 会往 `~/.rustup` 下载一个残缺的工具链（已经发生过两次）。
   - 在不能 `source` 的地方，逐个导出：`export RUSTUP_HOME=/workspace/yanglin/.rustup CARGO_HOME=/workspace/yanglin/.cargo PATH=/workspace/yanglin/.cargo/bin:$PATH`。
 - **Rust**：`rust-toolchain.toml` 固定了 `nightly-2026-12-30`。**不要擅自升级。** 需要升级时按 `decisions.md` 的说明，单独做一个提交。
-- **Lean**：在 `proofs/` 目录下 `lake build`（约 15 秒），`lake exe oracle` 重新生成 fixture（几十秒）。
+- **Lean**：在 `proofs/` 目录下 `lake build`。冷启动全量构建约 10 分钟，主要耗在 CGA 结合律的证明（`Cga/Assoc.lean`）上；增量构建很快。`lake exe oracle` 重新生成 fixture，需要几十秒。
 - **Python**：系统自带的 Python 3.10 缺少 `ensurepip`，要用 `/workspace/yanglin/conda/bin/python3 -m venv <dir>` 建 venv。完整步骤见 `bindings/liebe-py/README.md`。
 
 ---
@@ -80,7 +80,7 @@ cargo run -p liebe --example rotations          # 另有 pga_geometry / frames /
 | `bindings/liebe-py` | PyO3 abi3 | `liebe.so3`/`se3`/`sim3`/`rot`/`pga`，以及 `liebe.torch` 的 autograd |
 | `proofs/` | Lean 4，无 Mathlib、无公理 | Tier 1 代数、Tier 2 导数、`lake exe oracle` 生成有理数 fixture，由 Rust 逐条对拍（f64 和 f32 都有） |
 
-**交接时可能还有一个分支没合并**：CGA。负责人会等它合并完再交给你，所以你拿到的 `main` 应该已经包含它。用 `git log --oneline | head -30` 确认一下。
+所有开发分支都已合并进 `main`，包括 CGA（`liebe_core::cga`，受 `cga` feature 控制，默认开启）。
 
 ---
 
@@ -285,7 +285,6 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 
 ### 5.0 开工前
 
-1. 确认 `main` 已经包含 CGA 分支（看 `git log`）。
 2. 跑一遍 §3，记下基线测试数。
 3. 新建一个分支，例如 `git switch -c api-round`。整个 API 改造期间**不要穿插其他功能**。
 
@@ -471,6 +470,40 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 `roadmap.md` 里"规划"一节的条目（serde/互转、URDF、手眼标定、闭链等）**要等负责人确认后再做**。
 
 ---
+
+### 5.7 最后一步：打磨文档和 README
+
+**等 §5.1 到 §5.6 全部完成后再做。** 太早做的话，API 一改，文档就过时了。
+
+**① 文档统一过一遍**
+- 逐个检查 `docs/` 下的文件，跟最终代码对齐：
+  - `guide.md`：概念指南。所有类型名、方法名都要和最终 API 一致；每节至少配一个可运行的小例子，例子本身写成 doctest，或者放进 `examples/`。
+  - `decisions.md`：删掉已经过时的条目（比如"API 决定"里已经落地的部分可以改写成现行规范），保持它是唯一的真值源。
+  - `roadmap.md`：只保留真正还没做的条目，做完的移到"已完成"。
+  - `design.md`、`design-audit.md`：顶部加历史文档说明，正文不改。
+  - `benchmarks*.md`：在最终代码上重新跑一遍，更新数字，并注明机器和 rustc 版本。
+- 每个 crate 的根文档（`lib.rs` 里的 `//!`）都要有：一句话定位、feature 表、一个可运行的完整示例、指向各模块的导航。
+- `cargo doc --workspace --all-features --no-deps --open` 打开看一遍。每个公开项都有文档；首页能看懂这个库是干什么的；没有断链（`RUSTDOCFLAGS="-D warnings"` 能通过）。
+- Python 侧：`bindings/liebe-py/README.md` 和 `.pyi` stub 跟最终 API 对齐，所有示例都能直接运行。
+
+**② 写一份 fancy 的 README**（全部工作的最后一件事）
+
+目标：访客 30 秒内看懂 liebe 是什么、为什么值得用，3 分钟内跑起第一个例子。要求：
+- **开头**：项目名、一句话定位（例如 "Singularity-free 3D spatial computing in Rust: Lie groups, PGA/CGA, kinematics, dynamics — formally checked"），一行徽章（CI 状态、License、Rust nightly 版本、no_std）。
+- **一张图**：用 SVG 或 Mermaid 画三个 crate 的分层和各自的模块。SVG 放在 `docs/assets/`，用相对路径引用，确保在 GitHub 上能直接显示。
+- **亮点**，每条一句话、配一个数字，数字必须是实测的，并标明出处：
+  - 无奇点：exp/log 在 0、π 和恰好等于 π 处都精确；
+  - 编译期坐标系安全：乘错坐标系会编译失败，附一个 `compile_fail` 的小例子；
+  - 形式化验证：Lean 证明加 oracle 逐条对拍；
+  - 求解能力：IK 全家桶（解析解、优化、通用 6R 全部解、微分 IK），带证书的 Shonan；
+  - 性能：和 nalgebra、glam 的对比表，数字取自 `docs/benchmarks.md`。
+- **快速上手**：15 到 25 行的代码示例，涵盖 frames、PGA、spline、IK。这段代码必须是 doctest，用 `#![doc = include_str!("../../README.md")]` 引入，或者放进一个单独的测试文件，保证它永远能编译、能跑。
+- **能力矩阵**：按模块列出功能和状态，状态用 ✅ / 🚧 表示。
+- **安装与 feature 表**：Rust 端 `cargo add` 的写法和 feature 说明（`std`、`alloc`、`libm`、`simd`、`cga`、`faer`、`parry`）；Python 端 maturin 的安装步骤；Lean 端怎么验证。
+- **正确性说明**：用一小节讲验证的层次（见 §9），这是 liebe 和同类库最大的区别。
+- **结尾**：文档链接、贡献说明（指向 `decisions.md` 和本文档）、License。
+
+**审美要求**：README 本身也要克制。不堆砌形容词，不写"blazingly fast"这类没有数字支撑的话；每一句话都要么有数字，要么有代码，要么有链接。写完后照着它从零操作一遍：clone、跑示例、装 Python 包，每一步都要真的能走通。
 
 ## 6. 合并和提交
 
