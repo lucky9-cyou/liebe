@@ -1,7 +1,7 @@
 //! Fixed-size vector and matrix operations over both scalar precisions.
 
 use liebe_core::linalg::max_abs;
-use liebe_core::{Matrix, Scalar, Vec3, Vector};
+use liebe_core::{Mat3, Matrix, Scalar, Vec3, Vector};
 use proptest::prelude::*;
 
 proptest! {
@@ -111,6 +111,137 @@ fn the_scaled_norm_preserves_pythagorean_triples_across_the_exponent_range() {
             assert_eq!(v.max_abs(), four * scale);
             assert_eq!(v.scaled_norm(), five * scale);
         }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+fn matrix<S: Scalar>(rows: [[f64; 3]; 3]) -> Mat3<S> {
+    Matrix(rows.map(|row| row.map(S::lit)))
+}
+
+#[test]
+fn inverse_and_solve_agree_with_pivoted_lu() {
+    fn check<S: Scalar>() {
+        // Nonsymmetric with a zero leading diagonal and negative determinant.
+        let a = Matrix([[0., 2., 1.], [3., -1., 1.], [1., 1., 4.]]);
+        let b = Vector([2., 3., -1.]);
+        let lu = nalgebra::Matrix3::from_fn(|i, j| a[i][j]).lu();
+        let reference = lu.try_inverse().unwrap();
+        let rhs = nalgebra::Vector3::from(b.0);
+        let solution = lu.solve(&rhs).unwrap();
+        let (a, b) = (matrix::<S>(a.0), Vector(b.0.map(S::lit)));
+        let inverse = a.try_inverse().unwrap();
+        let x = a.solve(b).unwrap();
+        // The inverse and solution have magnitude below two. Allow eight
+        // rounding errors each for the reference and the scaled cofactors.
+        let tolerance = S::lit(16.) * S::EPSILON;
+        assert!(
+            (inverse - Matrix::from_fn(|i, j| S::lit(reference[(i, j)]))).max_abs() <= tolerance
+        );
+        assert!((x - Vector::from_fn(|i| S::lit(solution[i]))).max_abs() <= tolerance);
+        assert!((a * inverse - Matrix::identity()).max_abs() <= tolerance);
+        assert!((inverse * a - Matrix::identity()).max_abs() <= tolerance);
+        assert!((a * x - b).max_abs() <= tolerance);
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn cramer_handles_independent_row_scales() {
+    fn check<S: Scalar>() {
+        let small = S::MIN_POSITIVE;
+        let large = S::ONE / small;
+        let x = Vector([S::ONE, -S::ONE, S::HALF]);
+        let a = matrix::<S>([[1., 1., 0.], [0., 1., 1.], [1., 0., 1.]]);
+        for scales in [[small; 3], [large; 3], [small, S::ONE, large]] {
+            let m = Matrix::diagonal(&Vector(scales)) * a;
+            // All entries and the inverse are exact binary fractions.
+            assert_eq!(m.solve(m * x), Some(x));
+            assert_eq!(m.try_inverse().unwrap() * m, Matrix::identity());
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn a_solution_can_fit_when_the_inverse_overflows() {
+    fn check<S: Scalar>() {
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let a = Mat3::identity() * tiny;
+        assert!(a.try_inverse().is_none());
+        assert_eq!(a.solve(Vector([tiny; 3])), Some(Vector([S::ONE; 3])));
+        assert!(a.solve(Vector::unit(1)).is_none());
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn cramer_rejects_singular_and_non_finite_inputs() {
+    fn check<S: Scalar>() {
+        let x = Vector::unit(1);
+        for a in [
+            Matrix::zeros(),
+            matrix::<S>([[0.2, -0.8, 0.4], [2.5, 0.7, 3.5], [0.2, -0.8, 0.4]]),
+            matrix::<S>([[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]]),
+        ] {
+            assert!(a.try_inverse().is_none());
+            assert!(a.solve(x).is_none());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut m = Matrix::identity();
+            m[1][2] = S::lit(bad);
+            assert!(m.try_inverse().is_none());
+            assert!(m.solve(x).is_none());
+            assert!(Matrix::identity().solve(Vector([S::lit(bad); 3])).is_none());
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn two_small_singular_values_remain_resolvable() {
+    fn check<S: Scalar>() {
+        // det = δ², lost in the rounded cofactor (1 + δ)² − 1.
+        let delta = S::lit(64.) * S::EPSILON;
+        let mut a = Matrix([[S::ONE; 3]; 3]);
+        a[1][1] += delta;
+        a[2][2] += delta;
+        let inverse = a.try_inverse().unwrap();
+        assert_eq!(inverse * a, Matrix::identity());
+        assert_eq!(a.solve(a.column(0)), Some(Vector::unit(0)));
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn scaling_a_large_rhs_keeps_the_small_equations_intact() {
+    fn check<S: Scalar>() {
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let a = Mat3::diagonal(&Vector([S::lit(0.75), S::MIN_POSITIVE, S::ONE]));
+        let b = Vector([S::lit(0.625) * S::MAX, tiny, tiny]);
+        // D b overflows in the first row, while the last two rows are exact.
+        let [large, small, least] = a.solve(b).unwrap().0;
+        assert!((large * S::lit(0.75) - b[0]).abs() <= b[0] * S::EPSILON);
+        assert_eq!(small, S::EPSILON);
+        assert_eq!(least, tiny);
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn cancellation_after_an_overflowing_partial_dot_product() {
+    fn check<S: Scalar>() {
+        let a = matrix::<S>([[1., 1., 0.], [0., 1., 1.], [0., 0., 1.]]);
+        let b = Vector([S::MAX, -S::MAX, -S::MAX]);
+        // The first row of the inverse gives MAX + MAX − MAX.
+        assert_eq!(a.solve(b), Some(Vector([S::MAX, S::ZERO, -S::MAX])));
     }
     check::<f32>();
     check::<f64>();

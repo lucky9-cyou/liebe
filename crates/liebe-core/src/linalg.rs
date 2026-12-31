@@ -210,7 +210,7 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
         self.map(|x| x / scale).norm() * scale
     }
 
-    /// A binary multiplier for homogeneous coordinates, bounded even for subnormals.
+    /// A binary multiplier for rescaling coordinates, bounded even for subnormals.
     #[inline]
     pub(crate) fn inverse_binary_scale(&self) -> S {
         S::ONE / power_of_two_near(max_abs(self.iter().copied().chain([S::MIN_POSITIVE])))
@@ -435,12 +435,110 @@ impl<S: Scalar> Mat3<S> {
         Vector(self[0]).dot(&Vector(self[1]).cross(&Vector(self[2])))
     }
 
+    /// `A⁻¹` by Cramer's rule with an independent binary scale for each row.
+    ///
+    /// Returns `None` for a numerically singular matrix or non-finite input or output.
+    /// For a single right-hand side, [`Self::solve`] can also handle a matrix
+    /// whose inverse is too large to represent.
+    ///
+    /// ```
+    /// use liebe_core::{Mat3, Vec3};
+    ///
+    /// let a = Mat3::diagonal(&Vec3::new(2.0, 1.0, -4.0));
+    /// assert_eq!(a.try_inverse().unwrap() * a, Mat3::identity());
+    /// assert!(Mat3::<f64>::zeros().try_inverse().is_none());
+    /// ```
+    #[inline]
+    pub fn try_inverse(&self) -> Option<Self> {
+        let (inverse, scale) = self.cramer_inverse()?;
+        let result = Self::from_fn(|i, j| inverse[i][j] * scale[j]);
+        result.max_abs().is_finite().then_some(result)
+    }
+
+    /// `x = A⁻¹ b` from the row-scaled system `(D A) x = D b`.
+    ///
+    /// Returns `None` for a numerically singular matrix or non-finite input or output.
+    ///
+    /// ```
+    /// use liebe_core::{Mat3, Vec3};
+    ///
+    /// let a = Mat3::identity() * f64::MIN_POSITIVE;
+    /// let x = Vec3::new(1.0, 0.0, -1.0);
+    /// assert_eq!(a.solve(a * x), Some(x));
+    /// ```
+    #[inline]
+    pub fn solve(&self, b: Vec3<S>) -> Option<Vec3<S>> {
+        let (mut inverse, scale) = self.cramer_inverse()?;
+        let rhs = Vec3::from_fn(|i| {
+            let scaled = b[i] * scale[i];
+            if scaled.is_finite() {
+                return scaled;
+            }
+            // |(D b)ᵢ| ≤ 6 max |x| since |(D A)ᵢⱼ| < 2. Transfer three
+            // exponent bits to this column alone to preserve small equations.
+            let factor = S::lit(8.0);
+            for row in &mut inverse.0 {
+                row[i] *= factor;
+            }
+            (b[i] / factor) * scale[i]
+        });
+        let x = inverse * rhs;
+        if x.is_finite() {
+            return Some(x);
+        }
+        // Leave headroom for cancellation in an overflowing dot product.
+        let reduced = inverse * (rhs * S::EPSILON);
+        let result = x.zip_map(reduced, |v, r| if v.is_finite() { v } else { r / S::EPSILON });
+        result.is_finite().then_some(result)
+    }
+
+    /// `((D A)⁻¹, diag D)` with columns `(b × c, c × a, a × b) / det(D A)`
+    /// for the rows `a, b, c` of `D A`. An unscaled determinant grows cubically.
+    #[inline]
+    fn cramer_inverse(&self) -> Option<(Self, Vec3<S>)> {
+        let rows = self.0.map(Vector);
+        let scale = Vector(rows.map(|row| row.inverse_binary_scale()));
+        let [a, b, c] = core::array::from_fn(|i| rows[i] * scale[i]);
+        let adjugate = |cross: fn(&Vec3<S>, &Vec3<S>) -> Vec3<S>| {
+            Self::from_columns(&cross(&b, &c), &cross(&c, &a), &cross(&a, &b))
+        };
+        let mut adj = adjugate(Vec3::cross);
+        let mut det = a.dot(&adj.column(0));
+        if !det.is_finite() {
+            return None;
+        }
+        // Six triple products with up to five roundings each. Near a rank-one
+        // matrix two singular values can be small while both remain resolvable.
+        let norms = [a, b, c].map(|row| row.max_abs());
+        let [u, v, w] = norms;
+        if det.abs() <= S::lit(16.0) * S::EPSILON * u * v * w {
+            adj = adjugate(compensated_cross);
+            det = compensated_dot(a, adj.column(0));
+            // Bound the reciprocal condition estimate |det| / (max |A| max |adj A|).
+            if det.abs() <= S::lit(4.0) * S::EPSILON * max_abs(norms) * adj.max_abs() {
+                return None;
+            }
+        }
+        Some((adj * (S::ONE / det), scale))
+    }
+
     /// The axial vector of the antisymmetric part, inverse of [`Vec3::skew`].
     #[inline(always)]
     pub fn vee(&self) -> Vec3<S> {
         let m = &self.0;
         Vector([m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]]) * S::HALF
     }
+}
+
+/// `a × b` with compensated 2 × 2 minors when the determinant is unresolved.
+fn compensated_cross<S: Scalar>(a: &Vec3<S>, b: &Vec3<S>) -> Vec3<S> {
+    let [x, y, z] = a.0;
+    let [u, v, w] = b.0;
+    Vector([
+        compensated_dot(Vector([y, -z]), Vector([w, v])),
+        compensated_dot(Vector([z, -x]), Vector([u, w])),
+        compensated_dot(Vector([x, -y]), Vector([v, u])),
+    ])
 }
 
 // ---- Deref / conversions ------------------------------------------------------------
