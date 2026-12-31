@@ -54,6 +54,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- IK solves share an immutable tree and compute the position and derivative of each reflected coordinate together.
 - `ClosedDynamics::forward_dynamics` takes a mutable receiver for workspace reuse. Fixed-size constrained steps no longer allocate after construction.
 - Read `ShonanSolution`, `Level` and `Certificate` through same-named accessors. Rotations and levels are borrowed slices.
 - `SevenSrs` and `SevenOffset` joint solutions `[S; 7]` → `Vector<S, 7>`. `feasible_psi` now returns `Intervals` of `Interval` values and hides storage capacity.

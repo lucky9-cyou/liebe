@@ -45,6 +45,7 @@ mod geometry;
 mod projection;
 
 use core::fmt;
+use std::sync::Arc;
 
 pub use dynamics::{ClosedDynamics, ConstrainedAcceleration};
 use geometry::{Link, Points};
@@ -61,7 +62,7 @@ use crate::{AugmentedLagrangian, LinearSolver};
 #[must_use]
 #[derive(Clone, Debug)]
 pub struct ClosedChain<S: Scalar, const N: usize> {
-    tree: Tree<S>,
+    tree: Arc<Tree<S>>,
     loops: Vec<Loop<S>>,
 }
 
@@ -153,11 +154,11 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     /// If the tree does not have `N` joints.
     pub fn new(tree: &Tree<S>) -> Self {
         assert_eq!(tree.len(), N, "one coordinate per joint");
-        Self { tree: tree.clone(), loops: Vec::new() }
+        Self { tree: Arc::new(tree.clone()), loops: Vec::new() }
     }
 
     /// The spanning tree, including the limits used by assembly and IK.
-    pub const fn tree(&self) -> &Tree<S> {
+    pub fn tree(&self) -> &Tree<S> {
         &self.tree
     }
 
@@ -255,9 +256,9 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     /// Constraint tolerances apply to the scaled rows. Individual goal
     /// residuals and [`Self::linearize`] retain their physical units.
     pub fn ik(&self) -> IkProblem<S> {
-        let mut problem = IkProblem::new(&self.tree);
+        let mut problem = IkProblem::from(Arc::clone(&self.tree));
         for &Loop { a, b, closure, length } in &self.loops {
-            let goal = Goal::new(Target::Closure(a, b, closure));
+            let goal = Goal::new(Target::Closure { a, b, closure });
             problem = problem.constraint(goal.weights(S::ONE / length, S::ONE));
         }
         problem

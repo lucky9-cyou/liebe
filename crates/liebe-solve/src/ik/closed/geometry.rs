@@ -241,6 +241,8 @@ impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for ClosureCo
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use liebe::kinematics::Screw;
 
     use super::*;
@@ -256,15 +258,14 @@ mod tests {
         let left = tree.add(Some(base), Screw::revolute(y, z), Se3::IDENTITY).unwrap();
         let right = tree.add(Some(base), Screw::prismatic(x), Se3::IDENTITY).unwrap();
         let mut problem = Problem::new();
-        let variables = [0.2, 1.3, -0.8].map(|phi| problem.add_variable(Vector([phi])));
-        let branch = |link| {
-            let model = Model {
-                tree: tree.clone(),
-                charts: [Chart::Free, Chart::new(0.0, 1.0), Chart::Free].into(),
-                variables: variables.into(),
-            };
-            Branch::new(model.into(), link)
-        };
+        let charts = [Chart::Free, Chart::new(0.0, 1.0), Chart::Free];
+        let variables = charts
+            .into_iter()
+            .zip([0.2, 1.3, -0.8])
+            .map(|(chart, phi)| problem.add_variable(chart.at(phi)))
+            .collect();
+        let model = Arc::new(Model { tree: Arc::new(tree), variables });
+        let branch = |link| Branch::new(Arc::clone(&model), link);
         let points = Points::try_new(x, z).unwrap();
         let ball =
             ClosureConstraint { a: branch(left), b: branch(right), weight: 1.0, measure: points };

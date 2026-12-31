@@ -44,14 +44,14 @@ impl From<JointId> for Anchor {
 /// The quantity a goal constrains.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Target<S: Scalar> {
-    Pose(JointId, Se3<S>),
-    Closure(JointId, JointId, Closure<S>),
-    Position(JointId, Vec3<S>),
-    Orientation(JointId, So3<S>),
+    Pose { link: JointId, pose: Se3<S> },
+    Closure { a: JointId, b: JointId, closure: Closure<S> },
+    Position { link: JointId, position: Vec3<S> },
+    Orientation { link: JointId, orientation: So3<S> },
     Axis { link: JointId, local: Vec3<S>, point: Vec3<S>, axis: Vec3<S> },
     LookAt { link: JointId, local: Vec3<S>, target: Vec3<S> },
-    OnLine(JointId, Vec3<S>, Line<S>),
-    OnPlane(JointId, Vec3<S>, Plane<S>),
+    OnLine { link: JointId, local: Vec3<S>, line: Line<S> },
+    OnPlane { link: JointId, local: Vec3<S>, plane: Plane<S> },
     Separation { a: Anchor, b: Anchor, query: Query<S>, margin: S },
 }
 
@@ -74,17 +74,17 @@ impl<S: Scalar> fmt::Debug for Query<S> {
 impl<S: Scalar> Goal<S> {
     /// Bring `link` to `pose`, with residual `log(T*⁻¹ T)`.
     pub const fn pose(link: JointId, pose: Se3<S>) -> Self {
-        Self::new(Target::Pose(link, pose))
+        Self::new(Target::Pose { link, pose })
     }
 
     /// Bring the origin of `link` to `position`, with residual `p − p*`.
     pub const fn position(link: JointId, position: Vec3<S>) -> Self {
-        Self::new(Target::Position(link, position))
+        Self::new(Target::Position { link, position })
     }
 
     /// Turn `link` to `orientation`, with residual `log(R*⁻¹ R)`.
     pub const fn orientation(link: JointId, orientation: So3<S>) -> Self {
-        Self::new(Target::Orientation(link, orientation))
+        Self::new(Target::Orientation { link, orientation })
     }
 
     /// Place the origin at `point` and align the link's `+z` direction with `axis`.
@@ -117,12 +117,12 @@ impl<S: Scalar> Goal<S> {
 
     /// Put `local_point` on a finite world line, leaving motion along that line free.
     pub const fn on_line(link: JointId, local_point: Vec3<S>, line: Line<S>) -> Self {
-        Self::new(Target::OnLine(link, local_point, line))
+        Self::new(Target::OnLine { link, local: local_point, line })
     }
 
     /// Put `local_point` on a finite world plane with one signed distance residual.
     pub const fn on_plane(link: JointId, local_point: Vec3<S>, plane: Plane<S>) -> Self {
-        Self::new(Target::OnPlane(link, local_point, plane))
+        Self::new(Target::OnPlane { link, local: local_point, plane })
     }
 
     /// Keep the pose of `link_b` in `link_a` at `a_from_b`.
@@ -131,7 +131,7 @@ impl<S: Scalar> Goal<S> {
     /// `log((a_from_b)⁻¹ T_a⁻¹ T_b)`. A shared motion of both links leaves them
     /// unchanged. Pair this goal with a pose goal on one hand to carry a box.
     pub const fn relative(link_a: JointId, link_b: JointId, a_from_b: Se3<S>) -> Self {
-        Self::new(Target::Closure(link_a, link_b, Closure::Weld(a_from_b)))
+        Self::new(Target::Closure { a: link_a, b: link_b, closure: Closure::Weld(a_from_b) })
     }
 
     /// Keep the shapes of `query`, the first on `a` and the second on `b`, at least `margin`
@@ -203,14 +203,14 @@ impl<S: Scalar> Target<S> {
     /// The links whose joints this target depends on.
     pub(crate) fn links(&self) -> impl Iterator<Item = JointId> {
         let (first, second) = match self {
-            Self::Pose(link, _)
-            | Self::Position(link, _)
-            | Self::Orientation(link, _)
+            Self::Pose { link, .. }
+            | Self::Position { link, .. }
+            | Self::Orientation { link, .. }
             | Self::Axis { link, .. }
             | Self::LookAt { link, .. }
-            | Self::OnLine(link, _, _)
-            | Self::OnPlane(link, _, _) => (Some(*link), None),
-            Self::Closure(a, b, _) => (Some(*a), Some(*b)),
+            | Self::OnLine { link, .. }
+            | Self::OnPlane { link, .. } => (Some(*link), None),
+            Self::Closure { a, b, .. } => (Some(*a), Some(*b)),
             Self::Separation { a, b, .. } => (link(*a), link(*b)),
         };
         first.into_iter().chain(second)
@@ -233,8 +233,8 @@ impl<S: Scalar> Target<S> {
             ..none
         };
         match self {
-            Self::Pose(link, t) => pose_residual(&poses[link.index()], t),
-            Self::Closure(a, b, closure) => {
+            Self::Pose { link, pose } => pose_residual(&poses[link.index()], pose),
+            Self::Closure { a, b, closure } => {
                 let (a, b) = (&poses[a.index()], &poses[b.index()]);
                 // Report physical gaps, independent of the ALM row scaling.
                 let gap = match closure {
@@ -244,11 +244,11 @@ impl<S: Scalar> Target<S> {
                 };
                 GoalResidual { translation: Some(gap), ..none }
             }
-            Self::Position(link, p) => {
-                GoalResidual { translation: translation(&poses[link.index()], p), ..none }
+            Self::Position { link, position } => {
+                GoalResidual { translation: translation(&poses[link.index()], position), ..none }
             }
-            Self::Orientation(link, r) => {
-                GoalResidual { rotation: rotation(&poses[link.index()], r), ..none }
+            Self::Orientation { link, orientation } => {
+                GoalResidual { rotation: rotation(&poses[link.index()], orientation), ..none }
             }
             Self::Axis { link, local, point, axis } => {
                 let (r, _) = task::axis_with(&poses[link.index()], *local, *point, *axis);
@@ -262,11 +262,11 @@ impl<S: Scalar> Target<S> {
                 let (r, _) = task::look_at(&poses[link.index()], *local, *target);
                 GoalResidual { rotation: Some(r.scaled_norm()), ..none }
             }
-            Self::OnLine(link, local, line) => {
+            Self::OnLine { link, local, line } => {
                 let (r, _) = task::on_line(&poses[link.index()], *local, *line);
                 GoalResidual { translation: Some(r.scaled_norm()), ..none }
             }
-            Self::OnPlane(link, local, plane) => {
+            Self::OnPlane { link, local, plane } => {
                 let (Vector([distance]), _) = task::on_plane(&poses[link.index()], *local, *plane);
                 GoalResidual { translation: Some(distance.abs()), ..none }
             }

@@ -2,7 +2,6 @@
 
 use core::cmp::Ordering;
 use std::sync::Arc;
-use std::vec::Vec;
 
 use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{Chain, JointId, Tree, task};
@@ -48,9 +47,8 @@ use crate::{
 /// ```
 #[derive(Clone, Debug)]
 pub struct IkProblem<S: Scalar> {
-    tree: Tree<S>,
-    lower: Vec<S>,
-    upper: Vec<S>,
+    tree: Arc<Tree<S>>,
+    charts: Box<[Chart<S>]>,
     goals: Vec<Goal<S>>,
     prior: Option<(Vec<S>, S)>,
 }
@@ -67,10 +65,12 @@ pub struct IkSolution<S: Scalar, Report = LmSummary<S>> {
 }
 
 impl<S: Scalar> IkProblem<S> {
-    /// A problem on `tree` with the tree's joint limits and no goals or prior.
+    /// A snapshot of `tree` with its joint limits and no goals or prior.
+    ///
+    /// Clones and repeated solves share this snapshot. To reuse an existing
+    /// `Arc<Tree<S>>`, pass it to [`IkProblem::from`].
     pub fn new(tree: &Tree<S>) -> Self {
-        let (lower, upper) = tree.joints().map(|j| tree.limits(j)).unzip();
-        Self { tree: tree.clone(), lower, upper, goals: Vec::new(), prior: None }
+        Self::from(Arc::new(tree.clone()))
     }
 
     /// Limits `lower ≤ q ≤ upper` on one joint; an infinite bound means none.
@@ -80,8 +80,7 @@ impl<S: Scalar> IkProblem<S> {
     #[must_use]
     pub fn limit(mut self, joint: JointId, lower: S, upper: S) -> Self {
         assert!(lower <= upper, "empty or NaN joint range");
-        self.lower[joint.index()] = lower;
-        self.upper[joint.index()] = upper;
+        self.charts[joint.index()] = Chart::new(lower, upper);
         self
     }
 
@@ -268,44 +267,36 @@ impl<S: Scalar> IkProblem<S> {
         solve: impl FnOnce(&mut Problem<S>) -> Report,
     ) -> IkSolution<S, Report> {
         assert_eq!(q0.len(), self.tree.len(), "one start value per joint");
-        let charts: Vec<_> =
-            self.lower.iter().zip(&self.upper).map(|(&a, &b)| Chart::new(a, b)).collect();
-
         let mut problem = Problem::new();
-        let variables: Vec<_> = charts
+        let variables: Box<[_]> = self
+            .charts
             .iter()
             .zip(q0)
-            .map(|(chart, &q)| problem.add_variable(Vector([chart.coordinate(q)])))
+            .map(|(chart, &q)| problem.add_variable(chart.coordinate(q)))
             .collect();
-        let mut moved = std::vec![self.prior.is_some(); self.tree.len()];
+        let mut moved = vec![self.prior.is_some(); self.tree.len()];
         for link in self.goals.iter().flat_map(|g| g.target.links()) {
             self.tree.path(link).into_iter().for_each(|j| moved[j.index()] = true);
         }
-        for ((variable, chart), moved) in variables.iter().zip(&charts).zip(&moved) {
+        for ((variable, chart), moved) in variables.iter().zip(&self.charts).zip(&moved) {
             if !moved || chart.is_fixed() {
                 problem.fix(*variable);
             }
         }
 
-        let model = Arc::new(Model {
-            tree: self.tree.clone(),
-            charts: charts.into(),
-            variables: variables.into(),
-        });
+        let model = Arc::new(Model { tree: Arc::clone(&self.tree), variables });
         for goal in &self.goals {
             add_goal(&mut problem, &model, goal);
         }
         if let Some((rest, weight)) = &self.prior {
-            for (joint, &rest) in self.tree.joints().zip(rest) {
-                let prior = PriorFactor { model: model.clone(), joint, rest, weight: *weight };
-                problem.add_factor(prior);
+            for (&variable, &rest) in model.variables.iter().zip(rest) {
+                problem.add_factor(PriorFactor { variable, rest, weight: *weight });
             }
         }
 
         let summary = solve(&mut problem);
         let x = problem.values();
-        let q = (0..self.tree.len()).map(|j| model.charts[j].joint(x[model.variables[j]][0]));
-        let q: Vec<S> = q.collect();
+        let q: Vec<_> = model.variables.iter().map(|&id| x[id].q()).collect();
         let poses = self.tree.forward(&q);
         let residuals = self.goals.iter().map(|g| g.target.residual(&poses)).collect();
         IkSolution { q, summary, residuals }
@@ -347,53 +338,67 @@ impl<S: Scalar> IkProblem<S> {
 }
 
 fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &Goal<S>) {
-    let branch = |link| Branch::new(model.clone(), link);
+    let branch = |link| Branch::new(Arc::clone(model), link);
     let (wt, wr) = (goal.translation_weight, goal.rotation_weight);
-    match goal.target.clone() {
-        Target::Pose(link, target) => problem.add_term(
+    match &goal.target {
+        &Target::Pose { link, pose: target } => problem.add_term(
             branch(link)
                 .task(Vector([wt, wt, wt, wr, wr, wr]), move |pose| task::pose(pose, &target)),
             goal.term,
         ),
-        Target::Position(link, target) => problem.add_term(
+        &Target::Position { link, position: target } => problem.add_term(
             branch(link).task(Vector([wt; 3]), move |pose| task::position(pose, target)),
             goal.term,
         ),
-        Target::Orientation(link, target) => problem.add_term(
+        &Target::Orientation { link, orientation: target } => problem.add_term(
             branch(link).task(Vector([wr; 3]), move |pose| task::orientation(pose, &target)),
             goal.term,
         ),
-        Target::Axis { link, local, point, axis } => problem.add_term(
+        &Target::Axis { link, local, point, axis } => problem.add_term(
             branch(link).task(Vector([wt, wt, wt, wr, wr]), move |pose| {
                 task::axis_with(pose, local, point, axis)
             }),
             goal.term,
         ),
-        Target::LookAt { link, local, target } => problem.add_term(
+        &Target::LookAt { link, local, target } => problem.add_term(
             branch(link).task(Vector([wr; 2]), move |pose| task::look_at(pose, local, target)),
             goal.term,
         ),
-        Target::OnLine(link, local, line) => problem.add_term(
+        &Target::OnLine { link, local, line } => problem.add_term(
             branch(link).task(Vector([wt; 2]), move |pose| task::on_line(pose, local, line)),
             goal.term,
         ),
-        Target::OnPlane(link, local, plane) => problem.add_term(
+        &Target::OnPlane { link, local, plane } => problem.add_term(
             branch(link).task(Vector([wt]), move |pose| task::on_plane(pose, local, plane)),
             goal.term,
         ),
-        Target::Closure(a, b, closure) => {
+        &Target::Closure { a, b, closure } => {
             closure.add(problem, branch(a), branch(b), (wt, wr), goal.term)
         }
         Target::Separation { a, b, query, margin } => problem.add_term(
-            SeparationFactor {
-                a: Branch::of(model.clone(), a),
-                b: Branch::of(model.clone(), b),
-                query,
-                margin,
-                weight: wt,
-            },
+            SeparationFactor::new(
+                Branch::of(Arc::clone(model), *a),
+                Branch::of(Arc::clone(model), *b),
+                query.clone(),
+                *margin,
+                wt,
+            ),
             goal.term,
         ),
+    }
+}
+
+impl<S: Scalar> From<Arc<Tree<S>>> for IkProblem<S> {
+    /// A problem on a shared tree, with independent limits and goals.
+    fn from(tree: Arc<Tree<S>>) -> Self {
+        let charts = tree
+            .joints()
+            .map(|j| {
+                let (lower, upper) = tree.limits(j);
+                Chart::new(lower, upper)
+            })
+            .collect();
+        Self { tree, charts, goals: Vec::new(), prior: None }
     }
 }
 
@@ -408,7 +413,7 @@ impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
     /// The chain as a single-branch tree with its joint limits; goals for the end effector
     /// use [`Chain::end_effector`].
     fn from(chain: &Chain<S, N>) -> Self {
-        Self::new(&chain.to_tree())
+        Self::from(Arc::new(chain.to_tree()))
     }
 }
 

@@ -47,7 +47,6 @@
 mod fold;
 
 use core::ops::{Add, Mul, Sub};
-use std::vec::Vec;
 
 use liebe::kinematics::analytic::{Fit, Solutions, rotate_onto};
 use liebe::kinematics::{Chain, Screw};
@@ -62,7 +61,7 @@ use crate::homotopy::{
 /// Joints 1–5 carry the projective unknowns `(Cᵢ, Sᵢ, Hᵢ)`.
 const JOINTS: usize = 5;
 /// `3 · JOINTS`.
-pub(crate) const UNKNOWNS: usize = 15;
+pub(crate) const UNKNOWNS: usize = 3 * JOINTS;
 /// Axes and axis points of joints 1–5, then `P₀`, `z₀`, `P*` and the quaternion `g`.
 pub(crate) const PARAMETERS_LEN: usize = 43;
 /// Offset of `P₀`, `z₀` in the parameter vector.
@@ -300,8 +299,8 @@ impl<S: Scalar> General6R<S> {
         let y = end.solution()?;
         let mut real = true;
         let mut q = Vector::zeros();
-        for i in 0..JOINTS {
-            let [c, s, h] = [y[3 * i], y[3 * i + 1], y[3 * i + 2]];
+        let (coordinates, _) = y.as_chunks::<3>();
+        for (angle, &[c, s, h]) in q.iter_mut().zip(coordinates) {
             let size = Vector([c.abs(), s.abs(), h.abs()]).max_abs();
             if !size.is_finite() || h.abs() <= f64::EPSILON.sqrt() * size {
                 return None;
@@ -313,7 +312,7 @@ impl<S: Scalar> General6R<S> {
             let near_real =
                 |z: Complex<f64>| z.im.abs() <= f64::EPSILON.sqrt() * 1e-2 * (1.0 + z.abs());
             real &= near_real(c) && near_real(s);
-            q[i] = S::lit(s.re.atan2(1.0 - c.re));
+            *angle = S::lit(s.re.atan2(1.0 - c.re));
         }
         let screws = self.chain.screws();
         let five = (0..JOINTS).fold(Se3::IDENTITY, |t, i| t * screws[i].motion(q[i]));
@@ -470,12 +469,10 @@ impl<S: Scalar> ParametricSystem<S, UNKNOWNS, PARAMETERS_LEN> for Placement<S> {
     /// becomes `w_R L − w_L R = 0`.
     fn evaluate<T: Ring<S>>(&self, y: &[T; UNKNOWNS], p: &[T; PARAMETERS_LEN]) -> [T; UNKNOWNS] {
         let vector = |k: usize| [p[k], p[k + 1], p[k + 2]];
-        let joints: [Joint<T>; JOINTS] = core::array::from_fn(|i| Joint {
-            omega: vector(6 * i),
-            point: vector(6 * i + 3),
-            c: y[3 * i],
-            s: y[3 * i + 1],
-            h: y[3 * i + 2],
+        let (coordinates, _) = y.as_chunks::<3>();
+        let joints: [Joint<T>; JOINTS] = core::array::from_fn(|i| {
+            let [c, s, h] = coordinates[i];
+            Joint { omega: vector(6 * i), point: vector(6 * i + 3), c, s, h }
         });
         let (p0, z0, p_target) = (vector(HOME_AXIS), vector(HOME_AXIS + 3), vector(TARGET));
         let (w, u) = (p[TARGET + 3], vector(TARGET + 4));
@@ -502,8 +499,7 @@ impl<S: Scalar> ParametricSystem<S, UNKNOWNS, PARAMETERS_LEN> for Placement<S> {
 
         let circles = joints.map(|j| j.circle());
         let patches = core::array::from_fn::<T, JOINTS, _>(|i| {
-            let [c, s, h] = [y[3 * i], y[3 * i + 1], y[3 * i + 2]];
-            dot(self.patches[i].map(T::constant), [c, s, h]) - one
+            dot(self.patches[i].map(T::constant), coordinates[i]) - one
         });
         let mut f = [one; UNKNOWNS];
         f[..JOINTS].copy_from_slice(&circles);

@@ -14,35 +14,21 @@
 //! Relative poses and clearances depend on two branches. Shared ancestors get the sum
 //! of both contributions, which cancel for relative poses.
 
-use std::boxed::Box;
+use core::cell::Cell;
 use std::sync::Arc;
 
 use liebe::kinematics::proximity::Contact;
 use liebe::kinematics::{JointId, Tree, task};
 use liebe::{Matrix, Scalar, Se3, Vector};
 
-use super::chart::Chart;
+use super::chart::Coordinate;
 use super::goal::{Anchor, Query};
 use crate::{Factor, Jacobians, Key, Keys, Values, VarId};
 
-/// A joint variable: its chart coordinate `φ`.
-pub(crate) type Coordinate<S> = Vector<S, 1>;
-
-/// The tree, its joint charts and the variable of every joint, shared by all factors.
+/// The shared tree and the variable of every joint in this solve.
 pub(crate) struct Model<S: Scalar> {
-    pub(crate) tree: Tree<S>,
-    pub(crate) charts: Box<[Chart<S>]>,
+    pub(crate) tree: Arc<Tree<S>>,
     pub(crate) variables: Box<[VarId<Coordinate<S>>]>,
-}
-
-impl<S: Scalar> Model<S> {
-    /// The joint value `q_j` and slope `q'_j` at the current coordinates.
-    #[inline]
-    fn joint(&self, x: &Values<S>, j: JointId) -> (S, S) {
-        let phi = x[self.variables[j.index()]][0];
-        let chart = self.charts[j.index()];
-        (chart.joint(phi), chart.slope(phi))
-    }
 }
 
 /// The joints that move one link, root first; no joints for the world.
@@ -69,7 +55,11 @@ impl<S: Scalar> Branch<S> {
     /// The link pose `T = exp(S₁q₁) ⋯ exp(S_k q_k) M`; the identity for the world.
     pub(crate) fn pose(&self, x: &Values<S>) -> Se3<S> {
         let Some(link) = self.link else { return Se3::IDENTITY };
-        self.model.tree.kinematics_with(link, |id| self.model.joint(x, id).0, |_, _| {})
+        self.model.tree.kinematics_with(
+            link,
+            |id| x[self.model.variables[id.index()]].q(),
+            |_, _| {},
+        )
     }
 
     /// `W r(T(q(φ)))` from a shared geometric task `(r, ∂r/∂δ)` and diagonal weights.
@@ -90,8 +80,11 @@ impl<S: Scalar> Branch<S> {
         let Some(link) = self.link else { return };
         let _ = self.model.tree.kinematics_with(
             link,
-            |id| self.model.joint(x, id).0,
-            |id, column| f(self.model.variables[id.index()], column * self.model.joint(x, id).1),
+            |id| x[self.model.variables[id.index()]].q(),
+            |id, column| {
+                let variable = self.model.variables[id.index()];
+                f(variable, column * x[variable].slope());
+            },
         );
     }
 }
@@ -165,19 +158,49 @@ impl<S: Scalar> Factor<S, 6> for RelativeFactor<S> {
 
 /// `w max(0, m − d)`: keeps two bodies' shapes at least `m` apart.
 pub(crate) struct SeparationFactor<S: Scalar> {
-    pub(crate) a: Branch<S>,
-    pub(crate) b: Branch<S>,
-    pub(crate) query: Query<S>,
-    pub(crate) margin: S,
-    pub(crate) weight: S,
+    a: Branch<S>,
+    b: Branch<S>,
+    query: Query<S>,
+    margin: S,
+    weight: S,
+    last: Cell<Option<Separation<S>>>,
+}
+
+/// `max(0, m − d)` and the witnesses at the two query poses.
+#[derive(Clone, Copy)]
+struct Separation<S: Scalar> {
+    a: Se3<S>,
+    b: Se3<S>,
+    gap: S,
+    contact: Option<Contact<S>>,
 }
 
 impl<S: Scalar> SeparationFactor<S> {
-    /// The contact if it is within the margin, with the two poses.
-    fn contact(&self, x: &Values<S>) -> (Se3<S>, Se3<S>, Option<Contact<S>>) {
-        let (pa, pb) = (self.a.pose(x), self.b.pose(x));
-        let contact = self.query.0.query(&pa, &pb, self.margin);
-        (pa, pb, contact)
+    pub(crate) const fn new(
+        a: Branch<S>,
+        b: Branch<S>,
+        query: Query<S>,
+        margin: S,
+        weight: S,
+    ) -> Self {
+        Self { a, b, query, margin, weight, last: Cell::new(None) }
+    }
+
+    /// LM requests the residual and Jacobian separately. Key the witnesses by
+    /// both poses because rejected trials reuse the same variable storage.
+    fn separation(&self, x: &Values<S>) -> Separation<S> {
+        let (a, b) = (self.a.pose(x), self.b.pose(x));
+        if let Some(last) = self.last.get()
+            && last.a == a
+            && last.b == b
+        {
+            return last;
+        }
+        let contact = self.query.0.query(&a, &b, self.margin);
+        let gap = contact.map_or(S::ZERO, |c| hinge(self.margin - c.distance()));
+        let separation = Separation { a, b, gap, contact };
+        self.last.set(Some(separation));
+        separation
     }
 }
 
@@ -199,16 +222,15 @@ impl<S: Scalar> Factor<S, 1> for SeparationFactor<S> {
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
-        let gap = self.contact(x).2.map_or(S::ZERO, |c| hinge(self.margin - c.distance()));
-        Vector([gap * self.weight])
+        Vector([self.separation(x).gap * self.weight])
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
-        let (pa, pb, Some(contact)) = self.contact(x) else { return };
-        if hinge(self.margin - contact.distance()) == S::ZERO {
+        let Separation { a, b, gap, contact: Some(contact) } = self.separation(x) else { return };
+        if gap == S::ZERO {
             return;
         }
-        let [ga, gb] = contact.gradient(&pa, &pb);
+        let [ga, gb] = contact.gradient(&a, &b);
         for (branch, g) in [(&self.a, ga), (&self.b, gb)] {
             branch.for_each_column(x, |variable, column| {
                 j.add(variable, Matrix([[-self.weight * g.dot(&column)]]));
@@ -225,24 +247,23 @@ fn hinge<S: Scalar>(x: S) -> S {
 
 /// `w (q_j − q̄_j)`, pulling one joint towards its rest value.
 pub(crate) struct PriorFactor<S: Scalar> {
-    pub(crate) model: Arc<Model<S>>,
-    pub(crate) joint: JointId,
+    pub(crate) variable: VarId<Coordinate<S>>,
     pub(crate) rest: S,
     pub(crate) weight: S,
 }
 
 impl<S: Scalar> Factor<S, 1> for PriorFactor<S> {
     fn keys(&self) -> impl Keys {
-        self.model.variables[self.joint.index()]
+        self.variable
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
-        Vector([(self.model.joint(x, self.joint).0 - self.rest) * self.weight])
+        Vector([(x[self.variable].q() - self.rest) * self.weight])
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
-        let slope = self.model.joint(x, self.joint).1;
-        j.set(self.model.variables[self.joint.index()], Matrix([[slope * self.weight]]));
+        let slope = x[self.variable].slope();
+        j.set(self.variable, Matrix([[slope * self.weight]]));
     }
 }
 

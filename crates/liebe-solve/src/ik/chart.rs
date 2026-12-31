@@ -23,7 +23,7 @@
 //! its failures are genuine constrained minima on the boundary. The price is a kink at each
 //! limit, where an iterate that overshoots is mirrored back and the step rejected or damped.
 
-use liebe::Scalar;
+use liebe::{Manifold, Scalar, Vector};
 
 /// The chart of one joint.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +33,42 @@ pub(crate) enum Chart<S> {
     Above(S),
     Below(S),
     Fixed(S),
+}
+
+/// One solver coordinate φ and its physical value and slope, shared by all goals.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Coordinate<S> {
+    chart: Chart<S>,
+    phi: S,
+    q: S,
+    slope: S,
+}
+
+impl<S: Scalar> Coordinate<S> {
+    /// The joint value `q(φ)`.
+    pub(super) const fn q(&self) -> S {
+        self.q
+    }
+
+    /// The slope `dq/dφ`, taking the inward side at a limit.
+    pub(super) const fn slope(&self) -> S {
+        self.slope
+    }
+}
+
+/// The solver moves in ℝ. Only the physical coordinate reflects at a limit.
+impl<S: Scalar> Manifold for Coordinate<S> {
+    type Scalar = S;
+    type Tangent = Vector<S, 1>;
+
+    fn boxplus(&self, Vector([delta]): Self::Tangent) -> Self {
+        self.chart.at(self.phi + delta)
+    }
+
+    fn boxminus(&self, other: &Self) -> Self::Tangent {
+        Vector([self.phi - other.phi])
+    }
 }
 
 impl<S: Scalar> Chart<S> {
@@ -53,23 +89,10 @@ impl<S: Scalar> Chart<S> {
         matches!(self, Self::Fixed(_))
     }
 
-    /// The joint value `q(φ)`.
+    /// `q(φ)` and `dq/dφ` from the same reflection phase.
     #[inline]
-    pub(crate) fn joint(self, phi: S) -> S {
-        self.evaluate(phi).0
-    }
-
-    /// The slope `dq/dφ`, with a one-sided derivative at each fold.
-    #[inline]
-    pub(crate) fn slope(self, phi: S) -> S {
-        self.evaluate(phi).1
-    }
-
-    /// `(q(φ), q′(φ))`. Inside the interval, forming a distance from a
-    /// distant limit can erase φ, and even the width can overflow.
-    #[inline]
-    fn evaluate(self, phi: S) -> (S, S) {
-        match self {
+    pub(super) fn at(self, phi: S) -> Coordinate<S> {
+        let (q, slope) = match self {
             Self::Fixed(q) => (q, S::ZERO),
             Self::Above(a) if phi < a => (a + (a - phi), -S::ONE),
             Self::Below(b) if phi > b => (b - (phi - b), -S::ONE),
@@ -78,18 +101,20 @@ impl<S: Scalar> Chart<S> {
             }
             Self::Interval { upper, .. } if phi == upper => (phi, -S::ONE),
             _ => (phi, S::ONE),
-        }
+        };
+        Coordinate { chart: self, phi, q, slope }
     }
 
     /// The chart coordinate of `q`, which is `q` itself once moved inside the limits.
-    pub(crate) fn coordinate(self, q: S) -> S {
-        match self {
+    pub(super) fn coordinate(self, q: S) -> Coordinate<S> {
+        let phi = match self {
             Self::Free => q,
             Self::Interval { lower, upper } => clamp(q, lower, upper),
             Self::Above(lower) => clamp(q, lower, S::INFINITY),
             Self::Below(upper) => clamp(q, -S::INFINITY, upper),
             Self::Fixed(value) => value,
-        }
+        };
+        self.at(phi)
     }
 }
 
@@ -136,7 +161,6 @@ fn clamp<S: Scalar>(q: S, lower: S, upper: S) -> S {
 
 #[cfg(test)]
 mod tests {
-    use liebe::Vector;
     use liebe::numeric::central_difference;
 
     use super::*;
@@ -152,9 +176,9 @@ mod tests {
     fn the_chart_is_the_identity_inside_the_limits() {
         for chart in CHARTS {
             for q in [-0.9, 0.0, 0.3, 1.4] {
-                assert_eq!(chart.coordinate(q), q);
-                assert!((chart.joint(q) - q).abs() < 1e-15, "{chart:?} at {q}");
-                assert_eq!(chart.slope(q), 1.0);
+                assert_eq!(chart.coordinate(q).phi, q);
+                assert!((chart.at(q).q() - q).abs() < 1e-15, "{chart:?} at {q}");
+                assert_eq!(chart.at(q).slope(), 1.0);
             }
         }
     }
@@ -171,8 +195,8 @@ mod tests {
                     Chart::new(-bound, S::TWO),
                 ] {
                     for q in [-S::ONE, S::ZERO, S::MIN_POSITIVE, S::ONE] {
-                        assert_eq!(chart.joint(q), q);
-                        assert_eq!(chart.slope(q), S::ONE);
+                        assert_eq!(chart.at(q).q(), q);
+                        assert_eq!(chart.at(q).slope(), S::ONE);
                     }
                 }
             }
@@ -184,19 +208,19 @@ mod tests {
     #[test]
     fn folding_preserves_small_overshoots_and_large_turn_counts() {
         let wide = Chart::new(-1e20, 2.0);
-        assert_eq!(wide.joint(3.0), 1.0);
-        assert_eq!(wide.slope(3.0), -1.0);
+        assert_eq!(wide.at(3.0).q(), 1.0);
+        assert_eq!(wide.at(3.0).slope(), -1.0);
         let narrow = Chart::new(0.25, 0.75);
         // A whole number of unit periods puts φ at the same point as zero.
         for phi in [-1e20, 1e20] {
-            assert_eq!(narrow.joint(phi), 0.5);
-            assert_eq!(narrow.slope(phi), -1.0);
+            assert_eq!(narrow.at(phi).q(), 0.5);
+            assert_eq!(narrow.at(phi).slope(), -1.0);
         }
         let a = 2.0_f64.powi(1022);
         // The period 4a overflows, the two endpoints and the answer do not.
         let chart = Chart::new(-3.0 * a, -a);
-        assert_eq!(chart.joint(3.0 * a), -a);
-        assert_eq!(chart.slope(3.0 * a), -1.0);
+        assert_eq!(chart.at(3.0 * a).q(), -a);
+        assert_eq!(chart.at(3.0 * a).slope(), -1.0);
     }
 
     #[test]
@@ -204,9 +228,9 @@ mod tests {
         let h = 1e-6;
         for chart in CHARTS {
             for phi in [-7.3, -2.2, -0.4, 0.8, 2.6, 4.9, 9.1] {
-                let joint = |Vector([delta])| Vector([chart.joint(phi + delta)]);
+                let joint = |Vector([delta])| Vector([chart.at(phi + delta).q()]);
                 let numeric = central_difference(joint, h)[0][0];
-                assert!((chart.slope(phi) - numeric).abs() < 1e-8, "{chart:?} at {phi}");
+                assert!((chart.at(phi).slope() - numeric).abs() < 1e-8, "{chart:?} at {phi}");
             }
         }
     }
@@ -215,18 +239,27 @@ mod tests {
     fn every_coordinate_lands_inside_the_limits() {
         let chart = Chart::new(-0.5, 0.25);
         for phi in [-1e6, -3.0, -0.75, 0.0, 0.26, 1.0, 1e6] {
-            assert!((-0.5..=0.25).contains(&chart.joint(phi)), "φ = {phi}");
+            assert!((-0.5..=0.25).contains(&chart.at(phi).q()), "φ = {phi}");
         }
-        assert!(Chart::new(-1.0, f64::INFINITY).joint(-5.0) >= -1.0);
-        assert!(Chart::new(f64::NEG_INFINITY, 2.0).joint(7.0) <= 2.0);
+        assert!(Chart::new(-1.0, f64::INFINITY).at(-5.0).q() >= -1.0);
+        assert!(Chart::new(f64::NEG_INFINITY, 2.0).at(7.0).q() <= 2.0);
     }
 
     #[test]
     fn folds_mirror_the_overshoot_back_inside() {
         let chart = Chart::new(0.0, 1.0);
-        assert!((chart.joint(1.25) - 0.75).abs() < 1e-15);
-        assert!((chart.joint(-0.25) - 0.25).abs() < 1e-15);
-        assert_eq!(chart.slope(1.25), -1.0);
+        assert!((chart.at(1.25).q() - 0.75).abs() < 1e-15);
+        assert!((chart.at(-0.25).q() - 0.25).abs() < 1e-15);
+        assert_eq!(chart.at(1.25).slope(), -1.0);
+    }
+
+    #[test]
+    fn a_step_across_a_fold_keeps_the_unfolded_coordinate() {
+        let chart = Chart::new(0.0, 1.0);
+        let start = chart.at(0.75);
+        let reflected = start.boxplus(Vector([0.5]));
+        assert_eq!(reflected, chart.at(1.25));
+        assert_eq!(reflected.boxminus(&start), Vector([0.5]));
     }
 
     /// `lower + (upper − lower)` rounds past `upper` for about 1% of random intervals.
@@ -236,7 +269,7 @@ mod tests {
         assert!(lower + (upper - lower) > upper, "the recorded case still rounds over");
         let chart = Chart::new(lower, upper);
         for phi in [upper, upper + 1e-12, upper + 0.3, lower - 0.7, 3.0 * upper - 2.0 * lower] {
-            assert!((lower..=upper).contains(&chart.joint(phi)), "φ = {phi}");
+            assert!((lower..=upper).contains(&chart.at(phi).q()), "φ = {phi}");
         }
 
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -249,7 +282,7 @@ mod tests {
             let b = a + 3.0 * uniform() + 1e-3;
             let chart = Chart::new(a, b);
             for phi in [b, a + 3.0 * (b - a), a - (b - a)] {
-                assert!((a..=b).contains(&chart.joint(phi)), "[{a}, {b}] at φ = {phi}");
+                assert!((a..=b).contains(&chart.at(phi).q()), "[{a}, {b}] at φ = {phi}");
             }
         }
     }
@@ -257,8 +290,8 @@ mod tests {
     #[test]
     fn nan_stays_nan_instead_of_becoming_a_limit() {
         for chart in [Chart::new(-1.0, 2.0), Chart::new(-1.0, f64::INFINITY), Chart::Free] {
-            assert!(chart.coordinate(f64::NAN).is_nan(), "{chart:?}");
-            assert!(chart.joint(f64::NAN).is_nan(), "{chart:?}");
+            assert!(chart.coordinate(f64::NAN).phi.is_nan(), "{chart:?}");
+            assert!(chart.at(f64::NAN).q().is_nan(), "{chart:?}");
         }
     }
 
@@ -266,7 +299,7 @@ mod tests {
     fn coincident_limits_fix_the_joint() {
         let chart = Chart::new(0.7, 0.7);
         assert!(chart.is_fixed());
-        assert_eq!(chart.joint(3.0), 0.7);
-        assert_eq!(chart.slope(3.0), 0.0);
+        assert_eq!(chart.at(3.0).q(), 0.7);
+        assert_eq!(chart.at(3.0).slope(), 0.0);
     }
 }
