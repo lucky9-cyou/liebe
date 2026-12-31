@@ -175,6 +175,7 @@ version = "0.0.1"
 dependencies = [
  "liebe-core",
  "liebe-frames",
+ "liebe-spline",
 ]
 
 [[package]]
@@ -187,6 +188,14 @@ dependencies = [
 
 [[package]]
 name = "liebe-frames"
+version = "0.0.1"
+dependencies = [
+ "liebe-core",
+ "proptest",
+]
+
+[[package]]
+name = "liebe-spline"
 version = "0.0.1"
 dependencies = [
  "liebe-core",

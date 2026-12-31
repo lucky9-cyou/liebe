@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 liebe-core = { path = "crates/liebe-core", default-features = false }
 liebe-frames = { path = "crates/liebe-frames", default-features = false }
+liebe-spline = { path = "crates/liebe-spline", default-features = false }
 libm = "0.2"
 proptest = "1"
 

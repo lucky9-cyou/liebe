@@ -1,0 +1,70 @@
+//! The uniform cumulative cubic B-spline basis (§5.1).
+
+use liebe_core::Scalar;
+
+/// `B̃₁..₃(u)` with its first two derivatives in time, for `u ∈ [0, 1]`.
+///
+/// `B̃₀ ≡ 1` carries no information and is left out: `B̃ⱼ` weighs the `j`-th
+/// relative increment `Ωⱼ` of a segment.
+pub(crate) struct Basis<S> {
+    /// `B̃ⱼ(u)`.
+    pub value: [S; 3],
+    /// `dB̃ⱼ/dt`.
+    pub rate: [S; 3],
+    /// `d²B̃ⱼ/dt²`.
+    pub curvature: [S; 3],
+}
+
+impl<S: Scalar> Basis<S> {
+    /// The basis at `u` for knot spacing `step`.
+    ///
+    /// ```text
+    /// B̃₁ = (5 + 3u − 3u² + u³)/6    B̃₁' = (1 − u)²/2         B̃₁'' = u − 1
+    /// B̃₂ = (1 + 3u + 3u² − 2u³)/6   B̃₂' = (1 + 2u − 2u²)/2   B̃₂'' = 1 − 2u
+    /// B̃₃ = u³/6                     B̃₃' = u²/2               B̃₃'' = u
+    /// ```
+    #[inline(always)]
+    pub fn at(u: S, step: S) -> Self {
+        let (one, two, three) = (S::ONE, S::TWO, S::lit(3.0));
+        let sixth = S::lit(1.0 / 6.0);
+        let (uu, uuu) = (u * u, u * u * u);
+        let per_second = one / step;
+        let per_second_sq = per_second * per_second;
+        Self {
+            value: [
+                (S::lit(5.0) + three * u - three * uu + uuu) * sixth,
+                (one + three * u + three * uu - two * uuu) * sixth,
+                uuu * sixth,
+            ],
+            rate: [
+                (one - u).squared() * S::HALF * per_second,
+                (one + two * u - two * uu) * S::HALF * per_second,
+                uu * S::HALF * per_second,
+            ],
+            curvature: [
+                (u - one) * per_second_sq,
+                (one - two * u) * per_second_sq,
+                u * per_second_sq,
+            ],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_meet_with_two_continuous_derivatives() {
+        // Segment i at u = 1 weighs (Ωᵢ₊₁, Ωᵢ₊₂, Ωᵢ₊₃); segment i + 1 at u = 0 starts
+        // from Tᵢ₊₁ = Tᵢ·exp(Ωᵢ₊₁) and weighs (Ωᵢ₊₂, Ωᵢ₊₃, Ωᵢ₊₄). They agree iff
+        // the end weights are (1, start₁, start₂) and Ωᵢ₊₄ gets no weight yet.
+        let (end, start) = (Basis::<f64>::at(1.0, 0.5), Basis::<f64>::at(0.0, 0.5));
+        let shifted = |s: [f64; 3], first: f64| [first, s[0], s[1]];
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-15);
+        assert!(close(end.value, shifted(start.value, 1.0)));
+        assert!(close(end.rate, shifted(start.rate, 0.0)));
+        assert!(close(end.curvature, shifted(start.curvature, 0.0)));
+        assert_eq!([start.value[2], start.rate[2], start.curvature[2]], [0.0; 3]);
+    }
+}

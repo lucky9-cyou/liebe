@@ -66,3 +66,9 @@ pub trait LieJacobian<const DOF: usize>: LieGroup<DOF> {
         Self::left_jacobian_inv(-xi)
     }
 }
+
+/// The Lie bracket on the tangent space, as a matrix.
+pub trait LieAlgebra<const DOF: usize>: LieGroup<DOF> {
+    /// The small adjoint `ad_ξ`, with `ad_ξ η = [ξ, η]`.
+    fn ad(xi: Vector<Self::Scalar, DOF>) -> Matrix<Self::Scalar, DOF, DOF>;
+}

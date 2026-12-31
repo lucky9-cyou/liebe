@@ -9,11 +9,12 @@ publish.workspace = true
 
 [features]
 default = ["std"]
-std = ["liebe-core/std", "liebe-frames/std"]
+std = ["liebe-core/std", "liebe-frames/std", "liebe-spline/std"]
 
 [dependencies]
 liebe-core.workspace = true
 liebe-frames.workspace = true
+liebe-spline.workspace = true
 
 [lints]
 workspace = true
