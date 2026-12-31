@@ -313,6 +313,7 @@ def test_six_axis_solvers_reject_wrong_count_and_prismatic_joints(solver):
     lambda: ik.Goal.on_line(0, X, [1, 0, 0, 1, 0, 0]),
     lambda: ik.Goal.on_line(0, X, [0, 0, 0, 0, 1, 0]),
     lambda: ik.Goal.on_line(0, X, np.zeros(6, dtype=complex)),
+    lambda: ik.Goal.on_line(0, X, np.array([np.complex128(1 + 2j), 0, 0, 0, 0, 0], dtype=object)),
     lambda: ik.Goal.on_plane(0, X, [1, 0, 0, 0]),
     lambda: ik.Goal.relative(0, -1, IDENTITY),
     lambda: ik.Shape.sphere(X, -1),
@@ -368,12 +369,20 @@ def problem():
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(max_iterations=0)),
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(initial_penalty=np.inf)),
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(initial_penalty=np.complex128(2j))),
+    lambda p: p.solve_constrained(
+        [0], outer=ik.AlmOptions(initial_penalty=np.array(np.complex128(1 + 2j), dtype=object))
+    ),
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(constraint_tolerance=0)),
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(reduction_ratio=1)),
 ])
 def test_invalid_problem_inputs_raise_value_errors(problem, call):
     with pytest.raises(ValueError):
         call(problem)
+
+
+def test_native_shape_rejects_complex_radius():
+    with pytest.raises(TypeError, match="real"):
+        _liebe._ik.Shape.sphere(X, np.complex128(complex(1, np.nan)))
 
 
 def test_native_ik_checks_solver_preconditions_before_calling_rust():

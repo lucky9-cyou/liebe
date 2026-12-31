@@ -10,6 +10,28 @@ from numpy.typing import ArrayLike, NDArray
 Floats = NDArray[np.float32] | NDArray[np.float64]
 
 
+def real_array(value: ArrayLike, name: str = "input") -> np.ndarray:
+    """Check the original dtype before promotion or broadcasting.
+
+    Even an object array can hold NumPy complex scalars whose imaginary
+    parts, including NaN, would be discarded by a float cast.
+    """
+    array = np.asarray(value)
+    if array.dtype.kind not in "iuf":
+        raise ValueError(f"{name} must contain real scalars")
+    return array
+
+
+def float64_array(
+    value: ArrayLike, name: str, shape: tuple[int, ...] | None = None,
+) -> NDArray[np.float64]:
+    """Prepare real coordinates for the double-precision native kernels."""
+    array = real_array(value, name)
+    if shape is not None and array.shape != shape:
+        raise ValueError(f"{name} must have shape {shape}, got {array.shape}")
+    return np.require(array, dtype=np.float64, requirements=["C", "A"])
+
+
 def call(kernel: Callable[..., Floats], *args: tuple[ArrayLike, int]) -> Floats:
     """Runs ``kernel`` on ``(array, element_ndim)`` pairs.
 
@@ -17,7 +39,7 @@ def call(kernel: Callable[..., Floats], *args: tuple[ArrayLike, int]) -> Floats:
     input already is), their batch dims are broadcast against each other, and
     each is made C-contiguous and scalar-aligned, copying only when needed.
     """
-    arrays = [np.asarray(a) for a, _ in args]
+    arrays = [real_array(a) for a, _ in args]
     dtype = _dtype(arrays)
     batch = np.broadcast_shapes(*(_split(a, k)[0] for a, (_, k) in zip(arrays, args)))
     ready = [
@@ -29,7 +51,7 @@ def call(kernel: Callable[..., Floats], *args: tuple[ArrayLike, int]) -> Floats:
 
 def vector(value: ArrayLike, width: int) -> Floats:
     """Check the trailing width before broadcasting leading dimensions."""
-    a = np.asarray(value)
+    a = real_array(value)
     if a.shape[-1:] != (width,):
         raise ValueError(f"expected an array of shape (..., {width}), got {a.shape}")
     return np.asarray(a, dtype=_dtype([a]))
@@ -56,6 +78,7 @@ def _split(a: np.ndarray, k: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
 
 def scalar(value: float, name: str) -> float:
     """Check scalar shape and reject complex inputs before conversion to float."""
-    if np.ndim(value) or np.iscomplexobj(value):
+    array = real_array(value, name)
+    if array.ndim:
         raise ValueError(f"{name} must be a real scalar")
-    return float(value)
+    return float(array)

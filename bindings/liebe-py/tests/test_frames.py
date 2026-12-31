@@ -100,6 +100,13 @@ def test_act_rotates_and_translates_point_batches_in_double_precision():
         tree.act(world, camera, np.zeros((3, 2)))
 
 
+def test_frame_action_rejects_complex_points():
+    tree = frames.FrameTree()
+    world = tree.add_root("world")
+    with pytest.raises(ValueError, match="real"):
+        tree.act(world, world, [1 + 1j, 2, 3])
+
+
 @pytest.mark.parametrize(
     ("pose", "reason"),
     [
@@ -110,6 +117,7 @@ def test_act_rotates_and_translates_point_batches_in_double_precision():
         (np.ones((7, 1)), "shape"),
         (np.eye(4), "shape"),
         ([1, 0, 0, 0, 0, 0, complex(2, np.nan)], "real"),
+        (np.array([1, 0, 0, 0, np.complex128(complex(1, np.nan)), 0, 0], dtype=object), "real"),
         (np.zeros(7), "quaternion"),
         ([1, np.nan, 0, 0, 0, 0, 0], "quaternion"),
         ([1, 0, 0, 0, 0, np.inf, 0], "translation"),
@@ -128,7 +136,7 @@ def test_invalid_poses_leave_the_tree_unchanged(pose, reason):
     np.testing.assert_array_equal(tree.transform(world, rig), IDENTITY)
 
 
-@pytest.mark.parametrize("unknown", [-1, 1])
+@pytest.mark.parametrize("unknown", [-1, 1, 2**63, -(2**127), 2**127])
 def test_unknown_ids_never_wrap_or_insert(unknown):
     tree = frames.FrameTree()
     root = tree.add_root("world")
@@ -156,6 +164,13 @@ def test_separate_roots_have_no_relative_pose():
         tree.transform(camera, other)
     with pytest.raises(ValueError, match="root"):
         tree.set(world, IDENTITY)
+
+
+def test_native_tree_rejects_unknown_indices_outside_signed_machine_range():
+    native = _liebe._frames.FrameTree()
+    native.add_root("root")
+    with pytest.raises(ValueError, match="unknown frame"):
+        native.name(2**63)
 
 
 def test_wrapper_aligns_poses_and_native_tree_validates_storage():

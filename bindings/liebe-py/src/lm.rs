@@ -3,10 +3,11 @@
 use liebe::Scalar;
 use liebe_solve::{LmOptions, LmSummary, LmTermination, Loss};
 
+use crate::Real;
 use crate::batch::InputResult;
 
 /// The fields of Python's `LmOptions`, in declaration order.
-pub(crate) type Options = (usize, Option<f64>, Option<f64>, Option<f64>, f64);
+pub(crate) type Options = (usize, Option<Real>, Option<Real>, Option<Real>, Real);
 
 /// The fields of Python's `LmSummary`, in declaration order.
 pub(crate) type Summary = (f64, f64, usize, usize, &'static str);
@@ -18,7 +19,7 @@ pub(crate) type Summary = (f64, f64, usize, usize, &'static str);
 pub(crate) fn options<S: Scalar>(settings: Options) -> InputResult<LmOptions<S>> {
     let (max_iterations, gradient, step, cost, initial_lambda) = settings;
     let defaults = LmOptions::<S>::default();
-    let parameter = |value: f64| {
+    let parameter = |Real(value)| {
         // Check the sign before conversion, which can round negative values to -0 in f32.
         let converted = S::lit(value);
         if value < 0.0 || !converted.is_finite() {

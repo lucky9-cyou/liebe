@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use liebe::kinematics::JointId;
 use liebe::kinematics::proximity::{Capsule, Shape, ShapePair, Sphere};
-use liebe::{Line, Plane, Se3, So3, Vec3, Vector};
+use liebe::{Line, Plane, Se3, So3, Vec3};
 use liebe_solve::ik::{AnalyticSeeds, Anchor, General6R, Goal, IkProblem, IkSolution};
 use liebe_solve::{
     AlmOptions, AlmSummary, AlmTermination, AugmentedLagrangian, LevenbergMarquardt, Loss,
@@ -14,7 +14,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 
 use crate::kinematics::{PyTree, coordinates, validate_limits};
-use crate::{line, lm, se3, so3};
+use crate::{Real, Row, line, lm, so3};
 
 /// Install the native IK types on the private Python submodule.
 ///
@@ -28,19 +28,11 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProblem>()
 }
 
-/// Coordinates in the body frame for shapes, or in the task's declared frame.
-fn point(xyz: [f64; 3]) -> PyResult<Vec3<f64>> {
-    if !xyz.into_iter().all(f64::is_finite) {
-        return Err(PyValueError::new_err("coordinates must be finite"));
-    }
-    Ok(Vector(xyz))
-}
-
-fn direction(xyz: [f64; 3]) -> PyResult<Vec3<f64>> {
-    if xyz == [0.0; 3] {
+fn direction(xyz: Row<3>) -> PyResult<Vec3<f64>> {
+    if xyz.0 == [0.0; 3] {
         return Err(PyValueError::new_err("axis must be nonzero"));
     }
-    point(xyz)
+    xyz.vector()
 }
 
 /// A sphere or capsule in an anchor's coordinates.
@@ -51,15 +43,15 @@ struct PyShape(Shape<f64>);
 #[pymethods]
 impl PyShape {
     #[staticmethod]
-    fn sphere(center: [f64; 3], radius: f64) -> PyResult<Self> {
-        let sphere = Sphere::try_new(point(center)?, radius)
+    fn sphere(center: Row<3>, radius: Real) -> PyResult<Self> {
+        let sphere = Sphere::try_new(center.vector()?, radius.0)
             .ok_or_else(|| PyValueError::new_err("radius must be finite and nonnegative"))?;
         Ok(Self(sphere.into()))
     }
 
     #[staticmethod]
-    fn capsule(a: [f64; 3], b: [f64; 3], radius: f64) -> PyResult<Self> {
-        let capsule = Capsule::try_new(point(a)?, point(b)?, radius)
+    fn capsule(a: Row<3>, b: Row<3>, radius: Real) -> PyResult<Self> {
+        let capsule = Capsule::try_new(a.vector()?, b.vector()?, radius.0)
             .ok_or_else(|| PyValueError::new_err("radius must be finite and nonnegative"))?;
         Ok(Self(capsule.into()))
     }
@@ -109,51 +101,51 @@ struct PyGoal(Target);
 #[pymethods]
 impl PyGoal {
     #[staticmethod]
-    fn pose(link: usize, pose: [f64; 7]) -> PyResult<Self> {
-        Ok(Self(Target::Pose(link, se3(pose).map_err(PyValueError::new_err)?)))
+    fn pose(link: usize, pose: Row<7>) -> PyResult<Self> {
+        Ok(Self(Target::Pose(link, pose.rigid_motion()?)))
     }
 
     #[staticmethod]
-    fn position(link: usize, position: [f64; 3]) -> PyResult<Self> {
-        Ok(Self(Target::Position(link, point(position)?)))
+    fn position(link: usize, position: Row<3>) -> PyResult<Self> {
+        Ok(Self(Target::Position(link, position.vector()?)))
     }
 
     #[staticmethod]
-    fn orientation(link: usize, orientation: [f64; 4]) -> PyResult<Self> {
-        Ok(Self(Target::Orientation(link, so3(orientation).map_err(PyValueError::new_err)?)))
+    fn orientation(link: usize, orientation: Row<4>) -> PyResult<Self> {
+        Ok(Self(Target::Orientation(link, so3(orientation.0).map_err(PyValueError::new_err)?)))
     }
 
     #[staticmethod]
-    fn axis(link: usize, local: [f64; 3], position: [f64; 3], axis: [f64; 3]) -> PyResult<Self> {
-        Ok(Self(Target::Axis(link, direction(local)?, point(position)?, direction(axis)?)))
+    fn axis(link: usize, local: Row<3>, position: Row<3>, axis: Row<3>) -> PyResult<Self> {
+        Ok(Self(Target::Axis(link, direction(local)?, position.vector()?, direction(axis)?)))
     }
 
     #[staticmethod]
-    fn look_at(link: usize, axis: [f64; 3], target: [f64; 3]) -> PyResult<Self> {
-        Ok(Self(Target::LookAt(link, direction(axis)?, point(target)?)))
+    fn look_at(link: usize, axis: Row<3>, target: Row<3>) -> PyResult<Self> {
+        Ok(Self(Target::LookAt(link, direction(axis)?, target.vector()?)))
     }
 
     #[staticmethod]
-    fn on_line(link: usize, local: [f64; 3], coordinates: [f64; 6]) -> PyResult<Self> {
-        let line = line(coordinates).map_err(PyValueError::new_err)?;
+    fn on_line(link: usize, local: Row<3>, coordinates: Row<6>) -> PyResult<Self> {
+        let line = line(coordinates.0).map_err(PyValueError::new_err)?;
         if line.direction() == Vec3::zeros() {
             return Err(PyValueError::new_err("line direction must be nonzero"));
         }
-        Ok(Self(Target::OnLine(link, point(local)?, line)))
+        Ok(Self(Target::OnLine(link, local.vector()?, line)))
     }
 
     #[staticmethod]
-    fn on_plane(link: usize, local: [f64; 3], coefficients: [f64; 4]) -> PyResult<Self> {
-        let plane = Plane::from_array(coefficients);
-        if !coefficients.into_iter().all(f64::is_finite) || plane.parts().0 == Vec3::zeros() {
+    fn on_plane(link: usize, local: Row<3>, coefficients: Row<4>) -> PyResult<Self> {
+        let plane = Plane::from_array(coefficients.0);
+        if !coefficients.0.into_iter().all(f64::is_finite) || plane.parts().0 == Vec3::zeros() {
             return Err(PyValueError::new_err("expected a finite plane with nonzero normal"));
         }
-        Ok(Self(Target::OnPlane(link, point(local)?, plane)))
+        Ok(Self(Target::OnPlane(link, local.vector()?, plane)))
     }
 
     #[staticmethod]
-    fn relative(a: usize, b: usize, a_from_b: [f64; 7]) -> PyResult<Self> {
-        Ok(Self(Target::Relative(a, b, se3(a_from_b).map_err(PyValueError::new_err)?)))
+    fn relative(a: usize, b: usize, a_from_b: Row<7>) -> PyResult<Self> {
+        Ok(Self(Target::Relative(a, b, a_from_b.rigid_motion()?)))
     }
 
     #[staticmethod]
@@ -162,15 +154,15 @@ impl PyGoal {
         b: Option<usize>,
         shape_a: &PyShape,
         shape_b: &PyShape,
-        margin: f64,
+        margin: Real,
     ) -> PyResult<Self> {
         if a.is_none() && b.is_none() {
             return Err(PyValueError::new_err("a separation needs at least one link"));
         }
-        if !margin.is_finite() {
+        if !margin.0.is_finite() {
             return Err(PyValueError::new_err("separation margin must be finite"));
         }
-        Ok(Self(Target::Separation(a, b, ShapePair::new(shape_a.0, shape_b.0), margin)))
+        Ok(Self(Target::Separation(a, b, ShapePair::new(shape_a.0, shape_b.0), margin.0)))
     }
 }
 
@@ -225,27 +217,29 @@ impl PyProblem {
         self.joints.len()
     }
 
-    fn limit(&self, joint: usize, lower: f64, upper: f64) -> PyResult<Self> {
+    fn limit(&self, joint: usize, lower: Real, upper: Real) -> PyResult<Self> {
         let joint = self.joint(joint)?;
-        validate_limits(lower, upper)?;
-        Ok(self.updated(self.problem.clone().limit(joint, lower, upper)))
+        validate_limits(lower.0, upper.0)?;
+        Ok(self.updated(self.problem.clone().limit(joint, lower.0, upper.0)))
     }
 
-    fn prior(&self, rest: PyReadonlyArray1<'_, f64>, weight: f64) -> PyResult<Self> {
+    fn prior(&self, rest: PyReadonlyArray1<'_, f64>, weight: Real) -> PyResult<Self> {
         let rest = coordinates(&rest, self.joints.len())?;
-        check_weight(weight)?;
-        Ok(self.updated(self.problem.clone().prior(rest, weight)))
+        check_weight(weight.0)?;
+        Ok(self.updated(self.problem.clone().prior(rest, weight.0)))
     }
 
     fn goal(
         &self,
         goal: &PyGoal,
-        translation: f64,
-        rotation: f64,
-        loss: (&str, f64),
+        translation: Real,
+        rotation: Real,
+        loss: (&str, Real),
         hard: bool,
     ) -> PyResult<Self> {
-        let loss = lm::loss(loss.0, loss.1).map_err(PyValueError::new_err)?;
+        let (Real(translation), Real(rotation)) = (translation, rotation);
+        let (kind, Real(scale)) = loss;
+        let loss = lm::loss(kind, scale).map_err(PyValueError::new_err)?;
         check_weight(translation)?;
         check_weight(rotation)?;
         let goal = goal.0.bind(self)?.weights(translation, rotation).loss(loss);
@@ -317,10 +311,11 @@ impl PyProblem {
     }
 }
 
-type OuterOptions = (usize, f64, f64, f64);
+type OuterOptions = (usize, Real, Real, Real);
 
 fn outer_options(options: OuterOptions) -> PyResult<AlmOptions<f64>> {
-    let (max_iterations, constraint_tolerance, initial_penalty, reduction_ratio) = options;
+    let (max_iterations, Real(constraint_tolerance), Real(initial_penalty), Real(reduction_ratio)) =
+        options;
     if max_iterations == 0
         || !constraint_tolerance.is_finite()
         || constraint_tolerance <= 0.0
@@ -381,8 +376,8 @@ impl PyAnalyticSeeds {
         })
     }
 
-    fn starts(&self, target: [f64; 7]) -> PyResult<Vec<[f64; 6]>> {
-        let target = se3(target).map_err(PyValueError::new_err)?;
+    fn starts(&self, target: Row<7>) -> PyResult<Vec<[f64; 6]>> {
+        let target = target.rigid_motion()?;
         Ok(self.0.starts(&target).collect())
     }
 }
@@ -406,8 +401,8 @@ impl PyGeneral6R {
         self.0.paths()
     }
 
-    fn solve(&self, py: Python<'_>, target: [f64; 7]) -> PyResult<Vec<[f64; 6]>> {
-        let target = se3(target).map_err(PyValueError::new_err)?;
+    fn solve(&self, py: Python<'_>, target: Row<7>) -> PyResult<Vec<[f64; 6]>> {
+        let target = target.rigid_motion()?;
         Ok(py.detach(|| self.0.solve(&target).into_iter().map(|q| q.0).collect()))
     }
 }

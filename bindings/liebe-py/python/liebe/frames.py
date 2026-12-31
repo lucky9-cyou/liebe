@@ -17,7 +17,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import se3
-from ._array import Floats
+from ._array import Floats, float64_array
 from ._liebe import _frames
 
 __all__ = ["FrameTree"]
@@ -25,12 +25,7 @@ __all__ = ["FrameTree"]
 
 def _pose(parent_from_child: ArrayLike) -> NDArray[np.float64]:
     """Prepare exactly one pose for the native tree."""
-    pose = np.asarray(parent_from_child)
-    if pose.shape != (7,):
-        raise ValueError(f"expected a pose of shape (7,), got {pose.shape}")
-    if np.iscomplexobj(pose):
-        raise ValueError("expected a real pose")
-    return np.require(pose, dtype=np.float64, requirements=["C", "A"])
+    return float64_array(parent_from_child, "pose", (7,))
 
 
 class FrameTree:

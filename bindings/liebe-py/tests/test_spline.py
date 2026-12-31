@@ -240,6 +240,12 @@ def test_any_invalid_time_rejects_the_full_batch(curve, group, d, dtype):
                 query([path.start, path.end, bad_time])
 
 
+def test_native_trajectory_rejects_complex_step():
+    points = np.tile([1.0, 0, 0, 0], (4, 1))
+    with pytest.raises(TypeError, match="real"):
+        _liebe._spline.So3Spline(points, 0, np.complex128(complex(1, np.nan)))
+
+
 def test_native_queries_require_matching_aligned_c_arrays():
     points = np.tile([1.0, 0, 0, 0], (4, 1))
     native = _liebe._spline.So3Spline(points=points, step=1, start=0)
@@ -356,8 +362,21 @@ def test_control_and_time_arrays_require_real_values():
         spin.sample(np.array([0.3 + 1j]))
 
 
+def test_specific_force_rejects_complex_gravity():
+    points = np.tile([1, 0, 0, 0, 0, 0, 0], (4, 1))
+    sample = spline.SplitSe3Spline(points).sample(0)
+    with pytest.raises(ValueError, match="real"):
+        sample.specific_force([1 + 1j, 2, 3])
+
+
 @pytest.mark.parametrize("name", ["start", "step"])
-@pytest.mark.parametrize("invalid", [np.array([1.0]), np.complex128(1 + 2j)])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        np.array([1.0]), np.complex128(1 + 2j),
+        np.array(np.complex128(complex(1, np.nan)), dtype=object),
+    ],
+)
 def test_knot_parameters_require_real_scalars(name, invalid):
     with pytest.raises(ValueError, match=name):
         spline.So3Spline(np.eye(4), **{name: invalid})

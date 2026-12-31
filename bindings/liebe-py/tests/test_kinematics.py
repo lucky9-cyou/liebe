@@ -347,7 +347,13 @@ def test_sp6_pairs_rows_into_two_equations(rng):
     assert degenerate.angles.shape == (0, 2)
 
 
-@pytest.mark.parametrize("axis", [ORIGIN, [1, 2], [[0, 0, 1]], [1, np.inf, 2], [0, np.nan, 2]])
+@pytest.mark.parametrize(
+    "axis",
+    [
+        ORIGIN, [1, 2], [[0, 0, 1]], [1, np.inf, 2], [0, np.nan, 2],
+        np.array([np.complex128(complex(1, np.nan)), 0, 0], dtype=object),
+    ],
+)
 def test_joint_axes_must_be_finite_nonzero_vectors(axis):
     with pytest.raises(ValueError, match="axis"):
         kin.Screw.prismatic(axis)
@@ -434,6 +440,7 @@ def test_serial_solvers_check_chain_shape_and_structure():
         kin.IkOptions(translation_tolerance=-1),
         kin.IkOptions(rotation_damping=np.nan),
         kin.IkOptions(step_tolerance=np.inf),
+        kin.IkOptions(max_step=np.array(np.complex128(complex(1, np.nan)), dtype=object)),
     ],
 )
 def test_invalid_damped_solver_settings_report_input_errors(options):
@@ -464,6 +471,19 @@ def test_native_models_guard_rust_preconditions():
         tree.forward(np.asfortranarray(np.zeros((2, 3))), None)
     with pytest.raises(ValueError, match="joint"):
         tree.home(3)
+
+
+@pytest.mark.parametrize("dtype", [complex, object])
+def test_native_screw_requires_real_coordinates(dtype):
+    axis = np.array([np.complex128(complex(1, np.nan)), 0, 0], dtype=dtype)
+    with pytest.raises(TypeError):
+        _liebe._kinematics.Screw.prismatic(axis)
+
+
+def test_native_screw_motion_rejects_complex_displacement():
+    screw = _liebe._kinematics.Screw.prismatic(X)
+    with pytest.raises(TypeError, match="real"):
+        screw.motion(np.complex128(complex(1, np.nan)))
 
 
 def test_kinematics_stubs_match_the_installed_native_signatures():

@@ -164,6 +164,8 @@ def _rigid_inverse(t: torch.Tensor) -> torch.Tensor:
 
 def _native(kernel: Callable[..., np.ndarray], *tensors: torch.Tensor) -> torch.Tensor:
     """Runs a NumPy kernel on tensors, returning a tensor like the first argument."""
+    if not all(t.is_floating_point() for t in tensors):
+        raise ValueError("expected real floating-point tensors")
     like = tensors[0]
     out = kernel(*(t.detach().cpu().numpy() for t in tensors))
     return torch.from_numpy(out).to(device=like.device, dtype=like.dtype)

@@ -76,6 +76,12 @@ def test_float32_stays_float32():
     assert r.dtype == a.grad.dtype == torch.float32
 
 
+@pytest.mark.parametrize("dtype", [torch.bool, torch.int64, torch.complex128])
+def test_rotations_require_real_floating_point_tensors(dtype):
+    with pytest.raises(ValueError, match="real"):
+        lt.so3_exp_matrix(torch.tensor([1, 0, 0], dtype=dtype))
+
+
 def test_trains_toward_a_target_rotation():
     """A few steps of gradient descent on a 6D parameter reach a target rotation."""
     target = lt.so3_exp_matrix(torch.tensor([0.3, -2.0, 1.1], dtype=torch.float64)).detach()

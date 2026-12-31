@@ -323,8 +323,9 @@ assert torch.isfinite(a.grad).all()
 ```
 
 `lt.so3_exp_matrix` and `lt.so3_log_matrix` use 3 × 3 matrices.
-`lt.se3_exp` and `lt.se3_log` use 4 × 4 matrices. Kernels run on the CPU and copy
-results back to the input device.
+`lt.se3_exp` and `lt.se3_log` use 4 × 4 matrices. Supply real floating-point
+tensors with a NumPy-compatible dtype, such as `torch.float32` or `torch.float64`.
+Kernels run on the CPU and copy results back to the input device and dtype.
 
 ## Layouts
 
@@ -351,6 +352,10 @@ nonzero quaternions when computing rotations, even at `np.finfo(dtype).max` or
 row raises `ValueError` for the batch. Native SE(3) and Sim(3) operations
 require finite translations. Invalid trailing shapes and nonpositive
 or nonfinite similarity scales also raise `ValueError`.
+
+For real-valued parameters, use NumPy arrays, sequences or scalars with an
+integer or real floating-point dtype. Other dtypes, including complex and
+`object`, raise `ValueError` before conversion can discard an imaginary part.
 
 Geometry kernels broadcast leading dimensions and compute in `float32` when every input
 is `float32`, otherwise in `float64`. The wrappers copy strided or unaligned arrays

@@ -303,6 +303,13 @@ def test_shared_projection_and_per_reading_matrices_give_identical_results():
     np.testing.assert_array_equal(shared.points, explicit.points)
 
 
+def test_native_solver_rejects_complex_lm_tolerance():
+    rows = [("pose", np.zeros(1), np.ones((1, 4)), np.eye(3), None, ("squared", 1.0))]
+    options = fit.LmOptions(step_tolerance=np.complex128(complex(1, np.nan)))
+    with pytest.raises(TypeError, match="real"):
+        _liebe._fit.solve("so3", 0.0, 1.0, 4, rows, [], options)
+
+
 def test_native_solver_checks_shapes_and_dtype_before_reading_buffers():
     times = np.array([0.0, 0.5, 1.0])
     rotations = np.tile([1.0, 0, 0, 0], (3, 1))
@@ -339,7 +346,9 @@ def test_single_precision_checks_tolerance_sign_before_narrowing():
         fitter.solve(fit.LmOptions(step_tolerance=-1e-100))
 
 
-@pytest.mark.parametrize("value", [np.complex128(1 + 2j), np.array([1.0])])
+@pytest.mark.parametrize(
+    "value", [np.complex128(1 + 2j), np.array([1.0]), np.array(np.complex128(1 + 2j), dtype=object)]
+)
 def test_real_solver_parameters_reject_complex_and_nonscalar_inputs(value):
     with pytest.raises(ValueError, match="real scalar"):
         fit.SplitSe3Fitter(4, start=value)

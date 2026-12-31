@@ -16,10 +16,10 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import pga
-from ._array import scalar as _scalar
+from ._array import float64_array, scalar as _scalar
 from ._liebe import _ik
 from ._lm import LmOptions, LmSummary, Loss, _loss, _options
-from .kinematics import Chain, Tree, _index, _real, _vector
+from .kinematics import Chain, Tree, _index, _vector
 
 __all__ = [
     "AlmOptions", "AlmSummary", "AnalyticSeeds", "General6R", "Goal", "GoalResidual",
@@ -180,8 +180,6 @@ class Goal:
     @staticmethod
     def on_line(link: int, local_point: ArrayLike, line: ArrayLike) -> Goal:
         """Place a link-local point on a world PGA line ``[direction; moment]``."""
-        if np.iscomplexobj(line):
-            raise ValueError("expected real line coordinates")
         return Goal(_ik.Goal.on_line(
             _link(link), _vector(local_point, 3, "local_point"),
             _vector(pga._simple(line), 6, "line"),
@@ -309,7 +307,7 @@ class IkProblem:
         A numeric cost beats NaN. Ties, including an all-NaN set, keep the
         first input. This method accepts soft objectives only.
         """
-        rows = _real(starts)
+        rows = float64_array(starts, "starts")
         if rows.ndim != 2:
             raise ValueError(f"expected starts of shape (k, {len(self._native)}), got {rows.shape}")
         q, summary, errors, worst = self._native.solve_multistart(rows, _options(options))
@@ -325,12 +323,17 @@ class IkProblem:
         """
         if not isinstance(outer, AlmOptions):
             raise TypeError("expected AlmOptions")
-        if any(np.ndim(x) or np.iscomplexobj(x) for x in outer):
-            raise ValueError("ALM options must be real scalars")
-        if operator.index(outer.max_iterations) < 1:
+        count = operator.index(outer.max_iterations)
+        if count < 1:
             raise ValueError("ALM max_iterations must be positive")
+        settings = AlmOptions(
+            count,
+            _scalar(outer.constraint_tolerance, "constraint_tolerance"),
+            _scalar(outer.initial_penalty, "initial_penalty"),
+            _scalar(outer.reduction_ratio, "reduction_ratio"),
+        )
         start = _vector(q0, len(self._native), "q0")
-        q, summary, errors, worst = self._native.solve_constrained(start, _options(options), outer)
+        q, summary, errors, worst = self._native.solve_constrained(start, _options(options), settings)
         initial, final, violation, count, inner, termination = summary
         report = AlmSummary(initial, final, violation, count, LmSummary(*inner), termination)
         return IkSolution(q, report, tuple(GoalResidual(*e) for e in errors), worst)

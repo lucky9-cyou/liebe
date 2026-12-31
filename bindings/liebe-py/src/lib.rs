@@ -62,10 +62,12 @@ use batch::{
 use liebe_core::batch::{BatchScalar, MotorBatch, So3Batch, Vec3Batch};
 use liebe_core::pga::{Bivector, Line, Motor, Plane, Point, Reflect};
 use liebe_core::rot::{Rot6D, Rot9D};
-use liebe_core::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se3, Sim3, So3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se3, Sim3, So3, Vec3, Vector};
 use numpy::{PyArray1, PyReadonlyArray1};
+use pyo3::Borrowed;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyFloat, PyInt};
 
 /// Generates a `#[pyfunction]` per kernel from a scalar formula or a columnar kernel.
 macro_rules! kernels {
@@ -321,17 +323,57 @@ fn from_se3<S: Scalar>(g: Se3<S>) -> [S; 7] {
     [w, x, y, z, tx, ty, tz]
 }
 
-/// Reads a single rigid motion under the same input contract as the batch kernels.
-///
-/// # Errors
-/// Rejects unaligned arrays, invalid shapes and invalid rigid motions.
-fn read_se3(pose: &PyReadonlyArray1<'_, f64>) -> PyResult<Se3<f64>> {
-    let row = pose
-        .as_slice()
-        .map_err(|_| PyTypeError::new_err("expected a C-contiguous, scalar-aligned pose"))?;
-    let components =
-        row.try_into().map_err(|_| PyValueError::new_err("expected a pose of shape (7,)"))?;
-    se3(components).map_err(PyValueError::new_err)
+/// A real scalar prepared by the Python wrapper. Extracting `f64` directly
+/// would also invoke `__float__` on complex NumPy scalars and drop their imaginary parts.
+#[must_use]
+struct Real(f64);
+
+impl<'py> FromPyObject<'_, 'py> for Real {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if value.is_instance_of::<PyFloat>() || value.is_exact_instance_of::<PyInt>() {
+            value.extract().map(Self)
+        } else {
+            Err(PyTypeError::new_err("expected a real scalar"))
+        }
+    }
+}
+
+/// A single row follows the same dtype and layout requirements as a batch.
+/// Reading the typed buffer avoids per-component Python number conversions.
+#[must_use]
+struct Row<const N: usize>([f64; N]);
+
+impl<'py, const N: usize> FromPyObject<'_, 'py> for Row<N> {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        let array: PyReadonlyArray1<'_, f64> = value.extract()?;
+        let row = array
+            .as_slice()
+            .map_err(|_| PyTypeError::new_err("expected a C-contiguous, scalar-aligned array"))?;
+        row.try_into()
+            .map(Self)
+            .map_err(|_| PyValueError::new_err(format!("expected an array of shape ({N},)")))
+    }
+}
+
+impl Row<3> {
+    /// Reject nonfinite coordinates before any rank or reachability test.
+    fn vector(self) -> PyResult<Vec3<f64>> {
+        if !self.0.into_iter().all(f64::is_finite) {
+            return Err(PyValueError::new_err("vector coordinates must be finite"));
+        }
+        Ok(Vector(self.0))
+    }
+}
+
+impl Row<7> {
+    /// Decode a rigid motion under the same input contract as the batch kernels.
+    fn rigid_motion(self) -> PyResult<Se3<f64>> {
+        se3(self.0).map_err(PyValueError::new_err)
+    }
 }
 
 /// A fresh `float64` array in the `liebe.se3` layout.

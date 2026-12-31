@@ -29,7 +29,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from . import so3
-from ._array import Floats, scalar, vector
+from ._array import Floats, _dtype, real_array, scalar, vector
 from ._liebe import _spline as _native
 
 __all__ = [
@@ -118,17 +118,14 @@ class _Trajectory(Generic[_Path]):
 
     def __init__(self, points: ArrayLike, *, start: float = 0.0, step: float = 1.0) -> None:
         controls = np.asarray(points)
-        self._dtype = np.float32 if controls.dtype == np.float32 else np.float64
+        self._dtype = _dtype([controls])
         self._path = self._constructor(
             self._array(controls), scalar(start, "start"), scalar(step, "step")
         )
         self._start, self._step, self._end, self._point_count = self._path.knots
 
     def _array(self, values: ArrayLike) -> Floats:
-        array = np.asarray(values)
-        if array.dtype.kind not in "iuf":
-            raise ValueError("expected real-valued arrays")
-        return np.require(array, dtype=self._dtype, requirements=["C", "A"])
+        return np.require(real_array(values), dtype=self._dtype, requirements=["C", "A"])
 
     @property
     def start(self) -> float:

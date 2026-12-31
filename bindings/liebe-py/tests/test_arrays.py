@@ -36,6 +36,7 @@ def test_empty_batches(rng):
         ((np.float32, np.float32), np.float32),
         ((np.float32, np.float64), np.float64),
         ((np.int64, np.float32), np.float64),
+        ((np.uint64, np.float32), np.float64),
         ((np.float16, np.float16), np.float64),
     ],
 )
@@ -43,6 +44,20 @@ def test_dtype_promotion(rng, args, expected):
     q = np.eye(4, dtype=args[0])
     v = rng.normal(size=(4, 3)).astype(args[1])
     assert so3.act(q, v).dtype == expected
+
+
+@pytest.mark.parametrize("dtype", [np.complex128, object])
+@pytest.mark.parametrize("convert", [so3.exp, pga.point, lambda p: se3.new([1, 0, 0, 0], p)])
+def test_geometry_rejects_nonfinite_imaginary_parts_before_promotion(convert, dtype):
+    xyz = np.array([np.complex128(complex(1, np.nan)), 0, 0], dtype=dtype)
+    with pytest.raises(ValueError, match="real"):
+        convert(xyz)
+
+
+@pytest.mark.parametrize("dtype", [bool, str, object, "timedelta64[s]"])
+def test_geometry_requires_an_integer_or_real_floating_dtype(dtype):
+    with pytest.raises(ValueError, match="real"):
+        so3.exp(np.array([1, 0, 0], dtype=dtype))
 
 
 def test_float32_agrees_with_float64(rng):

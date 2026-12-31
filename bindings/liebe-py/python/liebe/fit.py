@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from . import _liebe
-from ._array import Floats, _dtype, scalar
+from ._array import Floats, _dtype, real_array, scalar
 from ._lm import LmOptions, LmSummary, Loss, _loss, _options
 
 __all__ = ["FitResult", "LmOptions", "LmSummary", "Loss", "SplineFitter", "SplitSe3Fitter"]
@@ -61,9 +61,7 @@ class _Batch(NamedTuple):
 
 
 def _array(value: ArrayLike, name: str) -> Floats:
-    a = np.asarray(value)
-    if a.dtype.kind not in "fiu":
-        raise ValueError(f"{name} must contain real numbers")
+    a = real_array(value, name)
     snapshot = np.array(a, dtype=_dtype([a]), order="C", copy=True)
     if not np.isfinite(snapshot).all():
         raise ValueError(f"{name} must be finite")

@@ -62,6 +62,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Python rejects complex and object inputs before real conversion, including hidden imaginary NaNs. Torch rejects non-floating tensors and oversized frame IDs raise `ValueError`.
 - Splines validate the largest acceleration weight and recognize rounded knots. Smoothness quadrature uses local segment coordinates so large timestamps preserve the cost.
 - Cauchy and Huber losses remain finite over wider scales. Regression tests cover weights, subnormal costs and large but representable sums through Rust and Python.
 - Hand–eye and robot–world calibration keep small residuals at large offsets, scale translation equations and detect numerically unresolved lever arms. Tests cover weak rotation and extreme translations.

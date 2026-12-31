@@ -17,7 +17,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from ._array import scalar as _scalar
+from ._array import float64_array, scalar as _scalar
 from ._liebe import _kinematics as _kin
 
 __all__ = [
@@ -44,19 +44,9 @@ __all__ = [
 _Array = NDArray[np.float64]
 
 
-def _real(value: ArrayLike) -> _Array:
-    """Reject complex coordinates before conversion can discard an imaginary part."""
-    a = np.asarray(value)
-    if np.iscomplexobj(a):
-        raise ValueError("expected real coordinates")
-    return np.require(a, dtype=np.float64, requirements=["C", "A"])
-
-
 def _vector(value: ArrayLike, length: int, name: str) -> _Array:
     """One finite vector of the requested length."""
-    a = _real(value)
-    if a.shape != (length,):
-        raise ValueError(f"{name} must have shape ({length},), got {a.shape}")
+    a = float64_array(value, name, (length,))
     if not np.isfinite(a).all():
         raise ValueError(f"{name} must be finite")
     return a
@@ -132,7 +122,7 @@ class LinkKinematics(Kinematics):
 
 def _forward(tree: _kin.Tree, q: ArrayLike, link: int | None) -> _Array:
     n = len(tree)
-    a = _real(q)
+    a = float64_array(q, "q")
     if a.shape[-1:] != (n,):
         raise ValueError(f"q must have shape (..., {n}), got {a.shape}")
     batch = a.shape[:-1]
@@ -256,9 +246,8 @@ class Chain:
 
     def with_limits(self, lower: ArrayLike, upper: ArrayLike) -> Chain:
         """An independent chain with one closed interval per joint."""
-        lo, hi = _real(lower), _real(upper)
-        if lo.shape != (len(self),) or hi.shape != (len(self),):
-            raise ValueError(f"lower and upper must each have shape ({len(self)},)")
+        lo = float64_array(lower, "lower", (len(self),))
+        hi = float64_array(upper, "upper", (len(self),))
         chain = Chain.__new__(Chain)
         chain._native = self._native.copy()
         for i, (a, b) in enumerate(zip(lo, hi)):
@@ -308,14 +297,22 @@ class Chain:
         """
         if not isinstance(options, IkOptions):
             raise TypeError("expected IkOptions")
-        if any(np.ndim(x) or np.iscomplexobj(x) for x in options):
-            raise ValueError("IK options must be real scalars")
-        if operator.index(options.max_iterations) < 0:
+        count = operator.index(options.max_iterations)
+        if count < 0:
             raise ValueError("max_iterations must be nonnegative")
+        settings = IkOptions(
+            _scalar(options.translation_damping, "translation_damping"),
+            _scalar(options.rotation_damping, "rotation_damping"),
+            _scalar(options.translation_tolerance, "translation_tolerance"),
+            _scalar(options.rotation_tolerance, "rotation_tolerance"),
+            _scalar(options.step_tolerance, "step_tolerance"),
+            _scalar(options.max_step, "max_step"),
+            count,
+        )
         seed = _vector(q, len(self), "q")
         goal = _vector(target, 7, "target")
         joints, reached, steps, translation, rotation, measure = _kin.solve_ik(
-            self._native, goal, seed, options
+            self._native, goal, seed, settings
         )
         return IkReport(np.asarray(joints), reached, steps, translation, rotation, measure)
 
@@ -465,9 +462,9 @@ def rotate_pairs_into_planes(h: ArrayLike, k: ArrayLike, p: ArrayLike, d: ArrayL
     """
 
     def rows(value: ArrayLike, name: str) -> _Array:
-        a = _real(value)
-        if a.shape != (4, 3) or not np.isfinite(a).all():
-            raise ValueError(f"{name} must be finite with shape (4, 3)")
+        a = float64_array(value, name, (4, 3))
+        if not np.isfinite(a).all():
+            raise ValueError(f"{name} must be finite")
         return a
 
     roots = _kin.rotate_pairs_into_planes(

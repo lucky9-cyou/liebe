@@ -11,7 +11,7 @@ use numpy::{
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::{from_se3, se3};
+use crate::{Real, Row, from_se3};
 
 /// Register model types separately from the stateless NumPy kernels.
 ///
@@ -34,7 +34,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Rescale before Rust normalizes the direction so even subnormal axes are valid.
-fn direction(axis: [f64; 3]) -> PyResult<Vec3<f64>> {
+fn direction(Row(axis): Row<3>) -> PyResult<Vec3<f64>> {
     if !axis.iter().all(|x| x.is_finite()) || axis == [0.0; 3] {
         return Err(PyValueError::new_err("axis must be finite and nonzero"));
     }
@@ -51,13 +51,13 @@ struct PyScrew(Screw<f64>);
 #[pymethods]
 impl PyScrew {
     #[staticmethod]
-    fn prismatic(axis: [f64; 3]) -> PyResult<Self> {
+    fn prismatic(axis: Row<3>) -> PyResult<Self> {
         Ok(Self(Screw::prismatic(direction(axis)?)))
     }
 
     #[staticmethod]
-    fn helical(axis: [f64; 3], point: [f64; 3], pitch: f64) -> PyResult<Self> {
-        let screw = Screw::helical(direction(axis)?, Vector(point), pitch);
+    fn helical(axis: Row<3>, point: Row<3>, pitch: Real) -> PyResult<Self> {
+        let screw = Screw::helical(direction(axis)?, point.vector()?, pitch.0);
         if !screw.twist().iter().all(|x| x.is_finite()) {
             return Err(PyValueError::new_err("joint twist must be finite"));
         }
@@ -76,11 +76,11 @@ impl PyScrew {
         self.0.axis().map(|line| line.to_array())
     }
 
-    fn motion(&self, q: f64) -> PyResult<[f64; 7]> {
-        if !q.is_finite() {
+    fn motion(&self, q: Real) -> PyResult<[f64; 7]> {
+        if !q.0.is_finite() {
             return Err(PyValueError::new_err("q must be finite"));
         }
-        Ok(from_se3(self.0.motion(q)))
+        Ok(from_se3(self.0.motion(q.0)))
     }
 }
 
@@ -144,18 +144,18 @@ impl PyTree {
         Self(self.tree().clone())
     }
 
-    fn add(&mut self, parent: Option<usize>, screw: &PyScrew, home: [f64; 7]) -> PyResult<usize> {
+    fn add(&mut self, parent: Option<usize>, screw: &PyScrew, home: Row<7>) -> PyResult<usize> {
         let parent = parent.map(|i| self.joint(i)).transpose()?;
         self.0
-            .add(parent, screw.0, se3(home).map_err(PyValueError::new_err)?)
+            .add(parent, screw.0, home.rigid_motion()?)
             .map(JointId::index)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn set_limits(&mut self, joint: usize, lower: f64, upper: f64) -> PyResult<()> {
+    fn set_limits(&mut self, joint: usize, lower: Real, upper: Real) -> PyResult<()> {
         let id = self.joint(joint)?;
-        validate_limits(lower, upper)?;
-        self.0.set_limits(id, lower, upper);
+        validate_limits(lower.0, upper.0)?;
+        self.0.set_limits(id, lower.0, upper.0);
         Ok(())
     }
 
@@ -263,7 +263,7 @@ pub(crate) fn validate_limits(lower: f64, upper: f64) -> PyResult<()> {
 }
 
 /// Positional values of the typed Python IkOptions tuple, in Rust field order.
-type Settings = (f64, f64, f64, f64, f64, f64, usize);
+type Settings = (Real, Real, Real, Real, Real, Real, usize);
 type Report = (Vec<f64>, bool, usize, f64, f64, f64);
 
 /// Damped least squares at a single pose. The Python seed remains unchanged.
@@ -271,19 +271,19 @@ type Report = (Vec<f64>, bool, usize, f64, f64, f64);
 fn solve_ik(
     py: Python<'_>,
     tree: &PyTree,
-    target: [f64; 7],
+    target: Row<7>,
     q: PyReadonlyArray1<'_, f64>,
     options: Settings,
 ) -> PyResult<Report> {
-    let target = se3(target).map_err(PyValueError::new_err)?;
+    let target = target.rigid_motion()?;
     let q = coordinates(&q, tree.tree().len())?;
     let (
-        translation_damping,
-        rotation_damping,
-        translation_tolerance,
-        rotation_tolerance,
-        step_tolerance,
-        max_step,
+        Real(translation_damping),
+        Real(rotation_damping),
+        Real(translation_tolerance),
+        Real(rotation_tolerance),
+        Real(step_tolerance),
+        Real(max_step),
         max_iterations,
     ) = options;
     let tolerances = [translation_tolerance, rotation_tolerance, step_tolerance];
@@ -366,8 +366,8 @@ macro_rules! arm_solver {
                 Ok(Self(solver))
             }
 
-            fn solve(&self, target: [f64; 7]) -> PyResult<Angles<6>> {
-                let target = se3(target).map_err(PyValueError::new_err)?;
+            fn solve(&self, target: Row<7>) -> PyResult<Angles<6>> {
+                let target = target.rigid_motion()?;
                 Ok(angles(self.0.solve(&target), |q| q.0))
             }
         }
@@ -394,12 +394,13 @@ impl PySevenSrs {
         Ok(Self { solver, limits: chain.limits() })
     }
 
-    fn psi(&self, q: [f64; 7]) -> Option<f64> {
-        self.solver.psi(&Vector(q))
+    fn psi(&self, q: Row<7>) -> Option<f64> {
+        self.solver.psi(&Vector(q.0))
     }
 
-    fn solve(&self, target: [f64; 7], psi: f64, limited: bool) -> PyResult<Angles<7>> {
-        let target = se3(target).map_err(PyValueError::new_err)?;
+    fn solve(&self, target: Row<7>, psi: Real, limited: bool) -> PyResult<Angles<7>> {
+        let target = target.rigid_motion()?;
+        let Real(psi) = psi;
         if !psi.is_finite() {
             return Err(PyValueError::new_err("psi must be finite"));
         }
@@ -411,39 +412,31 @@ impl PySevenSrs {
         Ok(angles(roots, |q| q))
     }
 
-    fn feasible_psi(&self, target: [f64; 7]) -> PyResult<Vec<(f64, f64)>> {
-        let target = se3(target).map_err(PyValueError::new_err)?;
+    fn feasible_psi(&self, target: Row<7>) -> PyResult<Vec<(f64, f64)>> {
+        let target = target.rigid_motion()?;
         Ok(self.solver.feasible_psi(&target, self.limits).iter().collect())
     }
 }
 
-/// Reject nonfinite arguments before any geometric rank or reachability test.
-fn point(p: [f64; 3]) -> PyResult<Vec3<f64>> {
-    if !p.iter().all(|x| x.is_finite()) {
-        return Err(PyValueError::new_err("expected finite vector components"));
-    }
-    Ok(Vector(p))
-}
-
-fn unit(k: [f64; 3]) -> PyResult<Vec3<f64>> {
+fn unit(k: Row<3>) -> PyResult<Vec3<f64>> {
     Ok(direction(k)?.normalized())
 }
 
 /// SP1 has a single angle even when an entire circle is feasible.
 #[pyfunction]
-fn rotate_onto(k: [f64; 3], p1: [f64; 3], p2: [f64; 3]) -> PyResult<Angles<1>> {
-    let (theta, fit) = analytic::rotate_onto(unit(k)?, point(p1)?, point(p2)?);
+fn rotate_onto(k: Row<3>, p1: Row<3>, p2: Row<3>) -> PyResult<Angles<1>> {
+    let (theta, fit) = analytic::rotate_onto(unit(k)?, p1.vector()?, p2.vector()?);
     Ok((vec![[theta]], fit == Fit::Exact))
 }
 
 #[pyfunction]
-fn rotate_both_onto(k1: [f64; 3], p1: [f64; 3], k2: [f64; 3], p2: [f64; 3]) -> PyResult<Angles<2>> {
+fn rotate_both_onto(k1: Row<3>, p1: Row<3>, k2: Row<3>, p2: Row<3>) -> PyResult<Angles<2>> {
     let (k1, k2) = (unit(k1)?, unit(k2)?);
     // SP2's Rust precondition uses the IK-Geo parallelism test sin² θ ≤ ε.
     if k1.cross(&k2).norm_squared() <= f64::EPSILON {
         return Err(PyValueError::new_err("SP2 requires non-parallel axes"));
     }
-    let (p1, p2) = (point(p1)?, point(p2)?);
+    let (p1, p2) = (p1.vector()?, p2.vector()?);
     for point in [p1, p2] {
         let unit = point.normalized();
         if unit == Vec3::zeros() || !unit.iter().all(|x| x.is_finite()) {
@@ -454,50 +447,55 @@ fn rotate_both_onto(k1: [f64; 3], p1: [f64; 3], k2: [f64; 3], p2: [f64; 3]) -> P
 }
 
 #[pyfunction]
-fn rotate_to_distance(k: [f64; 3], p1: [f64; 3], p2: [f64; 3], d: f64) -> PyResult<Angles<1>> {
+fn rotate_to_distance(k: Row<3>, p1: Row<3>, p2: Row<3>, d: Real) -> PyResult<Angles<1>> {
+    let Real(d) = d;
     if !d.is_finite() || d < 0.0 {
         return Err(PyValueError::new_err("distance must be finite and nonnegative"));
     }
-    Ok(angles(analytic::rotate_to_distance(unit(k)?, point(p1)?, point(p2)?, d), |theta| [theta]))
+    Ok(angles(analytic::rotate_to_distance(unit(k)?, p1.vector()?, p2.vector()?, d), |theta| {
+        [theta]
+    }))
 }
 
 #[pyfunction]
-fn rotate_into_plane(h: [f64; 3], k: [f64; 3], p: [f64; 3], d: f64) -> PyResult<Angles<1>> {
-    if !d.is_finite() || h == [0.0; 3] {
+fn rotate_into_plane(h: Row<3>, k: Row<3>, p: Row<3>, d: Real) -> PyResult<Angles<1>> {
+    let Real(d) = d;
+    if !d.is_finite() || h.0 == [0.0; 3] {
         return Err(PyValueError::new_err("a plane needs a nonzero normal and finite offset"));
     }
-    Ok(angles(analytic::rotate_into_plane(point(h)?, unit(k)?, point(p)?, d), |theta| [theta]))
+    Ok(angles(analytic::rotate_into_plane(h.vector()?, unit(k)?, p.vector()?, d), |theta| [theta]))
 }
 
 #[pyfunction]
 fn rotate_three_onto(
-    p0: [f64; 3],
-    k1: [f64; 3],
-    p1: [f64; 3],
-    k2: [f64; 3],
-    p2: [f64; 3],
-    k3: [f64; 3],
-    p3: [f64; 3],
+    p0: Row<3>,
+    k1: Row<3>,
+    p1: Row<3>,
+    k2: Row<3>,
+    p2: Row<3>,
+    k3: Row<3>,
+    p3: Row<3>,
 ) -> PyResult<Angles<3>> {
     let roots = analytic::rotate_three_onto(
-        point(p0)?,
+        p0.vector()?,
         unit(k1)?,
-        point(p1)?,
+        p1.vector()?,
         unit(k2)?,
-        point(p2)?,
+        p2.vector()?,
         unit(k3)?,
-        point(p3)?,
+        p3.vector()?,
     );
     Ok(angles(roots, |row| row))
 }
 
 #[pyfunction]
 fn rotate_pairs_into_planes(
-    h: [[f64; 3]; 4],
-    k: [[f64; 3]; 4],
-    p: [[f64; 3]; 4],
-    d: [f64; 2],
+    h: [Row<3>; 4],
+    k: [Row<3>; 4],
+    p: [Row<3>; 4],
+    d: Row<2>,
 ) -> PyResult<Angles<2>> {
+    let (h, p, d) = (h.map(|row| row.0), p.map(|row| row.0), d.0);
     if !h.iter().chain(&p).flatten().chain(&d).all(|x| x.is_finite()) {
         return Err(PyValueError::new_err("SP6 requires finite vectors and offsets"));
     }

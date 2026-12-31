@@ -2,11 +2,11 @@
 
 use liebe_core::Se3;
 use liebe_core::frames::{FrameError, FrameId, FrameTree};
-use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::exceptions::PyValueError;
+use numpy::PyArray1;
+use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::{read_se3, write_se3};
+use crate::{Row, write_se3};
 
 /// Registers the runtime frame tree on the private native module.
 ///
@@ -25,11 +25,18 @@ struct PyFrameTree {
 }
 
 impl PyFrameTree {
-    /// Resolves a tree-local index without wrapping negative Python integers.
-    fn id(&self, index: isize) -> PyResult<FrameId> {
-        usize::try_from(index)
-            .ok()
-            .and_then(|i| self.ids.get(i).copied())
+    /// Out-of-range Python integers are unknown IDs even when they exceed the machine word.
+    fn id(&self, frame: &Bound<'_, PyAny>) -> PyResult<FrameId> {
+        let index = frame.extract::<usize>().map_err(|error| {
+            if error.is_instance_of::<PyOverflowError>(frame.py()) {
+                PyValueError::new_err("unknown frame index")
+            } else {
+                error
+            }
+        })?;
+        self.ids
+            .get(index)
+            .copied()
             .ok_or_else(|| PyValueError::new_err(format!("unknown frame {index}")))
     }
 }
@@ -61,11 +68,11 @@ impl PyFrameTree {
     fn add(
         &mut self,
         name: String,
-        parent: isize,
-        parent_from_child: PyReadonlyArray1<'_, f64>,
+        parent: &Bound<'_, PyAny>,
+        parent_from_child: Row<7>,
     ) -> PyResult<usize> {
         let parent = self.id(parent)?;
-        let pose = read_se3(&parent_from_child)?;
+        let pose = parent_from_child.rigid_motion()?;
         let child = self.tree.add(name, parent, pose).map_err(frame_error)?;
         self.ids.push(child);
         Ok(child.index())
@@ -75,19 +82,20 @@ impl PyFrameTree {
     ///
     /// # Errors
     /// Rejects roots, unknown children and invalid poses before mutation.
-    fn set(&mut self, child: isize, parent_from_child: PyReadonlyArray1<'_, f64>) -> PyResult<()> {
+    fn set(&mut self, child: &Bound<'_, PyAny>, parent_from_child: Row<7>) -> PyResult<()> {
         let child = self.id(child)?;
         if self.tree.parent(child).map_err(frame_error)?.is_none() {
             return Err(PyValueError::new_err("a root has no parent transform"));
         }
-        self.tree.set(child, read_se3(&parent_from_child)?).map_err(frame_error)
+        let pose = parent_from_child.rigid_motion()?;
+        self.tree.set(child, pose).map_err(frame_error)
     }
 
     /// Parent index, or `None` for a root.
     ///
     /// # Errors
     /// Rejects unknown frames.
-    fn parent(&self, frame: isize) -> PyResult<Option<usize>> {
+    fn parent(&self, frame: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
         Ok(self.tree.parent(self.id(frame)?).map_err(frame_error)?.map(FrameId::index))
     }
 
@@ -95,7 +103,7 @@ impl PyFrameTree {
     ///
     /// # Errors
     /// Rejects unknown frames.
-    fn name(&self, frame: isize) -> PyResult<&str> {
+    fn name(&self, frame: &Bound<'_, PyAny>) -> PyResult<&str> {
         self.tree.name(self.id(frame)?).map_err(frame_error)
     }
 
@@ -111,8 +119,8 @@ impl PyFrameTree {
     fn transform<'py>(
         &self,
         py: Python<'py>,
-        dst: isize,
-        src: isize,
+        dst: &Bound<'_, PyAny>,
+        src: &Bound<'_, PyAny>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
         let pose = self.tree.transform(self.id(dst)?, self.id(src)?).map_err(frame_error)?;
         Ok(write_se3(py, pose.value))

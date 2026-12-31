@@ -12,11 +12,11 @@ use pyo3::prelude::*;
 
 use crate::batch::{InputResult, contiguous, into_array};
 use crate::knots::{distinct_times, knots};
-use crate::{from_se3, from_sim3, lm, se3, sim3, so3};
+use crate::{Real, from_se3, from_sim3, lm, se3, sim3, so3};
 
 type Array<'py, S> = PyReadonlyArrayDyn<'py, S>;
 type Input<'py, S> =
-    (String, Array<'py, S>, Array<'py, S>, Array<'py, S>, Option<Array<'py, S>>, (String, f64));
+    (String, Array<'py, S>, Array<'py, S>, Array<'py, S>, Option<Array<'py, S>>, (String, Real));
 
 #[derive(FromPyObject)]
 enum Inputs<'py> {
@@ -38,7 +38,7 @@ struct Batch<'a, S> {
 
 impl<'a, S: Scalar + Element> Batch<'a, S> {
     fn read(input: &'a Input<'_, S>, knots: Knots<S>) -> PyResult<Self> {
-        let (kind, times, measured, matrices, gravity, (loss, scale)) = input;
+        let (kind, times, measured, matrices, gravity, (loss, Real(scale))) = input;
         let [count, width] = *measured.shape() else {
             return Err(PyValueError::new_err("expected an observation matrix"));
         };
@@ -183,7 +183,7 @@ fn run<'py, S: Scalar + Element>(
     step: f64,
     point_count: usize,
     inputs: &[Input<'py, S>],
-    smoothness: Vec<(f64, usize)>,
+    smoothness: Vec<(Real, usize)>,
     options: lm::Options,
 ) -> PyResult<Output<'py>> {
     let knots = knots::<S>(start, step, point_count)?;
@@ -199,7 +199,7 @@ fn run<'py, S: Scalar + Element>(
     distinct_times(knots)?;
     let batches = inputs.iter().map(|input| Batch::read(input, knots)).collect::<PyResult<_>>()?;
     let mut priors = Vec::with_capacity(smoothness.len());
-    for (weight, samples) in smoothness {
+    for (Real(weight), samples) in smoothness {
         let count = samples.saturating_mul(knots.segment_count());
         // The quadrature uses half-integer indices q + 1/2.
         if samples == 0
@@ -236,13 +236,14 @@ fn run<'py, S: Scalar + Element>(
 fn solve<'py>(
     py: Python<'py>,
     model: &str,
-    start: f64,
-    step: f64,
+    start: Real,
+    step: Real,
     point_count: usize,
     batches: Inputs<'py>,
-    smoothness: Vec<(f64, usize)>,
+    smoothness: Vec<(Real, usize)>,
     options: lm::Options,
 ) -> PyResult<Output<'py>> {
+    let (Real(start), Real(step)) = (start, step);
     match batches {
         Inputs::F64(rows) => run(py, model, start, step, point_count, &rows, smoothness, options),
         Inputs::F32(rows) => run(py, model, start, step, point_count, &rows, smoothness, options),

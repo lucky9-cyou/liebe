@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 
 use crate::batch::{Floats, InputResult, blocks, contiguous, into_array, map_rows};
 use crate::knots::{distinct_times, knots};
-use crate::{from_se3, from_sim3, rigid_components, se3, sim3, so3};
+use crate::{Real, from_se3, from_sim3, rigid_components, se3, sim3, so3};
 
 /// Decode controls once, then let Rust cache the relative logarithms.
 ///
@@ -213,7 +213,8 @@ macro_rules! spline {
         #[pymethods]
         impl $name {
             #[new]
-            fn new(points: Floats<'_>, start: f64, step: f64) -> PyResult<Self> {
+            fn new(points: Floats<'_>, start: Real, step: Real) -> PyResult<Self> {
+                let (Real(start), Real(step)) = (start, step);
                 Ok(Self(match points {
                     Floats::F32(p) => Precision::F32(build(&p, start, step, $decode, $new)?),
                     Floats::F64(p) => Precision::F64(build(&p, start, step, $decode, $new)?),
