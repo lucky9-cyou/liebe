@@ -17,6 +17,7 @@ pub use mean::{MeanOptions, MeanReport, chordal_mean, mean};
 pub use registration::Alignment;
 
 use crate::Scalar;
+use crate::linalg::max_abs;
 
 /// Why an alignment or mean could not be computed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,22 +46,28 @@ impl fmt::Display for AlignError {
 
 impl core::error::Error for AlignError {}
 
-/// The weight of item `k`: `weights[k]`, or 1 when unweighted.
-#[inline(always)]
-fn weight<S: Scalar>(weights: Option<&[S]>, k: usize) -> S {
-    weights.map_or(S::ONE, |w| w[k])
-}
-
-/// Validates `weights` against `len` items and returns their sum `W > 0`.
-fn total_weight<S: Scalar>(len: usize, weights: Option<&[S]>) -> Result<S, AlignError> {
-    if let Some(w) = weights {
+/// `wₖ / Σ wᵢ`, or `1/n` when unweighted. Dividing by the largest weight first
+/// keeps the sum in `[1, n]` even when the original sum or its reciprocal would overflow.
+fn normalized_weights<S: Scalar>(
+    len: usize,
+    weights: Option<&[S]>,
+) -> Result<impl Fn(usize) -> S, AlignError> {
+    let scale = if let Some(w) = weights {
         if w.len() != len {
             return Err(AlignError::LengthMismatch);
         }
         if w.iter().any(|&x| !(x >= S::ZERO && x.is_finite())) {
             return Err(AlignError::InvalidWeight);
         }
+        max_abs(w.iter().copied())
+    } else {
+        S::ONE
+    };
+    if len == 0 || scale == S::ZERO {
+        return Err(AlignError::NoWeight);
     }
-    let total = (0..len).fold(S::ZERO, |acc, k| acc + weight(weights, k));
-    if total > S::ZERO { Ok(total) } else { Err(AlignError::NoWeight) }
+    let scaled = move |k| weights.map_or(S::ONE, |w| w[k] / scale);
+    let total = (0..len).fold(S::ZERO, |sum, k| sum + scaled(k));
+    let inverse_total = S::ONE / total;
+    Ok(move |k| scaled(k) * inverse_total)
 }

@@ -6,7 +6,7 @@ use core::f64::consts::PI;
 
 use common::{any_vector, assert_close, rotation_vector};
 use liebe_core::align::{AlignError, Alignment, MeanOptions, chordal_mean, mean};
-use liebe_core::{LieGroup, Manifold, Se3, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, Manifold, Scalar, Se3, Sim3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 #[test]
@@ -16,6 +16,85 @@ fn a_mean_without_iterations_has_no_finite_step() {
     let report = mean(&[initial], None, initial, &options).unwrap();
     assert!(!report.converged());
     assert_eq!(report.step, f64::INFINITY);
+}
+
+#[test]
+fn equal_extreme_weights_preserve_a_common_rotation() {
+    fn check<S: Scalar>() {
+        let rotation = So3::from_quaternion([S::ONE, S::ZERO, S::ZERO, S::lit(0.1)]);
+        for w in [S::MAX, S::MIN_POSITIVE * S::EPSILON] {
+            let report =
+                mean(&[rotation; 2], Some(&[w; 2]), So3::IDENTITY, &MeanOptions::default())
+                    .unwrap();
+            assert!(report.converged(), "{report:?}");
+            // A log/exp round trip and two quaternion products at unit scale.
+            assert_close!(
+                report.mean.to_matrix(),
+                rotation.to_matrix(),
+                16.0 * S::EPSILON.to_f64()
+            );
+        }
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
+fn chordal_mean_is_invariant_to_extreme_weight_scales() {
+    let rotation = So3::from_quaternion([1.0, 0.0, 0.0, 0.1]);
+    let points = [So3::IDENTITY, rotation];
+    let expected = chordal_mean(&points, None).unwrap();
+    for w in [f64::MAX, f64::from_bits(1)] {
+        assert_eq!(chordal_mean(&points, Some(&[w; 2])), Ok(expected));
+    }
+}
+
+#[test]
+fn registration_is_invariant_to_extreme_weight_scales() {
+    let points = [Vec3::unit(0), Vec3::unit(1), Vec3::unit(2)];
+    let expected = Alignment::new(&points, &points, None).unwrap();
+    for w in [f64::MAX, f64::from_bits(1)] {
+        assert_eq!(Alignment::new(&points, &points, Some(&[w; 3])), Ok(expected));
+    }
+}
+
+#[test]
+fn large_translation_steps_are_finite_and_require_a_second_iteration() {
+    let one_step = MeanOptions { max_iterations: 1, ..Default::default() };
+    for distance in [1e200, f64::MAX] {
+        let pose = Se3::from_translation(Vec3::new(distance, 0.0, 0.0));
+        let first = mean(&[pose], None, Se3::IDENTITY, &one_step).unwrap();
+        assert_eq!(first.step, distance);
+        assert!(!first.converged());
+
+        let report = mean(&[pose; 2], None, Se3::IDENTITY, &MeanOptions::default()).unwrap();
+        assert!(report.converged(), "{report:?}");
+        assert_eq!(report.mean, pose);
+        assert_eq!(report.iterations, 2);
+        assert_eq!(report.step, 0.0);
+    }
+}
+
+#[test]
+fn an_unrepresentable_residual_norm_precludes_convergence() {
+    let pose = Se3::from_translation(Vec3::new(f64::MAX, f64::MAX, 0.0));
+    // The full step overflows. Averaging with the identity gives a finite step
+    // but the spread still overflows and cannot set a stopping tolerance.
+    for points in [[pose, pose], [pose, Se3::IDENTITY]] {
+        let report = mean(&points, None, Se3::IDENTITY, &MeanOptions::default()).unwrap();
+        assert!(!report.converged(), "{report:?}");
+        assert_eq!(report.mean, Se3::IDENTITY);
+        assert_eq!(report.step.is_finite(), points[1] == Se3::IDENTITY);
+    }
+}
+
+#[test]
+fn nonfinite_tolerances_cannot_certify_a_mean() {
+    for tolerance in [f64::NAN, f64::INFINITY] {
+        let options = MeanOptions { tolerance, ..Default::default() };
+        let report = mean(&[So3::IDENTITY], None, So3::IDENTITY, &options).unwrap();
+        assert!(!report.converged(), "{report:?}");
+    }
 }
 
 fn point_cloud() -> impl Strategy<Value = Vec<Vec3<f64>>> {

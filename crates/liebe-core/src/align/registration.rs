@@ -1,6 +1,6 @@
 //! Closed-form registration of paired points: Kabsch and Umeyama.
 
-use super::{AlignError, total_weight, weight};
+use super::{AlignError, normalized_weights};
 use crate::rot::Svd3;
 use crate::{Mat3, Scalar, Se3, Sim3, So3, Vec3, Vector};
 
@@ -53,24 +53,18 @@ impl<S: Scalar> Alignment<S> {
             return Err(AlignError::LengthMismatch);
         }
         let n = source.len();
-        let inverse_total = S::ONE / total_weight(n, weights)?;
-        let weighted_sum = |f: &dyn Fn(usize) -> Vec3<S>| {
-            (0..n).fold(Vec3::zeros(), |acc, k| acc + f(k) * weight(weights, k)) * inverse_total
-        };
-        let source_centroid = weighted_sum(&|k| source[k]);
-        let target_centroid = weighted_sum(&|k| target[k]);
+        let weight = normalized_weights(n, weights)?;
+        let centroid =
+            |points: &[Vec3<S>]| (0..n).fold(Vec3::zeros(), |sum, k| sum + points[k] * weight(k));
+        let source_centroid = centroid(source);
+        let target_centroid = centroid(target);
 
-        let (covariance, variance) = (0..n).fold((Mat3::zeros(), S::ZERO), |(c, v), k| {
+        let (covariance, source_variance) = (0..n).fold((Mat3::zeros(), S::ZERO), |(c, v), k| {
             let (p, q) = (source[k] - source_centroid, target[k] - target_centroid);
-            let w = weight(weights, k);
+            let w = weight(k);
             (c + q.outer(&p) * w, v + p.norm_squared() * w)
         });
-        Ok(Self {
-            source_centroid,
-            target_centroid,
-            covariance: covariance * inverse_total,
-            source_variance: variance * inverse_total,
-        })
+        Ok(Self { source_centroid, target_centroid, covariance, source_variance })
     }
 
     /// The rotation `R` minimizing `Σ wₖ ‖R pₖ − qₖ‖²`, with no translation (Kabsch).

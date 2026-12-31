@@ -1,7 +1,7 @@
 //! Weighted means of group elements.
 
 use super::registration::best_rotation;
-use super::{AlignError, total_weight, weight};
+use super::{AlignError, normalized_weights};
 use crate::{LieGroup, Mat3, Scalar, So3, Vector};
 
 /// Iteration controls for [`mean`].
@@ -28,7 +28,7 @@ pub struct MeanReport<G: LieGroup<DOF>, const DOF: usize> {
     pub mean: G,
     /// Iterations taken.
     pub iterations: usize,
-    /// Norm of the last update `δ`, or positive infinity if no iteration ran.
+    /// Norm of the last attempted update `δ`, or positive infinity if no iteration ran.
     pub step: G::Scalar,
     converged: bool,
 }
@@ -54,6 +54,9 @@ impl<G: LieGroup<DOF>, const DOF: usize> MeanReport<G, DOF> {
 /// rotations, or any one element otherwise. Every `xᵢ` must lie within the injectivity radius
 /// of `x` (rotation angle below `π`), or its logarithm wraps.
 ///
+/// A non-finite residual norm, step or tolerance stops the iteration before the update.
+/// The report retains the previous estimate and indicates non-convergence.
+///
 /// # Errors
 ///
 /// [`LengthMismatch`](AlignError::LengthMismatch), [`InvalidWeight`](AlignError::InvalidWeight)
@@ -65,19 +68,21 @@ pub fn mean<G: LieGroup<DOF>, const DOF: usize>(
     initial: G,
     options: &MeanOptions<G::Scalar>,
 ) -> Result<MeanReport<G, DOF>, AlignError> {
-    let inverse_total = G::Scalar::ONE / total_weight(points.len(), weights)?;
+    let weight = normalized_weights(points.len(), weights)?;
     let mut x = initial;
     let mut previous = G::Scalar::INFINITY;
     for iteration in 1..=options.max_iterations {
-        let (sum, spread) = points.iter().enumerate().fold(
+        let (delta, spread) = points.iter().enumerate().fold(
             (Vector::zeros(), G::Scalar::ZERO),
-            |(sum, spread), (i, xi)| {
+            |(delta, spread), (i, xi)| {
                 let r = xi.boxminus(&x);
-                (sum + r * weight(weights, i), Vector([spread, r.norm()]).max_abs())
+                (delta + r * weight(i), Vector([spread, r.scaled_norm()]).max_abs())
             },
         );
-        let delta = sum * inverse_total;
-        let step = delta.norm();
+        let step = delta.scaled_norm();
+        if !step.is_finite() || !spread.is_finite() || !options.tolerance.is_finite() {
+            return Ok(MeanReport { mean: x, iterations: iteration, step, converged: false });
+        }
         x = x.boxplus(delta);
 
         let scale = G::Scalar::ONE + spread;
@@ -85,9 +90,6 @@ pub fn mean<G: LieGroup<DOF>, const DOF: usize>(
         let stalled = step >= previous && step <= G::Scalar::EPSILON.sqrt() * scale;
         if step <= options.tolerance * scale || stalled {
             return Ok(MeanReport { mean: x, iterations: iteration, step, converged: true });
-        }
-        if !step.is_finite() {
-            return Ok(MeanReport { mean: x, iterations: iteration, step, converged: false });
         }
         previous = step;
     }
@@ -107,10 +109,10 @@ pub fn chordal_mean<S: Scalar>(
     rotations: &[So3<S>],
     weights: Option<&[S]>,
 ) -> Result<So3<S>, AlignError> {
-    total_weight(rotations.len(), weights)?;
+    let weight = normalized_weights(rotations.len(), weights)?;
     let sum = rotations
         .iter()
         .enumerate()
-        .fold(Mat3::zeros(), |acc, (i, r)| acc + r.to_matrix() * weight(weights, i));
+        .fold(Mat3::zeros(), |acc, (i, r)| acc + r.to_matrix() * weight(i));
     best_rotation(&sum).map(|(rotation, _)| rotation)
 }
