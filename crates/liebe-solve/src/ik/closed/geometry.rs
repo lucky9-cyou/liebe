@@ -240,21 +240,35 @@ impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for ClosureCo
 mod tests {
     use std::sync::Arc;
 
+    use liebe::assert_close;
     use liebe::kinematics::Screw;
+    use liebe::numeric::central_difference;
 
     use super::*;
     use crate::check::max_jacobian_error;
     use crate::ik::chart::Chart;
     use crate::ik::factors::Model;
 
-    #[test]
-    fn joint_chart_slopes_and_shared_ancestors_match_central_differences() {
+    // h³ ≈ ε. At unit scale allow ε/h for the O(h²) term and four
+    // more for differencing rounded poses and their point velocities.
+    const H: f64 = 6.0e-6;
+    const DIFFERENCE_TOLERANCE: f64 = 5.0 * f64::EPSILON / H;
+
+    fn fork() -> (Tree<f64>, JointId, JointId) {
         let mut tree = Tree::new();
         let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
         let base = tree.add(None, Screw::revolute(z, x), Se3::IDENTITY).unwrap();
         let left = tree.add(Some(base), Screw::revolute(y, z), Se3::IDENTITY).unwrap();
         let right = tree.add(Some(base), Screw::prismatic(x), Se3::IDENTITY).unwrap();
+        (tree, left, right)
+    }
+
+    fn check_chart_jacobian<const R: usize, M: Measure<f64, R>>(
+        measure: impl Fn(Points<f64>) -> M,
+    ) {
+        let (tree, left, right) = fork();
         let mut problem = Problem::new();
+        // The left joint is on a reflected branch, so its slope must be −1.
         let charts = [Chart::Free, Chart::new(0.0, 1.0), Chart::Free];
         let variables = charts
             .into_iter()
@@ -262,18 +276,46 @@ mod tests {
             .map(|(chart, phi)| problem.add_variable(chart.at(phi)))
             .collect();
         let model = Arc::new(Model { tree: Arc::new(tree), variables });
-        let branch = |link| Branch::new(Arc::clone(&model), link);
-        let points = Points::try_new(x, z).unwrap();
-        let ball =
-            ClosureConstraint { a: branch(left), b: branch(right), weight: 1.0, measure: points };
-        let rod = ClosureConstraint {
-            a: branch(left),
-            b: branch(right),
-            weight: 1.0,
-            measure: Rod { points, length: 0.8 },
+        let points = Points::try_new(Vec3::unit(0), Vec3::unit(2)).unwrap();
+        // Non-unit weights must scale both contributions to the common base column.
+        for weight in [1.0, 0.5] {
+            let closure = ClosureConstraint {
+                a: Branch::new(Arc::clone(&model), left),
+                b: Branch::new(Arc::clone(&model), right),
+                weight,
+                measure: measure(points),
+            };
+            let error = max_jacobian_error(&closure.into_factor(), problem.values(), H);
+            assert_close!(error, 0.0, DIFFERENCE_TOLERANCE * weight);
+        }
+    }
+
+    #[test]
+    fn ball_jacobian_matches_chart_differences_with_a_shared_base() {
+        check_chart_jacobian(|points| points);
+    }
+
+    #[test]
+    fn rod_jacobian_matches_chart_differences_with_a_shared_base() {
+        check_chart_jacobian(|points| Rod { points, length: 0.8 });
+    }
+
+    #[test]
+    fn body_drift_matches_the_time_derivative_of_the_body_twist() {
+        let (mut tree, left, _) = fork();
+        let tip = tree.add(Some(left), Screw::prismatic(Vec3::unit(0)), Se3::IDENTITY).unwrap();
+        let q = Vector([0.2, 0.7, -0.8, 0.3]);
+        let velocity = Vector([0.3, -0.5, 0.6, 0.7]);
+        let link = Link::new(&tree, tip, &q, &velocity);
+        // With constant joint rates, d(J_b q̇)/dt = J̇_b q̇. Summing columns
+        // along the path avoids the Lie brackets used to compute the drift.
+        let twist = |Vector([t])| {
+            let body = tree.kinematics(tip, &(q + velocity * t).0);
+            body.path()
+                .iter()
+                .zip(body.body_jacobian())
+                .fold(Vector::zeros(), |v, (j, column)| v + *column * velocity[j.index()])
         };
-        let h = 6.0e-6_f64;
-        assert!(max_jacobian_error(&ball.into_factor(), problem.values(), h) < 2e-10);
-        assert!(max_jacobian_error(&rod.into_factor(), problem.values(), h) < 2e-10);
+        assert_close!(link.drift, central_difference(twist, H).column(0), DIFFERENCE_TOLERANCE);
     }
 }

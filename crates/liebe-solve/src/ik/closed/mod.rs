@@ -23,7 +23,7 @@
 //! solve use the original joint coordinates.
 //!
 //! ```
-//! use liebe::{Se3, Vec3, Vector};
+//! use liebe::{Se3, Vec3, Vector, assert_close};
 //! use liebe::kinematics::{Screw, Tree};
 //! use liebe_solve::ik::closed::ClosedChain;
 //!
@@ -35,9 +35,11 @@
 //! let mut mechanism = ClosedChain::<_, 2>::new(&tree);
 //! mechanism.add_weld(left, right, Se3::IDENTITY).unwrap();
 //! let q = mechanism.assemble(&Vector([0.4, 0.0]), [left]).unwrap();
-//! assert!((q[1] - q[0]).abs() < 1e-10);
+//! // The coincident slides have unit length scale and a default gap tolerance of 64ε.
+//! assert_close!(q[1], q[0], 64.0 * f64::EPSILON);
 //! let rates = mechanism.actuation(&q, [left]).unwrap() * Vector([0.1]);
-//! assert!((rates[1] - 0.1).abs() < 1e-14);
+//! // Orthogonalizing the single weld row costs a few ulps of the commanded rate.
+//! assert_close!(rates[1], 0.1, 32.0 * f64::EPSILON * 0.1);
 //! ```
 
 mod dynamics;
