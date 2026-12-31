@@ -17,6 +17,7 @@ use crate::{Frame, In};
 /// - `t_ab.then(t_bc)` is the same product in reading order;
 /// - `Transform<A, B> * In<A, X>` is an `In<B, X>` for every `X` the group acts on;
 /// - `.inverse()` swaps the frames.
+#[must_use]
 #[repr(transparent)]
 pub struct Transform<Src: Frame, Dst: Frame, G = Se3<f64>> {
     group: G,

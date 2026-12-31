@@ -19,16 +19,19 @@ use crate::linalg::{Mat3, Vec3, Vector};
 
 /// The 6D representation `[a₁; a₂]`: two unnormalized columns of a rotation matrix.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 #[repr(transparent)]
 pub struct Rot6D<S: Scalar>(pub Vector<S, 6>);
 
 /// The 9D representation: an arbitrary 3 × 3 matrix to be projected onto `SO(3)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 #[repr(transparent)]
 pub struct Rot9D<S: Scalar>(pub Mat3<S>);
 
 /// The result of [`Rot9D::project`], kept so the backward pass reuses the forward SVD.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Projection<S: Scalar> {
     rotation: Mat3<S>,
     v: Mat3<S>,
@@ -115,7 +118,7 @@ fn normalize_vjp<S: Scalar>(b: &Vec3<S>, norm: S, g: &Vec3<S>) -> Vec3<S> {
 impl<S: Scalar> Rot9D<S> {
     /// The rotation itself, as a 9D representation.
     #[inline]
-    pub fn from_matrix(r: &Mat3<S>) -> Self {
+    pub const fn from_matrix(r: &Mat3<S>) -> Self {
         Self(*r)
     }
 
@@ -149,7 +152,7 @@ impl<S: Scalar> Rot9D<S> {
 impl<S: Scalar> Projection<S> {
     /// The projected rotation `R`.
     #[inline]
-    pub fn rotation(&self) -> Mat3<S> {
+    pub const fn rotation(&self) -> Mat3<S> {
         self.rotation
     }
 

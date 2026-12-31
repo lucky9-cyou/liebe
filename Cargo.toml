@@ -24,6 +24,14 @@ all = { level = "warn", priority = -1 }
 many_single_char_names = "allow"
 too_many_arguments = "allow"
 needless_range_loop = "allow"
+# Pure constructors and accessors should be usable in const contexts.
+missing_const_for_fn = "warn"
+# Not enabled:
+# - must_use_candidate / return_self_not_must_use: value types carry `#[must_use]`
+#   themselves, which covers every function returning them; the remaining hits are
+#   the sealed `Scalar` shim, whose results are always consumed in expressions.
+# - suboptimal_flops: only sees concrete f32/f64, not generic `S: Scalar`, and its
+#   `mul_add` advice is a slow software call on targets without FMA.
 
 [profile.test]
 opt-level = 1

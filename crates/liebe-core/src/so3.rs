@@ -14,6 +14,7 @@ use crate::series::{
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 #[repr(transparent)]
 pub struct So3<S: Scalar> {
     q: [S; 4],
@@ -90,7 +91,7 @@ impl<S: Scalar> So3<S> {
 
     /// The vector part `u = [x, y, z]`.
     #[inline(always)]
-    fn axis_part(&self) -> Vec3<S> {
+    const fn axis_part(&self) -> Vec3<S> {
         let [_, x, y, z] = self.q;
         Vector([x, y, z])
     }

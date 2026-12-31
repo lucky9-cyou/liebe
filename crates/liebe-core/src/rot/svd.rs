@@ -8,6 +8,7 @@ use crate::linalg::{Mat3, Vec3, Vector};
 
 /// `M = U diag(σ) Vᵀ` with `σ₁ ≥ σ₂ ≥ σ₃ ≥ 0` and orthogonal `U`, `V`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Svd3<S: Scalar> {
     /// Left singular vectors (columns).
     pub u: Mat3<S>,
