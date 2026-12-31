@@ -34,11 +34,8 @@ fn motion(rate: &Generalized) -> (Twist<Base>, &[f64]) {
     (Twist::new(rate.segment(0)), &rate[6..])
 }
 
-fn stack(base: Vector<f64, 6>, joints: &[f64]) -> Generalized {
-    let mut column = Generalized::zeros();
-    column.set_segment(0, &base);
-    column[6..].copy_from_slice(joints);
-    column
+fn joints(entries: &[f64]) -> Joints {
+    Vector(entries.try_into().expect("one entry per joint"))
 }
 
 fn inertia(mass: f64) -> SpatialInertia<f64> {
@@ -176,7 +173,7 @@ fn inverse_dynamics_matches_lagranges_equations_in_a_right_chart() {
     let expected = (lagrange(h) * 4.0 - lagrange(2.0 * h)) * (1.0 / 3.0);
     // Richardson leaves O(h⁴) truncation and O(ε/h) roundoff in each derivative.
     let tolerance = (h.powi(4) + 64.0 * EPS / h) * (1.0 + expected.norm());
-    assert_close!(stack(force.into_inner(), &tau), expected, tolerance);
+    assert_close!(Generalized::concat(force.into_inner(), joints(&tau)), expected, tolerance);
     assert_close!(
         robot.potential_energy((pose(), &Q.0)),
         potential(&tree, Generalized::zeros()),
@@ -322,12 +319,12 @@ fn external_wrenches_project_onto_joint_and_base_coordinates() {
     assert_eq!((bias, joint_bias.to_vec()), robot.bias_forces((pose(), &Q.0), motion(&RATE)));
     let flat = robot.mass_matrix(&Q.0);
     let mass = Mass::from_fn(|i, j| flat[i * D + j]);
-    let mut expected = mass * RATE + stack(bias.into_inner(), &joint_bias);
+    let mut expected = mass * RATE + Generalized::concat(bias.into_inner(), joints(&joint_bias));
     for (link, wrench) in tree.joints().zip(loads) {
         expected -= jacobian(&tree, link, Q).transpose() * wrench.into_inner();
     }
     // The differenced Jacobian multiplies five independent wrenches.
-    assert_close!(stack(force.into_inner(), &tau), expected, 512.0 * EPS);
+    assert_close!(Generalized::concat(force.into_inner(), joints(&tau)), expected, 512.0 * EPS);
 
     let mut qdd = [f64::NAN; N];
     let a = robot
@@ -340,7 +337,7 @@ fn external_wrenches_project_onto_joint_and_base_coordinates() {
             &mut qdd,
         )
         .expect("positive articulated inertia");
-    assert_close!(stack(a.into_inner(), &qdd), RATE, 256.0 * EPS);
+    assert_close!(Generalized::concat(a.into_inner(), joints(&qdd)), RATE, 256.0 * EPS);
 }
 
 proptest! {
@@ -360,7 +357,7 @@ proptest! {
         let (force, tau) = robot.inverse_dynamics((pose, &q.0), motion(&rate), (a, &qdd));
         // Account for cancellation against gravity in a six-body tree.
         let scale = effort.norm() + GRAVITY.norm() * base().mass();
-        assert_close!(stack(force.into_inner(), &tau), effort, 128.0 * EPS * scale);
+        assert_close!(Generalized::concat(force.into_inner(), joints(&tau)), effort, 128.0 * EPS * scale);
     }
 }
 
@@ -420,7 +417,7 @@ impl State {
             let mut chart_rate = rate;
             chart_rate
                 .set_segment(0, &(Se3::right_jacobian_inv(delta.segment(0)) * rate.segment(0)));
-            (chart_rate, stack(a.into_inner(), &qdd))
+            (chart_rate, Generalized::concat(a.into_inner(), joints(&qdd)))
         };
         let half = h / 2.0;
         let (k1, b1) = derivative(Generalized::zeros(), self.rate);

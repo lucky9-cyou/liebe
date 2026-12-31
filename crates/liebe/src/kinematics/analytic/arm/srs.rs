@@ -4,8 +4,8 @@ use liebe_core::{LieGroup, Mat3, Scalar, Se3, So3, Vec3, Vector};
 
 use super::super::subproblem::{principal, roundoff};
 use super::{
-    Axis, Chain, Fit, Solutions, StructureError, perpendicular, require, rotate, rotate_into_plane,
-    rotate_onto, wrap,
+    Axis, Chain, Fit, Solutions, StructureError, require, rotate, rotate_into_plane, rotate_onto,
+    wrap,
 };
 
 /// Closed-form inverse kinematics for seven revolute joints with spherical shoulder and
@@ -111,7 +111,7 @@ impl<S: Scalar> SevenSrs<S> {
     /// extremum. Outside this band they can still be close, since their
     /// separation grows with the square root of the gap.
     pub fn solve(&self, target: &Se3<S>, psi: S) -> Solutions<[S; 7], 8> {
-        let infinity = Vector([S::lit(f64::INFINITY); 7]);
+        let infinity = Vector([S::INFINITY; 7]);
         self.solve_with_limits(target, psi, (-infinity, infinity))
     }
 
@@ -549,7 +549,7 @@ impl<S: Scalar> Ball<S> {
         if across.norm() <= roundoff::<S>() {
             // At a pole only α + sign γ is observable. If zero is excluded,
             // at least one endpoint of the two allowed arcs is feasible.
-            let probe = perpendicular(a);
+            let probe = a.any_perpendicular();
             let phase = rotate_onto(a, probe, rotation * turn.inverse() * probe).0;
             let candidates = [
                 S::ZERO,
@@ -564,7 +564,7 @@ impl<S: Scalar> Ball<S> {
         }
         let alpha = rotate_onto(a, rotated, across).0;
         let residual = (So3::from_axis_angle(a, alpha) * turn).inverse() * rotation;
-        let probe = perpendicular(c);
+        let probe = c.any_perpendicular();
         let gamma = rotate_onto(c, probe, residual * probe).0;
         Some((first.lift(alpha)?, last.lift(gamma)?))
     }
@@ -716,7 +716,7 @@ impl<S: Scalar> Orbit<S> {
     /// Fixing the middle angle gives that same SP4 condition as decomposition.
     fn boundaries(&self, cuts: &mut Cuts<S>) {
         if let Some(joints) = locked(self.limits) {
-            let probe = perpendicular(self.axis);
+            let probe = self.axis.any_perpendicular();
             let turn = self.ball.product(joints) * self.home.inverse();
             cuts.push(rotate_onto(self.axis, probe, turn * probe).0);
             return;
@@ -750,7 +750,7 @@ impl<S: Scalar> Orbit<S> {
             && a.cross(&direction).norm() <= roundoff::<S>()
         {
             let beta = if a.dot(&direction) > S::ZERO { phase } else { wrap(phase + S::PI) };
-            let probe = perpendicular(c);
+            let probe = c.any_perpendicular();
             for alpha in [first.lo, first.hi] {
                 for gamma in [last.lo, last.hi] {
                     if alpha.is_finite() && gamma.is_finite() {
@@ -811,7 +811,7 @@ impl<S: Scalar> Cuts<S> {
 
     fn sorted(&mut self) -> &[S] {
         let angles = &mut self.angles[..self.len];
-        angles.sort_unstable_by(|x, y| x.to_f64().total_cmp(&y.to_f64()));
+        angles.sort_unstable_by(S::total_cmp);
         let mut count = 1;
         for i in 1..angles.len() {
             if angles[i] - angles[count - 1] > roundoff::<S>() {

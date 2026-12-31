@@ -310,13 +310,12 @@ impl<S: Scalar> Manifold for Pinhole<S> {
 
     #[inline]
     fn boxminus(&self, other: &Self) -> Self::Tangent {
-        let mut delta = Vector::zeros();
-        delta.set_segment(0, &self.fx.boxminus(&other.fx));
-        delta.set_segment(1, &self.fy.boxminus(&other.fy));
-        delta.set_segment(2, &(self.principal_point - other.principal_point));
-        delta.set_segment(4, &(self.radial - other.radial));
-        delta.set_segment(7, &(self.tangential - other.tangential));
-        delta
+        let focal =
+            Vector::<S, 2>::concat(self.fx.boxminus(&other.fx), self.fy.boxminus(&other.fy));
+        let pinhole = Vector::<S, 4>::concat(focal, self.principal_point - other.principal_point);
+        let distortion =
+            Vector::<S, 5>::concat(self.radial - other.radial, self.tangential - other.tangential);
+        Vector::concat(pinhole, distortion)
     }
 }
 

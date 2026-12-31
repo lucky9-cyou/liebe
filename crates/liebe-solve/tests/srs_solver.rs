@@ -46,8 +46,7 @@ fn fixing_the_first_joint_agrees_with_six_axis_homotopy() {
     let roots = general.solve(&target);
     assert!(roots.iter().any(|found| (found - q).norm() < 1e-7));
     for found in roots {
-        let mut lifted = Vector::zeros();
-        lifted.set_segment(1, &found);
+        let lifted = Vector::concat(Vector([0.0]), found);
         assert!(recovered(&solver, &target, lifted), "missing {lifted:?}");
     }
 }

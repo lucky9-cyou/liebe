@@ -94,10 +94,8 @@ impl<'a, L: ReusableLinearSolver<f64>> Dual<'a, L> {
             let mut m = Mat4::identity();
             let mut n = Mat4::identity();
             m.set_block(0, 0, &edge.rotation.to_matrix());
-            for row in 0..3 {
-                m[row][3] = offsets.from[row];
-                n[row][3] = -offsets.to[row];
-            }
+            m.set_block(0, 3, &offsets.from.to_column());
+            n.set_block(0, 3, &(-offsets.to).to_column());
             let k = edge.weight;
             let precision = Mat4::diagonal(&Vector([k, k, k, offsets.weight]));
             let weighted = m * precision;

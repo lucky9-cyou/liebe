@@ -166,7 +166,7 @@ fn motor_requires_finite_representable_motion() {
     fn check<S: Scalar>() {
         let motor =
             |x| Motor::from_parts(S::ONE, Vec3::zeros(), S::ZERO, Vec3::new(x, S::ZERO, S::ZERO));
-        for x in [S::lit(f64::NAN), S::lit(f64::INFINITY), S::MAX] {
+        for x in [S::lit(f64::NAN), S::INFINITY, S::MAX] {
             assert!(Se3::try_from_motor(motor(x)).is_none());
         }
         let motion = Se3::try_from_motor(motor(-S::MAX * S::HALF)).expect("finite translation");
@@ -187,7 +187,7 @@ fn similarity_accepts_exactly_positive_finite_scales() {
                 Some(Sim3::new(rotation, translation, scale))
             );
         }
-        for scale in [S::ZERO, -S::ONE, S::lit(f64::NAN), S::lit(f64::INFINITY)] {
+        for scale in [S::ZERO, -S::ONE, S::lit(f64::NAN), S::INFINITY] {
             assert!(Sim3::try_new(rotation, translation, scale).is_none());
         }
     }
@@ -198,7 +198,7 @@ fn similarity_accepts_exactly_positive_finite_scales() {
 #[test]
 fn similarity_rejects_nonfinite_rotation_and_translation() {
     fn check<S: Scalar>() {
-        for x in [S::lit(f64::NAN), S::lit(f64::INFINITY)] {
+        for x in [S::lit(f64::NAN), S::INFINITY] {
             let v = Vec3::new(S::ONE, x, S::ZERO);
             assert!(Sim3::try_new(So3::IDENTITY, v, S::ONE).is_none());
             assert!(Sim3::try_new(So3::exp(v), Vec3::zeros(), S::ONE).is_none());

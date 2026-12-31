@@ -60,14 +60,11 @@ impl<S: Scalar> Se23<S> {
     /// The homogeneous matrix `[[R, v, p], [0, 1, 0], [0, 0, 1]]`.
     #[inline]
     pub fn to_matrix(&self) -> Matrix<S, 5, 5> {
-        let r = self.rotation.to_matrix();
-        Matrix::from_fn(|i, j| match (i, j) {
-            (3, 3) | (4, 4) => S::ONE,
-            (3 | 4, _) => S::ZERO,
-            (_, 3) => self.velocity[i],
-            (_, 4) => self.position[i],
-            _ => r[i][j],
-        })
+        let mut m = Matrix::identity();
+        m.set_block(0, 0, &self.rotation.to_matrix());
+        m.set_block(0, 3, &self.velocity.to_column());
+        m.set_block(0, 4, &self.position.to_column());
+        m
     }
 
     /// Reads `(R, v, p)` from a valid homogeneous matrix, ignoring the bottom two rows.
@@ -114,11 +111,8 @@ impl<S: Scalar> LieGroup<9> for Se23<S> {
     fn log(&self) -> Vector<S, 9> {
         let omega = self.rotation.log();
         let j_inv = So3::left_jacobian_inv(omega);
-        let mut xi = Vector::zeros();
-        xi.set_segment(0, &(j_inv * self.velocity));
-        xi.set_segment(3, &(j_inv * self.position));
-        xi.set_segment(6, &omega);
-        xi
+        let columns = Vector::<S, 6>::concat(j_inv * self.velocity, j_inv * self.position);
+        Vector::concat(columns, omega)
     }
 
     /// `Ad = [[R, 0, [v]×R], [0, R, [p]×R], [0, 0, R]]`.
@@ -186,6 +180,6 @@ fn blocks<S: Scalar>(d: Mat3<S>, v: Mat3<S>, p: Mat3<S>) -> Matrix<S, 9, 9> {
 
 /// `ξ ↦ (v, p, ω)`.
 #[inline(always)]
-fn split<S: Scalar>(xi: Vector<S, 9>) -> (Vec3<S>, Vec3<S>, Vec3<S>) {
+const fn split<S: Scalar>(xi: Vector<S, 9>) -> (Vec3<S>, Vec3<S>, Vec3<S>) {
     (xi.segment(0), xi.segment(3), xi.segment(6))
 }

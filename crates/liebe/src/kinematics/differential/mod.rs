@@ -153,7 +153,6 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     /// each solve so that invalid sensor inputs can be handled without panicking.
     pub fn new(chain: &Chain<S, N>, q: &Vector<S, N>, dt: S) -> Self {
         let (lower, upper) = chain.limits();
-        let infinity = S::lit(f64::INFINITY);
         Self {
             q: *q,
             tip: chain.kinematics(q),
@@ -161,7 +160,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             damping: S::EPSILON.sqrt(),
             barrier_gain: S::ONE,
             position: Bounds { lower, upper },
-            velocity: Bounds { lower: Vector([-infinity; N]), upper: Vector([infinity; N]) },
+            velocity: Bounds { lower: Vector([-S::INFINITY; N]), upper: Vector([S::INFINITY; N]) },
             acceleration: None,
             inequalities: &[],
         }

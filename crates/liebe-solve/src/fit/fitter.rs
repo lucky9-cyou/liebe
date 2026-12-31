@@ -140,12 +140,8 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitte
     /// Starts every control point on the geodesic between the two pose
     /// observations around its center; [`solve`](Self::solve) does this on its own
     /// unless this or [`initialize_with`](Self::initialize_with) ran first.
-    ///
-    /// # Panics
-    ///
-    /// If an observation timestamp is NaN. [`Self::add_pose`] rejects such timestamps.
     pub fn initialize_from_poses(&mut self) {
-        self.poses.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("timestamps are not NaN"));
+        self.poses.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !self.poses.is_empty() {
             for (k, &id) in self.points.iter().enumerate() {
                 self.problem[id] =

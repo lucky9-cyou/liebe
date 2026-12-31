@@ -9,6 +9,15 @@ use liebe_core::align::{AlignError, Alignment, MeanOptions, chordal_mean, mean};
 use liebe_core::{LieGroup, Manifold, Se3, Sim3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
+#[test]
+fn a_mean_without_iterations_has_no_finite_step() {
+    let initial = So3::<f64>::IDENTITY;
+    let options = MeanOptions { max_iterations: 0, ..Default::default() };
+    let report = mean(&[initial], None, initial, &options).unwrap();
+    assert!(!report.converged());
+    assert_eq!(report.step, f64::INFINITY);
+}
+
 fn point_cloud() -> impl Strategy<Value = Vec<Vec3<f64>>> {
     proptest::collection::vec(any_vector::<3>(2.0), 6..20)
 }
@@ -136,14 +145,16 @@ proptest! {
         prop_assert!(r.converged() && r_moved.converged());
         prop_assert!(rotation_gap(r_moved.mean, g.0 * r.mean) < 1e-12);
 
-        let motions: Vec<Se3<f64>> = spread.iter().map(|(v, w, _)| Se3::exp(Vector([v[0], v[1], v[2], w[0], w[1], w[2]]))).collect();
+        let motions: Vec<_> = spread.iter().map(|&(v, w, _)| Se3::exp(Vector::concat(v, w))).collect();
         let h = Se3::new(g.0, g.1);
         let m = mean(&motions, None, motions[0], &options).unwrap();
         let m_moved = mean(&motions.iter().map(|&x| h * x).collect::<Vec<_>>(), None, h * motions[0], &options).unwrap();
         prop_assert!(m.converged() && m_moved.converged());
         prop_assert!(m_moved.mean.boxminus(&(h * m.mean)).norm() < 1e-11);
 
-        let similarities: Vec<Sim3<f64>> = spread.iter().map(|(v, w, s)| Sim3::exp(Vector([v[0], v[1], v[2], w[0], w[1], w[2], *s]))).collect();
+        let similarities: Vec<_> = spread.iter()
+            .map(|&(v, w, s)| Sim3::exp(common::sim3_tangent(v, w, s)))
+            .collect();
         let k = Sim3::new(g.0, g.1, g.2.exp());
         let s = mean(&similarities, None, similarities[0], &options).unwrap();
         let s_moved = mean(&similarities.iter().map(|&x| k * x).collect::<Vec<_>>(), None, k * similarities[0], &options).unwrap();

@@ -154,15 +154,15 @@ impl<S: Scalar> Plane<S> {
 impl<S: Scalar> Bivector<S> {
     /// A bivector from `[e23, e31, e12, e01, e02, e03]`, Euclidean part first.
     #[inline(always)]
-    pub const fn from_array([d1, d2, d3, m1, m2, m3]: [S; 6]) -> Self {
-        Self::new(Vec3::new(d1, d2, d3), Vec3::new(m1, m2, m3))
+    pub const fn from_array(coefficients: [S; 6]) -> Self {
+        let b = Vector(coefficients);
+        Self::new(b.segment(0), b.segment(3))
     }
 
     /// `[e23, e31, e12, e01, e02, e03]`.
     #[inline(always)]
     pub const fn to_array(&self) -> [S; 6] {
-        let ([d1, d2, d3], [m1, m2, m3]) = (self.euclidean.0, self.ideal.0);
-        [d1, d2, d3, m1, m2, m3]
+        Vector::concat(self.euclidean, self.ideal).0
     }
 
     /// Euclidean part `[e23, e31, e12]`.
@@ -193,8 +193,7 @@ impl<S: Scalar> Bivector<S> {
     /// The twist `[v; ω]` of this bivector, inverse of [`Bivector::from_twist`].
     #[inline]
     pub fn twist(&self) -> Vector<S, 6> {
-        let ([wx, wy, wz], [vx, vy, vz]) = ((self.euclidean * -S::TWO).0, (self.ideal * -S::TWO).0);
-        Vector([vx, vy, vz, wx, wy, wz])
+        Vector::concat(self.ideal, self.euclidean) * -S::TWO
     }
 }
 

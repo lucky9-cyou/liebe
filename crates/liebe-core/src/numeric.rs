@@ -34,9 +34,7 @@ where
     for k in 0..C {
         let delta = Vector::unit(k) * h;
         let difference = f(delta).boxminus(&f(-delta));
-        for i in 0..R {
-            jacobian[i][k] = difference[i] / (S::TWO * h);
-        }
+        jacobian.set_column(k, &difference.map(|x| x / (S::TWO * h)));
     }
     jacobian
 }

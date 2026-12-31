@@ -56,7 +56,7 @@ impl<S: Scalar> Knots<S> {
     pub fn covering(start: S, end: S, step: S) -> Self {
         assert!(start.is_finite() && end.is_finite() && start <= end, "invalid time interval");
         assert!(step > S::ZERO && step.is_finite(), "invalid knot spacing");
-        let segments = (libm_ceil(((end - start) / step).to_f64()) as usize).max(1);
+        let segments = (((end - start) / step).ceil().to_f64() as usize).max(1);
         assert!(segments <= usize::MAX - 3, "knot count overflow");
         Self::new(start, step, segments + 3)
     }
@@ -170,11 +170,4 @@ impl<S: Scalar> Knots<S> {
         }
         segment
     }
-}
-
-/// `⌈x⌉` for the non-negative segment counts above, without `std`.
-#[inline(always)]
-fn libm_ceil(x: f64) -> f64 {
-    let floor = x as u64 as f64;
-    if floor < x { floor + 1.0 } else { floor }
 }

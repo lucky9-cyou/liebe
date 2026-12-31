@@ -20,7 +20,10 @@ pub trait ControlPoint<G: LieGroup<DOF>, const DOF: usize>:
     fn from_group(group: G) -> Self;
 
     /// A tangent vector in the source frame.
-    fn body(vector: Vector<G::Scalar, DOF>) -> Self::Tangent;
+    #[inline(always)]
+    fn body(vector: Vector<G::Scalar, DOF>) -> Self::Tangent {
+        Self::Tangent::from_coordinates(vector)
+    }
 }
 
 impl<G: LieGroup<DOF>, const DOF: usize> ControlPoint<G, DOF> for G {
@@ -32,11 +35,6 @@ impl<G: LieGroup<DOF>, const DOF: usize> ControlPoint<G, DOF> for G {
     #[inline(always)]
     fn from_group(group: Self) -> Self {
         group
-    }
-
-    #[inline(always)]
-    fn body(vector: Vector<G::Scalar, DOF>) -> Self::Tangent {
-        vector
     }
 }
 
@@ -51,11 +49,6 @@ impl<Dst: Frame, Src: Frame, G: LieGroup<DOF>, const DOF: usize> ControlPoint<G,
     #[inline(always)]
     fn from_group(group: G) -> Self {
         Self::new(group)
-    }
-
-    #[inline(always)]
-    fn body(vector: Vector<G::Scalar, DOF>) -> Self::Tangent {
-        In::new(vector)
     }
 }
 

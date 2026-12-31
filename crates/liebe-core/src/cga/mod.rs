@@ -158,7 +158,7 @@ pub struct Similarity<S: Scalar>(Versor<S>);
 /// `[e1, e2, e3]` of a grade-1 array.
 #[inline(always)]
 const fn euclidean<S: Scalar>(a: &[S; 5]) -> Vec3<S> {
-    Vec3::new(a[0], a[1], a[2])
+    Vector(*a).segment(0)
 }
 
 /// The point at infinity `ei`.
@@ -171,8 +171,7 @@ const fn infinity<S: Scalar>() -> [S; 5] {
 /// The grade-1 array `v + origin e0 + infinity ei`.
 #[inline(always)]
 const fn vector<S: Scalar>(v: Vec3<S>, origin: S, infinity: S) -> [S; 5] {
-    let [x, y, z] = v.0;
-    [x, y, z, origin, infinity]
+    Vector::concat(v, Vector([origin, infinity])).0
 }
 
 /// `p₁ ∧ p₂ ∧ p₃`: the OPNS circle through three points.
@@ -478,15 +477,15 @@ impl<S: Scalar> Line<S> {
     /// (`moment = point × direction`), as in [`crate::pga::Line`].
     #[inline]
     pub const fn from_plucker(direction: Vec3<S>, moment: Vec3<S>) -> Self {
-        let ([d1, d2, d3], [m1, m2, m3], o) = (direction.0, moment.0, S::ZERO);
-        Self([d1, d2, d3, m1, m2, m3, o, o, o, o])
+        let plucker = Vector::<S, 6>::concat(direction, moment);
+        Self(Vector::concat(plucker, Vector::<S, 4>::zeros()).0)
     }
 
     /// `(direction, moment)`.
     #[inline]
     pub const fn plucker(&self) -> (Vec3<S>, Vec3<S>) {
-        let a = &self.0;
-        (Vec3::new(a[0], a[1], a[2]), Vec3::new(a[3], a[4], a[5]))
+        let a = Vector(self.0);
+        (a.segment(0), a.segment(3))
     }
 
     /// `[e23, e31, e12, e1i, e2i, e3i, e01, e02, e03, e0i]`; the last four are zero.

@@ -75,7 +75,7 @@ impl<S: Scalar> SevenOffset<S> {
     /// feasible member. Close to a reach extremum or tangent circles, small pose
     /// perturbations can produce much larger changes in joint angles.
     pub fn solve(&self, target: &Se3<S>, q7: S) -> Solutions<[S; 7], 8> {
-        let infinity = Vector([S::lit(f64::INFINITY); 7]);
+        let infinity = Vector([S::INFINITY; 7]);
         self.solve_with_limits(target, q7, (-infinity, infinity))
     }
 
@@ -102,8 +102,7 @@ impl<S: Scalar> SevenOffset<S> {
         let wrist = [fifth, sixth];
         // Exact locks and singular families influence the geometric decomposition.
         // Isolated roots are tested against all limits once the branch is complete.
-        let infinity = S::lit(f64::INFINITY);
-        let free = Limit { lo: -infinity, hi: infinity };
+        let free = Limit { lo: -S::INFINITY, hi: S::INFINITY };
         let elbow = if fourth.lo == fourth.hi { fourth } else { free };
         // Transform the wrist point through the short tool offset first, keeping
         // the products with the longer base translation out of the subtraction.
@@ -166,7 +165,7 @@ impl<S: Scalar> SevenOffset<S> {
                 q[i] = [bound.lo, bound.hi]
                     .into_iter()
                     .filter(|&edge| edge.is_finite() && gap(edge) <= tolerance::<S>())
-                    .min_by(|&a, &b| gap(a).to_f64().total_cmp(&gap(b).to_f64()))?;
+                    .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))?;
                 fixed[i] = S::ONE;
                 at_edge = true;
             }

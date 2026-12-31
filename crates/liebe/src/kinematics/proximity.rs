@@ -233,7 +233,7 @@ impl<S: Scalar> ShapePair<S> {
         let normal = if length <= S::EPSILON * scale(world_a, world_b) {
             // The cores touch and every direction is a closest one; pick one off the first
             // core so the result stays deterministic.
-            perpendicular(world_a[1] - world_a[0])
+            (world_a[1] - world_a[0]).any_perpendicular()
         } else {
             gap * (S::ONE / length)
         };
@@ -340,22 +340,6 @@ fn lerp<S: Scalar>([p, q]: [Vec3<S>; 2], s: S) -> Vec3<S> {
 /// A length bounding the configuration (at least 1), for scale-relative thresholds.
 fn scale<S: Scalar>(a: [Vec3<S>; 2], b: [Vec3<S>; 2]) -> S {
     liebe_core::linalg::max_abs(a.iter().chain(&b).map(Vec3::norm).chain([S::ONE]))
-}
-
-/// A unit vector perpendicular to `d`, or `e_x` when `d` vanishes.
-fn perpendicular<S: Scalar>(d: Vec3<S>) -> Vec3<S> {
-    let [x, y, z] = d.0.map(S::abs);
-    let (o, l) = (S::ZERO, S::ONE);
-    let axis = if x <= y && x <= z {
-        Vec3::new(l, o, o)
-    } else if y <= z {
-        Vec3::new(o, l, o)
-    } else {
-        Vec3::new(o, o, l)
-    };
-    let p = d.cross(&axis);
-    let n = p.norm();
-    if n > o { p * (l / n) } else { Vec3::new(l, o, o) }
 }
 
 fn valid_radius<S: Scalar>(radius: S) -> bool {

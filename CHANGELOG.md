@@ -52,6 +52,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Share coordinate conversions between splines and fitting. Zero-iteration mean estimates now report an infinite last step.
 - Analytic IK regression tests now match periodic joint solutions one to one.
 - The optional `clarabel` feature now uses a private SOCP kernel adapted from Clarabel.rs 0.11.1. It uses structured QR for nearly parallel joints and needs no external solver crate. The independent bound verifier is unchanged.
 - Imported models index joint names for binary search. Duplicate-name diagnostics now run after import and joint IDs keep their original order.

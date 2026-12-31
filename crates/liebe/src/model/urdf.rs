@@ -235,10 +235,9 @@ fn joint<S: Scalar>(node: Node<'_, '_>, version: Version) -> Result<Option<Joint
         _ => return Err(error(node, format_args!("unsupported joint type '{kind}'"))),
     };
     let unbounded = matches!(kind, "fixed" | "continuous");
-    let infinity = S::lit(f64::INFINITY);
     let (lower, upper, limits) = match child(node, "limit")? {
         Some(limit) => limits(limit, version, unbounded)?,
-        None if unbounded => (-infinity, infinity, JointLimits::default()),
+        None if unbounded => (-S::INFINITY, S::INFINITY, JointLimits::default()),
         None => return Err(error(node, "missing <limit>")),
     };
     let name = required(node, "name")?;
@@ -262,9 +261,8 @@ fn limits<S: Scalar>(
             Ok(S::ZERO)
         }
     };
-    let infinity = S::lit(f64::INFINITY);
-    let lower = position("lower", -infinity)?;
-    let upper = position("upper", infinity)?;
+    let lower = position("lower", -S::INFINITY)?;
+    let upper = position("upper", S::INFINITY)?;
     if lower > upper {
         return Err(error(node, "lower bound exceeds upper bound"));
     }
@@ -286,5 +284,5 @@ fn limits<S: Scalar>(
         deceleration: magnitude("deceleration")?.or(acceleration),
         jerk: magnitude("jerk")?,
     };
-    Ok(if unbounded { (-infinity, infinity, limits) } else { (lower, upper, limits) })
+    Ok(if unbounded { (-S::INFINITY, S::INFINITY, limits) } else { (lower, upper, limits) })
 }

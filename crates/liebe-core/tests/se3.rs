@@ -43,14 +43,7 @@ fn distance(a: Se3<f64>, b: Se3<f64>) -> f64 {
 }
 
 fn twist(angles: impl Strategy<Value = f64>) -> impl Strategy<Value = Vector<f64, 6>> {
-    (any_vector::<3>(3.0), rotation_vector(angles)).prop_map(|(v, omega)| join(v, omega))
-}
-
-fn join(v: Vec3<f64>, omega: Vec3<f64>) -> Vector<f64, 6> {
-    let mut xi = Vector::zeros();
-    xi.set_segment(0, &v);
-    xi.set_segment(3, &omega);
-    xi
+    (any_vector::<3>(3.0), rotation_vector(angles)).prop_map(|(v, omega)| Vector::concat(v, omega))
 }
 
 fn any_se3() -> impl Strategy<Value = Se3<f64>> {
@@ -103,7 +96,7 @@ proptest! {
 
     #[test]
     fn pure_translation_roundtrips(v in any_vector::<3>(100.0)) {
-        let xi = join(v, Vec3::new(0.0, 0.0, 0.0));
+        let xi = Vector::concat(v, Vec3::zeros());
         let g = Se3::exp(xi);
         assert_close!(g.translation(), v, 1e-13);
         assert_close!(g.log(), xi, 1e-13);
@@ -218,8 +211,8 @@ proptest! {
         let bracket = Se3::ad(a) * b;
         let (ha, hb) = (hat(a), hat(b));
         let commutator = ha * hb - hb * ha;
-        let expected = join(
-            Vec3::new(commutator[0][3], commutator[1][3], commutator[2][3]),
+        let expected = Vector::concat(
+            commutator.column(3).segment::<3>(0),
             commutator.block::<3, 3>(0, 0).vee(),
         );
         assert_close!(bracket, expected, 1e-12);
@@ -249,13 +242,8 @@ proptest! {
 }
 
 fn sim3_tangent() -> impl Strategy<Value = Vector<f64, 7>> {
-    (any_vector::<3>(2.0), rotation_vector(0.0..3.0), -2.0..2.0).prop_map(|(v, omega, sigma)| {
-        let mut zeta = Vector::zeros();
-        zeta.set_segment(0, &v);
-        zeta.set_segment(3, &omega);
-        zeta[6] = sigma;
-        zeta
-    })
+    (any_vector::<3>(2.0), rotation_vector(0.0..3.0), -2.0..2.0)
+        .prop_map(|(v, omega, sigma)| common::sim3_tangent(v, omega, sigma))
 }
 
 #[test]

@@ -350,10 +350,7 @@ impl<S: Scalar> FloatingBase<S> {
         let factor = Cholesky::new(inertia);
         let mut compliance = Matrix::zeros();
         for j in 0..6 {
-            let column = factor.solve(Vector::unit(j));
-            for i in 0..6 {
-                compliance[i][j] = column[i];
-            }
+            compliance.set_column(j, &factor.solve(Vector::unit(j)));
         }
         if !compliance.max_abs().is_finite() || !self.model.has_resolved_pivots(ws, compliance) {
             return None;

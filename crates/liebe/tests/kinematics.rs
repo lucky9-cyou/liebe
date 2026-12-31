@@ -135,13 +135,13 @@ proptest! {
             other = tree.add(Some(other), screw, chain.home()).unwrap();
         }
 
-        let qt = [q[0], q[1], q[2], q[3], q[4], q[5], q[6]];
-        let poses = tree.forward(&qt);
+        let poses = tree.forward(&q.0);
         let first = Chain::new([s[0], s[1], s[2], s[3]], chain.home());
         let second = Chain::new([s[0], s[4], s[5], s[6]], chain.home());
         let close = |a: Se3<f64>, b: Se3<f64>| max_abs(a.to_matrix() - b.to_matrix()) < 1e-13;
-        prop_assert!(close(poses[tip.index()], first.forward(&Vector([q[0], q[1], q[2], q[3]]))));
-        prop_assert!(close(poses[other.index()], second.forward(&Vector([q[0], q[4], q[5], q[6]]))));
+        let other_q = Vector::concat(q.segment::<1>(0), q.segment::<3>(4));
+        prop_assert!(close(poses[tip.index()], first.forward(&q.segment(0))));
+        prop_assert!(close(poses[other.index()], second.forward(&other_q)));
         prop_assert_eq!(tree.parent(tip), tree.joint(2));
     }
 }

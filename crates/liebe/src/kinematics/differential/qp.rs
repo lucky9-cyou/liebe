@@ -966,7 +966,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
     ) -> Result<bool, QpError> {
         let tolerance = precision::<S, N>();
         let direction = step.direction;
-        let mut length = if step.ray { S::lit(f64::INFINITY) } else { S::ONE };
+        let mut length = if step.ray { S::INFINITY } else { S::ONE };
         let mut blocker = None;
         let mut positive_slope = false;
         for row in self.rows() {
@@ -1041,7 +1041,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                 let slope = active.free_slope(&row.a, &r);
                 let mut length = match slope {
                     Some(s) => (row.a.dot(x) - row.b) / s,
-                    None => S::MAX,
+                    None => S::INFINITY,
                 };
                 let mut blocker = None;
                 for i in active.fixed..active.rank {

@@ -122,29 +122,22 @@ macro_rules! spatial_vector {
 spatial_vector!(Twist);
 spatial_vector!(Wrench);
 
-#[inline(always)]
-const fn stack<S: Scalar>(first: Vec3<S>, second: Vec3<S>) -> Vector<S, 6> {
-    let [x, y, z] = first.0;
-    let [u, v, w] = second.0;
-    Vector([x, y, z, u, v, w])
-}
-
 impl<F: Frame, S: Scalar> Twist<F, S> {
     /// `[v; ω]` from linear and angular velocity.
     #[inline(always)]
     pub const fn from_velocity(linear: Vec3<S>, angular: Vec3<S>) -> Self {
-        Self::new(stack(linear, angular))
+        Self::new(Vector::concat(linear, angular))
     }
 
     /// Linear velocity `v`.
     #[inline(always)]
-    pub fn linear(&self) -> Vec3<S> {
+    pub const fn linear(&self) -> Vec3<S> {
         self.get().segment(0)
     }
 
     /// Angular velocity `ω`.
     #[inline(always)]
-    pub fn angular(&self) -> Vec3<S> {
+    pub const fn angular(&self) -> Vec3<S> {
         self.get().segment(3)
     }
 }
@@ -153,18 +146,18 @@ impl<F: Frame, S: Scalar> Wrench<F, S> {
     /// `[f; τ]` from force and torque.
     #[inline(always)]
     pub const fn from_load(force: Vec3<S>, torque: Vec3<S>) -> Self {
-        Self::new(stack(force, torque))
+        Self::new(Vector::concat(force, torque))
     }
 
     /// Force `f`.
     #[inline(always)]
-    pub fn force(&self) -> Vec3<S> {
+    pub const fn force(&self) -> Vec3<S> {
         self.get().segment(0)
     }
 
     /// Torque `τ` about the frame origin.
     #[inline(always)]
-    pub fn torque(&self) -> Vec3<S> {
+    pub const fn torque(&self) -> Vec3<S> {
         self.get().segment(3)
     }
 }

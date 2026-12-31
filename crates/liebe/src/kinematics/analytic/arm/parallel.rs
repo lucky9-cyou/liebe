@@ -6,7 +6,7 @@ use super::super::subproblem::{
     polish_pair, principal, rotate_both_onto, rotate_pairs_into_planes, rotate_to_distance,
 };
 use super::{
-    Axis, Branches, Chain, Fit, Solutions, StructureError, axes, perpendicular, require, rotate,
+    Axis, Branches, Chain, Fit, Solutions, StructureError, axes, require, rotate,
     rotate_into_plane, rotate_onto, roundoff, tolerance, wrap,
 };
 
@@ -68,7 +68,7 @@ impl<S: Scalar> ThreeParallel<S> {
             axes,
             wrist: bend.meet(&tip),
             home_inverse: chain.home().inverse(),
-            probe: perpendicular(tip.k),
+            probe: tip.k.any_perpendicular(),
         })
     }
 

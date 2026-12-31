@@ -44,9 +44,7 @@ pub fn axis_with<S: Scalar>(
     let rotation = pose.rotation().to_matrix();
     let local = direction(local_axis).0;
     let (angular, derivative) = alignment(direction(axis).0, rotation * local);
-    let mut error = Vector::zeros();
-    error.set_segment(0, &(pose.translation() - point));
-    error.set_segment(3, &angular);
+    let error = Vector::concat(pose.translation() - point, angular);
     let mut jacobian = Matrix::zeros();
     jacobian.set_block(0, 0, &rotation);
     jacobian.set_block(3, 3, &(-derivative * rotation * local.skew()));

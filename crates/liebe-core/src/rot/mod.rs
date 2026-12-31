@@ -76,11 +76,8 @@ struct GramSchmidt<S: Scalar> {
 impl<S: Scalar> Rot6D<S> {
     /// `[a₁; a₂]` from two columns.
     #[inline]
-    pub fn new(a1: Vec3<S>, a2: Vec3<S>) -> Self {
-        let mut a = Vector::zeros();
-        a.set_segment(0, &a1);
-        a.set_segment(3, &a2);
-        Self(a)
+    pub const fn new(a1: Vec3<S>, a2: Vec3<S>) -> Self {
+        Self(Vector::concat(a1, a2))
     }
 
     /// The first two columns of the rotation `r`.

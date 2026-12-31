@@ -68,8 +68,8 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSample<S, A> {
     #[inline]
     pub fn specific_force(&self, gravity: A::Position) -> A::Tangent {
         let to_body = self.pose.group().rotation().inverse();
-        let acceleration = Vec3::from_slice(self.linear_acceleration.as_slice());
-        A::body(to_body * (acceleration - Vec3::from_slice(gravity.as_slice())))
+        let acceleration = self.linear_acceleration.coordinates();
+        A::body(to_body * (acceleration - gravity.coordinates()))
     }
 }
 
@@ -192,14 +192,12 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
     /// `Σₖ wₖ pₖ` with the position, velocity or acceleration weights from [`Weights`].
     #[inline]
     pub fn weighted_position(&self, weights: [S; 4]) -> A::Position {
-        A::Position::from_slice(&self.combine(weights).0)
+        A::Position::from_coordinates(self.combine(weights))
     }
 
     #[inline]
     fn combine(&self, weights: [S; 4]) -> Vec3<S> {
-        (0..4).fold(Vec3::zeros(), |sum, k| {
-            sum + Vec3::from_slice(self.positions[k].as_slice()) * weights[k]
-        })
+        (0..4).fold(Vec3::zeros(), |sum, k| sum + self.positions[k].coordinates() * weights[k])
     }
 
     /// `(R(u), Σₖ wₖ(u) pₖ)`.

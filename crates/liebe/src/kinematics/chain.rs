@@ -50,8 +50,7 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     /// ```
     pub fn new(screws: [Screw<S>; N], home: Se3<S>) -> Self {
         const { assert!(N > 0, "a chain needs at least one joint") };
-        let infinity = S::lit(f64::INFINITY);
-        Self { screws, home, lower: Vector([-infinity; N]), upper: Vector([infinity; N]) }
+        Self { screws, home, lower: Vector([-S::INFINITY; N]), upper: Vector([S::INFINITY; N]) }
     }
 
     /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK. An infinite bound
@@ -144,14 +143,14 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         let mut space_jacobian = Matrix::zeros();
         let mut prefix = Se3::IDENTITY;
         for (i, (screw, &qi)) in self.screws.iter().zip(q.iter()).enumerate() {
-            set_column(&mut space_jacobian, i, (prefix * *screw).twist());
+            space_jacobian.set_column(i, &(prefix * *screw).twist());
             prefix = prefix * screw.motion(qi);
         }
         let pose = prefix * self.home;
         let to_body = pose.inverse();
         let mut body_jacobian = Matrix::zeros();
         for i in 0..N {
-            set_column(&mut body_jacobian, i, transport(&to_body, space_jacobian.column(i)));
+            body_jacobian.set_column(i, &transport(&to_body, space_jacobian.column(i)));
         }
         Kinematics { pose, space_jacobian, body_jacobian }
     }
@@ -169,12 +168,5 @@ impl<S: Scalar, const N: usize> Kinematics<S, N> {
         let gram =
             if N <= 6 { determinant(j.transpose() * *j) } else { determinant(*j * j.transpose()) };
         if gram < S::ZERO { S::ZERO } else { gram.sqrt() }
-    }
-}
-
-#[inline(always)]
-fn set_column<S: Scalar, const N: usize>(m: &mut Matrix<S, 6, N>, j: usize, c: Vector<S, 6>) {
-    for i in 0..6 {
-        m[i][j] = c[i];
     }
 }

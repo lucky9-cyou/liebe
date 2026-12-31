@@ -86,8 +86,8 @@ impl<S: Scalar> Chart<S> {
         match self {
             Self::Free => q,
             Self::Interval { lower, upper } => clamp(q, lower, upper),
-            Self::Above(lower) => clamp(q, lower, S::lit(f64::INFINITY)),
-            Self::Below(upper) => clamp(q, S::lit(f64::NEG_INFINITY), upper),
+            Self::Above(lower) => clamp(q, lower, S::INFINITY),
+            Self::Below(upper) => clamp(q, -S::INFINITY, upper),
             Self::Fixed(value) => value,
         }
     }

@@ -37,11 +37,8 @@ impl<S: Scalar> Screw<S> {
 
     /// The screw `[v; ω]` from its linear and angular parts.
     #[inline]
-    pub fn from_parts(v: Vec3<S>, omega: Vec3<S>) -> Self {
-        let mut s = Vector::zeros();
-        s.set_segment(0, &v);
-        s.set_segment(3, &omega);
-        Self(s)
+    pub const fn from_parts(v: Vec3<S>, omega: Vec3<S>) -> Self {
+        Self(Vector::concat(v, omega))
     }
 
     /// The joint twist `S = [v; ω]` in the space frame.
@@ -52,13 +49,13 @@ impl<S: Scalar> Screw<S> {
 
     /// The linear part `v`.
     #[inline(always)]
-    pub fn v(&self) -> Vec3<S> {
+    pub const fn v(&self) -> Vec3<S> {
         self.0.segment(0)
     }
 
     /// The angular part `ω`.
     #[inline(always)]
-    pub fn omega(&self) -> Vec3<S> {
+    pub const fn omega(&self) -> Vec3<S> {
         self.0.segment(3)
     }
 

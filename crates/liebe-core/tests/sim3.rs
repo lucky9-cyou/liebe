@@ -4,7 +4,9 @@ mod common;
 
 use core::f64::consts::PI;
 
-use common::{any_vector, assert_close, rotation_vector, stress_angle, unit_quaternion};
+use common::{
+    any_vector, assert_close, rotation_vector, sim3_tangent, stress_angle, unit_quaternion,
+};
 use liebe_core::linalg::max_abs;
 use liebe_core::numeric::central_difference;
 use liebe_core::{
@@ -58,13 +60,8 @@ fn log_scale() -> impl Strategy<Value = f64> {
 }
 
 fn tangent(angles: impl Strategy<Value = f64>) -> impl Strategy<Value = Vector<f64, 7>> {
-    (any_vector::<3>(2.0), rotation_vector(angles), log_scale()).prop_map(|(v, omega, sigma)| {
-        let mut zeta = Vector::zeros();
-        zeta.set_segment(0, &v);
-        zeta.set_segment(3, &omega);
-        zeta[6] = sigma;
-        zeta
-    })
+    (any_vector::<3>(2.0), rotation_vector(angles), log_scale())
+        .prop_map(|(v, omega, sigma)| sim3_tangent(v, omega, sigma))
 }
 
 fn any_sim3() -> impl Strategy<Value = Sim3<f64>> {
@@ -115,9 +112,7 @@ proptest! {
         v in any_vector::<3>(2.0),
         omega in rotation_vector(stress_angle()),
     ) {
-        let mut zeta = Vector::zeros();
-        zeta.set_segment(0, &v);
-        zeta.set_segment(3, &omega);
+        let zeta = sim3_tangent(v, omega, 0.0);
         assert_close!(Sim3::exp(zeta).translation(), So3::left_jacobian(omega) * v, 1e-14);
     }
 
@@ -226,15 +221,6 @@ fn relative(a: Mat7, b: Mat7) -> f64 {
     (a - b).max_abs() / max_abs([1.0, b.max_abs()])
 }
 
-/// `[v; ω; σ]`.
-fn join(v: Vec3<f64>, omega: Vec3<f64>, sigma: f64) -> Vector<f64, 7> {
-    let mut zeta = Vector::zeros();
-    zeta.set_segment(0, &v);
-    zeta.set_segment(3, &omega);
-    zeta[6] = sigma;
-    zeta
-}
-
 proptest! {
     #[test]
     fn left_jacobian_times_its_inverse_is_identity(zeta in tangent(stress_angle())) {
@@ -272,7 +258,7 @@ proptest! {
         omega in rotation_vector(0.0..2.5),
         sigma in -1.5..1.5f64,
     ) {
-        let zeta = join(v, omega, sigma);
+        let zeta = sim3_tangent(v, omega, sigma);
         prop_assert!(relative(Sim3::left_jacobian(zeta), left_jacobian_series(zeta)) < 1e-13);
     }
 
@@ -281,7 +267,8 @@ proptest! {
         v in any_vector::<3>(2.0),
         omega in rotation_vector(stress_angle()),
     ) {
-        let (zeta, xi) = (join(v, omega, 0.0), join(v, omega, 0.0).segment::<6>(0));
+        let xi = Vector::concat(v, omega);
+        let zeta = Vector::concat(xi, Vector([0.0]));
         let se3 = Se3::left_jacobian(xi);
         let sim3 = Sim3::left_jacobian(zeta).block::<6, 6>(0, 0);
         prop_assert!((sim3 - se3).max_abs() < 1e-13 * max_abs([1.0, se3.max_abs()]));
@@ -296,8 +283,9 @@ fn left_jacobian_is_continuous_where_the_halving_count_changes() {
     let (v, axis) = (Vec3::new(0.7, -1.3, 0.4), Vec3::new(0.48, -0.6, 0.64));
     for modulus in [0.5, 1.0, 2.0, 4.0, 8.0] {
         for angle in [0.0f64, 0.3, 0.9, 1.5] {
-            let at =
-                |m: f64| Sim3::left_jacobian(join(v, axis * (m * angle.sin()), m * angle.cos()));
+            let at = |m: f64| {
+                Sim3::left_jacobian(sim3_tangent(v, axis * (m * angle.sin()), m * angle.cos()))
+            };
             let jump = relative(at(modulus * (1.0 - 1e-15)), at(modulus * (1.0 + 1e-15)));
             assert!(jump < 1e-12, "|z| = {modulus}, arg = {angle}: jump {jump:e}");
         }
@@ -337,9 +325,9 @@ fn left_jacobian_of_a_non_finite_twist_returns_non_finite() {
 /// `log` silently returned a zero translation.
 #[test]
 fn log_recovers_the_translation_at_large_log_scales() {
-    let (v, omega) = ([0.7, -0.4, 0.25], [0.3, -0.5, 0.2]);
+    let (v, omega) = (Vector([0.7, -0.4, 0.25]), Vector([0.3, -0.5, 0.2]));
     for sigma in [240.0, 500.0, 700.0] {
-        let zeta = Vector([v[0], v[1], v[2], omega[0], omega[1], omega[2], sigma]);
+        let zeta = sim3_tangent(v, omega, sigma);
         let back = Sim3::exp(zeta).log();
         assert_close!(back, zeta, 1e-10 * sigma);
         let product = Sim3::left_jacobian_inv(zeta) * Sim3::left_jacobian(zeta);

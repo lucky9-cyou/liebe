@@ -266,8 +266,7 @@ impl<S: Scalar> Target<S> {
                     Anchor::World => Se3::IDENTITY,
                     Anchor::Link(link) => poses[link.index()],
                 };
-                let infinity = S::lit(f64::INFINITY);
-                let distance = query.0.query(&at(a), &at(b), infinity).map(|c| c.distance);
+                let distance = query.0.query(&at(a), &at(b), S::INFINITY).map(|c| c.distance);
                 GoalResidual { distance, ..none }
             }
         }

@@ -296,7 +296,7 @@ impl<S: Scalar> General6R<S> {
         let screws = self.chain.screws();
         let five = (0..JOINTS).fold(Se3::IDENTITY, |t, i| t * screws[i].motion(q[i]));
         let sixth = (five.inverse() * *x).rotation();
-        let u = perpendicular(z0);
+        let u = z0.any_perpendicular();
         q[5] = rotate_onto(z0, u, sixth * u).0;
         // A winding-two mean in projective coordinates need not be real. Its
         // projection is only a seed for the bordered solve. A regular endpoint
@@ -565,16 +565,6 @@ fn scale<T: Arithmetic>(a: [T; 3], k: T) -> [T; 3] {
 fn axis<S: Scalar>(screw: &Screw<S>) -> (Vec3<S>, Vec3<S>) {
     let omega = screw.omega();
     (omega.normalized(), omega.cross(&screw.v()) * (S::ONE / omega.norm_squared()))
-}
-
-/// A unit vector perpendicular to the unit `k`.
-fn perpendicular<S: Scalar>(k: Vec3<S>) -> Vec3<S> {
-    let e = if k[0].abs() < S::HALF {
-        Vec3::new(S::ONE, S::ZERO, S::ZERO)
-    } else {
-        Vec3::new(S::ZERO, S::ONE, S::ZERO)
-    };
-    k.cross(&e).normalized()
 }
 
 fn complex<S: Scalar>([re, im]: [f64; 2]) -> Complex<S> {

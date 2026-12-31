@@ -31,10 +31,12 @@ proptest! {
 #[test]
 fn concatenating_empty_vectors_preserves_the_other_operand() {
     const EMPTY: Vector<f32, 0> = Vector::zeros();
+    const TAIL: Vector<f32, 0> = EMPTY.segment(usize::MAX);
     let a = Vector([1.0, -2.0]);
     assert_eq!(Vector::concat(EMPTY, a), a);
     assert_eq!(Vector::concat(a, EMPTY), a);
     assert_eq!(Vector::concat(EMPTY, EMPTY), EMPTY);
+    assert_eq!(TAIL, EMPTY);
     assert_eq!(EMPTY.to_column().column(0), EMPTY);
 }
 

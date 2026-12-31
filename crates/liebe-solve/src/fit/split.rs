@@ -119,8 +119,11 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
         sqrt_information: Matrix<S, 3, 3>,
         loss: Loss<S>,
     ) {
-        let measured = Vec3::from_slice(measured.as_slice());
-        let factor = Gyroscope { window: self.window(t), measured, sqrt_information };
+        let factor = Gyroscope {
+            window: self.window(t),
+            measured: measured.coordinates(),
+            sqrt_information,
+        };
         self.problem.add_robust_factor(factor, loss);
     }
 
@@ -137,9 +140,12 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
         sqrt_information: Matrix<S, 3, 3>,
         loss: Loss<S>,
     ) {
-        let measured = Vec3::from_slice(measured.as_slice());
-        let gravity = Vec3::from_slice(gravity.as_slice());
-        let factor = Accelerometer { window: self.window(t), measured, gravity, sqrt_information };
+        let factor = Accelerometer {
+            window: self.window(t),
+            measured: measured.coordinates(),
+            gravity: gravity.coordinates(),
+            sqrt_information,
+        };
         self.problem.add_robust_factor(factor, loss);
     }
 
@@ -154,12 +160,8 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
 
     /// Starts the control points on the interpolated pose observations; see
     /// [`SplineFitter::initialize_from_poses`](super::SplineFitter::initialize_from_poses).
-    ///
-    /// # Panics
-    ///
-    /// If an observation timestamp is NaN. [`Self::add_pose`] rejects such timestamps.
     pub fn initialize_from_poses(&mut self) {
-        self.poses.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("timestamps are not NaN"));
+        self.poses.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !self.poses.is_empty() {
             let rotations: Vec<_> =
                 self.poses.iter().map(|&(t, p)| (t, p.group().rotation())).collect();
@@ -189,7 +191,7 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
         let positions = self
             .positions
             .iter()
-            .map(|&id| World::<S, P>::from_slice(&self.problem[id].0))
+            .map(|&id| World::<S, P>::from_coordinates(self.problem[id]))
             .collect();
         (SplitSe3Spline::new(self.knots, rotations, positions), summary)
     }

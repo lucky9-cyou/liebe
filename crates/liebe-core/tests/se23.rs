@@ -12,12 +12,8 @@ use proptest::prelude::*;
 type Tangent = Vector<f64, 9>;
 
 fn tangent(angles: impl Strategy<Value = f64>) -> impl Strategy<Value = Tangent> {
-    (any_vector::<6>(3.0), rotation_vector(angles)).prop_map(|(columns, omega)| {
-        let mut xi = Vector::zeros();
-        xi.set_segment(0, &columns);
-        xi.set_segment(6, &omega);
-        xi
-    })
+    (any_vector::<6>(3.0), rotation_vector(angles))
+        .prop_map(|(columns, omega)| Vector::concat(columns, omega))
 }
 
 fn any_pose() -> impl Strategy<Value = Se23<f64>> {
@@ -51,9 +47,7 @@ proptest! {
     fn each_column_projects_to_the_se3_exponential(xi in tangent(stress_angle())) {
         let g = Se23::exp(xi);
         for (offset, column) in [(0, g.velocity()), (3, g.position())] {
-            let mut twist = Vector::zeros();
-            twist.set_segment(0, &xi.segment::<3>(offset));
-            twist.set_segment(3, &xi.segment::<3>(6));
+            let twist = Vector::concat(xi.segment::<3>(offset), xi.segment::<3>(6));
             let projected = Se3::exp(twist);
             assert_close!(g.rotation().to_matrix(), projected.rotation().to_matrix(), 1e-14);
             assert_close!(column, projected.translation(), 1e-13);

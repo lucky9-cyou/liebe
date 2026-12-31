@@ -120,11 +120,7 @@ fn sim3_jacobians_hold_next_to_a_half_turn_increment() {
     let theta = core::f64::consts::PI - 1e-7;
     let axis = Vec3::new(0.48, -0.6, 0.64);
     let half_turn = |v: Vec3<f64>, sigma: f64| {
-        let mut zeta = Vector::zeros();
-        zeta.set_segment(0, &v);
-        zeta.set_segment(3, &(axis * theta));
-        zeta[6] = sigma;
-        zeta
+        Vector::concat(Vector::<_, 6>::concat(v, axis * theta), Vector([sigma]))
     };
 
     let zeta = half_turn(Vec3::new(0.3, -0.2, 0.5), 0.4);

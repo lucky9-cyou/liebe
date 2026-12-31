@@ -107,16 +107,8 @@ fn hypot1<S: Scalar>(x: S) -> S {
     Vector([S::ONE, x]).scaled_norm()
 }
 
-/// A unit vector orthogonal to the unit vector `u`, built from its least parallel axis.
+/// Project the least aligned axis onto `u⊥` to complete the zero input to the identity.
 #[inline(always)]
 pub(crate) fn orthonormal_to<S: Scalar>(u: &Vec3<S>) -> Vec3<S> {
-    let [x, y, z] = u.map(S::abs).0;
-    let k = if x <= y && x <= z {
-        0
-    } else if y <= z {
-        1
-    } else {
-        2
-    };
-    (Vec3::unit(k) - *u * u[k]).normalized()
+    u.any_perpendicular().cross(u).normalized()
 }

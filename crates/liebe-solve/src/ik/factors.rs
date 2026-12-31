@@ -125,7 +125,7 @@ impl<S: Scalar> Factor<S, 6> for PoseFactor<S> {
         let pose = self.branch.pose(x);
         let dlog = Se3::right_jacobian_inv(self.error(&pose));
         self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, column_matrix(weighted(&self.weight, dlog * column)));
+            j.set(variable, weighted(&self.weight, dlog * column).to_column());
         });
     }
 }
@@ -150,7 +150,7 @@ impl<S: Scalar> Factor<S, 3> for PositionFactor<S> {
         let pose = self.branch.pose(x);
         let rotation = pose.rotation();
         self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, column_matrix(rotation * column.segment::<3>(0) * self.weight));
+            j.set(variable, (rotation * column.segment::<3>(0) * self.weight).to_column());
         });
     }
 }
@@ -181,7 +181,7 @@ impl<S: Scalar> Factor<S, 3> for OrientationFactor<S> {
         let pose = self.branch.pose(x);
         let dlog = So3::right_jacobian_inv(self.error(&pose));
         self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, column_matrix(dlog * column.segment::<3>(3) * self.weight));
+            j.set(variable, (dlog * column.segment::<3>(3) * self.weight).to_column());
         });
     }
 }
@@ -210,7 +210,7 @@ where
         let pose = self.branch.pose(x);
         let (_, derivative) = (self.task)(&pose);
         self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, column_matrix(weighted(&self.weight, derivative * column)));
+            j.set(variable, weighted(&self.weight, derivative * column).to_column());
         });
     }
 }
@@ -238,7 +238,7 @@ impl<S: Scalar> Factor<S, 6> for RelativeFactor<S> {
         let (_, j_a, j_b) = task::relative(&a, &b, &self.a_from_b);
         for (branch, derivative) in [(&self.a, j_a), (&self.b, j_b)] {
             branch.for_each_column(x, |variable, column| {
-                j.add(variable, column_matrix(weighted(&self.weight, derivative * column)));
+                j.add(variable, weighted(&self.weight, derivative * column).to_column());
             });
         }
     }
@@ -330,9 +330,4 @@ impl<S: Scalar> Factor<S, 1> for PriorFactor<S> {
 #[inline(always)]
 fn weighted<S: Scalar, const R: usize>(w: &Vector<S, R>, r: Vector<S, R>) -> Vector<S, R> {
     w.zip_map(r, |w, r| w * r)
-}
-
-#[inline(always)]
-fn column_matrix<S: Scalar, const R: usize>(c: Vector<S, R>) -> Matrix<S, R, 1> {
-    Matrix::from_fn(|i, _| c[i])
 }

@@ -230,8 +230,7 @@ impl<S: Scalar> Compiler<S> {
             _ => return Err(error(node, "limited must be true, false or auto")),
         };
         if !limited {
-            let infinity = S::lit(f64::INFINITY);
-            return Ok((-infinity, infinity));
+            return Ok((-S::INFINITY, S::INFINITY));
         }
         let Vector([lower, upper]) =
             range.ok_or_else(|| error(node, "missing joint range"))? * scale;

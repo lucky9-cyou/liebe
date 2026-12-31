@@ -6,6 +6,7 @@
 mod common;
 pub mod reference;
 
+use common::sim3_tangent;
 use liebe_core::linalg::max_abs;
 use liebe_core::{LieGroup, Sim3, So3, Vector};
 use nalgebra as na;
@@ -30,10 +31,10 @@ fn na_similarity(g: &Sim3<f64>) -> na::Similarity3<f64> {
 /// `[[σI + [ω]×, v], [0, 0]]`, the 4 × 4 matrix of `ζ = [v; ω; σ]` in `sim(3)`.
 fn algebra_matrix(zeta: &Vector<f64, 7>) -> na::Matrix4<f64> {
     let mut x = na::Matrix4::zeros();
-    let omega = na::Vector3::new(zeta[3], zeta[4], zeta[5]);
+    let omega = na_vec(zeta.segment(3));
     let block = hat(&omega) + na::Matrix3::identity() * zeta[6];
     x.fixed_view_mut::<3, 3>(0, 0).copy_from(&block);
-    x.fixed_view_mut::<3, 1>(0, 3).copy_from(&na::Vector3::new(zeta[0], zeta[1], zeta[2]));
+    x.fixed_view_mut::<3, 1>(0, 3).copy_from(&na_vec(zeta.segment(0)));
     x
 }
 
@@ -43,9 +44,7 @@ fn tangent() -> impl Strategy<Value = Vector<f64, 7>> {
     let sigma =
         prop_oneof![Just(0.0), -1e-12..1e-12f64, -1e-3..1e-3f64, -5.0..5.0f64, -14.0..14.0f64];
     let v = (unit_axis(), (-3.0..=3.0f64).prop_map(|e| 10f64.powf(e))).prop_map(|(a, r)| a * r);
-    (v, rotation_vector(), sigma).prop_map(|(v, omega, sigma)| {
-        Vector([v[0], v[1], v[2], omega[0], omega[1], omega[2], sigma])
-    })
+    (v, rotation_vector(), sigma).prop_map(|(v, omega, sigma)| sim3_tangent(v, omega, sigma))
 }
 
 proptest! {
@@ -93,10 +92,9 @@ proptest! {
     #[test]
     fn exp_f32_tracks_f64(axis in unit_axis(), radius in 0.9..1.1f64, angle in 0.0..core::f64::consts::TAU, v in unit_axis()) {
         let (sigma, theta) = (radius * angle.cos(), (radius * angle.sin()).abs());
-        let zeta: [f64; 7] = [v[0], v[1], v[2], axis[0] * theta, axis[1] * theta, axis[2] * theta, sigma];
-        let zeta = zeta.map(|x| x as f32);
-        let ours = Sim3::<f32>::exp(Vector(zeta));
-        let truth = Sim3::<f64>::exp(Vector(zeta.map(f64::from)));
+        let zeta = Vector(sim3_tangent(v, axis * theta, sigma).0.map(|x| x as f32));
+        let ours = Sim3::<f32>::exp(zeta);
+        let truth = Sim3::<f64>::exp(Vector(zeta.0.map(f64::from)));
         let t32 = Vector(ours.translation().0.map(f64::from));
         let f32_ulps = 32.0 * f64::from(f32::EPSILON);
         assert_relative(t32, truth.translation(), max_abs([1.0, truth.translation().norm()]), f32_ulps);
@@ -107,8 +105,8 @@ proptest! {
     /// with the same `‖X‖`-scaled tolerance as the exponential test.
     #[test]
     fn log_inverts_the_matrix_exponential(zeta in tangent()) {
-        let omega = principal(Vector([zeta[3], zeta[4], zeta[5]]));
-        let zeta = Vector([zeta[0], zeta[1], zeta[2], omega[0], omega[1], omega[2], zeta[6]]);
+        let omega = principal(zeta.segment(3));
+        let zeta = sim3_tangent(zeta.segment(0), omega, zeta[6]);
         let theta = omega.norm();
         let reference = algebra_matrix(&zeta).exp();
         let s = zeta[6].exp();
@@ -116,10 +114,10 @@ proptest! {
         let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
         let back = Sim3::new(So3::from_matrix(&rotation), t, s).log();
         let tol = ulps(16.0) * (1.0 + zeta[6].abs() + theta);
-        let v_norm = Vector([zeta[0], zeta[1], zeta[2]]).norm();
+        let v_norm = zeta.segment::<3>(0).norm();
         let v_error = [0, 1, 2].map(|i| (back[i] - zeta[i]) / v_norm);
         assert_close(v_error, [0.0; 3], tol);
-        assert_close([back[3], back[4], back[5], back[6]], [zeta[3], zeta[4], zeta[5], zeta[6]], tol);
+        assert_close(back.segment::<4>(3).0, zeta.segment(3).0, tol);
     }
 }
 
@@ -129,11 +127,11 @@ fn check_exponential(zeta: Vector<f64, 7>) {
     let s_r = mat(&reference.fixed_view::<3, 3>(0, 0).into_owned());
     let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
     let s = g.scale();
-    let norm = 1.0 + zeta[6].abs() + Vector([zeta[3], zeta[4], zeta[5]]).norm();
+    let norm = 1.0 + zeta[6].abs() + zeta.segment::<3>(3).norm();
     let tol = ulps(16.0) * norm;
     let scale = max_abs([1.0, s]);
     assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * scale);
-    let v_norm = Vector([zeta[0], zeta[1], zeta[2]]).norm();
+    let v_norm = zeta.segment::<3>(0).norm();
     assert_relative(g.translation(), t, v_norm * scale, tol);
 }
 

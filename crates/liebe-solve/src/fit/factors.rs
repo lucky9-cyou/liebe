@@ -156,7 +156,7 @@ impl<S: Scalar> Factor<S, 6> for SplitPose<S> {
         let segment = w.segment(x);
         let position = segment.weighted_position(w.weights().position) - self.translation;
         let attitude = (self.rotation_inverse * segment.attitude().evaluate(w.u)).log();
-        self.sqrt_information * stack(position, attitude)
+        self.sqrt_information * Vector::concat(position, attitude)
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
@@ -164,12 +164,11 @@ impl<S: Scalar> Factor<S, 6> for SplitPose<S> {
         let linear = w.segment(x).attitude().linearize(w.u);
         let attitude = So3::right_jacobian_inv((self.rotation_inverse * linear.pose).log());
         let weights = w.weights().position;
+        let position_weight = self.sqrt_information.block::<6, 3>(0, 0);
+        let rotation_weight = self.sqrt_information.block::<6, 3>(0, 3);
         for k in 0..4 {
-            j.set(
-                w.rotations[k],
-                self.sqrt_information * below(attitude * linear.pose_jacobians[k]),
-            );
-            j.set(w.positions[k], self.sqrt_information * above(Matrix::identity() * weights[k]));
+            j.set(w.rotations[k], rotation_weight * (attitude * linear.pose_jacobians[k]));
+            j.set(w.positions[k], position_weight * weights[k]);
         }
     }
 }
@@ -254,7 +253,7 @@ impl<S: Scalar> Factor<S, 6> for SplitSmoothness<S> {
     fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
         let w = &self.window;
         let sample = w.segment(x).sample(w.u, w.step);
-        stack(sample.linear_acceleration, sample.angular_acceleration) * self.scale
+        Vector::concat(sample.linear_acceleration, sample.angular_acceleration) * self.scale
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
@@ -262,26 +261,12 @@ impl<S: Scalar> Factor<S, 6> for SplitSmoothness<S> {
         let linear = w.segment(x).attitude().linearize_motion(w.u, w.step);
         let weights = w.weights().acceleration;
         for k in 0..4 {
-            j.set(w.rotations[k], below(linear.acceleration_jacobians[k] * self.scale));
-            j.set(w.positions[k], above(Matrix::identity() * (weights[k] * self.scale)));
+            let mut angular = Matrix::zeros();
+            angular.set_block(3, 0, &(linear.acceleration_jacobians[k] * self.scale));
+            let mut position = Matrix::zeros();
+            position.set_block(0, 0, &(Matrix::<S, 3, 3>::identity() * (weights[k] * self.scale)));
+            j.set(w.rotations[k], angular);
+            j.set(w.positions[k], position);
         }
     }
-}
-
-/// `[a; b]`.
-#[inline(always)]
-fn stack<S: Scalar>(a: Vec3<S>, b: Vec3<S>) -> Vector<S, 6> {
-    Vector([a[0], a[1], a[2], b[0], b[1], b[2]])
-}
-
-/// `[m; 0]`: a block acting on the translational rows.
-#[inline(always)]
-fn above<S: Scalar>(m: Matrix<S, 3, 3>) -> Matrix<S, 6, 3> {
-    Matrix::from_fn(|r, c| if r < 3 { m[r][c] } else { S::ZERO })
-}
-
-/// `[0; m]`: a block acting on the rotational rows.
-#[inline(always)]
-fn below<S: Scalar>(m: Matrix<S, 3, 3>) -> Matrix<S, 6, 3> {
-    Matrix::from_fn(|r, c| if r < 3 { S::ZERO } else { m[r - 3][c] })
 }

@@ -1,7 +1,7 @@
 //! Shared test helpers. Include with `mod common;` from an integration test.
 #![allow(dead_code, unused_imports, unused_macros)]
 
-use liebe_core::{Matrix, Scalar, Vector};
+use liebe_core::{Matrix, Scalar, Vec3, Vector};
 use proptest::prelude::*;
 
 pub mod oracle;
@@ -49,6 +49,11 @@ impl<S: Scalar, const R: usize, const C: usize> Distance for Matrix<S, R, C> {
 /// A vector with entries in `[-r, r]`.
 pub fn any_vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N>> {
     proptest::array::uniform(-r..=r).prop_map(Vector)
+}
+
+/// Similarity tangent coordinates `[v; ω; σ]`.
+pub const fn sim3_tangent<S: Scalar>(v: Vec3<S>, omega: Vec3<S>, sigma: S) -> Vector<S, 7> {
+    Vector::concat(Vector::<S, 6>::concat(v, omega), Vector([sigma]))
 }
 
 /// A unit 3-vector (normalized from a cube, so not uniform on the sphere).

@@ -24,9 +24,7 @@ impl<S: Scalar, const N: usize> Link<S, N> {
             link,
             |j| q[j.index()],
             |j, column| {
-                for (row, &entry) in jacobian.iter_mut().zip(column.iter()) {
-                    row[j.index()] = entry;
-                }
+                jacobian.set_column(j.index(), &column);
                 // J̇_b q̇ = Σ_{i<j} [V_i, V_j]. Descendants are visited first.
                 let twist = column * qd[j.index()];
                 drift += Se3::ad(twist) * velocity;
@@ -210,7 +208,7 @@ impl<S: Scalar, M: Measure<S, R>, const R: usize> Constraint<S, R> for Join<S, M
         // Both paths may contain a common prefix, so shared blocks accumulate.
         for (branch, derivative) in [(&self.a, da), (&self.b, db)] {
             branch.for_each_column(x, |id, column| {
-                j.add(id, Matrix([(derivative * column * self.weight).0]).transpose());
+                j.add(id, (derivative * column * self.weight).to_column());
             });
         }
     }

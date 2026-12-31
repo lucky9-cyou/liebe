@@ -155,19 +155,6 @@ const fn require(condition: bool, error: StructureError) -> Result<(), Structure
     if condition { Ok(()) } else { Err(error) }
 }
 
-/// A unit vector perpendicular to the unit vector `k`.
-///
-/// Crossing with `e₁` when `|k₁| < ½` (else `e₂`) keeps `‖k × e‖ ≥ ½`, so the normalization
-/// never divides by a small number.
-fn perpendicular<S: Scalar>(k: Vec3<S>) -> Vec3<S> {
-    let e = if k[0].abs() < S::HALF {
-        Vec3::new(S::ONE, S::ZERO, S::ZERO)
-    } else {
-        Vec3::new(S::ZERO, S::ONE, S::ZERO)
-    };
-    k.cross(&e).normalized()
-}
-
 /// Keeps the exact branches if any exist, else the least-squares ones.
 struct Branches<S: Scalar> {
     exact: Solutions<Vector<S, 6>, 8>,

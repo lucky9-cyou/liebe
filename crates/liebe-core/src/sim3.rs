@@ -143,7 +143,7 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
         let omega = self.rotation.log();
         let sigma = self.scale.ln();
         let v = solve(&w(sigma, omega), self.translation);
-        join(v, omega, sigma)
+        Vector::concat(Vector::<S, 6>::concat(v, omega), Vector([sigma]))
     }
 
     /// `Ad = [[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`.
@@ -151,13 +151,7 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
     fn adjoint(&self) -> Matrix<S, 7, 7> {
         let r = self.rotation.to_matrix();
         let t = self.translation;
-        let mut ad = Matrix::zeros();
-        ad.set_block(0, 0, &scaled_rotation(r, self.scale));
-        ad.set_block(0, 3, &(t.skew() * r));
-        ad.set_block(0, 6, &Matrix::<S, 3, 1>::from_fn(|i, _| -t[i]));
-        ad.set_block(3, 3, &r);
-        ad[6][6] = S::ONE;
-        ad
+        Blocks { w: scaled_rotation(r, self.scale), q: t.skew() * r, c: -t, j: r }.to_matrix()
     }
 }
 
@@ -249,7 +243,7 @@ impl<S: Scalar> Blocks<S> {
         let mut m = Matrix::zeros();
         m.set_block(0, 0, &self.w);
         m.set_block(0, 3, &self.q);
-        m.set_block(0, 6, &Matrix::<S, 3, 1>::from_fn(|i, _| self.c[i]));
+        m.set_block(0, 6, &self.c.to_column());
         m.set_block(3, 3, &self.j);
         m[6][6] = S::ONE;
         m
@@ -289,7 +283,7 @@ impl<S: Scalar> LieAlgebra<7> for Sim3<S> {
         let mut ad = Matrix::zeros();
         ad.set_block(0, 0, &(w + Mat3::identity() * sigma));
         ad.set_block(0, 3, &v.skew());
-        ad.set_block(0, 6, &Matrix::<S, 3, 1>::from_fn(|i, _| -v[i]));
+        ad.set_block(0, 6, &(-v).to_column());
         ad.set_block(3, 3, &w);
         ad
     }
@@ -333,15 +327,7 @@ fn scaled_rotation<S: Scalar>(r: Mat3<S>, s: S) -> Mat3<S> {
 /// `ζ ↦ (v, ω, σ)`.
 #[inline(always)]
 const fn split<S: Scalar>(zeta: Vector<S, 7>) -> (Vec3<S>, Vec3<S>, S) {
-    let [vx, vy, vz, wx, wy, wz, sigma] = zeta.0;
-    (Vector([vx, vy, vz]), Vector([wx, wy, wz]), sigma)
-}
-
-/// `(v, ω, σ) ↦ ζ`.
-#[inline(always)]
-const fn join<S: Scalar>(v: Vec3<S>, omega: Vec3<S>, sigma: S) -> Vector<S, 7> {
-    let ([vx, vy, vz], [wx, wy, wz]) = (v.0, omega.0);
-    Vector([vx, vy, vz, wx, wy, wz, sigma])
+    (zeta.segment(0), zeta.segment(3), zeta.0[6])
 }
 
 /// `W(σ, ω) = A I + B [ω]× + C [ω]×²`.

@@ -134,8 +134,7 @@ impl<S: Scalar> Tree<S> {
         {
             return Err(TreeError::UnknownParent(id));
         }
-        let infinity = S::lit(f64::INFINITY);
-        Ok(self.push(parent, screw, home, -infinity, infinity))
+        Ok(self.push(parent, screw, home, -S::INFINITY, S::INFINITY))
     }
 
     /// The parent was checked by `add` or inserted earlier in the same traversal.

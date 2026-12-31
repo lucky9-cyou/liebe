@@ -236,12 +236,10 @@ impl<S: Scalar> From<Se3<S>> for Sim3<S> {
 /// Homogeneous matrix `[[A, t], [0, 1]]` of the affine map `p ↦ A p + t`.
 #[inline]
 pub(crate) fn homogeneous<S: Scalar>(a: Mat3<S>, t: Vec3<S>) -> Matrix<S, 4, 4> {
-    Matrix::from_fn(|i, j| match (i, j) {
-        (3, 3) => S::ONE,
-        (3, _) => S::ZERO,
-        (_, 3) => t[i],
-        _ => a[i][j],
-    })
+    let mut m = Matrix::identity();
+    m.set_block(0, 0, &a);
+    m.set_block(0, 3, &t.to_column());
+    m
 }
 
 /// Barfoot's `Q(v, ω)` with `V = [v]×`, `W = [ω]×`:
@@ -276,6 +274,6 @@ fn block_upper_triangular<S: Scalar>(diagonal: &Mat3<S>, corner: &Mat3<S>) -> Ma
 
 /// `ξ ↦ (v, ω)`.
 #[inline(always)]
-fn split<S: Scalar>(xi: Vector<S, 6>) -> (Vec3<S>, Vec3<S>) {
+const fn split<S: Scalar>(xi: Vector<S, 6>) -> (Vec3<S>, Vec3<S>) {
     (xi.segment(0), xi.segment(3))
 }

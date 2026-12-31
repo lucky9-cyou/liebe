@@ -26,8 +26,8 @@ fn act(m: &Motor<f64>, p: Vec3<f64>) -> Vec3<f64> {
 /// `[[[ω]×, v], [0, 0]]`, the 4 × 4 matrix of `ξ = [v; ω]` in `se(3)`.
 fn algebra_matrix(xi: &Vector<f64, 6>) -> na::Matrix4<f64> {
     let mut x = na::Matrix4::zeros();
-    x.fixed_view_mut::<3, 3>(0, 0).copy_from(&hat(&na::Vector3::new(xi[3], xi[4], xi[5])));
-    x.fixed_view_mut::<3, 1>(0, 3).copy_from(&na::Vector3::new(xi[0], xi[1], xi[2]));
+    x.fixed_view_mut::<3, 3>(0, 0).copy_from(&hat(&na_vec(xi.segment(3))));
+    x.fixed_view_mut::<3, 1>(0, 3).copy_from(&na_vec(xi.segment(0)));
     x
 }
 
@@ -35,7 +35,7 @@ fn algebra_matrix(xi: &Vector<f64, 6>) -> na::Matrix4<f64> {
 fn twist() -> impl Strategy<Value = Vector<f64, 6>> {
     let v = (unit_axis(), (-3.0..=3.0f64).prop_map(|e| 10f64.powf(e))).prop_map(|(a, r)| a * r);
     let v = prop_oneof![Just(Vector([0.0; 3])), v];
-    (v, rotation_vector()).prop_map(|(v, w)| Vector([v[0], v[1], v[2], w[0], w[1], w[2]]))
+    (v, rotation_vector()).prop_map(|(v, w)| Vector::concat(v, w))
 }
 
 proptest! {
@@ -72,7 +72,7 @@ proptest! {
         let r = reference.fixed_view::<3, 3>(0, 0).into_owned();
         let t = reference.fixed_view::<3, 1>(0, 3).into_owned();
         let expected = vec(&(r * na_vec(p) + t));
-        let magnitude = p.norm() + max_abs([1.0, Vector([xi[0], xi[1], xi[2]]).norm()]);
+        let magnitude = p.norm() + max_abs([1.0, xi.segment::<3>(0).norm()]);
         assert_relative(act(&Motor::exp(Bivector::from_twist(xi)), p), expected, magnitude, ulps(64.0));
     }
 
@@ -80,14 +80,14 @@ proptest! {
     /// single-valued): the twist comes back.
     #[test]
     fn log_inverts_the_matrix_exponential(xi in twist()) {
-        let omega = principal(Vector([xi[3], xi[4], xi[5]]));
-        let xi = Vector([xi[0], xi[1], xi[2], omega[0], omega[1], omega[2]]);
+        let omega = principal(xi.segment(3));
+        let xi = Vector::concat(xi.segment::<3>(0), omega);
         let reference = algebra_matrix(&xi).exp();
         let rotation = na::Rotation3::from_matrix_unchecked(reference.fixed_view::<3, 3>(0, 0).into_owned());
         let q = wxyz(&na::UnitQuaternion::from_rotation_matrix(&rotation));
         let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
         let back = Motor::new(So3::from_quaternion(q), t).log().twist();
-        let scale = max_abs([1.0, Vector([xi[0], xi[1], xi[2]]).norm()]);
+        let scale = max_abs([1.0, xi.segment::<3>(0).norm()]);
         assert_close(back.0.map(|x| x / scale), xi.0.map(|x| x / scale), ulps(32.0));
     }
 }

@@ -256,9 +256,7 @@ impl<S: Scalar> Stance<S> {
     ) -> Result<(), FilterError> {
         let (delta, posterior) = condition(self.covariance, h, residual, noise)?;
         let navigation = delta.segment(0);
-        let mut foot = Vector::zeros();
-        foot.set_segment(0, &delta.segment::<3>(9));
-        foot.set_segment(3, &delta.segment::<3>(6));
+        let foot = Vector::concat(delta.segment::<3>(9), delta.segment::<3>(6));
         let j = Se3::left_jacobian(foot);
         let mut reset = Matrix::<_, 12, 12>::zeros();
         reset.set_block(0, 0, &Se23::left_jacobian(navigation));

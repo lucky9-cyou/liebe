@@ -4,7 +4,7 @@ use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 
 use super::super::subproblem::{rotate_both_onto, rotate_three_onto, rotate_to_distance};
 use super::{
-    Axis, Branches, Chain, Fit, Solutions, StructureError, axes, perpendicular, require, rotate,
+    Axis, Branches, Chain, Fit, Solutions, StructureError, axes, require, rotate,
     rotate_into_plane, rotate_onto,
 };
 
@@ -73,7 +73,7 @@ impl<S: Scalar> SphericalWrist<S> {
             wrist,
             home_inverse: chain.home().inverse(),
             parallel,
-            probe: perpendicular(tip.k),
+            probe: tip.k.any_perpendicular(),
         })
     }
 

@@ -28,7 +28,7 @@ pub struct MeanReport<G: LieGroup<DOF>, const DOF: usize> {
     pub mean: G,
     /// Iterations taken.
     pub iterations: usize,
-    /// Norm of the last update `δ`.
+    /// Norm of the last update `δ`, or positive infinity if no iteration ran.
     pub step: G::Scalar,
     converged: bool,
 }
@@ -67,7 +67,7 @@ pub fn mean<G: LieGroup<DOF>, const DOF: usize>(
 ) -> Result<MeanReport<G, DOF>, AlignError> {
     let inverse_total = G::Scalar::ONE / total_weight(points.len(), weights)?;
     let mut x = initial;
-    let mut previous = G::Scalar::MAX;
+    let mut previous = G::Scalar::INFINITY;
     for iteration in 1..=options.max_iterations {
         let (sum, spread) = points.iter().enumerate().fold(
             (Vector::zeros(), G::Scalar::ZERO),

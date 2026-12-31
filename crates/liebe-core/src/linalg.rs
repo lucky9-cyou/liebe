@@ -240,8 +240,12 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
     ///
     /// If any requested entry is outside the vector.
     #[inline(always)]
-    pub fn segment<const M: usize>(&self, start: usize) -> Vector<S, M> {
-        Vector::from_fn(|i| self[start + i])
+    pub const fn segment<const M: usize>(&self, start: usize) -> Vector<S, M> {
+        if M == 0 {
+            return Vector::zeros();
+        }
+        let (_, tail) = self.0.split_at(start);
+        Vector(*tail.first_chunk().expect("segment exceeds vector"))
     }
 
     /// Overwrites the sub-vector starting at `start` with `src`.

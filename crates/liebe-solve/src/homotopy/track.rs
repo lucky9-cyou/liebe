@@ -376,12 +376,12 @@ impl<S: Scalar> Tracker<S> {
         mut x: [Complex<S>; N],
         t: Complex<S>,
     ) -> Option<[Complex<S>; N]> {
-        let mut last = S::MAX;
+        let mut last = S::INFINITY;
         for _ in 0..self.options.corrector_iterations {
             let e = h.evaluate(&x, t);
             let (dx, _) = solve(&e.jacobian, &e.value.map(|v| -v))?;
             let size = max_abs(&dx);
-            if last < S::MAX && (size.is_nan() || size >= last * S::HALF) {
+            if last.is_finite() && (size.is_nan() || size >= last * S::HALF) {
                 return None;
             }
             for i in 0..N {

@@ -107,9 +107,7 @@ fn a_second_surveyed_foot_resolves_yaw_about_the_first() {
     let foot = |q| FootContact::try_new(&chain, &Vector([q]), -z, Matrix::zeros()).unwrap();
     let first = x - z;
     // An infinitesimal world yaw about d is [0; d × z; z] in this chart.
-    let mut yaw = Vector::zeros();
-    yaw.set_segment(3, &first.cross(&z));
-    yaw.set_segment(6, &z);
+    let yaw = Vector::concat(Vec3::zeros(), Vector::<_, 6>::concat(first.cross(&z), z));
     let prior = yaw.outer(&yaw);
     let mut filter = InEkf::new(Se23::IDENTITY, prior, GRAVITY);
     filter.update_contact(foot(1.), first, Mat3::identity()).unwrap();
@@ -144,13 +142,8 @@ fn difference(
     (base, lever): (Se23<f64>, Vec3<f64>),
 ) -> Vector<f64, 12> {
     let error = x * base.inverse();
-    let mut xi = Vector::zeros();
-    xi.set_segment(0, &error.log());
-    xi.set_segment(
-        9,
-        &(So3::left_jacobian_inv(error.rotation().log()) * (u - error.rotation() * lever)),
-    );
-    xi
+    let foot = So3::left_jacobian_inv(error.rotation().log()) * (u - error.rotation() * lever);
+    Vector::concat(error.log(), foot)
 }
 
 #[test]

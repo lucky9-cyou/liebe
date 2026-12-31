@@ -114,6 +114,13 @@ proptest! {
 }
 
 #[test]
+fn zero_rotation_encodings_complete_to_identity() {
+    let zero = Vec3::<f64>::zeros();
+    assert_eq!(Rot6D::new(zero, zero).to_matrix(), Mat3::identity());
+    assert_eq!(Rot9D::<f64>::from_matrix(&Mat3::zeros()).to_matrix(), Mat3::identity());
+}
+
+#[test]
 fn rot6d_degenerate_inputs_stay_finite() {
     let zero = Vec3::zeros();
     let x = Vec3::new(2.0, 0.0, 0.0);

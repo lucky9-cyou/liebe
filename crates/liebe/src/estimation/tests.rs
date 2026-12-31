@@ -203,11 +203,11 @@ impl Ordinary {
     }
 
     fn error(&self, truth: Se23<f64>) -> Vector<f64, 9> {
-        let mut error = Vector::zeros();
-        error.set_segment(0, &(truth.velocity() - self.x.velocity()));
-        error.set_segment(3, &(truth.position() - self.x.position()));
-        error.set_segment(6, &(truth.rotation() * self.x.rotation().inverse()).log());
-        error
+        let columns = Vector::<_, 6>::concat(
+            truth.velocity() - self.x.velocity(),
+            truth.position() - self.x.position(),
+        );
+        Vector::concat(columns, (truth.rotation() * self.x.rotation().inverse()).log())
     }
 }
 
