@@ -5,7 +5,7 @@ mod common;
 use core::f64::consts::PI;
 
 use common::{any_vector, assert_close, rotation_vector, stress_angle, unit_quaternion};
-use liebe_core::{LieGroup, LieJacobian, Matrix, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Matrix, Se3, Sim3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 type Mat4 = Matrix<f64, 4, 4>;
@@ -191,6 +191,130 @@ fn f32_roundtrips_over_its_scale_range() {
             let back = Sim3::exp(zeta).log();
             let error = (0..7).map(|i| (back[i] - zeta[i]).abs()).fold(0.0, f32::max);
             assert!(error < 2e-4, "σ = {sigma}, θ = {theta}: error {error:e}");
+        }
+    }
+}
+
+// ---- Jacobians ------------------------------------------------------------------------------
+
+type Mat7 = Matrix<f64, 7, 7>;
+
+/// `Σ ad_ζⁿ/(n + 1)!`, summed far past convergence: an independent reference for `J_l` on
+/// moderate tangents, where the terms stay far above rounding.
+fn left_jacobian_series(zeta: Vector<f64, 7>) -> Mat7 {
+    let ad = <Sim3<f64> as LieAlgebra<7>>::ad(zeta);
+    let (mut term, mut sum) = (Mat7::identity(), Mat7::identity());
+    for n in 1..80 {
+        term = term * ad * (1.0 / (n + 1) as f64);
+        sum += term;
+    }
+    sum
+}
+
+/// `‖A − B‖∞ / max(1, ‖B‖∞)`.
+fn relative(a: Mat7, b: Mat7) -> f64 {
+    (a - b).max_abs() / b.max_abs().max(1.0)
+}
+
+/// `∂f/∂δ` at `δ = 0` by central differences.
+fn differentiate(f: impl Fn(Vector<f64, 7>) -> Vector<f64, 7>) -> Mat7 {
+    let h = 1e-6;
+    let columns: [Vector<f64, 7>; 7] =
+        core::array::from_fn(|k| (f(Vector::unit(k) * h) - f(Vector::unit(k) * -h)) * (0.5 / h));
+    Matrix::from_fn(|i, k| columns[k][i])
+}
+
+/// `[v; ω; σ]`.
+fn join(v: Vec3<f64>, omega: Vec3<f64>, sigma: f64) -> Vector<f64, 7> {
+    let mut zeta = Vector::zeros();
+    zeta.set_segment(0, &v);
+    zeta.set_segment(3, &omega);
+    zeta[6] = sigma;
+    zeta
+}
+
+proptest! {
+    #[test]
+    fn left_jacobian_times_its_inverse_is_identity(zeta in tangent(stress_angle())) {
+        let j = Sim3::left_jacobian(zeta);
+        let j_inv = Sim3::left_jacobian_inv(zeta);
+        let scale = j.max_abs() * j_inv.max_abs();
+        prop_assert!((j * j_inv - Mat7::identity()).max_abs() < 1e-13 * scale);
+        prop_assert!((j_inv * j - Mat7::identity()).max_abs() < 1e-13 * scale);
+    }
+
+    #[test]
+    fn left_jacobian_matches_central_differences(zeta in tangent(0.0..3.0)) {
+        let base = Sim3::exp(zeta).inverse();
+        let numeric = differentiate(|delta| (Sim3::exp(zeta + delta) * base).log());
+        prop_assert!(relative(Sim3::left_jacobian(zeta), numeric) < 1e-7);
+    }
+
+    #[test]
+    fn right_jacobian_matches_central_differences(zeta in tangent(0.0..3.0)) {
+        let base = Sim3::exp(zeta).inverse();
+        let numeric = differentiate(|delta| (base * Sim3::exp(zeta + delta)).log());
+        prop_assert!(relative(Sim3::right_jacobian(zeta), numeric) < 1e-7);
+    }
+
+    #[test]
+    fn left_jacobian_is_the_adjoint_times_the_right_jacobian(zeta in tangent(stress_angle())) {
+        let left = Sim3::left_jacobian(zeta);
+        let right = Sim3::exp(zeta).adjoint() * Sim3::right_jacobian(zeta);
+        prop_assert!(relative(right, left) < 1e-12);
+    }
+
+    #[test]
+    fn left_jacobian_matches_the_ad_power_series(
+        v in any_vector::<3>(2.0),
+        omega in rotation_vector(0.0..2.5),
+        sigma in -1.5..1.5f64,
+    ) {
+        let zeta = join(v, omega, sigma);
+        prop_assert!(relative(Sim3::left_jacobian(zeta), left_jacobian_series(zeta)) < 1e-13);
+    }
+
+    #[test]
+    fn zero_log_scale_jacobians_are_the_se3_ones(
+        v in any_vector::<3>(2.0),
+        omega in rotation_vector(stress_angle()),
+    ) {
+        let (zeta, xi) = (join(v, omega, 0.0), join(v, omega, 0.0).segment::<6>(0));
+        let se3 = Se3::left_jacobian(xi);
+        let sim3 = Sim3::left_jacobian(zeta).block::<6, 6>(0, 0);
+        prop_assert!((sim3 - se3).max_abs() < 1e-13 * se3.max_abs().max(1.0));
+        let se3_inv = Se3::left_jacobian_inv(xi);
+        let sim3_inv = Sim3::left_jacobian_inv(zeta).block::<6, 6>(0, 0);
+        prop_assert!((sim3_inv - se3_inv).max_abs() < 1e-12 * se3_inv.max_abs().max(1.0));
+    }
+}
+
+#[test]
+fn left_jacobian_is_continuous_where_the_halving_count_changes() {
+    let (v, axis) = (Vec3::new(0.7, -1.3, 0.4), Vec3::new(0.48, -0.6, 0.64));
+    for modulus in [0.5, 1.0, 2.0, 4.0, 8.0] {
+        for angle in [0.0f64, 0.3, 0.9, 1.5] {
+            let at =
+                |m: f64| Sim3::left_jacobian(join(v, axis * (m * angle.sin()), m * angle.cos()));
+            let jump = relative(at(modulus * (1.0 - 1e-15)), at(modulus * (1.0 + 1e-15)));
+            assert!(jump < 1e-12, "|z| = {modulus}, arg = {angle}: jump {jump:e}");
+        }
+    }
+}
+
+#[test]
+fn f32_left_jacobian_tracks_f64_over_its_scale_range() {
+    let widen = |m: Matrix<f32, 7, 7>| Mat7::from_fn(|i, j| f64::from(m[i][j]));
+    for sigma in [1e-3f64.ln(), -1.0, -1e-4, 0.0, 1e-4, 0.5, 2.0, 1e3f64.ln()] {
+        for theta in [0.0f64, 1e-3, 0.5, 2.0, 3.0] {
+            let zeta = Vector([0.3, -0.7, 1.1, theta * 0.6, -theta * 0.8, 0.0, sigma]);
+            let narrow = Vector(zeta.0.map(|x| x as f32));
+            let j = Sim3::<f32>::left_jacobian(narrow);
+            let error = relative(widen(j), Sim3::left_jacobian(zeta));
+            assert!(error < 1e-5, "σ = {sigma}, θ = {theta}: relative error {error:e}");
+            let defect =
+                (widen(j * Sim3::<f32>::left_jacobian_inv(narrow)) - Mat7::identity()).max_abs();
+            assert!(defect < 1e-4, "σ = {sigma}, θ = {theta}: J J⁻¹ − I = {defect:e}");
         }
     }
 }

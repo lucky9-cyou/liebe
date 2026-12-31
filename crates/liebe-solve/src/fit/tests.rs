@@ -1,6 +1,6 @@
 //! Every spline factor's analytic Jacobian against central differences on the manifold.
 
-use liebe_core::{LieGroup, Matrix, Se3, Sim3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Matrix, Se3, Sim3, So3, Vec3, Vector};
 
 use super::factors::{
     Accelerometer, Derivative, Gyroscope, Motion, Pose, SplitPose, SplitSmoothness, SplitWindow,
@@ -111,5 +111,45 @@ fn split_factor_jacobians() {
         assert!(max_jacobian_error(&gyro, values, H) < 1e-5, "gyro at u = {u}");
         assert!(max_jacobian_error(&accel, values, H) < 1e-5, "accel at u = {u}");
         assert!(max_jacobian_error(&smooth, values, H) < 1e-5, "smoothness at u = {u}");
+    }
+}
+
+/// Regression: the former central-difference Sim3 path stepped by `∛ε` across the `log` branch
+/// cut, so with an increment at `θ = π − 10⁻⁷` its `J_r⁻¹` was off by `~5·10⁵`. The analytic
+/// Jacobians must hold there, checked with steps far smaller than the distance to `π`.
+#[test]
+fn sim3_jacobians_hold_next_to_a_half_turn_increment() {
+    let theta = core::f64::consts::PI - 1e-7;
+    let axis = Vec3::new(0.48, -0.6, 0.64);
+    let half_turn = |v: Vec3<f64>, sigma: f64| {
+        let mut zeta = Vector::zeros();
+        zeta.set_segment(0, &v);
+        zeta.set_segment(3, &(axis * theta));
+        zeta[6] = sigma;
+        zeta
+    };
+
+    let zeta = half_turn(Vec3::new(0.3, -0.2, 0.5), 0.4);
+    let product = <Sim3<f64> as SplineGroup<7>>::right_jacobian_inv(zeta)
+        * <Sim3<f64> as LieJacobian<7>>::right_jacobian(zeta);
+    let defect = (product - Matrix::identity()).max_abs();
+    assert!(defect < 1e-12, "J_r⁻¹ J_r − I = {defect:e}");
+
+    let base = Sim3::exp(tangent(1, 0.5));
+    let second = base * Sim3::exp(tangent(2, 0.3));
+    let third = second * Sim3::exp(half_turn(Vec3::new(-0.4, 0.1, 0.2), -0.3));
+    let points = [base, second, third, third * Sim3::exp(tangent(3, 0.4))];
+    let u = 0.55;
+    let at = |points| <Sim3<f64> as SplineGroup<7>>::linearize(points, u);
+    let linearization = at(points);
+    let h = 1e-9;
+    for k in 0..4 {
+        let direction = tangent::<7>(10 + k, 1.0);
+        let mut moved = points;
+        moved[k] = moved[k].boxplus(direction * h);
+        let actual = at(moved).pose.boxminus(&linearization.pose) * (1.0 / h);
+        let predicted = linearization.jacobians[k] * direction;
+        let error = (actual - predicted).norm() / predicted.norm().max(1.0);
+        assert!(error < 1e-5, "control point {k}: relative error {error:e}");
     }
 }

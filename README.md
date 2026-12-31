@@ -16,7 +16,7 @@ Status: pre-alpha (milestone M1). APIs will change.
 | Geometry | Planes, lines, points, meet `^`, join `&`, duality, reflections | ✅ |
 | Rigid motion | `Motor`: composition, sandwich on every object, exp/log, Study normalization | ✅ |
 | Rotations | `So3` on unit quaternions: exp/log through π, `J_l`, `J_r` and inverses | ✅ |
-| Similarity | `Sim3`: exp/log for `s ∈ [1e-6, 1e6]`, adjoint, ⊞/⊟ | ✅ |
+| Similarity | `Sim3`: exp/log for `s ∈ [1e-6, 1e6]`, adjoint, ⊞/⊟, `J_l`/`J_r` and inverses | ✅ |
 | Rigid groups | `Se3` on top of `Motor`, with Barfoot's `Q` Jacobians and `ad` | ✅ |
 | Learning | `Rot6D`, `Rot9D` (own 3×3 Jacobi SVD) with analytic VJPs | ✅ |
 | Frames | `Transform<Src, Dst>`, `In<F, X>`, runtime `FrameTree` | ✅ |
