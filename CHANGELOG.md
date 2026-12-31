@@ -122,6 +122,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Scale extreme Lanczos starts before normalization. Regression tests check unit vectors, Ritz values and residuals over the full exponent range.
 - LM tests accepted and undamped step lengths with a scaled norm. Regression cases cover underflow and overflow in both precisions.
 - `linalg::scaled_norm` handles replayable iterators. Velocity IK now scales an entire residual group once, retaining tiny components across tasks and levels.
 - `valid_joint_limits` now rejects `[+∞,+∞]` and `[−∞,−∞]` consistently. Regression tests cover one-sided bounds, fixed joints and failed updates.

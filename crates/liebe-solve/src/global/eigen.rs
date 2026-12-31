@@ -138,6 +138,7 @@ impl Eigenpair {
 /// The smallest eigenpair of the symmetric operator `apply` on `ℝ^dim`, by Lanczos with
 /// full reorthogonalization and explicit restarts from the current Ritz vector.
 ///
+/// Any finite nonzero `start` is normalized before the first operator application.
 /// Each pass uses `basis` vectors at most, with `basis` clamped to `1..=dim`.
 /// The first pass and up to `restarts` further passes stop at
 /// `‖A x − θ x‖ ≤ tolerance · max(1, |θ|)`. The smallest Ritz value is retained.
@@ -157,7 +158,9 @@ pub fn smallest_eigenpair(
 ) -> Eigenpair {
     let dim = start.len();
     let basis = basis.clamp(1, dim);
-    let mut x = normalized(start.to_vec());
+    // The direction is well defined even if ‖start‖ overflows or its square underflows.
+    let scale = binary_scale(start.iter().copied());
+    let mut x = normalized(start.iter().map(|x| x / scale).collect());
     let mut best = Eigenpair { value: f64::INFINITY, vector: x.clone(), residual: f64::INFINITY };
     for _ in 0..=restarts {
         let mut vectors: Vec<Vec<f64>> = vec![x.clone()];

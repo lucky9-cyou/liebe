@@ -380,6 +380,29 @@ fn lanczos_reports_the_value_and_residual_of_the_returned_unit_vector() {
 }
 
 #[test]
+fn lanczos_preserves_the_start_direction_across_extreme_scales() {
+    // The exact unit vector has entries ±½. For diag(−2, −2, 4, 4)
+    // the Rayleigh quotient is 1 and every residual entry has magnitude 3/2.
+    let apply = |x: &[f64]| vec![-2.0 * x[0], -2.0 * x[1], 4.0 * x[2], 4.0 * x[3]];
+    // (1.5 · 2⁻⁵³⁸)² rounds to the least subnormal, losing almost half a unit.
+    for s in [f64::from_bits(1), f64::MIN_POSITIVE, 1.5 * 2.0_f64.powi(-538), f64::MAX] {
+        let pair = smallest_eigenpair(apply, &[s, -s, s, -s], 1, 0, 0.0);
+        assert_eq!(pair.vector(), [0.5, -0.5, 0.5, -0.5], "s = {s:e}");
+        assert_eq!(pair.value(), 1.0, "s = {s:e}");
+        assert_eq!(pair.residual(), 3.0, "s = {s:e}");
+    }
+}
+
+#[test]
+fn lanczos_propagates_undefined_start_directions() {
+    for s in [0.0, f64::INFINITY, f64::NAN] {
+        let pair = smallest_eigenpair(<[f64]>::to_vec, &[s, 0.0], 1, 0, 0.0);
+        assert!(pair.value().is_nan());
+        assert!(pair.residual().is_nan());
+    }
+}
+
+#[test]
 fn lanczos_matches_dense_eigenvalues() {
     for (n, seed) in [(8, 61), (40, 62), (120, 63)] {
         let a = random_symmetric(n, seed);
