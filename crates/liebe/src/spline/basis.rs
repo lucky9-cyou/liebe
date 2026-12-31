@@ -191,5 +191,5 @@ mod tests {
 /// The fixture loader shared with liebe-core's oracle tests.
 #[cfg(test)]
 #[path = "../../../liebe-core/tests/common/oracle.rs"]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "spline tests use only part of the shared geometry oracle")]
 mod oracle;
