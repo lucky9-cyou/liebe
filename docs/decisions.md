@@ -151,6 +151,41 @@ let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k *
   2. 改 `workspace.package.version`，提交 `chore(release): vX.Y.Z`；
   3. 打附注 tag `vX.Y.Z`，tag 信息就用 CHANGELOG 里该版本的小节，然后推送提交和 tag。
 
+## API 决定（2026-12 全库审查）
+
+审查报告提出的取舍，最终定为下面这些，代码以此为准：
+
+**trait 与类型**
+- `Manifold` 下沉到 `liebe-core`，`LieGroup<DOF>: Manifold`，`⊞/⊟` 只有一个来源。
+- 维度保持 `const DOF` 泛型参数（关联常量需要不稳定的 `generic_const_exprs`）。
+- 单位元统一为关联常量 `const IDENTITY`，`fn identity()` 去掉。
+- 群的构造统一为 `new(rotation, translation[, scale])`，另有 `from_rotation`、`from_translation`。参数类型各不相同，顺序写错会编译报错。
+- 不可信输入只走 `try_*` 构造（返回 `Option`），例如 `Sim3::try_new`、`So3::try_from_quaternion`、`Se3::try_from_motor`（使用 `STUDY_TOL`）、`Line::try_from_plucker`。
+- PGA 类型的存储字段私有，通过 `from_array`/`to_array` 访问，存储顺序写在文档里。`Screw` 的字段同样私有。
+- 所有值类型都加 `#[must_use]`；会构造出非法对象的 `Default`（`Motor`、`Point`、`Plane`）去掉。
+- `PartialEq` 比较的是表示，不是几何：`q` 与 `−q` 不相等。需要几何比较时用 `angle_to` / `distance`。
+
+**命名**
+- 转矩阵统一为 `to_matrix()`，并补齐 `from_matrix`。
+- 小伴随叫 `ad`，大伴随作用叫 `transport`。`Motor` 取四元数的方法叫 `quaternion()`。
+- 参数 struct 的字段采用"名词_量"的顺序，例如 `translation_tolerance`。
+- 求解器的根导出带前缀：`LmOptions`、`LmSummary`、`LmTermination`。
+- 报告类型统一提供 `converged()` 方法，误差类型叫 `GoalResidual`，结构错误叫 `StructureError`，并实现 `Error`。
+- `frames` 里不再提供 `Point`、`Vec3` 等别名，统一写 `In<F, X>`，避免和根类型撞名。
+
+**构建方式与 id**
+- 声明式的规格用按值的链式 builder（`IkProblem`、`Goal`）；图结构用 `&mut add_*`（`Problem`、fitter、`Tree`、`FrameTree`）。
+- `JointId`、`FrameId` 都是不透明的 newtype，通过 `index()` 取下标。`Tree::add` 改为返回 `Result`。
+
+**去重**
+- `series` 对 `Lanes` 泛型，batch 复用同一份系数和四元数公式。
+- 数值差分 Jacobian 只保留一个公开实现。
+- `liebe-solve` 只依赖 `liebe`。
+- Python 批处理走 `liebe_core::batch`。
+- 删除 `tools/`（CI 校验的生成器是 `proofs/gen/pga.py`）。
+
+**Python 输入策略**：与 Rust 类型保持一致。`so3` 会归一化，`sim3` 拒绝非法尺度，`pga` 的 motor 按原样使用。
+
 ## 提交规范
 
 采用 [Conventional Commits 1.0](https://www.conventionalcommits.org/)：
