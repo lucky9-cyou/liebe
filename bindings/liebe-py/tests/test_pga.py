@@ -277,3 +277,12 @@ def test_pga_element_widths_are_not_broadcast_dimensions():
         pga.plane([1], 3)
     with pytest.raises(ValueError, match=r"\.\.\., 3"):
         pga.line([1, 2, 3], [0])
+
+
+def test_line_validation_uses_precision_before_promotion():
+    # A residual of ε32 lies below √ε32 and above √ε64.
+    line = np.array([1, 0, 0, np.finfo(np.float32).eps, 1, 0], dtype=np.float32)
+    motor = np.eye(8)[0]
+    np.testing.assert_array_equal(pga.act_line(motor, line), line)
+    with pytest.raises(ValueError, match="Plücker"):
+        pga.act_line(motor, line.astype(np.float64))

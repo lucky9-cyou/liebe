@@ -18,8 +18,8 @@
 mod batch;
 
 use batch::{
-    Floats, MAT3, MAT4, MAT6, MOTOR, PGA4, PGA6, QUAT, SE3, SIM3, VEC3, VEC6, VEC7, binary,
-    columns, dispatch, unary,
+    Floats, InputResult, MAT3, MAT4, MAT6, MOTOR, PGA4, PGA6, QUAT, SE3, SIM3, VEC3, VEC6, VEC7,
+    binary, columns, dispatch, unary,
 };
 use liebe_core::batch::{BatchScalar, MotorBatch, So3Batch, Vec3Batch};
 use liebe_core::pga::{Bivector, Line, Motor, Plane, Point, Reflect};
@@ -48,16 +48,16 @@ macro_rules! kernels {
         }
     };
     (@call ($x:ident) ($tail:expr, $out:expr) batch |$a:pat_param| $body:expr) => {
-        dispatch!($x => columns([(&$x, $tail)], $out, |[$a]| $body))
+        dispatch!($x => columns([(&$x, $tail)], $out, |[$a]| Ok($body)))
     };
     (@call ($x:ident, $y:ident) ($xt:expr, $yt:expr, $out:expr) batch |$a:pat_param, $b:pat_param| $body:expr) => {
-        dispatch!($x, $y => columns([(&$x, $xt), (&$y, $yt)], $out, |[$a, $b]| $body))
+        dispatch!($x, $y => columns([(&$x, $xt), (&$y, $yt)], $out, |[$a, $b]| Ok($body)))
     };
     (@call ($x:ident) ($tail:expr, $out:expr) |$a:pat_param| $body:expr) => {
-        dispatch!($x => unary(&$x, ($tail, $out), |$a| $body))
+        dispatch!($x => unary(&$x, ($tail, $out), |$a| Ok($body)))
     };
     (@call ($x:ident, $y:ident) ($xt:expr, $yt:expr, $out:expr) |$a:pat_param, $b:pat_param| $body:expr) => {
-        dispatch!($x, $y => binary(&$x, &$y, ($xt, $yt, $out), |$a, $b| $body))
+        dispatch!($x, $y => binary(&$x, &$y, ($xt, $yt, $out), |$a, $b| Ok($body)))
     };
 }
 
@@ -65,25 +65,25 @@ kernels! {
     /// `[..., 3]` rotation vectors `ω` → `[..., 4]` quaternions `exp(ω)`.
     fn so3_exp(omega): (VEC3, QUAT) => batch |w| So3Batch::exp(&Vec3Batch::from_aos(w)).to_aos();
     /// `[..., 4]` quaternions → `[..., 3]` rotation vectors, angle in `[0, π]`.
-    fn so3_log(q): (QUAT, VEC3) => batch |q| so3_batch(q).log().to_aos();
+    fn so3_log(q): (QUAT, VEC3) => batch |q| so3_batch(q)?.log().to_aos();
     /// Hamilton product `a · b` of `[..., 4]` quaternions.
     fn so3_compose(a, b): (QUAT, QUAT, QUAT) => batch |a, b| {
-        let mut rotations = so3_batch(a);
-        rotations *= &so3_batch(b);
+        let mut rotations = so3_batch(a)?;
+        rotations *= &so3_batch(b)?;
         rotations.to_aos()
     };
     /// Inverse (conjugate) of `[..., 4]` quaternions.
-    fn so3_inverse(q): (QUAT, QUAT) => batch |q| so3_batch(q).inverse().to_aos();
+    fn so3_inverse(q): (QUAT, QUAT) => batch |q| so3_batch(q)?.inverse().to_aos();
     /// Rotates `[..., 3]` vectors by `[..., 4]` quaternions.
     fn so3_act(q, v): (QUAT, VEC3, VEC3) => batch |q, v| {
         let mut vectors = Vec3Batch::from_aos(v);
-        vectors.rotate_each(&so3_batch(q));
+        vectors.rotate_each(&so3_batch(q)?);
         vectors.to_aos()
     };
     /// `[..., 3, 3]` rotation matrices → `[..., 4]` quaternions (Shepperd).
     fn so3_from_matrix(r): (MAT3, QUAT) => |r| So3::from_matrix(&mat3(r)).quaternion();
     /// `[..., 4]` quaternions → `[..., 3, 3]` rotation matrices.
-    fn so3_to_matrix(q): (QUAT, MAT3) => |q| flat(so3(q).to_matrix());
+    fn so3_to_matrix(q): (QUAT, MAT3) => |q| flat(so3(q)?.to_matrix());
     /// Left Jacobian `J_l(ω)`, `[..., 3]` → `[..., 3, 3]`.
     fn so3_left_jacobian(omega): (VEC3, MAT3) => |w| flat(So3::left_jacobian(Vector(w)));
     /// Inverse left Jacobian `J_l⁻¹(ω)`, `[..., 3]` → `[..., 3, 3]`.
@@ -96,28 +96,30 @@ kernels! {
     /// `[..., 6]` twists `[v; ω]` → `[..., 7]` rigid motions.
     fn se3_exp(xi): (VEC6, SE3) => |xi| from_se3(Se3::exp(Vector(xi)));
     /// `[..., 7]` rigid motions → `[..., 6]` twists `[v; ω]`, rotation angle in `[0, π]`.
-    fn se3_log(g): (SE3, VEC6) => |g| se3(g).log().0;
+    fn se3_log(g): (SE3, VEC6) => |g| se3(g)?.log().0;
     /// Composition `a · b` of `[..., 7]` rigid motions.
-    fn se3_compose(a, b): (SE3, SE3, SE3) => |a, b| from_se3(se3(a) * se3(b));
+    fn se3_compose(a, b): (SE3, SE3, SE3) => |a, b| from_se3(se3(a)? * se3(b)?);
     /// Inverse of `[..., 7]` rigid motions.
-    fn se3_inverse(g): (SE3, SE3) => |g| from_se3(se3(g).inverse());
+    fn se3_inverse(g): (SE3, SE3) => |g| from_se3(se3(g)?.inverse());
     /// Applies `[..., 7]` rigid motions to `[..., 3]` points: `p ↦ Rp + t`.
     fn se3_act(g, p): (SE3, VEC3, VEC3) => batch |g, p| {
-        let motors: MotorBatch<_> = g.as_chunks::<7>().0.iter().map(|&row| se3(row).motor()).collect();
+        let motors = g.as_chunks::<7>().0.iter()
+            .map(|&row| se3(row).map(|motion| motion.motor()))
+            .collect::<InputResult<MotorBatch<_>>>()?;
         let mut points = Vec3Batch::from_aos(p);
         points.transform_each(&motors);
         points.to_aos()
     };
     /// `[..., 7]` rigid motions → `[..., 4, 4]` homogeneous matrices `[[R, t], [0, 1]]`.
-    fn se3_to_matrix(g): (SE3, MAT4) => |g| flat4(se3(g).to_matrix());
+    fn se3_to_matrix(g): (SE3, MAT4) => |g| flat4(se3(g)?.to_matrix());
     /// `[..., 4, 4]` homogeneous matrices → `[..., 7]` rigid motions (the rotation block via Shepperd).
     fn se3_from_matrix(m): (MAT4, SE3) => |m| from_se3(Se3::from_matrix(&mat4(m)));
     /// `[..., 7]` rigid motions → `[..., 8]` unit motors.
-    fn se3_to_motor(g): (SE3, MOTOR) => |g| se3(g).motor().to_array();
+    fn se3_to_motor(g): (SE3, MOTOR) => |g| se3(g)?.motor().to_array();
     /// `[..., 8]` motors → `[..., 7]` rigid motions, after the Study projection.
     fn se3_from_motor(m): (MOTOR, SE3) => |m| from_se3(Se3::from_motor(Motor::from_array(m)));
     /// Adjoint `Ad_g = [[R, [t]×R], [0, R]]` on `[v; ω]`, `[..., 7]` → `[..., 6, 6]`.
-    fn se3_adjoint(g): (SE3, MAT6) => |g| flat6(se3(g).adjoint());
+    fn se3_adjoint(g): (SE3, MAT6) => |g| flat6(se3(g)?.adjoint());
     /// Left Jacobian `J_l(ξ)`, `[..., 6]` → `[..., 6, 6]`.
     fn se3_left_jacobian(xi): (VEC6, MAT6) => |xi| flat6(Se3::left_jacobian(Vector(xi)));
     /// Inverse left Jacobian `J_l⁻¹(ξ)`, `[..., 6]` → `[..., 6, 6]`.
@@ -130,15 +132,15 @@ kernels! {
     /// `[..., 7]` tangents `[v; ω; σ]` → `[..., 8]` similarities.
     fn sim3_exp(zeta): (VEC7, SIM3) => |z| from_sim3(Sim3::exp(Vector(z)));
     /// `[..., 8]` similarities → `[..., 7]` tangents `[v; ω; σ]`.
-    fn sim3_log(g): (SIM3, VEC7) => |g| sim3(g).log().0;
+    fn sim3_log(g): (SIM3, VEC7) => |g| sim3(g)?.log().0;
     /// Composition `a · b` of `[..., 8]` similarities.
-    fn sim3_compose(a, b): (SIM3, SIM3, SIM3) => |a, b| from_sim3(sim3(a) * sim3(b));
+    fn sim3_compose(a, b): (SIM3, SIM3, SIM3) => |a, b| from_sim3(sim3(a)? * sim3(b)?);
     /// Inverse of `[..., 8]` similarities.
-    fn sim3_inverse(g): (SIM3, SIM3) => |g| from_sim3(sim3(g).inverse());
+    fn sim3_inverse(g): (SIM3, SIM3) => |g| from_sim3(sim3(g)?.inverse());
     /// Applies `[..., 8]` similarities to `[..., 3]` points: `p ↦ sRp + t`.
-    fn sim3_act(g, p): (SIM3, VEC3, VEC3) => |g, p| (sim3(g) * Vector(p)).0;
+    fn sim3_act(g, p): (SIM3, VEC3, VEC3) => |g, p| (sim3(g)? * Vector(p)).0;
     /// `[..., 8]` similarities → `[..., 4, 4]` homogeneous matrices `[[sR, t], [0, 1]]`.
-    fn sim3_to_matrix(g): (SIM3, MAT4) => |g| flat4(sim3(g).to_matrix());
+    fn sim3_to_matrix(g): (SIM3, MAT4) => |g| flat4(sim3(g)?.to_matrix());
 
     /// Gram–Schmidt `[..., 6]` → `[..., 3, 3]` rotation matrices.
     fn rot6d_to_matrix(a): (VEC6, MAT3) => |a| flat(Rot6D(Vector(a)).to_matrix());
@@ -167,7 +169,7 @@ kernels! {
     fn pga_log(m): (MOTOR, PGA6) => |m| Motor::from_array(m).log().twist().0;
     /// The motor of `p ↦ R(q) p + t` from `[..., 4]` quaternions and `[..., 3]` translations.
     fn pga_motor_new(q, t): (QUAT, VEC3, MOTOR) => |q, t| {
-        Motor::new(so3(q), Vector(t)).to_array()
+        Motor::new(so3(q)?, Vector(t)).to_array()
     };
     /// The rotation quaternions `[..., 4]` of motors.
     fn pga_rotation(m): (MOTOR, QUAT) => |m| Motor::from_array(m).quaternion();
@@ -183,7 +185,7 @@ kernels! {
     };
     /// The sandwich `M L M̃` on `[..., 6]` lines.
     fn pga_act_line(m, l): (MOTOR, PGA6, PGA6) => |m, l| {
-        (Motor::from_array(m) * line(l)).to_array()
+        (Motor::from_array(m) * line(l)?).to_array()
     };
     /// Meet `P ∧ Q` of `[..., 4]` planes: their `[..., 6]` line of intersection.
     fn pga_meet_planes(p, q): (PGA4, PGA4, PGA6) => |p, q| {
@@ -191,7 +193,7 @@ kernels! {
     };
     /// Meet `P ∧ L` of planes and lines: the `[..., 4]` point of intersection.
     fn pga_meet_plane_line(p, l): (PGA4, PGA6, PGA4) => |p, l| {
-        (Plane::from_array(p) ^ line(l)).to_array()
+        (Plane::from_array(p) ^ line(l)?).to_array()
     };
     /// Join `X ∨ Y` of `[..., 4]` points: the `[..., 6]` line from `X` to `Y`.
     fn pga_join_points(x, y): (PGA4, PGA4, PGA6) => |x, y| {
@@ -199,7 +201,7 @@ kernels! {
     };
     /// Join `X ∨ L` of points and lines: the `[..., 4]` plane containing both.
     fn pga_join_point_line(x, l): (PGA4, PGA6, PGA4) => |x, l| {
-        (Point::from_array(x) & line(l)).to_array()
+        (Point::from_array(x) & line(l)?).to_array()
     };
     /// Reflection of `[..., 4]` points in planes; the weight comes out as `−w`.
     fn pga_reflect_point(p, x): (PGA4, PGA4, PGA4) => |p, x| {
@@ -211,7 +213,7 @@ kernels! {
     };
     /// Reflection of `[..., 6]` lines in planes.
     fn pga_reflect_line(p, l): (PGA4, PGA6, PGA6) => |p, l| {
-        Plane::from_array(p).reflect(line(l)).to_array()
+        Plane::from_array(p).reflect(line(l)?).to_array()
     };
 }
 
@@ -222,23 +224,25 @@ fn _liebe(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Normalize each row with the same contract as the scalar kernels.
-fn so3_batch<S: BatchScalar>(rows: &[S]) -> So3Batch<S> {
+fn so3_batch<S: BatchScalar>(rows: &[S]) -> InputResult<So3Batch<S>> {
     rows.as_chunks::<4>().0.iter().copied().map(so3).collect()
 }
 
-/// A finite nonzero quaternion as a rotation. Invalid rows propagate NaN.
+/// A finite, nonzero quaternion as a rotation.
 #[inline]
-fn so3<S: Scalar>(q: [S; 4]) -> So3<S> {
-    match So3::try_from_quaternion(q) {
-        Some(rotation) => rotation,
-        None => So3::exp(Vector([S::lit(f64::NAN); 3])),
-    }
+fn so3<S: Scalar>(q: [S; 4]) -> InputResult<So3<S>> {
+    So3::try_from_quaternion(q).ok_or("quaternion must be finite and nonzero")
 }
 
 /// `[w, x, y, z, tx, ty, tz]` as a rigid motion; the quaternion is normalized.
-#[inline(always)]
-fn se3<S: Scalar>([w, x, y, z, tx, ty, tz]: [S; 7]) -> Se3<S> {
-    Se3::new(so3([w, x, y, z]), Vector([tx, ty, tz]))
+#[inline]
+fn se3<S: Scalar>([w, x, y, z, tx, ty, tz]: [S; 7]) -> InputResult<Se3<S>> {
+    let rotation = so3([w, x, y, z])?;
+    let t = [tx, ty, tz];
+    if !t.into_iter().all(S::is_finite) {
+        return Err("translation must be finite");
+    }
+    Ok(Se3::new(rotation, Vector(t)))
 }
 
 /// A rigid motion as `[w, x, y, z, tx, ty, tz]`.
@@ -251,8 +255,9 @@ fn from_se3<S: Scalar>(g: Se3<S>) -> [S; 7] {
 
 /// `[w, x, y, z, tx, ty, tz, s]` as a similarity.
 #[inline(always)]
-fn sim3<S: Scalar>([w, x, y, z, tx, ty, tz, s]: [S; 8]) -> Sim3<S> {
-    Sim3::new(so3([w, x, y, z]), Vector([tx, ty, tz]), s)
+fn sim3<S: Scalar>([w, x, y, z, tx, ty, tz, s]: [S; 8]) -> InputResult<Sim3<S>> {
+    Sim3::try_new(so3([w, x, y, z])?, Vector([tx, ty, tz]), s)
+        .ok_or("similarity requires a finite translation and a positive finite scale")
 }
 
 /// A similarity as `[w, x, y, z, tx, ty, tz, s]`.
@@ -263,14 +268,12 @@ const fn from_sim3<S: Scalar>(g: Sim3<S>) -> [S; 8] {
     [w, x, y, z, tx, ty, tz, g.scale()]
 }
 
-/// A line checked by Python. The slack here avoids rounding its dot product a second time
-/// at Python's threshold. Invalid inputs must still propagate as NaN.
-#[inline(always)]
-fn line<S: Scalar>(coordinates: [S; 6]) -> Line<S> {
-    Line::try_from_array(coordinates, S::TWO).unwrap_or_else(|| {
-        let direction = Bivector::from_array(coordinates).euclidean();
-        Line::through(direction * S::lit(f64::NAN), direction)
-    })
+/// Python checks incidence before dtype promotion, so a valid f32 line can arrive as f64.
+/// Allow for rounding at the input precision when rechecking the promoted coordinates.
+#[inline]
+fn line<S: Scalar>(coordinates: [S; 6]) -> InputResult<Line<S>> {
+    let tolerance = S::TWO * S::lit(f64::from(f32::EPSILON)).sqrt();
+    Line::try_from_array(coordinates, tolerance).ok_or("invalid Plücker coordinates")
 }
 
 /// A row-major block as a matrix.

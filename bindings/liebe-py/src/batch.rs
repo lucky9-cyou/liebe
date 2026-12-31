@@ -12,6 +12,9 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
+/// Keep validation independent of Python while the GIL is released.
+pub type InputResult<T> = Result<T, &'static str>;
+
 /// Batches with at least this many elements are split across threads.
 const PARALLEL_THRESHOLD: usize = 4096;
 
@@ -81,7 +84,7 @@ pub(crate) use dispatch;
 pub fn columns<'py, S: Element + Send + Sync, const N: usize>(
     inputs: [(&PyReadonlyArrayDyn<'py, S>, Tail); N],
     out_tail: Tail,
-    kernel: impl Fn([&[S]; N]) -> Vec<S> + Send + Sync,
+    kernel: impl Fn([&[S]; N]) -> InputResult<Vec<S>> + Send + Sync,
 ) -> PyResult<Bound<'py, PyArrayDyn<S>>> {
     let (first, tail) = inputs[0];
     let batch = batch_shape(first, tail)?;
@@ -100,23 +103,24 @@ pub fn columns<'py, S: Element + Send + Sync, const N: usize>(
             return kernel(slices);
         }
         const CHUNK: usize = PARALLEL_THRESHOLD / 2;
-        (0..len)
+        let chunks = (0..len)
             .into_par_iter()
             .step_by(CHUNK)
-            .flat_map_iter(|start| {
+            .map(|start| {
                 let end = (start + CHUNK).min(len);
                 kernel(core::array::from_fn(|i| &slices[i][start * widths[i]..end * widths[i]]))
             })
-            .collect()
+            .collect::<InputResult<Vec<_>>>()?;
+        Ok(chunks.into_iter().flatten().collect())
     });
-    into_array(first.py(), out, &batch, out_tail)
+    into_array(first.py(), out.map_err(PyValueError::new_err)?, &batch, out_tail)
 }
 
 /// Maps `f` over every `[S; N]` element of `x`, which has shape `[..., *tail]`.
 pub fn unary<'py, S, const N: usize, const M: usize>(
     x: &PyReadonlyArrayDyn<'py, S>,
     (tail, out_tail): (Tail, Tail),
-    f: impl Fn([S; N]) -> [S; M] + Send + Sync,
+    f: impl Fn([S; N]) -> InputResult<[S; M]> + Send + Sync,
 ) -> PyResult<Bound<'py, PyArrayDyn<S>>>
 where
     S: Element + Copy + Send + Sync,
@@ -124,7 +128,7 @@ where
     let batch = batch_shape(x, tail)?;
     let xs = blocks::<S, N>(x)?;
     let out = x.py().detach(|| tabulate(xs.len(), |i| f(xs[i])));
-    into_array(x.py(), out, &batch, out_tail)
+    into_array(x.py(), out.map_err(PyValueError::new_err)?, &batch, out_tail)
 }
 
 /// Maps `f` over paired elements of `x` (`[..., *tails.0]`) and `y` (`[..., *tails.1]`).
@@ -132,7 +136,7 @@ pub fn binary<'py, S, const N: usize, const K: usize, const M: usize>(
     x: &PyReadonlyArrayDyn<'py, S>,
     y: &PyReadonlyArrayDyn<'py, S>,
     (x_tail, y_tail, out_tail): (Tail, Tail, Tail),
-    f: impl Fn([S; N], [S; K]) -> [S; M] + Send + Sync,
+    f: impl Fn([S; N], [S; K]) -> InputResult<[S; M]> + Send + Sync,
 ) -> PyResult<Bound<'py, PyArrayDyn<S>>>
 where
     S: Element + Copy + Send + Sync,
@@ -141,20 +145,20 @@ where
     check_batch(x, &batch, y, y_tail)?;
     let (xs, ys) = (blocks::<S, N>(x)?, blocks::<S, K>(y)?);
     let out = x.py().detach(|| tabulate(xs.len(), |i| f(xs[i], ys[i])));
-    into_array(x.py(), out, &batch, out_tail)
+    into_array(x.py(), out.map_err(PyValueError::new_err)?, &batch, out_tail)
 }
 
 /// `[f(0), f(1), …, f(len − 1)]` flattened, in parallel once the batch pays for it.
 fn tabulate<S: Send, const M: usize>(
     len: usize,
-    f: impl Fn(usize) -> [S; M] + Send + Sync,
-) -> Vec<S> {
-    let out: Vec<[S; M]> = if len >= PARALLEL_THRESHOLD {
+    f: impl Fn(usize) -> InputResult<[S; M]> + Send + Sync,
+) -> InputResult<Vec<S>> {
+    let out: InputResult<Vec<[S; M]>> = if len >= PARALLEL_THRESHOLD {
         (0..len).into_par_iter().map(f).collect()
     } else {
         (0..len).map(f).collect()
     };
-    out.into_flattened()
+    out.map(Vec::into_flattened)
 }
 
 /// The leading dims of `x` once `tail` is stripped.

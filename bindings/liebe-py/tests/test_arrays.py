@@ -40,7 +40,7 @@ def test_empty_batches(rng):
     ],
 )
 def test_dtype_promotion(rng, args, expected):
-    q = unit_quaternions(rng, 4).astype(args[0])
+    q = np.eye(4, dtype=args[0])
     v = rng.normal(size=(4, 3)).astype(args[1])
     assert so3.act(q, v).dtype == expected
 
@@ -221,7 +221,32 @@ def test_extreme_quaternions_normalize_in_all_representations(dtype):
         np.testing.assert_array_equal(act(scaled), act(q))
 
 
-def test_invalid_quaternions_propagate_nan():
-    q = np.array([[0, 0, 0, 0], [1, np.inf, 0, 0], [np.nan, 0, 0, 0]])
-    assert np.isnan(so3.log(q)).all()
-    assert np.isnan(so3.to_matrix(q)).all()
+@pytest.mark.parametrize("n", [1, 4099])
+@pytest.mark.parametrize("q", [[0, 0, 0, 0], [1, np.inf, 0, 0], [np.nan, 0, 0, 0]])
+def test_invalid_quaternions_reject_the_batch(n, q):
+    rotations = np.tile([1.0, 0, 0, 0], (n, 1))
+    rotations[-1] = q
+    p = [1, 2, 3]
+    for kernel in (
+        so3.log,
+        so3.to_matrix,
+        lambda r: so3.compose(rotations[:1], r),
+        lambda r: se3.act(se3.new(r, p), p),
+        lambda r: sim3.to_matrix(sim3.new(r, p, 1)),
+        lambda r: pga.motor_new(r, p),
+    ):
+        with pytest.raises(ValueError, match="quaternion"):
+            kernel(rotations)
+
+
+def test_native_constructors_return_python_errors():
+    q = [1, 0, 0, 0]
+    translation = [0, np.inf, 0]
+    with pytest.raises(ValueError, match="translation"):
+        _liebe.se3_inverse(np.array(q + translation))
+    with pytest.raises(ValueError, match="translation"):
+        _liebe.sim3_inverse(np.array(q + translation + [1]))
+    with pytest.raises(ValueError, match="scale"):
+        _liebe.sim3_inverse(np.eye(8)[0])
+    with pytest.raises(ValueError, match="Plücker"):
+        _liebe.pga_act_line(np.eye(8)[0], np.ones(6))

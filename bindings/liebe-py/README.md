@@ -20,7 +20,9 @@ assert np.allclose(moved[1, 0], [1, 3, 3])
 motors = pga.motor_new(q, t)
 homogeneous = pga.act_point(motors[:, None], pga.point(points))
 assert np.allclose(pga.xyz(homogeneous), moved)
-assert np.allclose(sim3.act(sim3.new(q, t, 2)[:, None], points), 2 * moved - t)
+similarities = sim3.new(q, t, 2)
+assert np.allclose(sim3.act(similarities[:, None], points), 2 * moved - t)
+assert np.allclose(sim3.to_matrix(similarities)[:, :3, :3], 2 * so3.to_matrix(q))
 features = rot.rot6d_from_matrix(so3.to_matrix(q))
 assert np.allclose(rot.rot6d_to_matrix(features), so3.to_matrix(q))
 ```
@@ -63,6 +65,12 @@ results back to the input device.
 | PGA motor | `[..., 8]` | `[s, e23, e31, e12, e0123, e01, e02, e03]`, used as given (see `pga.normalize`) |
 | Twist | `[..., 6]` | `[v; ω]`; `se3.exp` and `pga.exp` give the motion of `exp([ξ]^)` |
 | `se3` Jacobian, adjoint | `[..., 6, 6]` | row-major on `[v; ω]`, right perturbation |
+
+`se3.new` and `sim3.new` pack the supplied components. Kernels normalize finite
+nonzero quaternions when computing rotations, even at `np.finfo(dtype).max` or
+`np.finfo(dtype).smallest_subnormal`. A zero or nonfinite quaternion in any
+row raises `ValueError` for the batch. Invalid trailing shapes and nonpositive
+or nonfinite similarity scales also raise `ValueError`.
 
 NumPy kernels broadcast leading dimensions and compute in `float32` when every input
 is `float32`, otherwise in `float64`. The wrappers copy strided or unaligned arrays
