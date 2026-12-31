@@ -10,7 +10,8 @@
 use liebe::Scalar;
 
 use crate::linear::{
-    Block, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite, check_pivot,
+    Block, Factorization, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite,
+    ReusableLinearSolver, check_pivot, rhs_columns, solve_once,
 };
 use crate::pattern::Pattern;
 
@@ -147,14 +148,14 @@ impl<S: Scalar> NormalMatrix<S> for SparseSymmetric<S> {
 /// Sparse up-looking `L D Lᵀ` (Davis' LDL) in the natural variable order.
 ///
 /// The elimination tree and the column counts of `L` are computed once, in
-/// [`allocate`](LinearSolver::allocate); each solve only refactorizes the
-/// values. Without a fill-reducing ordering the fill depends on the order in
-/// which variables were added — chains and grids added row by row stay banded.
-/// For general graphs enable the `faer` feature and use
-/// `FaerCholesky` (feature `faer`), which orders by approximate minimum
-/// degree.
+/// [`allocate`](LinearSolver::allocate). Use [`ReusableLinearSolver::factorize`]
+/// to reuse the numeric factors too. The variable order determines the fill.
+/// Chains and grids added row by row stay banded. For general graphs, enable
+/// the `faer` feature and use `FaerCholesky` for approximate minimum degree
+/// ordering.
 #[derive(Clone, Debug, Default)]
 pub struct SparseLdlt<S> {
+    pattern: Option<Pattern>,
     /// Elimination-tree parent of each column, `None` at a root.
     parent: Vec<Option<usize>>,
     /// Column pointers of `L` (strictly lower part).
@@ -175,6 +176,7 @@ impl<S: Scalar> SparseLdlt<S> {
     /// A solver with empty workspace.
     pub const fn new() -> Self {
         Self {
+            pattern: None,
             parent: Vec::new(),
             l_ptr: Vec::new(),
             l_idx: Vec::new(),
@@ -230,10 +232,19 @@ impl<S: Scalar> SparseLdlt<S> {
         self.filled = vec![0; n];
         self.count.symbolic += 1;
     }
+}
 
-    /// Factorizes `H + diag(d) = L D Lᵀ`, one row of `L` at a time.
-    fn factorize(&mut self, a: &SparseSymmetric<S>, d: &[S]) -> Result<(), NotPositiveDefinite> {
+impl<S: Scalar> ReusableLinearSolver<S> for SparseLdlt<S> {
+    type Factor<'a> = SparseFactors<'a, S>;
+
+    fn factorize<'a>(
+        &'a mut self,
+        a: &SparseSymmetric<S>,
+        d: &[S],
+    ) -> Result<Self::Factor<'a>, NotPositiveDefinite> {
         let n = a.dim();
+        assert_eq!(d.len(), n);
+        assert_eq!(self.pattern.as_ref(), Some(a.pattern()), "matrix pattern mismatch");
         self.count.numeric += 1;
         self.filled.fill(0);
         self.mark.fill(usize::MAX);
@@ -283,7 +294,7 @@ impl<S: Scalar> SparseLdlt<S> {
             }
             self.pivots[k] = pivot;
         }
-        Ok(())
+        Ok(SparseFactors(self))
     }
 }
 
@@ -297,6 +308,7 @@ impl<S: Scalar> LinearSolver<S> for SparseLdlt<S> {
     fn allocate(&mut self, pattern: &Pattern) -> SparseSymmetric<S> {
         let h = SparseSymmetric::new(pattern);
         self.analyze(&h);
+        self.pattern = Some(pattern.clone());
         h
     }
 
@@ -307,11 +319,30 @@ impl<S: Scalar> LinearSolver<S> for SparseLdlt<S> {
         b: &[S],
         x: &mut [S],
     ) -> Result<(), NotPositiveDefinite> {
-        debug_assert_eq!(h.dim(), self.pivots.len(), "solve with a matrix from another allocate");
-        self.factorize(h, d)?;
+        solve_once(self, h, d, b, x)
+    }
+}
+
+/// The `L D Lᵀ` factors of a sparse matrix.
+#[must_use]
+pub struct SparseFactors<'a, S>(&'a SparseLdlt<S>);
+
+impl<S: Scalar> Factorization<S> for SparseFactors<'_, S> {
+    fn dim(&self) -> usize {
+        self.0.pivots.len()
+    }
+
+    fn solve_in_place(&mut self, x: &mut [S]) {
+        for column in rhs_columns(x, self.dim()) {
+            self.0.solve_column(column);
+        }
+    }
+}
+
+impl<S: Scalar> SparseLdlt<S> {
+    fn solve_column(&self, x: &mut [S]) {
         // L y = b, D z = y, Lᵀ x = z, with L stored by columns.
-        x.copy_from_slice(b);
-        for j in 0..h.dim() {
+        for j in 0..x.len() {
             let xj = x[j];
             for p in self.l_ptr[j]..self.l_ptr[j + 1] {
                 x[self.l_idx[p]] -= self.l_val[p] * xj;
@@ -320,13 +351,12 @@ impl<S: Scalar> LinearSolver<S> for SparseLdlt<S> {
         for (xj, &pivot) in x.iter_mut().zip(&self.pivots) {
             *xj /= pivot;
         }
-        for j in (0..h.dim()).rev() {
+        for j in (0..x.len()).rev() {
             let mut xj = x[j];
             for p in self.l_ptr[j]..self.l_ptr[j + 1] {
                 xj -= self.l_val[p] * x[self.l_idx[p]];
             }
             x[j] = xj;
         }
-        Ok(())
     }
 }

@@ -1,28 +1,32 @@
 //! Sparse Cholesky through [`faer`], with an approximate-minimum-degree ordering.
 //!
 //! The ordering and the symbolic factorization (elimination tree, supernodes)
-//! are computed once in [`allocate`](LinearSolver::allocate); every solve
-//! refactorizes the values only. `LLᵀ` rather than `LDLᵀ` is used on purpose: it
-//! fails on a non-positive pivot, which tells Levenberg–Marquardt to raise λ.
+//! are computed once in [`allocate`](LinearSolver::allocate). A call to
+//! [`ReusableLinearSolver::factorize`] then computes the numeric factors.
+//! A non-positive pivot in `LLᵀ` tells Levenberg–Marquardt to raise λ.
 //!
-//! The pivot test is looser than in [`DenseLdlt`](crate::DenseLdlt) and
-//! [`SparseLdlt`](crate::SparseLdlt), which also reject pivots `≤ nε|aᵢᵢ|`:
-//! faer rejects only `≤ 0`. On a nearly singular `H` faer may therefore return a
-//! huge step where the `LDLᵀ` backends fail; LM rejects that step through its gain
-//! ratio and raises λ either way, and `tests/backends.rs` checks that all three
-//! backends reach the same termination, including on a gauge-singular `H`.
+//! All backends reject non-finite diagonal entries. For finite entries,
+//! [`DenseLdlt`](crate::DenseLdlt) and [`SparseLdlt`](crate::SparseLdlt) reject
+//! pivots `≤ nε|aᵢᵢ|`, while faer accepts any positive pivot. A nearly singular
+//! `H` can therefore give a huge step. LM rejects it through the gain ratio and
+//! raises λ. The three backends agree on termination in `tests/backends.rs`,
+//! including for a gauge-singular `H`.
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
 use faer::sparse::linalg::cholesky::{
-    CholeskySymbolicParams, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+    CholeskySymbolicParams, LltRef, SymbolicCholesky, SymmetricOrdering,
+    factorize_symbolic_cholesky,
 };
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMatRef};
 use faer::traits::RealField;
 use faer::{Conj, MatMut, Par, Side};
 use liebe::Scalar;
 
-use crate::linear::{Factorizations, LinearSolver, NotPositiveDefinite};
+use crate::linear::{
+    Factorization, Factorizations, LinearSolver, NotPositiveDefinite, ReusableLinearSolver,
+    rhs_columns, solve_once,
+};
 use crate::pattern::Pattern;
 use crate::sparse::SparseSymmetric;
 
@@ -34,6 +38,7 @@ pub struct FaerCholesky<S> {
 }
 
 struct Analysis<S> {
+    pattern: Pattern,
     symbolic: SymbolicCholesky<usize>,
     /// Values of `L`, in the layout `symbolic` dictates.
     factor: Vec<S>,
@@ -91,6 +96,7 @@ impl<S: Scalar + RealField> LinearSolver<S> for FaerCholesky<S> {
             symbolic.solve_in_place_scratch::<S>(1, Par::Seq),
         );
         self.analysis = Some(Analysis {
+            pattern: pattern.clone(),
             factor: vec![S::ZERO; symbolic.len_val()],
             shifted: vec![S::ZERO; h.nnz()],
             workspace: MemBuffer::new(scratch),
@@ -107,13 +113,32 @@ impl<S: Scalar + RealField> LinearSolver<S> for FaerCholesky<S> {
         b: &[S],
         x: &mut [S],
     ) -> Result<(), NotPositiveDefinite> {
-        let a = self.analysis.as_mut().expect("solve before allocate");
+        solve_once(self, h, d, b, x)
+    }
+}
+
+impl<S: Scalar + RealField> ReusableLinearSolver<S> for FaerCholesky<S> {
+    type Factor<'a> = FaerFactors<'a, S>;
+
+    fn factorize<'a>(
+        &'a mut self,
+        h: &SparseSymmetric<S>,
+        d: &[S],
+    ) -> Result<Self::Factor<'a>, NotPositiveDefinite> {
+        let a = self.analysis.as_mut().expect("factorize before allocate");
+        assert_eq!(d.len(), h.dim());
+        assert_eq!(&a.pattern, h.pattern(), "matrix pattern mismatch");
+        self.count.numeric += 1;
         a.shifted.copy_from_slice(h.values());
         for (i, &di) in d.iter().enumerate() {
-            a.shifted[h.col_ptr()[i + 1] - 1] += di;
+            let diagonal = &mut a.shifted[h.col_ptr()[i + 1] - 1];
+            *diagonal += di;
+            // Faer's positive-pivot test accepts +∞ and would yield a zero step.
+            if !Scalar::is_finite(*diagonal) {
+                return Err(NotPositiveDefinite);
+            }
         }
 
-        self.count.numeric += 1;
         let stack = MemStack::new(&mut a.workspace);
         let llt = a
             .symbolic
@@ -128,14 +153,32 @@ impl<S: Scalar + RealField> LinearSolver<S> for FaerCholesky<S> {
             )
             .map_err(|_| NotPositiveDefinite)?;
 
-        x.copy_from_slice(b);
-        let n = x.len();
-        llt.solve_in_place_with_conj(
-            Conj::No,
-            MatMut::from_column_major_slice_mut(x, n, 1),
-            Par::Seq,
-            MemStack::new(&mut a.workspace),
-        );
-        Ok(())
+        Ok(FaerFactors { llt, workspace: &mut a.workspace })
+    }
+}
+
+/// The `L Lᵀ` factors of a sparse matrix with faer's fill-reducing permutation.
+#[must_use]
+pub struct FaerFactors<'a, S> {
+    llt: LltRef<'a, usize, S>,
+    workspace: &'a mut MemBuffer,
+}
+
+impl<S: Scalar + RealField> Factorization<S> for FaerFactors<'_, S> {
+    fn dim(&self) -> usize {
+        self.llt.nrows()
+    }
+
+    fn solve_in_place(&mut self, x: &mut [S]) {
+        let n = self.dim();
+        // A single column of scratch suffices regardless of the batch size.
+        for column in rhs_columns(x, n) {
+            self.llt.solve_in_place_with_conj(
+                Conj::No,
+                MatMut::from_column_major_slice_mut(column, n, 1),
+                Par::Seq,
+                MemStack::new(self.workspace),
+            );
+        }
     }
 }

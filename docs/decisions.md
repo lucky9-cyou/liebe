@@ -87,6 +87,13 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。
 - `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
 
+### 线性求解
+
+`LinearSolver::solve` 每次分解 `H + diag(d)` 并求解一个右端项。`ReusableLinearSolver::factorize` 成功时返回借用求解器工作区的 `Factorization`，允许用同一组因子反复求解。改变原矩阵或阻尼不会改变这组因子。再次分解前必须结束借用，因此分解失败后无法继续使用旧因子。
+
+- `Factorization::solve` 和 `solve_in_place` 把每个长度为 `n` 的连续片段视为一个右端向量，即按列排列的 `n × k` 矩阵。空切片无需求解。组装 `H` 的 `Block` 仍按行排列。
+- 稀疏后端按最近一次 `allocate` 的块结构复用符号分析。数值分解计数包括失败的尝试，换右端项只做代入，计数不变。
+
 ### frames 与其余模块打通
 
 - `world_from_camera: Transform<World, Camera, G>` 先写目标系、后写源系，`G` 默认为 `Se3<f64>`。`world_from_rig * rig_from_camera` 的中间坐标系必须相同。按时间顺序可写 `rig_from_camera.then(world_from_rig)`。动态接口同样用 `FrameTree::transform(dst, src)`、`next.try_mul(previous)`。

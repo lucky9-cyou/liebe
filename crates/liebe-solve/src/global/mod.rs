@@ -26,9 +26,9 @@
 //! - **SE-Sync for `SE(3)` pose graphs.** Translations enter linearly and can be eliminated
 //!   exactly, leaving a rotation problem with data matrix `L + Q̃`,
 //!   `Q̃ = Vᵀ Ω V − Vᵀ Ω B (Bᵀ Ω B)⁺ Bᵀ Ω V`. Every application of `Q̃` needs a solve with
-//!   the translation Laplacian `Bᵀ Ω B`, which wants a factor-once, solve-many interface
-//!   that [`LinearSolver`](crate::LinearSolver) (refactorizing on every solve) does not
-//!   have yet. Once it does, `Shonan` runs unchanged on `L + Q̃`.
+//!   the translation Laplacian `Bᵀ Ω B`. After fixing the gauge,
+//!   [`ReusableLinearSolver::factorize`](crate::ReusableLinearSolver::factorize)
+//!   can supply one set of factors for all these solves.
 //! - **Certifiable global inverse kinematics.** Distance-geometric IK (Marić et al. 2021)
 //!   is a low-rank Gram-matrix problem and fits the same staircase, but its useful
 //!   relaxations (Giamou et al. 2022, convex IK) carry inequality constraints — joint limits —

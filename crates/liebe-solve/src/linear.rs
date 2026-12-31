@@ -81,9 +81,11 @@ impl core::error::Error for NotPositiveDefinite {}
 
 /// Solves `(H + diag(d)) x = b` for symmetric `H`.
 ///
-/// The solver owns its workspace: after [`allocate`](Self::allocate), repeated
-/// solves with the same structure do not allocate, and any structural analysis
-/// done there is reused by every [`solve`](Self::solve).
+/// The solver owns its workspace. Each [`solve`](Self::solve) reuses the
+/// structural analysis from [`allocate`](Self::allocate) and factors the
+/// current values. Once the workspace has grown to fit the matrix, repeated
+/// solves with that structure do not allocate. For a fixed matrix and several
+/// right-hand sides, use [`ReusableLinearSolver::factorize`].
 pub trait LinearSolver<S: Scalar> {
     /// How this solver stores `H`.
     type Matrix: NormalMatrix<S>;
@@ -104,7 +106,8 @@ pub trait LinearSolver<S: Scalar> {
     /// `h` to have the pattern from their most recent [`allocate`](Self::allocate).
     ///
     /// # Errors
-    /// [`NotPositiveDefinite`] if a pivot is not positive; the caller raises the damping.
+    /// [`NotPositiveDefinite`] if a shifted diagonal is non-finite or the
+    /// backend rejects a pivot. LM then raises the damping.
     fn solve(
         &mut self,
         h: &Self::Matrix,
@@ -112,6 +115,108 @@ pub trait LinearSolver<S: Scalar> {
         b: &[S],
         x: &mut [S],
     ) -> Result<(), NotPositiveDefinite>;
+}
+
+/// A solver that can reuse the numeric factors of `H + diag(d)`.
+///
+/// The factors borrow the solver's workspace. They remain valid if `H` or
+/// `d` changes, and the borrow ends before the next factorization can start.
+///
+/// ```
+/// use liebe_solve::{DenseLdlt, Factorization, LinearSolver, ReusableLinearSolver, SymmetricMatrix};
+///
+/// let mut solver = DenseLdlt::<f64>::new();
+/// let mut h = SymmetricMatrix::zeros(2);
+/// h[(0, 1)] = 2.0;
+/// h[(1, 0)] = 2.0;
+/// let mut factor = solver.factorize(&h, &[4.0, 3.0])?;
+///
+/// let mut x = [0.0; 2];
+/// factor.solve(&[6.0, 5.0], &mut x);
+/// assert_eq!(x, [1.0, 1.0]);
+/// let mut columns = [4.0, 2.0, 2.0, 3.0];
+/// factor.solve_in_place(&mut columns);
+/// assert_eq!(columns, [1.0, 0.0, 0.0, 1.0]);
+/// assert_eq!(solver.factorizations().numeric, 1);
+/// # Ok::<(), liebe_solve::NotPositiveDefinite>(())
+/// ```
+///
+/// Even a failed attempt to refactor would invalidate the previous factors.
+///
+/// ```compile_fail,E0499
+/// use liebe_solve::{DenseLdlt, Factorization, ReusableLinearSolver, SymmetricMatrix};
+///
+/// let mut solver = DenseLdlt::<f64>::new();
+/// let h = SymmetricMatrix::zeros(1);
+/// let mut first = solver.factorize(&h, &[1.0]).unwrap();
+/// assert!(solver.factorize(&h, &[-1.0]).is_err());
+/// first.solve_in_place(&mut [2.0]);
+/// ```
+pub trait ReusableLinearSolver<S: Scalar>: LinearSolver<S> {
+    /// Numeric factors borrowing the solver's workspace.
+    type Factor<'a>: Factorization<S>
+    where
+        Self: 'a;
+
+    /// Factors `H + diag(d)` once for any number of right-hand sides.
+    ///
+    /// # Panics
+    /// If `d.len() != h.dim()` or a sparse matrix does not match the pattern
+    /// from the most recent [`allocate`](LinearSolver::allocate).
+    ///
+    /// # Errors
+    /// [`NotPositiveDefinite`] if a shifted diagonal is non-finite or the
+    /// backend rejects a pivot.
+    fn factorize<'a>(
+        &'a mut self,
+        h: &Self::Matrix,
+        d: &[S],
+    ) -> Result<Self::Factor<'a>, NotPositiveDefinite>;
+}
+
+/// Numeric factors of a fixed `n × n` matrix `A = H + diag(d)`.
+///
+/// Each consecutive group of `n` entries is one right-hand side, so a
+/// matrix of right-hand sides is column-major. Empty slices are valid.
+/// The built-in backends reuse their workspace for any number of columns.
+pub trait Factorization<S: Scalar> {
+    /// The dimension `n` of `A`.
+    fn dim(&self) -> usize;
+
+    /// Solves `A X = B`, writing the result into `x`.
+    ///
+    /// # Panics
+    /// If the slices differ in length or do not contain whole columns.
+    fn solve(&mut self, b: &[S], x: &mut [S]) {
+        x.copy_from_slice(b);
+        self.solve_in_place(x);
+    }
+
+    /// Solves `A X = B`, overwriting the columns of `B` with `X`.
+    ///
+    /// # Panics
+    /// If the slice does not contain whole columns.
+    fn solve_in_place(&mut self, x: &mut [S]);
+}
+
+/// Single right-hand side required by [`LinearSolver::solve`].
+pub(crate) fn solve_once<S: Scalar, L: ReusableLinearSolver<S>>(
+    solver: &mut L,
+    h: &L::Matrix,
+    d: &[S],
+    b: &[S],
+    x: &mut [S],
+) -> Result<(), NotPositiveDefinite> {
+    assert_eq!(b.len(), d.len());
+    assert_eq!(x.len(), d.len());
+    solver.factorize(h, d)?.solve(b, x);
+    Ok(())
+}
+
+/// A zero-dimensional system admits only the empty slice.
+pub(crate) fn rhs_columns<S>(x: &mut [S], n: usize) -> core::slice::ChunksExactMut<'_, S> {
+    assert!(x.len().is_multiple_of(n), "expected whole right-hand sides");
+    x.chunks_exact_mut(n.max(1))
 }
 
 /// How many factorizations a solver has performed.
@@ -212,16 +317,25 @@ impl<S: Scalar> DenseLdlt<S> {
     pub const fn new() -> Self {
         Self { l: Vec::new(), pivots: Vec::new(), ld: Vec::new(), numeric: 0 }
     }
+}
 
-    /// Factorizes `A = H + diag(d) = L D Lᵀ` row by row:
-    /// `Lᵢⱼ = (Aᵢⱼ − Σₖ Lᵢₖ Dₖ Lⱼₖ) / Dⱼ` and `Dᵢ = Aᵢᵢ − Σₖ Lᵢₖ Dₖ Lᵢₖ`.
-    fn factorize(&mut self, h: &SymmetricMatrix<S>, d: &[S]) -> Result<(), NotPositiveDefinite> {
+impl<S: Scalar> ReusableLinearSolver<S> for DenseLdlt<S> {
+    type Factor<'a> = DenseFactors<'a, S>;
+
+    fn factorize<'a>(
+        &'a mut self,
+        h: &SymmetricMatrix<S>,
+        d: &[S],
+    ) -> Result<Self::Factor<'a>, NotPositiveDefinite> {
         let n = h.dim();
+        assert_eq!(d.len(), n);
         self.numeric += 1;
         self.l.resize(n * n, S::ZERO);
         self.pivots.resize(n, S::ZERO);
         self.ld.resize(n, S::ZERO);
 
+        // Storing row i of L D lets both sums use the same dot product.
+        // Lᵢⱼ = (Aᵢⱼ − Σₖ Lᵢₖ Dₖ Lⱼₖ) / Dⱼ and Dᵢ = Aᵢᵢ − Σₖ Lᵢₖ Dₖ Lᵢₖ.
         for i in 0..n {
             let a = h.row(i);
             for j in 0..i {
@@ -235,7 +349,7 @@ impl<S: Scalar> DenseLdlt<S> {
             check_pivot(pivot, a[i] + d[i], n)?;
             self.pivots[i] = pivot;
         }
-        Ok(())
+        Ok(DenseFactors(self))
     }
 }
 
@@ -257,22 +371,38 @@ impl<S: Scalar> LinearSolver<S> for DenseLdlt<S> {
         b: &[S],
         x: &mut [S],
     ) -> Result<(), NotPositiveDefinite> {
-        self.factorize(h, d)?;
-        let n = h.dim();
+        solve_once(self, h, d, b, x)
+    }
+}
+
+/// The `L D Lᵀ` factors of a dense matrix.
+#[must_use]
+pub struct DenseFactors<'a, S>(&'a DenseLdlt<S>);
+
+impl<S: Scalar> Factorization<S> for DenseFactors<'_, S> {
+    fn dim(&self) -> usize {
+        self.0.pivots.len()
+    }
+
+    fn solve_in_place(&mut self, x: &mut [S]) {
+        let n = self.dim();
+        let DenseLdlt { l, pivots, .. } = self.0;
         // L y = b, then Lᵀ x = D⁻¹ y.
-        for i in 0..n {
-            x[i] = b[i] - dot(&self.l[i * n..i * n + i], &x[..i]);
-        }
-        for i in 0..n {
-            x[i] /= self.pivots[i];
-        }
-        for i in (0..n).rev() {
-            let xi = x[i];
-            for k in 0..i {
-                x[k] -= self.l[i * n + k] * xi;
+        for column in rhs_columns(x, n) {
+            for i in 0..n {
+                let s = dot(&l[i * n..i * n + i], &column[..i]);
+                column[i] -= s;
+            }
+            for i in 0..n {
+                column[i] /= pivots[i];
+            }
+            for i in (0..n).rev() {
+                let xi = column[i];
+                for k in 0..i {
+                    column[k] -= l[i * n + k] * xi;
+                }
             }
         }
-        Ok(())
     }
 }
 

@@ -5,7 +5,8 @@
 //! [`InverseDepth`] and the Lie groups in `liebe`. Use [`check`] to verify Jacobians.
 //!
 //! - [`LevenbergMarquardt`] builds the block [`Pattern`] once per solve. Choose [`DenseLdlt`],
-//!   [`SparseLdlt`] or `FaerCholesky` as the [`LinearSolver`].
+//!   [`SparseLdlt`] or `FaerCholesky` as the [`LinearSolver`]. All three implement
+//!   [`ReusableLinearSolver`] for repeated solves with a fixed matrix.
 //! - [`AugmentedLagrangian`] adds equality [constraints](Constraint) to the same variables.
 //! - [`fit`] estimates continuous-time splines from asynchronous observations.
 //! - [`ik`] handles joint limits, priors, clearances and relative goals. [`ik::closed`]
@@ -76,15 +77,15 @@ mod values;
 pub use alm::{AlmOptions, AlmSummary, AlmTermination, AugmentedLagrangian, Constraint};
 pub use factor::{Factor, Jacobians, Keys};
 #[cfg(feature = "faer")]
-pub use faer_cholesky::FaerCholesky;
+pub use faer_cholesky::{FaerCholesky, FaerFactors};
 pub use linear::{
-    Block, DenseLdlt, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite,
-    SymmetricMatrix,
+    Block, DenseFactors, DenseLdlt, Factorization, Factorizations, LinearSolver, NormalMatrix,
+    NotPositiveDefinite, ReusableLinearSolver, SymmetricMatrix,
 };
 pub use lm::{LevenbergMarquardt, LmOptions, LmSummary, LmTermination};
 pub use loss::Loss;
 pub use manifold::{InverseDepth, PositiveScalar, S2};
 pub use pattern::Pattern;
 pub use problem::Problem;
-pub use sparse::{SparseLdlt, SparseSymmetric};
+pub use sparse::{SparseFactors, SparseLdlt, SparseSymmetric};
 pub use values::{Key, Values, VarId};

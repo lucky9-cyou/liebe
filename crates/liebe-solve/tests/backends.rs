@@ -68,6 +68,26 @@ fn backends_agree_on_a_singular_h_without_initial_damping() {
 }
 
 #[test]
+fn backends_reject_non_finite_shifted_diagonals() {
+    fn check(mut solver: impl LinearSolver<f64>) {
+        let h = solver.allocate(&liebe_solve::Pattern::new([1], []));
+        let mut x = [7.0];
+        for d in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+            assert_eq!(
+                solver.solve(&h, &[d], &[1.0], &mut x),
+                Err(liebe_solve::NotPositiveDefinite)
+            );
+            assert_eq!(x, [7.0]);
+        }
+        assert_eq!(solver.factorizations().numeric, 3);
+    }
+    check(DenseLdlt::new());
+    check(SparseLdlt::new());
+    #[cfg(feature = "faer")]
+    check(liebe_solve::FaerCholesky::new());
+}
+
+#[test]
 fn default_pattern_is_the_empty_graph() {
     use liebe_solve::Pattern;
 

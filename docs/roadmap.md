@@ -35,6 +35,7 @@
 | `Multibody::inverse_dynamics_derivatives` | 解析计算固定基座关节力矩对位置、速度、加速度的雅可比，可复用缓冲区并施加连杆系外力。 |
 | 小伴随与相似变换 | Lean 参考值覆盖三个群的 `ad` 以及 `Sim3::exp`、`log`，每个群有 24 个不同的雅可比输入。 |
 | `General6R` 交叉验证 | 独立 Manocha–Canny 消元和特征值法对照九组构型，覆盖从 0 到 16 个实解的每种偶数分支数。 |
+| `ReusableLinearSolver` 和 `Factorization` | 稠密、稀疏 LDLᵀ 和 `faer` Cholesky 支持一次分解、多次求解或整批列主序右端项。 |
 
 ## 尚待解决
 
@@ -50,5 +51,5 @@
 | 数据互通 | 为 `liebe-core` 评估可选的 `serde`、`nalgebra`、`glam` 支持，保持 `no_std`，检查四元数存储顺序及双向转换 |
 | 机器人模型 | 先从 URDF 导入关节、限位和惯量并与手写模型核对，再考虑 MJCF。首期不处理碰撞体和网格 |
 | 标定 | 在 `liebe-solve` 中实现 AX=XB、AX=YB 手眼标定及 LM 精修，加入相机模型和重投影因子 |
-| 全局优化 | SE-Sync 位姿图需要 `LinearSolver` 支持一次分解、多次求解。带限位的全局 IK 凸松弛需要锥规划后端，候选为 Clarabel.rs |
+| 全局优化 | 用可复用分解实现 SE-Sync 位姿图。带限位的全局 IK 凸松弛需要锥规划后端，候选为 Clarabel.rs |
 | 估计与接口 | 用腿式运动学提供观测。Python 绑定按需扩展至样条、运动学、优化 IK、拟合和运行时坐标树 |
