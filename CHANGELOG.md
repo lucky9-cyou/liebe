@@ -16,6 +16,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- The guide now includes 13 tested Rust examples. The reference documents cover the new solvers, numerical conventions and reproducible performance measurements.
+
 - `estimation::InEkf` propagates a bias-corrected IMU and accepts absolute position fixes using a fixed-size, right-invariant covariance on `Se23`.
 
 - `Se23` represents attitude, velocity and position with tangent order `[v; p; ω]`. Lean checks the two SE(3) projections and adjoint. Twelve new rational fixtures cover the extended pose in both precisions.

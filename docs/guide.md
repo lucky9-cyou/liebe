@@ -1,172 +1,380 @@
-# A guide to liebe's conventions
+# A guide to liebe’s conventions
 
-Spatial math code mostly goes wrong in the conventions, not in the formulas: a transform
-read backwards, a perturbation applied on the wrong side, a tangent vector whose halves
-are swapped. liebe fixes one convention for each of these and uses it everywhere. This
-guide explains them with pictures. The tables of record (storage orders, thresholds) live
-in [`decisions.md`](decisions.md); when the two disagree, `decisions.md` wins.
+A camera moves one metre along its own x-axis. Which world coordinate changes?
+The answer depends on the direction of the transform and the frame of the
+increment. The examples below make both explicit.
 
-## Transforms are named `Dst from Src`
+Each Rust block runs independently with `cargo test -p liebe --all-features --doc`.
+The [conventions and numerical thresholds](decisions.md) give the full storage
+layouts. The [examples](../crates/liebe/examples) combine these operations in
+complete programs.
 
-A transform re-expresses a quantity given in one frame in another. liebe writes it
-`ᴰˢᵗT_Src`, spells it `dst_from_src` in code, and types it `Transform<Dst, Src>`:
+## Read a transform from right to left
+
+`world_from_camera` takes coordinates expressed in the camera frame and returns
+coordinates in the world frame. The destination comes first in the type
+`Transform<World, Camera>`. Its third parameter defaults to `Se3<f64>`.
 
 ```text
    p_camera ──── world_from_camera ────▶ p_world
               Transform<World, Camera>
-```
 
-With that name, composition reads like cancelling units — the inner frames must match,
-and the result keeps the outer ones:
-
-```text
    world_from_camera  =  world_from_rig  *  rig_from_camera
         World ← Camera      World ← Rig       Rig ← Camera
                                      └───┬───┘
                                      must match
 ```
 
-`liebe_core::frames` turns the "must match" into a type check: `rig_from_camera * world_from_rig`
-does not compile, and neither does adding a `Camera` point to a `World` point. When the
-frames are only known at runtime (a robot description, a scene graph), a `FrameTree`
-uses `tree.transform(world, camera)` in the same destination-first order. The result's
-`try_into_static::<World, Camera>(world, camera)` checks both ids and restores the static types.
+Here the rig sits two metres above the origin and the camera sits one metre
+along the rig’s x-axis. All three frames share the same orientation.
 
-`a.then(b)` is `b * a`, for code that reads better in time order: "first camera to rig,
-then rig to world".
+```rust
+use liebe::frames::{In, Transform, frames};
+use liebe::{Point, Se3, Vec3};
 
-## Tangent vectors: translation, rotation, scale
+frames!(World, Rig, Camera);
+let world_from_rig = Transform::<World, Rig>::new(Se3::from_translation(Vec3::unit(2) * 2.0));
+let rig_from_camera = Transform::<Rig, Camera>::new(Se3::from_translation(Vec3::unit(0)));
+let world_from_camera = world_from_rig * rig_from_camera;
+assert_eq!(world_from_camera, rig_from_camera.then(world_from_rig));
 
-Every group uses the same order in its tangent space:
-
-```text
-   so(3):   ω                    [ωx ωy ωz]
-   se(3):   ξ = [v; ω]           [vx vy vz │ ωx ωy ωz]
-   sim(3):  ζ = [v; ω; σ]        [vx vy vz │ ωx ωy ωz │ σ]      σ = ln s
+let origin = In::<Camera, _>::new(Point::new(0.0, 0.0, 0.0));
+let position: In<World, _> = world_from_camera * origin;
+assert_eq!(position.get().xyz(), Vec3::new(1.0, 0.0, 2.0));
 ```
 
-So the rotational block of an `SE(3)` Jacobian always starts at index 3, and an `SE(3)`
-tangent is literally the first six entries of a `Sim(3)` tangent with `σ = 0`.
+Reversing that product would give `Camera` and `World` as the inner frames.
+Rust rejects the mismatch. When you learn the frame names at runtime,
+`FrameTree::transform(dst, src)` uses the same order. Check both IDs to recover
+a statically typed transform.
 
-## Perturbations act on the right
+```rust
+use liebe::frames::{FrameTree, frames};
+use liebe::{Se3, Vec3};
 
-Increments are applied in the body frame, on the right of the current estimate:
+frames!(World, Camera);
+let mut tree = FrameTree::<Se3<f64>>::new();
+let world = tree.add_root("world");
+let pose = Se3::from_translation(Vec3::new(1.0, 0.0, 2.0));
+let camera = tree.add("camera", world, pose).unwrap();
+let measured = tree.transform(world, camera).unwrap();
+let typed = measured.try_into_static::<World, Camera>(world, camera).unwrap();
+assert_eq!(*typed.get(), pose);
+```
+
+## Read a tangent vector in blocks
+
+Angular components are in radians. `Vector` stores the translational blocks
+first and the rotation vector `ω` next. Only `Sim3` has a log-scale component.
+
+| Group | Tangent | Meaning |
+| --- | --- | --- |
+| `So3` | `[ω]` | Rotation |
+| `Se3` | `[v; ω]` | Linear and angular motion |
+| `Se23` | `[v; p; ω]` | Velocity, position and attitude increments |
+| `Sim3` | `[v; ω; σ]` | Rigid motion and log scale `σ = ln s` |
+
+For `Se3::exp`, the translation is `J_l(ω) v`. Imagine moving forward at a
+constant speed while turning left. Travelling a distance of `π/2` on a unit
+circle takes you one metre forward and one metre left.
+
+```rust
+use core::f64::consts::FRAC_PI_2;
+use liebe::{Bivector, LieGroup, Motor, Se3, Vec3, Vector};
+
+let arc = Vector([FRAC_PI_2, 0.0, 0.0, 0.0, 0.0, FRAC_PI_2]);
+let pose = Se3::exp(arc);
+assert!((pose.translation() - Vec3::new(1.0, 1.0, 0.0)).norm() < 1e-15);
+assert_eq!(pose.motor(), Motor::exp(Bivector::from_twist(arc)));
+```
+
+`Bivector::from_twist` converts the same motion to the plane-based algebra
+using `B = −½ (vₓ e01 + vᵧ e02 + v_z e03 + ωₓ e23 + ωᵧ e31 + ω_z e12)`.
+
+## Apply increments on the right
+
+The `Manifold` methods `boxplus` and `boxminus` use body coordinates for Lie
+groups. The increment of a `Transform<Dst, Src>` lives in `Src`.
 
 ```text
    x ⊞ δ = x · exp(δ)            x ⊟ y = log(y⁻¹ · x)
-
    x ──exp(δ)──▶ x ⊞ δ          y ⊞ (x ⊟ y) = x
-   (δ is expressed in x's own frame)
 ```
 
-The Jacobians follow suit. `J_r(ξ)` is the one that appears with right perturbations,
+Turn the camera by 90° around world z. A one-metre step along camera x now
+moves it along world y.
 
-```text
-   exp(ξ + δ) ≈ exp(ξ) · exp(J_r(ξ) δ),      J_r(ξ) = J_l(−ξ),
+```rust
+use core::f64::consts::FRAC_PI_2;
+use liebe::frames::{In, Transform, frames};
+use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
+
+frames!(World, Camera);
+let yaw = So3::exp(Vec3::unit(2) * FRAC_PI_2);
+let pose = Transform::<World, Camera>::new(Se3::from_rotation(yaw));
+let step = In::<Camera, _>::new(Vector([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+let moved = pose.boxplus(step);
+assert!((moved.get().translation() - Vec3::unit(1)).norm() < 1e-15);
+assert!((*moved.boxminus(&pose).get() - *step.get()).norm() < 1e-15);
 ```
 
-and the adjoint moves a tangent vector between frames:
-`g · exp(ξ) · g⁻¹ = exp(Ad_g ξ)`. A `Transform<World, Camera>` has a tangent
-`In<Camera, Vector<f64, 6>>` and can be optimized directly. The spatial velocity
-`Twist<Camera>` transforms by `Ad_g`, while a `Wrench<Camera>` transforms by
-`Ad_g⁻ᵀ`. This preserves `power(twist, wrench)` and makes `j.transpose() * wrench`
-a vector of joint torques for a Jacobian `j` in the same frame.
+To differentiate `exp` under this convention, use the right Jacobian
+`J_r(ξ) = J_l(−ξ)`. To first order,
+`exp(ξ + δ) ≈ exp(ξ) · exp(J_r(ξ) δ)`.
 
-## Logarithms are principal
+## Change frames without changing power
 
-`log` always returns the rotation angle in `[0, π]`. Rotating 190° about `+z` comes back as
-170° about `−z`, and `exp(log(R)) = R` holds exactly through the half turn. Rotations are
-stored as quaternions, where `q` and `−q` are the same rotation; `log` picks the
-representative with `w ≥ 0`, breaking the `w = 0` tie deterministically, so equal
-rotations always have equal logarithms.
+The adjoint moves a tangent between frames according to
+`g · exp(ξ) · g⁻¹ = exp(Ad_g ξ)`. Use `transform.transport(delta)` for a
+frame-tagged increment. For spatial velocities and forces, `*` selects the
+correct transformation from the type.
 
-Consecutive spline control points are differenced with this `log`, so they must be less
-than a half turn apart.
+| Quantity | Blocks | Change of frame |
+| --- | --- | --- |
+| `Twist<F>` | `[linear velocity; angular velocity]` | `Ad_g` |
+| `Wrench<F>` | `[force; torque about the origin]` | `Ad_g⁻ᵀ` |
 
-## Geometry in plane-based PGA
+A force of 4 N along y, applied two metres along x, adds 8 N·m of torque about
+the base z-axis. The linear part of the twist changes too. Their pairing
+`v · f + ω · τ` still gives 12 W.
 
-`R(3,0,1)` has one basis vector per plane direction plus `e0` for the plane at infinity.
-Everything else is built from planes:
+```rust
+use liebe::frames::{Transform, Twist, Wrench, frames, power};
+use liebe::{Se3, Vec3};
 
-```text
-   grade 1   planes         a x + b y + c z + d = 0   ↔   d e0 + a e1 + b e2 + c e3
-   grade 2   lines          direction (e23 e31 e12)  +  moment (e01 e02 e03)
-   grade 3   points         (x, y, z, w)             ↔   x e032 + y e013 + z e021 + w e123
-   even      motors         rotor (s, e23, e31, e12) +  ideal (e0123, e01, e02, e03)
+frames!(Base, Tool);
+let base_from_tool = Transform::<Base, Tool>::new(Se3::from_translation(Vec3::unit(0) * 2.0));
+let motion = Twist::<Tool>::from_velocity(Vec3::unit(1) * 3.0, Vec3::unit(2));
+let load = Wrench::<Tool>::from_load(Vec3::unit(1) * 4.0, Vec3::zeros());
+assert_eq!((base_from_tool * load).torque(), Vec3::unit(2) * 8.0);
+assert_eq!(power(motion, load), 12.0);
+assert_eq!(power(base_from_tool * motion, base_from_tool * load), 12.0);
 ```
 
-Two operators do most of the work:
+For a frame-tagged Jacobian `j`, the same pairing gives joint forces or
+torques as `j.transpose() * load`. The frame of the load must match the
+Jacobian’s spatial coordinates.
+
+## Choose the principal logarithm
+
+`log` returns a rotation vector of length in `[0, π]`. A 190° turn about
+`+z` comes back as 170° about `−z`. The Hamilton quaternions `q` and `−q`
+represent the same rotation. `PartialEq` compares the stored components
+`[w, x, y, z]`. The logarithm picks the sign with positive `w`. At exactly
+`w = 0`, it makes the first nonzero component of `[x, y, z]` positive.
+
+```rust
+use core::f64::consts::PI;
+use liebe::{LieGroup, So3, Vec3};
+
+let z = Vec3::unit(2);
+let turn = So3::exp(z * 190_f64.to_radians());
+assert!((turn.log() + z * 170_f64.to_radians()).norm() < 1e-15);
+
+let a = So3::from_quaternion([0.0, 0.0, 0.0, 1.0]);
+let b = So3::from_quaternion([0.0, 0.0, 0.0, -1.0]);
+assert_ne!(a, b);
+assert_eq!(a.log(), b.log());
+assert_eq!(b.log(), z * PI);
+```
+
+## Sample a trajectory in body coordinates
+
+A uniform cubic spline uses four controls per segment. With `n` controls it
+covers `n − 3` time steps. Its controls shape the curve, so the curve can
+start away from the first control. Keep consecutive rotations less than a
+half turn apart to choose a unique short arc.
+
+Here the camera controls are spaced one metre apart at half-second intervals.
+The trajectory starts at `x = 1` and moves at 2 m/s. The derivative carries the
+camera frame of the right increment.
+
+```rust
+use liebe::frames::{In, Transform, frames};
+use liebe::spline::{Knots, Se3Spline};
+use liebe::{Se3, Vec3, Vector};
+
+frames!(World, Camera);
+let controls = [0.0, 1.0, 2.0, 3.0].into_iter()
+    .map(|x| Transform::<World, Camera>::new(Se3::from_translation(Vec3::unit(0) * x)))
+    .collect();
+let path = Se3Spline::<f64, _>::new(Knots::new(0.0, 0.5, 4), controls);
+let sample = path.sample(0.25);
+let velocity: In<Camera, Vector<f64, 6>> = sample.velocity;
+assert!((sample.pose.get().translation()[0] - 1.5).abs() < 1e-15);
+assert!((velocity.get()[0] - 2.0).abs() < 1e-15);
+assert!(path.try_sample(0.6).is_none());
+```
+
+## Build flat geometry from planes
+
+In projective geometric algebra (PGA) `R(3,0,1)`, the plane at infinity is
+`e0`. The constructor `Plane::new(a, b, c, d)` takes the coefficients of
+`ax + by + cz + d = 0` in equation order. `to_array()` gives basis order.
 
 ```text
+   grade 1   plane     d e0 + a e1 + b e2 + c e3
+   grade 2   line      direction (e23 e31 e12) + moment (e01 e02 e03)
+   grade 3   point     x e032 + y e013 + z e021 + w e123
+   even      motor     (1 e23 e31 e12) + (e0123 e01 e02 e03)
+
    meet  ^   plane ^ plane → line        plane ^ line → point
    join  &   point & point → line        point & line → plane
 ```
 
-Parallel planes meet in a line at infinity and directions are points with `w = 0`, so
-none of these needs a special case. A motor `M` moves every kind of object with the same
-sandwich `M X M̃` and preserves incidence: `M(a ^ b) = (M a) ^ (M b)`.
+Joining a finite point with an ideal point gives the line through the first
+point in the second point’s direction. Intersect that line with the ceiling
+at `z = 3`, then reflect the intersection across the floor.
 
-Reflections are the one place to be careful. They preserve meets but negate joins, and a
-reflected point comes back with weight `−w`. Lines keep their sign under the sandwich,
-which shows up as a flipped direction. `Point::xyz` divides by the weight, so Euclidean
-coordinates come out right either way.
+```rust
+use liebe::{Plane, Point, Reflect, Vec3};
 
-An `SE(3)` twist and a PGA bivector are the same object:
+let ceiling = Plane::new(0.0, 0.0, 1.0, -3.0);
+let floor = Plane::new(0.0, 0.0, 1.0, 0.0);
+assert_eq!(ceiling.to_array(), [-3.0, 0.0, 0.0, 1.0]);
 
-```text
-   ξ = [v; ω]   ↔   B = −½ (v·e0i + ω·e_jk),      M = exp(B)
+let foot = Point::new(1.0, 2.0, 0.0);
+let up = Point::ideal(0.0, 0.0, 1.0);
+let hit = ceiling ^ (foot & up);
+assert_eq!(hit.xyz(), Vec3::new(1.0, 2.0, 3.0));
+assert_eq!(floor.reflect(hit).parts().1, -1.0);
+assert_eq!(floor.reflect(hit).xyz(), Vec3::new(1.0, 2.0, -3.0));
+assert_eq!(floor.reflect(foot & up), -(floor.reflect(foot) & floor.reflect(up)));
 ```
 
-## Round geometry in conformal GA (`cga`)
+A motor acts by the sandwich `M X M̃` and preserves incidence. Reflections
+preserve meets and negate joins. They also change a point’s weight from
+`w` to `−w`. Use `xyz()` to divide by the weight for finite points. At
+`w = 0`, the point represents a direction.
 
-`liebe_core::cga` (feature `cga`, on by default) is `R(4,1)` on the null basis
-`{e1, e2, e3, e0, ei}`, with `e0` the origin, `ei = e∞` infinity and `e0 · ei = −1`. A point
-embeds as a null vector, and inner products measure distance:
+## Intersect round objects
 
-```text
-   X = x + ½‖x‖² ei + e0            X · Y = −½ ‖x − y‖²
-   sphere  σ = c + ½(‖c‖² − r²) ei + e0     plane  π = n − d ei   (n·x + d = 0)
-```
-
-Every object is stored in its IPNS form (`x` is on `A` when `X ⌋ A = 0`), so, as in PGA, the
-outer product intersects and the grade climbs with each constraint:
+The default `cga` feature adds conformal geometric algebra `R(4,1)`. Its null
+basis is `{e1, e2, e3, e0, ei}`, with origin `e0`, infinity `ei` and
+`e0 · ei = −1`. The inner product of two embedded points measures distance.
 
 ```text
-   grade 1   points, spheres, planes      sphere ^ sphere → circle       plane ^ plane → line
-   grade 2   circles, lines               circle ^ sphere → point pair   line ^ sphere → pair
-   grade 3   point pairs                  point & point   → point pair   pair & point  → circle
+   X = x + ½‖x‖² ei + e0                  X · Y = −½ ‖x − y‖²
+   sphere = c + ½(‖c‖² − r²) ei + e0      plane = n − d ei     (n·x + d = 0)
+
+   sphere ^ sphere → circle        circle ^ sphere → point pair
+   plane ^ plane   → line          line ^ sphere   → point pair
+   point & point   → point pair    pair & point    → circle
 ```
 
-`PointPair::points` splits a pair into its two points (or reports an imaginary pair),
-`Circle::center` and `radius_squared` read circles back, and `Sphere::invert` is inversion.
-Versors are even: `cga::Motor` (translators, rotors) and `cga::Similarity` (plus dilators);
-`v * x` is the sandwich on every object.
+The crate root reserves `Point`, `Plane`, `Line` and `Motor` for PGA. Use
+`cga::Point` and the other qualified names for conformal objects. Conversions
+are explicit. For example, `cga::Point::try_from` rejects ideal PGA points.
 
-The names `Point`, `Plane`, `Line` and `Motor` also exist in PGA. The crate root keeps them
-for PGA, so CGA types are always written `cga::Point` and so on, and every conversion is an
-explicit `From`/`TryFrom` (an ideal PGA point has no conformal embedding).
+Far from the origin, squaring large coordinates can erase small distances.
+Use `cga::Local` to shift coordinates before embedding them. Here two
+spheres of radius 2 have centers two units apart. Their intersection is a
+circle at the midpoint with squared radius `2² − 1² = 3`.
 
-The embedding stores `½‖x‖²`, so far from the origin it squares the magnitudes:
-`cga::Local::new(reference)` embeds relative to a nearby point and maps results back. At
-`‖x‖ ≈ 10⁶` that is the difference between a lost intersection and an error of one ulp.
+```rust
+#[cfg(feature = "cga")]
+{
+    use liebe::{Vec3, cga};
 
-## Similarity transforms scale first
+    let midpoint = Vec3::new(1_000_000.0, 0.0, 0.0);
+    let local = cga::Local::new(midpoint);
+    let left = local.sphere(midpoint - Vec3::unit(0), 2.0);
+    let right = local.sphere(midpoint + Vec3::unit(0), 2.0);
+    let circle = left ^ right;
+    assert_eq!(local.circle_center(&circle), Some(midpoint));
+    assert_eq!(circle.radius_squared(), 3.0);
+}
+```
 
-`Sim3` acts as `p ↦ s R p + t`: scale, rotate, then translate. The scale is stored as
-`s > 0` and enters the tangent space as `σ = ln s`, so it is additive and can never turn
-negative under an update.
+Use `cga::PointPair::points` to split a real pair into two points. It returns
+`None` for an imaginary pair. `cga::Motor` combines rotations and translations,
+and `cga::Similarity` adds dilations.
 
-## Numbers near zero
+## Scale before adding the translation
 
-Formulas like `sin θ / θ` or `(θ − sin θ) / θ³` are smooth but cannot be evaluated near
-`θ = 0` as written. liebe evaluates all of them in one module, `liebe_core::series`, which
-switches to a Taylor series below a threshold chosen from the measured cancellation error.
-Call sites never branch on `θ`; they read as the formula. The thresholds and the reasoning
-behind them are in [`decisions.md`](decisions.md), section 数值阈值.
+A similarity maps `p ↦ s R p + t`. The displacement `t` is already in
+destination units. `Sim3::rigid_part` keeps that displacement and the
+rotation. The scalar `s` must be positive, and its logarithm is the last
+component of the tangent.
 
-## Where to go next
+```rust
+use liebe::{LieGroup, Sim3, So3, Vec3};
 
-- [`decisions.md`](decisions.md): storage layouts, thresholds, the corrections proven in
-  Lean, code style and commit format.
-- [`design.md`](design.md): the full technical design, layer by layer.
-- [`crates/liebe/examples`](../crates/liebe/examples): runnable tours of each area.
+let x = Vec3::<f64>::unit(0);
+let map = Sim3::try_new(So3::IDENTITY, x * 3.0, 2.0).unwrap();
+assert_eq!(map * x, x * 5.0);
+assert_eq!(map.rigid_part() * x, x * 4.0);
+assert!((map.log()[6] - 2_f64.ln()).abs() < 1e-15);
+assert!(Sim3::try_new(So3::IDENTITY, x, 0.0).is_none());
+```
+
+## Turn a pose residual into a velocity
+
+For a target `T*` and current pose `T`, the body-frame residual is
+`r = T ⊟ T* = log(T*⁻¹ T)`. Differential IK tries to achieve
+`J q̇ = −k r`. Its output is a **rate**. Multiply by the interval `dt`
+once to obtain a joint displacement.
+
+A sliding joint at 0.9 m seeks a target at 2 m. Its 1 m stop leaves only
+0.1 m of travel. With a 0.2 s interval, the maximum feasible rate is 0.5 m/s.
+
+```rust
+use liebe::kinematics::{Chain, Screw, differential::DifferentialIk};
+use liebe::{Se3, Vec3, Vector};
+
+let x = Vec3::<f64>::unit(0);
+let slide = Chain::new([Screw::prismatic(x)], Se3::IDENTITY)
+    .with_limits(Vector([0.0]), Vector([1.0]));
+let q = Vector([0.9]);
+let dt = 0.2;
+let step = DifferentialIk::new(&slide, &q, dt);
+let task = step.linearize(&Se3::from_translation(x * 2.0));
+let (rate, report) = step.solve(&[task.objective()]).unwrap();
+assert_eq!(report.active_count(), 1);
+assert!((rate[0] - 0.5).abs() < 1e-15);
+assert!(((q + rate * dt)[0] - 1.0).abs() < 1e-15);
+```
+
+Weights trade off task errors in a single solve. With `solve_hierarchy`, each
+lower level must preserve the task velocities achieved at higher levels.
+
+## Predict motion from a body-mounted IMU
+
+`Se23::new(rotation, velocity, position)` stores body-to-world attitude and
+two vectors expressed in world coordinates. `InEkf::predict` takes
+bias-corrected body measurements of specific force and angular velocity.
+With gravity `g`, the world acceleration is `g + R f`. A stationary, level
+sensor with identity attitude therefore measures `f = −g`.
+
+```rust
+use liebe::{Matrix, Se23, Vec3, estimation::InEkf};
+
+let gravity = Vec3::new(0.0, 0.0, -9.81);
+let mut filter = InEkf::new(Se23::<f64>::IDENTITY, Matrix::identity(), gravity);
+let noise = Matrix::identity() * 1e-4;
+filter.predict(-gravity, Vec3::zeros(), 0.01, noise).unwrap();
+assert_eq!(filter.state().velocity(), Vec3::zeros());
+assert_eq!(filter.state().position(), Vec3::zeros());
+```
+
+The filter tracks the right-invariant error `log(X X̂⁻¹)` in
+`[δv; δp; δθ]` order. Its correction multiplies the estimate on the **left**.
+To convert a body-frame covariance into this convention, use
+`P = Ad_X̂ P_body Ad_X̂ᵀ`. Position observations are in world coordinates.
+
+## Evaluate coefficients near zero
+
+In `(θ − sin θ) / θ³`, subtraction can erase the numerator even when
+`θ` is nonzero. The `series` functions use Taylor expansions where needed.
+The half-angle identity `(1 − cos θ) / θ² = ½ sinc²(θ/2)` avoids a second
+cancellation. These limits also give the identity rotation’s Jacobian.
+
+```rust
+use liebe::series::{one_minus_cos_over_sq, sinc, theta_minus_sin_over_cube};
+use liebe::{LieJacobian, Mat3, So3, Vec3};
+
+assert_eq!(sinc(0_f64), 1.0);
+assert_eq!(one_minus_cos_over_sq(0_f64), 0.5);
+assert_eq!(theta_minus_sin_over_cube(0_f64), 1.0 / 6.0);
+assert_eq!(So3::<f64>::left_jacobian(Vec3::zeros()), Mat3::identity());
+```

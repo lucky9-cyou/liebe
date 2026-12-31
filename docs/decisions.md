@@ -1,262 +1,269 @@
 # liebe 约定与决策记录
 
-本文件是所有数学约定的单一真值源。改动任何一条之前先改这里，再改代码和 `proofs/`。
+本文件是数学约定、接口命名和数值阈值的依据。修改约定时先改这里，随后同步实现、测试与证明。入门示例见[概念指南](guide.md)，迁移记录见[更新日志](../CHANGELOG.md)，尚未实现的工作见[路线图](roadmap.md)。
 
 ## 工具链
-- Rust nightly + edition 2024，尽量使用最新语言特性。nightly 在 `rust-toolchain.toml` 里固定到具体日期（目前是 `nightly-2026-12-30`），这样 CI 缓存才能命中，构建也可复现；升级时有意识地改日期，并跑一遍全套检查。不稳定 feature 必须用 cargo feature 单独门控，并在下面的表里登记。
-- 性能：热路径无分支、`#[inline]`、固定大小数组；M1 写标量代码，SIMD 用 nightly `core::simd`（feature `simd`）。
 
-| 不稳定 feature | 用途 | 门控 |
+[Rust 工具链](../rust-toolchain.toml)固定为 `nightly-2026-12-30`，使用 edition 2024。升级需单独提交，并执行[交接文档](handoff.md)第 3 节的全套检查。使用不稳定功能时，明确标出启用条件。
+
+| 不稳定功能 | 用途 | 启用条件 |
 | :--- | :--- | :--- |
-| `portable_simd` | Motor 乘法、三明治积、批处理内核 | cargo feature `simd` |
-
-## 批处理（`liebe_core::batch`，feature `alloc`）
-- 结构数组（SoA）存储：每个坐标一列。内核只写一次，对 `Lanes` 泛型：整块走一个寄存器宽的 `Simd`（有 AVX 时 256 位，否则 128 位），尾部走标量本身。关闭 `simd` 时 API 和结果都不变。
-- 循环按 `as_chunks` 切块，并在循环前断言各列等长，消除全部边界检查。这样即使不开 `simd`，LLVM 也会自动向量化大多数内核。
-- AVX-512 也只用 256 位：在 Zen 5 上实测 512 位并不更快；在 Intel 服务器核心上 512 位运算会降频，LLVM 在那里默认也优先用 256 位。
-- 内核用 `EXPLICIT_LANES` 选择执行方式。短的无分支内核交给 LLVM 自动向量化，它会自选宽度并展开，结果更快；带逐 lane 选择和超越函数调用的内核（`log`），或列数超出 LLVM 运行时别名检查预算的内核（`transform_each`，11 列），走显式 `Simd`。数据见 `docs/benchmarks-batch.md`。
-- 逐元素内核（`rotate_each`、`*`、`exp`、`log`、`transform_each`）与标量类型**逐位一致**：求值顺序照抄 `linalg`/`series`；`mul_add` 只在标量路径也融合时才融合；超越函数逐 lane 调用 `Scalar`。测试用 `==` 断言，包括 `target-cpu=native`。
-- 单个旋转或 Motor 作用于整批时先转成矩阵，误差相对输入量级在几个 ulp 内。
-- 外部交错数据只经 `from_aos`/`to_aos` 进出，按普通 `&[S]` 读取，不要求对齐。
-- `series` 和四元数公式在标量与 `batch` 路径上共享 `Lanes` 实现。标量路径只计算选中的分支，SIMD 路径逐 lane 选择，测试要求逐位相等。无 `std` 时两条路径都用普通乘加。
-
-## 存储与基底
-| 类型 | 存储 | 说明 |
-| :--- | :--- | :--- |
-| `Plane` | `[e0, e1, e2, e3]` | `ax+by+cz+d=0 ↔ d e0 + a e1 + b e2 + c e3` |
-| `Line` | `d=[e23,e31,e12]`, `m=[e01,e02,e03]` | 简单二向量，`d·m=0` |
-| `Point` | `[e032, e013, e021, e123]` = `(x,y,z,w)` | `w=0` 为理想点 |
-| `Motor` | `p1=[s,e23,e31,e12]`, `p2=[e0123,e01,e02,e03]` | 四元数 `(w,x,y,z)=(s,-e23,-e31,-e12)` |
-| `So3` | 四元数 `[w,x,y,z]`（Hamilton，主动） | `R(q)v = q v q*` |
-| `Se3` | 归一化 `Motor` | |
-| `Sim3` | `(So3, t: [S;3], s: S)`，`s>0` | 作用 `p ↦ sRp + t` |
-| Python `sim3` | `[..., 8] = [w, x, y, z, tx, ty, tz, s]` | NumPy/PyTorch 批量布局 |
-| 矩阵 | 行主序 `[[S; C]; R]`，`m[row][col]` | |
-| `Rot6D` | `[a1; a2]`，`R` 的前两列 | Gram–Schmidt |
-| `Rot9D` | 行主序 3×3 | SVD 投影到 SO(3) |
-
-CGA `R(4,1)`（`liebe_core::cga`，feature `cga`）用零基 `{e1, e2, e3, e0, ei}`：`ei = e∞`，`e0 · ei = −1`，`e0² = ei² = 0`，`I = e1 e2 e3 e0 ei`，`I² = −1`。每个存储分量是其生成元词的外积（`e0i = e0 ∧ ei = e0 ei + 1`）。所有对象都以 IPNS 形式存储：`^` 求交，`&` 经 OPNS 外积求"过这些点"。
-
-| CGA 类型 | 存储 | 说明 |
-| :--- | :--- | :--- |
-| 1 阶（`cga::Point`、`Sphere`、`Plane`） | `[e1, e2, e3, e0, ei]` | 点 `w(x + ½‖x‖² ei + e0)`；球 `c + ½(‖c‖² − r²) ei + e0`；平面 `n − d ei`（`n·x + d = 0`，`e0 = 0`） |
-| 2 阶（`Circle`、`Line`） | `[e23, e31, e12, e1i, e2i, e3i, e01, e02, e03, e0i]` | 直线只有前 6 个分量，正是 PGA 的 Plücker `(d, m)` |
-| 3 阶（`PointPair`） | `[e123, e23i, e31i, e12i, e023, e031, e012, e10i, e20i, e30i]` | |
-| 4 阶（`DualSphere`） | `[e0123, e123i, e230i, e310i, e120i]` | 球/平面的 OPNS 形式 |
-| 偶（`Versor`、`cga::Motor`、`Similarity`） | `[s; 2 阶; 4 阶]` | 刚体部分与 PGA motor 逐分量相同：`e123i ↔ e0123`，`[e1i, e2i, e3i] ↔ [e01, e02, e03]` |
-
-## 李群
-- 切向量顺序：平移、旋转、对数尺度。`so3: ω`，`se3: [v; ω]`，`sim3: [v; ω; σ]`。
-- 右扰动：`x ⊞ δ = x·exp(δ)`，`x ⊟ y = log(y⁻¹x)`。
-- 伴随：`g·exp(ξ)·g⁻¹ = exp(Ad_g ξ)`。SE(3)：`Ad = [[R, [t]×R], [0, R]]`。
-- `J_r(ξ) = J_l(−ξ)`，`exp(ξ+δ) ≈ exp(ξ)·exp(J_r(ξ)δ)`。
-- `se3 ↔ PGA`：`ξ=[v;ω] ↔ B = −½(v·e0i + ω·e_jk)`，`M = exp(B)`。
-- `log` 主值：旋转角 `θ ∈ [0, π]`，`θ = 2·atan2(‖u‖, w)`。仅当严格 `w < 0` 时取 `−q`；`w == 0` 时按 `(x, y, z)` 字典序取第一个非零分量为正。
-- `J_l⁻¹` 定义域 `θ < 2π − ε`，禁止对 `ω` 模 2π 折叠。
-
-## 数值阈值（`Scalar`）
-| 常量 | f64 | f32 | 用途 |
-| :--- | :--- | :--- | :--- |
-| `SMALL_EPS_LOW` | 1e-4 | 1e-2 | 无抵消的系数（`sin θ/θ`），级数只为避开 `0/0` |
-| `SMALL_EPS_HIGH` | 1e-1 | 5e-1 | 有抵消的系数（`(θ − sin θ)/θ³`、`γ(θ)`、Barfoot `Q`），级数展开到 `O(θ⁶)` |
-| `STUDY_TOL` | 1e-11 | 1e-5 | Motor Study 残差 |
-
-`Sim3` 的 `W(σ, θ)` 系数是二元函数，不用上面的单变量阈值：在单位圆 `|σ + iθ| < 1` 内用 `φ(z) = (eᶻ − 1)/z` 的幂级数（f64 取 20 项，f32 取 12 项），圆外用闭式。若在 `SMALL_EPS_*` 处切换，`C` 在原点附近会有约 `ε/|z|²` 的相对误差。
-
-`Sim3` 的左雅可比 `J_l(ζ) = Σ ad_ζⁿ/(n + 1)! = [[W, Q, c], [0, J, 0], [0, 0, 1]]` 不写系数函数，而用缩放平方：先把 `ζ` 减半，直到 `|σ + iθ| ≤ ½`，用 Horner 求 `φ(ad)` 的 Taylor 级数（f64 取 14 项，f32 取 8 项），再用精确恒等式 `J_l(2ζ) = ½ (I + Ad(exp ζ)) J_l(ζ)` 倍增回去，同时把 `exp(ζ/2ᵏ)` 逐次平方。原因是 `Q` 和 `c` 的闭式是 `exp` 在节点 `0, σ, σ ± iθ` 上的差商：在单位圆外，`θ → 0`（`σ ± iθ` 重合）和 `σ → 0`（`0` 与 `σ` 重合）两个方向都会抵消，单位圆级数加闭式的做法覆盖不了 `|σ| < 1、θ ≥ 1` 这一块。倍增没有这种抵消，也不引入新的分支。`J_l⁻¹ = [[W⁻¹, −W⁻¹ Q J⁻¹, −W⁻¹ c], [0, J⁻¹, 0], [0, 0, 1]]`，`W⁻¹` 用 Cramer 法则，`J⁻¹` 用 SO(3) 闭式。
-
-`SE(3)` 左雅可比里 Barfoot `Q(v, ω)` 的 `c₃`、`c₄`（`θ⁴`、`θ⁵` 分母）同理：闭式的相对误差约 `ε/θ⁴`，在 `θ = 0.1` 处只剩约 10 位有效数字。所以在 `θ < 1` 内用阶乘幂级数 `c₃ = Σ (−θ²)ⁿ/(2n+4)!`、`c₄ = Σ (n+1)(−θ²)ⁿ/(2n+5)!`（取 8 项，`θ = 1` 处已到机器精度），圆外用闭式（误差不超过约 `80ε`）。
-
-所有对 `θ` 的分支都集中在 `liebe_core::series`，调用处不写 `if theta < eps`。
-
-`1 − cos θ` 一律写成 `½ sinc²(θ/2)`（等价于 `2 sin²(θ/2)/θ²`），不会抵消。
-
-审计报告建议 `θ²/θ³` 级用 `1e-4`，这对 `θ − sin θ` 不够：闭式的相对误差约为 `6ε/θ²`，在 `θ = 1e-4` 时只剩 7 位有效数字。按截断误差与舍入误差平衡，f64 取 `0.1`（误差约 1e-13），f32 取 `0.5`。
-
-### 非 series 阈值
-
-下面这些阈值判断的是几何退化或数值精度，不是 `θ` 的级数切换，所以不放进 `series`。每条都在代码旁注明理由：
-
-| 位置 | 阈值 | 理由 |
-| :--- | :--- | :--- |
-| `Rot6D`（`rot/mod.rs`） | `a₁ = 0` 精确判断；`‖u₂‖ ≤ ε‖a₂‖` | 先除以 `‖v‖₁` 再求模，任何尺度下都精确；`a₂ ∥ a₁` 用相对判断，所以整个映射与输入尺度无关。退化分支的梯度为零 |
-| `Svd3`（`rot/svd.rs`） | `σᵢ ≤ ε σ₁` 视为零奇异值；Jacobi 旋转在 `|⟨a_p, a_q⟩| ≤ ε‖a_p‖‖a_q‖` 时停止 | 单边 Jacobi 的精度本身就是 `ε σ₁`；零奇异方向补成右手系 |
-| IK-Geo 子问题（`kinematics/analytic`） | `√ε`；长度对 `1 + ‖p‖` 比较，角度直接比较 | 输入来自正运动学，自带 `O(ε)` 舍入，`√ε` 留出足够余量；长度阈值在原点附近是绝对的，远处是相对的 |
-| 轴的平行与相交（`kinematics/analytic/arm.rs`） | 平行：`sin θ ≤ √ε`；相交点可信：`sin θ > ε^{1/4}` | 相交点误差约 `ε/sin²θ`，`sin θ = ε^{1/4}` 时正好是 `√ε`。夹角落在两者之间的轴既不算平行也不算可靠相交，解析求解器会拒绝这种接近退化的臂型 |
-| 配准与弦均值（`align`） | `σ₂ ≤ √ε σ₁` 视为退化 | 秩低于 2 时，绕主方向的旋转误差约为 `ε σ₁/σ₂`；超过 `√ε` 就直接报 `Degenerate`，不去猜 |
-| 群均值（`align::mean`） | 默认 `64ε`，相对 `1 + max ‖xᵢ ⊟ x‖`；`‖δ‖ ≤ √ε` 之后不再下降就视为舍入下限 | 不动点迭代是线性收敛，平移分量随数据的尺度变化，所以容差也按数据尺度取 |
-| DLS IK 默认容差（`kinematics/ik.rs`） | `max(1e-9, 16ε)`；平移相对 `max(1, ‖t*‖)`，步长相对 `max(1, ‖q‖)` | f64 保持 `1e-9`，f32 至少几个 ulp，任何长度单位下都能达到 |
-| 线段最近点（`kinematics/proximity.rs`） | 退化为点：`‖d‖² ≤ ε·L²`；平行：`sin²∠ ≤ ε`；核心相交：`‖c_b − c_a‖ ≤ ε·L`，`L = max(1, 各端点模长)` | 相对于整体尺度判断，任何长度单位下都一样；平行时最近点对不唯一，取 `s = 0`；核心相交时法向不唯一，取一个固定的垂直方向，保证结果确定 |
-
-`Se3::try_from_motor` 要求两个 Study 残差的绝对值都不超过 `STUDY_TOL`，并要求平移分量有限。它保留输入的符号与表示。
-
-## 反射
-奇 versor `R`：`X' = R X̂ R⁻¹ = (−1)^k R X R⁻¹`（`X̂` 为 grade involution）。平面、点取负号，直线取正号。
-
-## Lean 已证明的结论（`proofs/`）
-以下几条与设计文档原稿不同，或是原稿没写到的，代码以这里为准：
-- 反射后的点权重为 `−w`，反射之后不能假设 `w > 0`。
-- 反射保持 meet，但 join 会变号：`f(P ∨ Q) = −(f P ∨ f Q)`（`reflect_join_points`）。任意平面上的点反射都已证明（`reflect_point_general`）。
-- `M M̃ = n₁² + 2β e0123`，伪标量系数是 `2β`，不是 `β`。两条约束和闭式归一化本身是对的。
-- `R[t]× Rᵀ = [Rt]×` 需要 `det R = +1`，只有 `RᵀR = I` 不够。一般形式是 `[cof(R) t]×`。
-- Sim(3) 伴随（作用在 `[v; ω; σ]` 上）：`Ad = [[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
-- 平移提取：`t = −2⟨M R̃⟩_{e0i}`，其中 `R` 是 Motor 的转子部分。
-
-## Lean oracle（`proofs/fixtures`）
-Lean oracle 生成的 fixtures 是权威结果，Rust 必须逐条回放通过：`lake exe oracle` 在有理数上直接求值已证明的定义，`crates/liebe-core/tests/oracle.rs` 等测试读入逐条对拍，CI 会检查 fixtures 没有过期。改公式、重构或上 SIMD 时，Lean 和 Rust 两边都要过。容差以"最大精确分量的 ulp"为单位，小二进制有理数输入上的多项式公式要求 0 ulp，即逐位一致。超越函数系数（`series_full`、`sim3_w`、`motor_exp`）对拍的是真值，容差由 fixture 给出的 `series.rs` 截断误差和条件数 `κ` 决定（`8κ + 4` ulp）。三个群的 `J_l`/`J_l⁻¹`/`J_r`/`J_r⁻¹` 对拍 `Σ ad_ζⁿ/(n + 1)!`，容差为 `8 + 8κ` ulp。半圈 `w = 0` 的 log 方向和接近 π 的 exp/log 也在对拍之列。所有类别在 f32 下也会回放（`tests/oracle_f32.rs`）。
-
-## M1 范围（审计 §6.1 裁剪后）
-- 交付：PGA（Plane/Line/Point/Motor、meet/join、三明治积、反射、Study 归一化）；`So3`/`Se3` 全套（含 `J_l`、`J_r` 及其逆）；`Sim3` 群运算、exp/log、`Ad`、⊞/⊟；`Rot6D`/`Rot9D` 及 VJP；`frames` 模块（静态 frame，`alloc` 下有 `FrameTree`）；Lean 4 Tier 1；proptest 数值矩阵；criterion 基准。
-- 推迟：非均匀样条、jerk 正则、Triggs、QR 回退、Schur 补、Shonan/SE-Sync（Post-1.0 独立 crate）。
+| `portable_simd` | `Lanes` 的向量实现 | Cargo feature `simd` |
+| `doc_cfg` | rustdoc 显示条件编译信息 | `cfg(docsrs)`，仅构建文档时启用 |
 
 ## Crate 划分
 
-crate 不多也不少，每条边界都要有真实的理由：运行环境变了（无分配器 / `alloc` / `std`），或者引入了重依赖。其余一律是模块。
+三个 Rust 库按运行环境划分。新增算法放进已有模块，只有运行环境或重依赖的边界变化时才考虑拆分。
 
-| Crate | 边界 | 内容 |
+| 包 | 运行要求 | 职责 |
 | :--- | :--- | :--- |
-| `liebe-core` | `no_std`、无分配器、零依赖 | 代数、李群、`series`、`rot`、`frames`、`batch` |
-| `liebe` | `no_std` + `alloc` | 根部重导出 `liebe-core`，加 `spline`、`kinematics` |
-| `liebe-solve` | `std`，可选 `faer` | LM、稀疏求解、`fit`、`ik` |
-| `bindings/liebe-py` | PyO3 | Python 绑定 |
+| `liebe-core` | 支持无分配器的 `no_std`，无必需的外部依赖 | 定长线性代数、李群、PGA/CGA、配准、旋转表示、坐标系和批处理 |
+| `liebe` | `no_std` + `alloc` | 根部重新导出 `liebe_core::*`，提供样条、运动学、动力学和状态估计 |
+| `liebe-solve` | `std` | 通过 `liebe` 访问几何类型，提供流形优化、拟合、IK、闭链、同伦延拓和旋转平均 |
+| `bindings/liebe-py` | PyO3 `abi3`，CPython ≥ 3.10 | NumPy 运算和 PyTorch 一阶自动微分 |
 
-新方向默认放进已有 crate 的模块；只有出现上表之外的新边界，才新开 crate。
+- `liebe-core` 和 `liebe` 默认启用 `std`、`cga`。数学函数至少需要 `std`、`libm` 之一，两者同时启用时使用 `std`。`liebe-core/std` 包含 `alloc`，`liebe` 始终启用 `liebe-core/alloc`。批处理和动态坐标树需要 `alloc`，定长微分 IK 与滤波步骤本身无需堆分配。
+- `liebe-solve` 默认启用 `rayon`，仅用于并行求解多个 IK 起点。`faer` 提供带 AMD 排序的稀疏 Cholesky，`parry` 接入外部距离查询，两者默认关闭。确需新增运行时依赖时，在提交信息中说明理由，按可选依赖引入并用 `=x.y.z` 锁定版本。
+
+## 存储与基底
+
+矩阵按行存储为 `[[S; C]; R]`，索引为 `m[row][col]`，公式中向量按列相乘。以下顺序用于系数访问和转换，Rust 类型的内存布局以各类型声明为准。
+
+| 类型 | 分量顺序 | 约定 |
+| :--- | :--- | :--- |
+| PGA `Plane` | `[e0, e1, e2, e3]` | `Plane::new(a, b, c, d)` 表示 `ax + by + cz + d = 0`，存储为 `[d, a, b, c]` |
+| PGA `Bivector`、`Line` | `d = [e23, e31, e12]`，`m = [e01, e02, e03]` | 直线满足 `d·m = 0`，经过 `p` 时 `m = p × d` |
+| PGA `Point` | `[e032, e013, e021, e123] = [x, y, z, w]` | `w = 0` 的理想点用 `Point::ideal` 构造 |
+| PGA `Motor` | `[s, e23, e31, e12, e0123, e01, e02, e03]` | 转子四元数为 `(s, −e23, −e31, −e12)` |
+| `So3` | Hamilton 四元数 `[w, x, y, z]` | 主动旋转 `R(q)v = q v q*` |
+| `Se3` | 满足 Study 条件的 `Motor` | `p ↦ Rp + t` |
+| `Sim3` | `(So3, t, s)` | `p ↦ sRp + t`，`s > 0` |
+| `Se23` | `(So3, v, p)` | `5 × 5` 齐次矩阵的前 3 行是 `[R, v, p]`，两列共用旋转 |
+| `Rot6D` | `[a₁; a₂]` | 编码取旋转矩阵的前两列，解码用 Gram–Schmidt |
+| `Rot9D` | 行主序 `3 × 3` | SVD 投影到 `SO(3)` |
+
+PGA `R(3,0,1)` 以平面为基。`^` 求交，`&` 求连接，`!` 取右补，`M * x` 表示夹乘 `M x M̃`。`Bivector::from_twist` 与 `twist()` 在 `Vector<S, 6>` 和 `B = −½(v·e0i + ω·e_jk)` 之间转换，使 `M = exp(B)` 与 `Se3::exp([v; ω])` 执行相同的运动。
+
+### 共形几何
+
+CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · ei = −1`，`e0² = ei² = 0`。分量按外积定义，故 `e0i = e0 ∧ ei = e0 ei + 1`。伪标量 `I = e1 ∧ e2 ∧ e3 ∧ e0 ∧ ei` 满足 `I² = −1`。基本对象使用内积零空间表示（IPNS），`^` 求交，`&` 经外积零空间表示（OPNS）构造过给定点的对象。
+
+| CGA 类型 | 分量顺序 | 约定 |
+| :--- | :--- | :--- |
+| 1 阶 `Point`、`Sphere`、`Plane` | `[e1, e2, e3, e0, ei]` | 点 `w(x + ½‖x‖² ei + e0)`，球 `c + ½(‖c‖² − r²) ei + e0`，平面 `n − d ei` 表示 `n·x + d = 0` |
+| 2 阶 `Circle`、`Line` | `[e23, e31, e12, e1i, e2i, e3i, e01, e02, e03, e0i]` | 直线只用前 6 个分量，与 PGA 的 Plücker 坐标相同 |
+| 3 阶 `PointPair` | `[e123, e23i, e31i, e12i, e023, e031, e012, e10i, e20i, e30i]` | 两个点 |
+| 4 阶 `DualSphere` | `[e0123, e123i, e230i, e310i, e120i]` | 球或平面的 OPNS 形式 |
+| 偶 `Versor`、`Motor`、`Similarity` | `[s; 2 阶; 4 阶]` | 刚体分量对应 PGA 的 `e123i ↔ e0123` 和 `[e1i, e2i, e3i] ↔ [e01, e02, e03]` |
+
+根部的 `Point`、`Plane`、`Line`、`Motor` 属于 PGA。共形类型通过 `cga::` 访问。平面、直线和 motor 用 `From` 显式转换。理想点没有共形嵌入，故 `pga::Point` 转 `cga::Point` 用 `TryFrom`。远离原点时，`½‖x‖²` 的绝对舍入误差随坐标平方增长，可选 `cga::Local` 相对参考点嵌入。
+
+## 李群
+
+| 群 | 切向量 | 维数 |
+| :--- | :--- | ---: |
+| `So3` | `ω` | 3 |
+| `Se3` | `[v; ω]`，平移、旋转 | 6 |
+| `Sim3` | `[v; ω; σ]`，`σ = ln s` | 7 |
+| `Se23` | `[v; p; ω]`，速度、位置、旋转 | 9 |
+
+- 李群使用右扰动 `x ⊞ δ = x·exp(δ)`、`x ⊟ y = log(y⁻¹x)`。拟合和 IK 的位姿残差 `T ⊟ T* = log(T*⁻¹ T)` 是机体系误差。
+- 大伴随满足 `g·exp(ξ)·g⁻¹ = exp(Ad_g ξ)`。`Se3` 的 `Ad_g = [[R, [t]×R], [0, R]]`。小伴随 `ad_ξ η = [ξ, η]`。
+- 右雅可比满足 `J_r(ξ) = J_l(−ξ)`，故 `exp(ξ+δ) ≈ exp(ξ)·exp(J_r(ξ)δ)`。逆雅可比使用 `‖ω‖ < 2π` 的原始切向量。接近 `2π` 时逆病态，禁止按 `2π` 折叠角度。
+- `log` 的主值角 `θ = 2 atan2(‖u‖, w) ∈ [0, π]`。四元数 `q = (w, u)` 在 `w < 0` 时翻转符号，`w = 0` 时选择 `u` 中首个非零分量为正的表示。半圈处选支确定，跨过半圈会换支。相邻样条控制点的相对旋转应小于 `π`。
+- `Se23` 中记 `J = J_l^{SO(3)}(ω)`。指数为 `(exp ω, Jv, Jp)`，左雅可比为 `[[J, 0, Q(v, ω)], [0, J, Q(p, ω)], [0, 0, J]]`。两列复用 `Se3` 的 Barfoot 系数，逆矩阵将每个 `Q` 块替换为 `−J⁻¹QJ⁻¹`，对角块均为 `J⁻¹`。
+
+## API 决定
+
+### 类型与命名
+
+- `liebe_core::Manifold` 定义 `boxplus`、`boxminus`。`LieGroup<DOF>` 继承它，并将切向量限定为 `Vector<S, DOF>`。`DOF` 用 const 泛型传入，不依赖 `generic_const_exprs`。李群、`Motor` 和同系 `Transform` 的单位元写作 `IDENTITY`，矩阵单位元写作 `Matrix::identity()`。
+- 群乘法和作用写作 `a * b`、`g * x`，逆为 `inverse()`，反转为 `reverse()`。`adjoint()` 给出大伴随矩阵，`LieAlgebra::ad` 给出小伴随。`to_matrix()` 导出矩阵，`So3`、`Se3`、`Se23` 的 `from_matrix` 接受合法旋转块。任意矩阵到旋转的投影使用 `Rot9D`。
+- `Motor::new(rotation, translation)` 和 `Se3::new(rotation, translation)` 接收 `So3` 和 `Vec3`。`Sim3::new` 的第三个参数是尺度，`Se23::new` 的参数顺序为旋转、速度、位置。`Se3`、`Sim3` 均有 `from_rotation` 和 `from_translation`。`Sim3::rigid_part` 保留 `R,t`。
+- `rotation()` 返回旋转类型，`Motor::quaternion()` 返回 Hamilton 分量。`PartialEq` 比较表示，故 `q` 和 `−q` 不相等。比较旋转时可计算 `(a.inverse() * b).angle()`，比较位姿时分别检查相对平移和相对旋转。
+- PGA 存储字段私有，用 `to_array` 导出，用 `from_array` 按存储顺序读入。直线用 `Line::try_from_array` 或 `try_from_plucker` 检查关联条件。`Motor::from_array` 保留原始系数，`Se3::from_motor` 作 Study 投影，`Se3::try_from_motor` 校验后保留原表示。
+- 外部数据用返回 `Option` 或 `Result` 的构造器。`So3::try_from_quaternion` 接受有限非零四元数。平方范数在正规数范围时与 `from_quaternion` 逐位相等，否则先除以最大绝对分量。`Sim3::try_new` 要求所有分量有限且尺度为正。可信构造器的前提见各自 rustdoc。
+- 参数按 `translation_tolerance`、`rotation_damping` 的顺序命名。收敛报告用 `converged()`，残差用 `GoalResidual` 等 `Residual` 后缀，错误类型如 `StructureError` 实现 `Display` 与 `core::error::Error`。
+- 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。
+- `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
+
+### frames 与其余模块打通
+
+- `world_from_camera: Transform<World, Camera, G>` 先写目标系、后写源系，`G` 默认为 `Se3<f64>`。`world_from_rig * rig_from_camera` 的中间坐标系必须相同。按时间顺序可写 `rig_from_camera.then(world_from_rig)`。动态接口同样用 `FrameTree::transform(dst, src)`、`next.try_mul(previous)`。
+- `In<F, X>` 标注量的坐标系。`Transform<Dst, Src, G>` 实现 `Manifold`，切向量是 `In<Src, G::Tangent>`。`transport` 将源系向量按 `Ad` 变到目标系，带坐标系的变换可以直接作优化变量。
+- `Twist<F, S>` 存储 `[v; ω]`，`Wrench<F, S>` 存储 `[f; τ]`，标量默认为 `f64`。刚体变换对前者作用 `Ad`，对后者作用 `Ad⁻ᵀ`，保证 `power(twist, wrench) = v·f + ω·τ` 与坐标系无关。带坐标系的雅可比满足 `J q̇ = twist`、`Jᵀ wrench = τ_joint`。单刚体积分器的 `ExternalLoad` 采用机体系力矩和世界系力，不能把它直接当作同系力旋量。
+- `Chain::in_frames::<Base, Tip>()` 生成 `FramedChain`。正运动学和 `IkProblem::for_pose` 都使用 `Transform<Base, Tip, Se3<S>>`。体雅可比在 `Tip` 系，空间雅可比在 `Base` 系。动态树通过 `Tree::kinematics(link, q)` 共享位姿和雅可比。
+
+### 样条
+
+`CubicSpline<G, DOF, P = G>` 的控制点可以带坐标系。`So3Spline`、`Se3Spline`、`Sim3Spline` 固定切空间维数。`Knots` 的 `point_count()` 和 `segment_count()` 分别统计控制点和区间，`SegmentTime { segment, u }` 表示局部时间。`Segment`、`SplitSegment` 在四个控制点上求值，拟合器复用同一实现。
+
+- `CubicSpline::new` 与 `SplitSe3Spline::new` 的第一个参数是 `Knots`。外部时间戳用 `try_evaluate`、`try_sample` 或 `Knots::try_locate`，越界或 NaN 时返回 `None`。普通查询越界时调试构建 panic，发布构建截到端点，NaN 时间仍得到 NaN。
+- 累积样条的速度、加速度在机体系，控制点导数分别写作 `pose_jacobians`、`velocity_jacobians`、`acceleration_jacobians`。分离样条的 `attitude()` 返回旋转样条，导数块用 `rotation_jacobians`。角速度、角加速度在机体系，`linear_velocity`、`linear_acceleration` 在世界系，`specific_force(g) = Rᵀ(p̈ − g)` 在机体系。
+
+## 批处理
+
+`liebe_core::batch` 用结构数组（SoA）保存数据，每个坐标一列。`from_aos`、`to_aos` 负责交错布局转换，输入只需满足普通 `&[S]` 的对齐要求。内核先检查列长，再用 `as_chunks` 切块，让编译器消除循环内的边界检查。
+
+- `Lanes` 让标量与向量共享 `series` 系数和四元数公式。标量 `select_with` 只求所选分支，SIMD 对每个 lane 选择。开启 `simd` 后，只有 `So3Batch::log` 用显式向量处理完整块，有 AVX 时宽 256 位，否则 128 位，尾部按标量处理。其余内核包括 `Vec3Batch::transform_each` 都由 LLVM 选择向量宽度和展开方式。性能数据见[批处理基准](benchmarks-batch.md)。
+- 同一构建中，逐元素 `rotate_each`、旋转复合、`exp`、`log`、`transform_each` 与标量路径保持逐位一致。超越函数逐 lane 调用 `Scalar`。`Scalar::sin_cos` 保留 `#[inline(never)]`，避免不同调用点的三角函数融合造成 1 ulp 差异。只有 `std` 和目标指令集 `fma` 同时启用时才使用融合乘加。
+- 用单个旋转或 motor 变换整批点时先转矩阵，按输入量级检查数个 ulp 的舍入误差。标量实现与外部库的对比见[旋转基准](benchmarks.md)。
+
+### Python 输入策略
+
+[Python 绑定](../bindings/liebe-py/README.md)提供 `so3`、`se3`、`sim3`、`rot`、`pga` 和 `torch`。NumPy 的 `se3` 为 `[..., 7] = [w, x, y, z, tx, ty, tz]`，`sim3` 追加尺度 `s`。前导维广播，全部输入为 `float32` 时按该精度计算，其余情况使用 `float64`。
+
+- `se3.new`、`sim3.new` 保留所给四元数分量，后者还检查正有限尺度。读取对应变换进行计算时，Rust 内核归一化有限非零四元数并检查平移。任一行无效都会使整批抛出 `ValueError`。原始 PGA motor 保留输入尺度，显式归一化用 `pga.normalize`。
+- SO(3) 的指数、对数、复合、逆和向量旋转，以及 `se3.act` 使用 Rust 批处理内核。`se3.act` 的舍入与 PGA 点夹乘的前三个分量一致，可能与标量 `Se3 * Vec3` 有末位差异。
+- `pga.motor_new` 构造刚体 motor，`pga.act_point`、`act_line`、`act_plane` 作用于对应对象。`rot.rot6d_from_matrix` 读取矩阵前两列。`liebe.torch.so3_exp_matrix`、`so3_log_matrix` 使用 `3 × 3` 旋转矩阵，`se3_exp`、`se3_log` 使用 `4 × 4` 齐次矩阵。
+
+## 逆运动学与约束
+
+### 几何任务
+
+`liebe::kinematics::task` 为优化 IK 与微分 IK 提供同一份几何残差和机体系雅可比。局部点 `x` 的导数为 `[R, −R[x]×]`，再乘体雅可比得到关节导数。
+
+| 目标 | 残差维数 | 定义 |
+| :--- | ---: | :--- |
+| `Goal::axis` | 5 | 连杆原点到目标位置的位移，加局部 `+z` 对准世界方向的角误差。`axis_with` 可指定其他局部轴，绕该轴的转动自由 |
+| `Goal::look_at` | 2 | 机体系局部轴对准 `Rᵀ(target − p)` 的方向 |
+| `Goal::on_line` | 2 | 单位方向 `d` 和同比缩放的矩 `m` 确定最近点 `d × m`，把点差投影到 `d⊥` |
+| `Goal::on_plane` | 1 | 点 `Tx` 到平面的有符号距离 `(n·Tx + d)/‖n‖` |
+| `Goal::relative` | 6 | 令 `C = T_a⁻¹ T_b`，则 `r = log((a_from_b)⁻¹ C)`，`J_b = J_r⁻¹(r)`，`J_a = −J_b Ad_{C⁻¹}`，共同祖先的运动抵消 |
+
+方向残差使用单位向量 `a,b`，将 `a × b` 投影到固定切平面的正交基 `B` 上，按 `θ/sin θ` 缩放到弧度。`axis` 的基在世界目标方向的垂面，`look_at` 的基在局部轴的垂面。裸叉积的模长在 `π/2` 处导数为零，在 `π` 处又降到零。缩放后模长为 `θ`，同向时取零，精确反向时选第一条子午线并给出单侧斜率。零方向、理想几何目标或与连杆原点重合的注视点没有有效残差，返回非有限分量。
+
+### 位置 IK 与等式约束
+
+- `Chain::solve_ik` 用阻尼最小二乘。解析 6R 中 `ThreeParallel`、`SphericalWrist` 先检查构型。一般位置的 6R 用 `liebe_solve::ik::General6R` 对 48 条起始路径做参数同伦延拓，实根经正运动学验证，最多 16 个解。
+- `SevenSrs` 要求第 1–3 轴共点于肩 `s`，第 5–7 轴共点于腕 `w`，第 4 轴不经过这两个中心。臂角 `ψ` 取移动肘轴 `k₄` 相对肩腕方向 `u` 的 `u × k₄` 方位角，平行时用上臂投影。方位零点由 `e₃` 到 `u` 的最短旋转把 `e₂` 带到垂面，南极取 `e₂`。肩腕中心重合时臂角未定义，Franka Panda 一类偏置腕不适用。
+- `SevenSrs::solve` 固定臂角，忽略限位，返回至多 `2 × 2 × 2` 个分支。在球关节奇异处每个连续族取一个代表。`solve_with_limits` 在限位中选整圈等价角。`feasible_psi` 按限位交点和分支端点切分 `[−π, π]`，返回有序、不相交的闭区间，保留孤立可行角，跨越 `±π` 的区间拆开表示。
+- `IkProblem::solve_multistart` 用 `Arc` 共享只读模型。启用 `rayon` 时并行求解，关闭时顺序求解。非 NaN 代价优先，再按代价从小到大、输入序号从小到大选解，全为 NaN 时保留第一个结果。起点元素须满足 `Send`，距离查询须满足 `Send + Sync`。
+- `Goal` 的权重乘在残差上，代价按权重平方缩放。`Problem::add_constraint` 登记必须为零的 `Constraint`。IK 用 `constraint` 配合 `solve_constrained`，例如以双手相对位姿为硬约束，箱子位姿为软目标。约束权重须正且有限，影响可行性判定的尺度，不能使用鲁棒核。普通 `LevenbergMarquardt::solve` 对含硬约束的问题会 panic。
+- `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。报告的 `final_cost` 为原始目标，`violation` 为约束违反量。
+- LM 只有接受的步才能触发步长判停。遇到舍入导致的拒绝时，须已有接受步、`ν = 2` 且预测下降量的绝对值小于等于相对代价容差乘当前代价，才能按代价收敛。后续拒绝会增大阻尼，步长变小不足以证明收敛。ALM 跨乘子更新保留已有接受步的记录。
+
+### 微分 IK 与分层 QP
+
+- `DifferentialIk` 每个控制周期共享一次正运动学，令 `v = q̇`，`eᵢ = −rᵢ(q)`，最小化 `Σ wᵢ‖Jᵢv − kᵢeᵢ‖² + λ‖v‖²`。这里 `wᵢ` 直接乘平方项。`solve` 返回速度和报告，`task_errors()` 按输入顺序给出积分前的无权残差范数。
+- 限位给出 `β(q_min − q)/dt ≤ v ≤ β(q_max − q)/dt`。它与显式速度界、`v_prev + dt·[a_min, a_max]` 取交集，另可给出线性不等式。按 `q ← q + v dt` 积分后重建控制步。
+- `differential::qp` 面向 `N ≤ 40`，栈空间为 `O(N²)`。对偶有效集先把原点投影到可行域，再由原始有效集在当前面的零空间求解 `ZᵀHZ`。带主元 LDLᵀ 区分半正定平坦方向与无界下降方向。步长受第一个阻塞不等式限制。到达面上最小值时，负乘子超出误差界才释放该行，按 Bland 规则优先释放原行号最小者。
+- `solve_hierarchy` 从高到低逐层求解。每层保留相同的安全约束，并把已完成的正权任务写成永久有效等式 `Jᵢv = Jᵢvᵢ`。即使目标不可达也能保持整条任务残差。锁定行用正交基压缩到至多 `N` 行，下一层用 `solve_from` 从上一层解启动。阻尼只参与本层选解，设为零可得到无正则的最小二乘。
+
+### 闭链
+
+`liebe_solve::ik::closed::ClosedChain` 按切开后的树排列关节坐标。球铰约束两端点重合，无质量杆使用 `(‖d‖² − ℓ²)/(2ℓ)`，焊接使用 `Goal::relative` 的六维残差。组装与 IK 复用 ALM 等式，线性化得到 `C = ∂c/∂q`。取行空间正交基 `uᵢ`，则切空间投影 `P = I − Σ uᵢuᵢᵀ`，投影雅可比为 `JP`。
+
+动力学同时满足 `M q̈ + h = τ + Cᵀλ`、`C q̈ = −Ċq̇`。写 `q̈ = a₀ + Zz`，其中 `a₀` 为最小范数特解，`Z` 张成 `ker C`，求解 `(ZᵀMZ)z = Zᵀ(τ − h − Ma₀)`。约化质量矩阵须正定。最后逐行复查加速度，防止奇异位置遗漏二阶约束。模型只含理想双边约束，不处理撞击或关节止挡。时间积分后应重新组装并投影速度。
+
+## 状态估计
+
+`liebe::estimation::InEkf` 的 `Se23` 状态包含机体到世界的旋转、世界系速度和位置。重力已知，IMU 偏置由调用方预先校正。协方差对应右不变误差 `ξ = log(X X̂⁻¹) = [δv; δp; δθ]`，故校正左乘 `exp(δ) X̂`。从常用机体系右扰动转换时用 `P = Ad_X̂ P_body Ad_X̂ᵀ`。
+
+- `predict` 在正有限步长内将机体系比力 `f` 和角速度 `ω` 视为常量，积分 `Ṙ = R[ω]×`、`v̇ = g + Rf`、`ṗ = v`。噪声矩阵表示独立样本 `[f; ω]` 的协方差。若给的是白噪声谱密度 `Q`，区间平均样本使用 `Q/dt`。
+- 同输入下的无噪声误差满足 `δθ̇ = 0`、`δv̇ = g × δθ`、`δṗ = δv`。因 `A³ = 0`，转移矩阵 `Φ = I + A dt + A² dt²/2` 只依赖重力和时间。IMU 噪声映射和位置观测雅可比仍依赖估计值。
+- `update_position` 接收独立世界系位置观测，`H = [0, I, −[p̂]×]`。用 Joseph 形式更新协方差，再以 `J_l(δ)` 把协方差移到校正后的切空间。预测或校正失败时保留旧估计。
+- [一致性测试](../crates/liebe/src/estimation/tests.rs)在相同的 400 条独立轨迹上比较 InEKF 和普通 EKF。每条取末帧 `NEES = ξᵀP⁻¹ξ`，九维状态的理论均值为 9，样本均值容许偏差为 `4√(18/400)`。
+
+## 数值阈值（`Scalar`）
+
+`ε` 表示当前标量的 `EPSILON`。按闭式的抵消误差选分支，所有消除可去奇点的系数都放在 [`liebe_core::series`](../crates/liebe-core/src/series.rs)。调用处不得自行给角度加经验阈值。
+
+| 常量 | f64 | f32 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `SMALL_EPS_LOW` | `1e-4` | `1e-2` | `sinc`、`expm1(x)/x` 等稳定比值只需避开 `0/0`。`atan2(y,x)/y` 在 `0 ≤ y < x·LOW` 时按 `y/x` 展开 |
+| `SMALL_EPS_HIGH` | `1e-1` | `5e-1` | `(θ − sin θ)/θ³`、`(sin θ − θ cos θ)/θ³`、`γ(θ)` 的闭式有抵消，级数保留到 `θ⁶` |
+| `STUDY_TOL` | `1e-11` | `1e-5` | `Se3::try_from_motor` 要求两项 Study 残差的绝对值各不超过该值，且平移有限 |
+
+`(1 − cos θ)/θ² = ½ sinc²(θ/2)`，用半角公式可避免相减。`θ − sin θ` 的闭式相对误差约为 `6ε/θ²`，在 `θ = 1e-4` 处双精度只剩约 7 位有效数字。平衡截断误差与舍入误差后，双精度在 `0.1` 附近切换，误差量级约 `1e-13`，单精度在 `0.5` 切换。等于切换点时取闭式。
+
+### Barfoot 系数与相似变换
+
+- `Se3` 和 `Se23` 的 `Q` 块中 `c₂ = (θ − sin θ)/θ³` 用 `SMALL_EPS_HIGH`。`c₃`、`c₄` 的闭式相对误差约 `ε/θ⁴`，在 `θ = 0.1` 处只剩约 10 位有效数字。`|θ| < 1` 时各取 8 项阶乘级数，`c₃ = Σ (−θ²)ⁿ/(2n+4)!`、`c₄ = Σ (n+1)(−θ²)ⁿ/(2n+5)!`。到 `θ = 1` 仍有机器精度，区间外的闭式误差约在 `80ε` 以内。
+- `Sim3` 的平移因子 `W = A I + B[ω]× + C[ω]×²` 依赖 `z = σ + iθ`。令 `φ(z) = (exp z − 1)/z`，则 `A = φ(σ)`，`B = Im φ(z)/θ`，`C = (A − Re φ(z))/θ²`。闭式在原点附近会给 `C` 引入约 `ε/|z|²` 的相对误差。`|z| < 1` 时用无除法的幂级数递推求 `B,C`，双精度取 20 项、单精度取 12 项。圆外用闭式，先提出 `exp σ`，避免形成易溢出的 `σ exp σ`。求逆前先缩放 `W`，再用 Cramer 法则。
+- `Sim3` 的 `J_l(ζ) = Σ ad_ζⁿ/(n+1)! = [[W, Q, c], [0, J, 0], [0, 0, 1]]`。`Q` 与 `c` 的闭式涉及指数函数在 `0, σ, σ ± iθ` 上的差商。单位圆外仍有 `θ → 0` 或 `σ → 0` 导致的节点重合，因而采用缩放平方。对有限模长平方反复减半切向量，直到 `|z| ≤ ½`，用 Horner 法求 `φ(ad)` 的 Taylor 级数，双精度取 14 项、单精度取 8 项。每轮按 `J_l(2ζ) = ½(I + Ad(exp ζ)) J_l(ζ)` 倍增，并把群元素平方。模长平方非有限时不进入减半循环。逆矩阵为 `[[W⁻¹, −W⁻¹QJ⁻¹, −W⁻¹c], [0, J⁻¹, 0], [0, 0, 1]]`，其中 `J⁻¹` 用 SO(3) 闭式。
+
+### 非 series 阈值
+
+以下判断处理几何退化、求解精度和舍入误差。新增阈值需在此登记，并在实现旁注明依据。
+
+| 位置 | 判据或默认值 | 依据 |
+| :--- | :--- | :--- |
+| PGA `Line` | `abs(d·m) ≤ tol ‖d‖ ‖m‖`，输入有限，`tol ≥ 0` | 分别按二进制幂缩放方向与矩，避免极端尺度下的溢出或下溢。Python 在提升精度前取 `√ε`，Rust 绑定复检用 `2√ε_f32` 以容纳提升前的舍入 |
+| `Rot6D` | `a₁ = 0` 或 `‖u₂‖ ≤ ε‖a₂‖` 时使用备用方向 | 先按 1 范数缩放，再求方向。第二列投影两遍以消除近共线的残量，退化分支的对应梯度为零 |
+| `Svd3` | `σᵢ ≤ ε σ₁` 视为零奇异值，`abs(⟨a_p,a_q⟩) ≤ ε‖a_p‖‖a_q‖` 时跳过该次 Jacobi 旋转，最多 16 轮 | 先按二进制幂缩放矩阵以保护平方范数，零奇异方向补成右手系 |
+| `Rot9D` 的 VJP | `σ̃ᵢ + σ̃ⱼ` 的下限为 `√ε max(σ₁,1)` | 投影不唯一时限制 Sylvester 方程中的梯度放大 |
+| 配准与弦均值 | `σ₂ ≤ √ε σ₁` 时报告 `Degenerate` | 绕主方向的旋转误差约为 `ε σ₁/σ₂` |
+| `align::mean` | `L = 1 + maxᵢ ‖xᵢ ⊟ x‖`，默认步长容差 `64εL`，最多 100 步。步长不再下降且不超过 `√εL` 时也停止 | 适配数据尺度，识别不动点迭代的舍入下限 |
+| IK-Geo 子问题 | 角度容差 `√ε`，长度相对 `1 + ‖p‖` | 给正运动学的舍入留出余量，近原点时仍有绝对容差 |
+| 解析臂的轴关系 | `sin θ ≤ √ε` 判为平行，求交点须 `sin θ > ε^{1/4}` 且共面 | 交点误差约 `ε/sin²θ`。两阈值之间的轴不作可靠交点使用 |
+| `SevenSrs` | 球关节极点、整圈代表和角边界用 `64ε`，可达长度及中心重合判据为 `64ε(1 + ‖s‖ + ‖w‖)` | 球心重建与正运动学积累数十个 ulp。极值附近角误差随长度误差的平方根增长，故从可达区内只在距极值不超过 `ε` 倍极值时吸附到伸直或折叠位 |
+| DLS IK | 平移和旋转阻尼各 `1e-3`，容差 `max(1e-9, 16ε)`，平移再乘 `max(1, ‖t*‖)`，步长再乘 `max(1, ‖q‖)` | 适应长度尺度和单精度可达精度 |
+| 线段最近点 | `L = max(1, 各端点模长)`。`‖d‖² ≤ εL²` 视作点，`sin²θ ≤ ε` 视作平行，核心间距 `≤ εL` 视作相交 | 平行时从第一条线段起点开始求最近点。相交时选择确定的垂直方向作法向 |
+| `LmOptions` | 双精度梯度、步长容差均为 `1e-10`，相对代价 `1e-12`。单精度依次为 `1e-5`、`1e-5`、`1e-6` | 步长在切空间按绝对值比较。初始阻尼 `1e-4`，拒绝时先把阻尼下限设为 `ε` 再放大，允许从零阻尼恢复 |
+| LM 对角缩放 | `D` 下限 `1e-6`，`D` 与阻尼的上限双精度 `1e32`、单精度 `1e16` | 防止单精度下 `λD` 溢出 |
+| `AlmOptions` | `‖c‖∞ ≤ max(1e-11,64ε)`，最多 30 轮，初始 `μ = 10`。若违反量大于上一轮的 `0.25` 倍则 `μ ← 10μ` | 仅在可行性改善不足时增加刚度，避免过早使子问题病态 |
+| 微分 IK | 默认 `λ = √ε`，`0 < β ≤ 1`，默认 `β = 1`。若积分舍入导致越界，界速度乘 `1 − 4ε`，若仍不变则取零 | 阻尼随精度变化。限位计算仅在实际越界时给各次运算预留舍入余量 |
+| 定长 QP | `τ = 8(N+1)ε`。约束行归一化、Hessian 对角缩放后据此判秩和符号。线性行的残差预算为 `τ(1 + abs(b) + Σ abs(aᵢ xᵢ))` | 点积与 Givens 旋转累积 `O(Nε)` 误差。逐变量上下界必须严格满足 |
+| QP 迭代 | 投影和最小化共用 `16(N+1)(N+1+m)` 次预算，`m` 是显式不等式行数 | 防止退化有效集反复切换，耗尽返回 `QpError::IterationLimit` |
+| 闭链投影 | 每行 `abs(cᵢ) ≤ √ε`。以最大剩余行选主元并做两遍正交化，只保留模长大于 `√ε maxᵢⱼ abs(Cᵢⱼ)` 的行 | 避免冗余闭环放大误差。补单位坐标方向时以 `√ε` 判独立性 |
+| 闭链动力学 | 每行要求 `abs(Cᵢ x + bᵢ) ≤ √ε(1 + Σⱼ abs(Cᵢⱼ xⱼ) + abs(bᵢ))` | 速度检查取 `b = 0`，加速度取 `b = Ċq̇`，按各项量级允许抵消 |
+| `InEkf` | 输入协方差须有限且精确对称。对角选主元 LDLᵀ 拒绝负主元，零方差方向须无互协方差。新息协方差须满秩正定 | 保留次正规数尺度的方差，在开方前识别完全相关的观测 |
+| `global::Shonan` | 仅用 `f64`。证书要求 `S + ηI` 分解得到正主元，`S = L − Λ`，默认 `η = 1e-6 κ_max`，`κ_max` 为最大边权 | 按权重尺度检验半正定性。Lanczos 最小 Ritz 值是上界，接近零不足以认证。最终报告基于舍入回三维旋转并重新检查的证书 |
+
+## 反射
+
+对奇 versor `R` 和 `k` 阶齐次对象，`X′ = R X̂ R⁻¹ = (−1)^k R X R⁻¹`，其中 `X̂` 是分级对合。平面、点取负号，直线取正号。
+
+## Lean 已证明的结论
+
+[证明目录](../proofs/README.md)列出 Lean 4 证明及其前提。代数恒等式在环上证明，导数用二阶 jet 和对偶数表示。指数映射的微分性质作为样条推导的前提。浮点舍入和迭代求解器的收敛性由数值测试另行检查。
+
+- `Pga.lean` 中 `reflect_point_general` 给出任意平面的点反射。反射后的点权重是 `−w`。反射保持 meet，join 则满足 `f(P ∨ Q) = −(f P ∨ f Q)`（`reflect_join_points`）。
+- 对 `M = [s, b, c, m]`，令 `n² = s² + ‖b‖²`，`β = sc − b·m`，则 `M M̃ = n² + 2β e0123`，两项 Study 残差为 `[n² − 1, β]`。若 `R` 是 motor 的转子部分，平移为 `t = −2⟨M R̃⟩_{e0i}`。
+- `R[t]×Rᵀ = [cof(R)t]×`。取 `R ∈ SO(3)` 时右侧为 `[Rt]×`，这一步依赖 `det R = +1`。相似变换在 `[v; ω; σ]` 上的伴随是 `[[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
+- [`Se23.lean`](../proofs/LiebeProofs/Se23.lean) 的 `adjoint_conjugates` 分别验证伴随的速度列和位置列，`ad_is_bracket` 验证小伴随。`project_power` 证明每一列投影与任意次 `ad` 幂相容，因此可逐项复用 SE(3) 雅可比级数。
+- PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
+- `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
+
+## Lean oracle
+
+在 `proofs/` 运行 `lake build` 和 `lake exe oracle`，使用有理数求值生成 [fixtures](../proofs/fixtures)。CI 核对生成源码、已有 fixture 的差异和新生成的文件。修改公式、重构或优化 SIMD 后，核对 Rust 的 [f64](../crates/liebe-core/tests/oracle.rs)、[f32](../crates/liebe-core/tests/oracle_f32.rs)、PGA、CGA 与样条测试。加 `LIEBE_ORACLE_REPORT=1` 并传 `--nocapture` 可查看逐项误差。
+
+- 误差单位是最大精确分量对应的 ulp。小二进制有理数上的精确多项式要求 0 ulp。`DIVIDED` 与 `NORMALIZED` 分别给除法或开方、浮点归一化后的短运算链 8 和 16 ulp。`motor_exp` 用 `DIVIDED`。
+- `series_full` 和 `sim3_w` 的双精度预算为该分支的截断误差加 `8κ + 4` ulp，`κ` 按表达式的抵消程度计算。单精度使用 `8κ + 4` ulp。Rot9D 投影与 VJP 的预算分别按 `16κ`、`32κ²` ulp 计算，此处 `κ` 由带符号奇异值之和决定。
+- `So3`、`Se3`、`Sim3`、`Se23` 的左右雅可比及其逆对拍 `Σ ad_ξⁿ/(n+1)!` 的高阶有理数和及其精确逆，预算为 `8 + 8κ` ulp，此处 `κ = ‖J‖∞ ‖J⁻¹‖∞`。`se23.json` 的 12 例独立变化速度和位置列，在九维空间求和。`half_turn` 检查 `w = 0` 的选支，`motor_exp` 覆盖逼近 `π` 的角度。
 
 ## 代码审美
 
-一句话：**代码要读起来像它实现的那条公式，而不是像在给编译器打补丁。**
+1. **让实现对应公式。** 每个函数表达一条公式，doc comment 首行写定义，必要时给出推导出处。变量名跟随 `theta`、`omega`、`xi`、`sigma`、`rho` 等数学符号。用解构和定长线性代数运算符表达分量关系。
+2. **用类型表达不变量。** 几何量跨模块传递使用 `So3`、`Vector<S, 6>`、`Motor` 等类型。值类型标记 `#[must_use]`。无合法零值的 `Motor`、`Point`、`Plane` 不实现 `Default`。公开接口写明 `# Panics` 和 `# Errors`，区分调试断言与发布构建中的检查。
+3. **一个概念用一个名字。** 遵循上面的 API 约定，重命名同步更新调用点、文档、示例、绑定和更新日志。运算符只表达无歧义的运算。
+4. **分支要有数学依据。** 可去奇点由 `series` 处理。新增系数需在切换点两侧检查连续性、在 `proofs/LiebeProofs/Diff/Series.lean` 核对有理系数，并生成 oracle 用例。NaN 必须传播或显式报错，避免被极值函数吞掉。
+5. **控制复杂度。** 注释解释选择理由，长推导放在文档和证明中。宏仅消除机械重复。避免无依据的 `clone`、`unwrap`、类型转换和无调用者的配置。
+6. **先验证再优化。** 热路径优先定长数组、透明封装和可复用缓冲区，减少分支、分配和 panic。先用 Criterion 确认热点，再按相同配置对照改动前后的结果。
+7. **测试描述性质。** 生成策略用名词，测试名说明性质。雅可比用 `liebe_core::numeric::central_difference` 或 `liebe_solve::check::max_jacobian_error` 核对。修复前先复现反例，保留具名回归测试。不得通过放宽容差、删除、忽略测试或压制告警使检查通过。
 
-### 1. 代码即公式
-- 变量名跟随文档符号：`theta`、`omega`、`xi`、`sigma`、`rho`，而不是 `a1`、`tmp`、`val`。
-- 一个函数对应一条公式。doc comment 写出公式本身与出处（`§3.4`），读者不必跳出文件就能核对。
-- 用解构代替下标：`let [w, x, y, z] = q;` 优于 `q[0] * q[1]`。
+## 提交规范
 
-### 2. 让类型承担不变量
-- 不变量写进类型，不写进注释：`Se3` 一定满足 Study 条件，`Line` 一定 `d·m = 0`，`Sim3` 一定 `s > 0`。
-- 构造即校验，内部只信任已构造的值；不可信输入只从 `try_from_*` 进入。
-- 模块之间不传裸 `[f64; 8]`。
+采用 [Conventional Commits](https://www.conventionalcommits.org/)，一个提交只处理一个问题。提交前执行[交接文档](handoff.md)第 3 节的检查，并对照第 4.8 节自查。
 
-### 3. 一个概念，一个名字
-- 群乘法就是 `*`；作用就是 `g * x`；逆就是 `.inverse()`。不同时提供 `compose`、`mul`、`then` 三个同义词，除非它们读起来真的不同（`t_ab.then(t_bc)` 表达阅读顺序，这是有意的例外）。
-- 运算符只在含义无歧义时重载：`*` 几何积与群乘法，`^` 外积（meet），`&` 回归积（join），`!` 对偶，`-` 取反。反转用 `.reverse()`。
+- 标题采用 `type(scope): summary`。类型可用 `feat`、`fix`、`perf`、`refactor`、`test`、`docs`、`build`、`ci`、`chore`，范围取受影响的 crate 或模块。摘要为英文祈使句，小写开头，不加句号。标题和正文每行不超过 72 个字符。
+- 标题后空一行，正文必填。说明改动、原因、取舍及测试覆盖。`perf` 提交附前后实测数据，`fix` 提交说明回归测试。破坏性改动在末尾用 `BREAKING CHANGE: ...` 说明迁移方法。
+- 合并提交标题写 `merge(scope): summary`，正文说明合并内容和验证结果。合并、提交、推送分别执行，不改写已推送的历史。
 
-### 4. 分支只出现在数学需要的地方
-- 级数切换集中在少数命名良好的标量函数里（如 `sinc`、`one_minus_cos_over_sq`），调用处读起来是一条连续的公式，看不到 `if theta < eps`。
-- 热路径无分支、无分配、无 panic。
+```text
+feat(spline): evaluate cumulative cubic splines on Lie groups
 
-### 5. 克制
-- 宏只用来消除真正机械的重复（`f32`/`f64`），不用宏藏逻辑。
-- 不写防御式噪音：不 `clone` 满天飞、不无理由 `unwrap`、不随手 `as`。
-- 注释说"为什么"，不复述"做了什么"。长推导放 `docs/` 和 `proofs/`，不放进代码。
-- 能删的就删：没有调用方的参数、只用一次的抽象、"以后可能用到"的配置。
-
-### 6. 快和美不冲突
-- 零成本抽象：`#[inline]`、定长数组、`#[repr(transparent)]` newtype，编译后与手写展开一致。
-- 需要 SIMD 的写在独立 kernel 里，对外 API 不变；先写对、写美，基准证明是热点后再优化。
-
-### 7. 测试也要好看
-- proptest 策略命名成名词（`any_rotation()`、`near_pi_rotation()`），断言用 `assert_close!` 这类表达意图的宏。
-- 一个测试只证明一条性质，测试名就是那条性质：`exp_log_roundtrip_near_pi`。
-
-### 反例与正例
-
-```rust
-// 丑：下标、魔数、分支散落、读不出公式
-let t = (w[0]*w[0]+w[1]*w[1]+w[2]*w[2]).sqrt();
-let a = if t < 1e-6 { 1.0 - t*t/6.0 } else { t.sin()/t };
-
-// 美：一眼看出是 Rodrigues 公式 R = I + (sin θ/θ)[ω]× + ((1−cos θ)/θ²)[ω]×²
-let theta = omega.norm();
-let k = omega.skew();
-let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k * k);
+Cache relative logarithms at construction so each evaluation needs
+three exponentials and no allocation. Check each control-point
+Jacobian against central differences under right perturbations.
 ```
 
 ## 发版
 
-- 版本号遵循 SemVer，1.0 之前 minor 升级可以包含破坏性改动。所有 crate 共用 `[workspace.package] version`；Python 包的版本由 maturin 从 Cargo 版本读取（`pyproject.toml` 里是 `dynamic = ["version"]`），不需要单独改。
-- 每次合并都在 `CHANGELOG.md` 的 `[Unreleased]` 下按 Added / Changed / Fixed 记一条，写给库的使用者看。
-- 发版时：
-  1. 把 `[Unreleased]` 的内容移到新的 `## [X.Y.Z] - YYYY-MM-DD` 小节，更新底部的 compare 链接；
-  2. 改 `workspace.package.version`，提交 `chore(release): vX.Y.Z`；
-  3. 打附注 tag `vX.Y.Z`，tag 信息就用 CHANGELOG 里该版本的小节，然后推送提交和 tag。
+遵循 SemVer，1.0 之前 minor 升级可含破坏性改动。Rust 各包共享 `workspace.package.version`，Python 包由 maturin 读取同一版本。日常提交在 [CHANGELOG.md](../CHANGELOG.md) 的 `[Unreleased]` 下按 Added、Changed、Fixed 记录用户可见的变化，破坏性改动按“旧 → 新”列出。
 
-## API 决定（2026-12 全库审查）
-
-审查报告提出的取舍，最终定为下面这些，代码以此为准：
-
-**trait 与类型**
-- `Manifold` 下沉到 `liebe-core`，`LieGroup<DOF>: Manifold`，`⊞/⊟` 只有一个来源。
-- 维度保持 `const DOF` 泛型参数（关联常量需要不稳定的 `generic_const_exprs`）。
-- 单位元统一为关联常量 `const IDENTITY`，`fn identity()` 去掉。
-- 群的构造统一为 `new(rotation, translation[, scale])`，另有 `from_rotation`、`from_translation`。参数类型各不相同，顺序写错会编译报错。
-- 不可信输入只走 `try_*` 构造（返回 `Option`），例如 `Sim3::try_new`、`So3::try_from_quaternion`、`Se3::try_from_motor`（使用 `STUDY_TOL`）、`Line::try_from_plucker`。
-- PGA 类型的存储字段私有，通过 `from_array`/`to_array` 访问，存储顺序写在文档里。`Screw` 的字段同样私有。
-- 所有值类型都加 `#[must_use]`；会构造出非法对象的 `Default`（`Motor`、`Point`、`Plane`）去掉。
-- `PartialEq` 比较的是表示，不是几何：`q` 与 `−q` 不相等。需要几何比较时用 `angle_to` / `distance`。
-
-**命名**
-- 转矩阵统一为 `to_matrix()`，并补齐 `from_matrix`。
-- 小伴随叫 `ad`，大伴随作用叫 `transport`。`Motor` 取四元数的方法叫 `quaternion()`。
-- 参数 struct 的字段采用"名词_量"的顺序，例如 `translation_tolerance`。
-- 求解器的根导出带前缀：`LmOptions`、`LmSummary`、`LmTermination`。
-- 报告类型统一提供 `converged()` 方法，误差类型叫 `GoalResidual`，结构错误叫 `StructureError`，并实现 `Error`。
-- `frames` 里不再提供 `Point`、`Vec3` 等别名，统一写 `In<F, X>`，避免和根类型撞名。
-
-**构建方式与 id**
-- 声明式的规格用按值的链式 builder（`IkProblem`、`Goal`）；图结构用 `&mut add_*`（`Problem`、fitter、`Tree`、`FrameTree`）。
-- `JointId`、`FrameId` 都是不透明的 newtype，通过 `index()` 取下标。`Tree::add` 改为返回 `Result`。
-
-**去重**
-- `series` 对 `Lanes` 泛型，batch 复用同一份系数和四元数公式。
-- 数值差分 Jacobian 只保留一个公开实现。
-- `liebe-solve` 只依赖 `liebe`。
-- Python 批处理走 `liebe_core::batch`。
-- 删除 `tools/`（CI 校验的生成器是 `proofs/gen/pga.py` 与 `proofs/gen/cga.py`）。
-
-**CGA**：CGA 类型只经 `cga::` 路径访问，根导出保留给 PGA；两种表示间只有显式 `From` 转换。`pga::Point → cga::Point` 是 `TryFrom`（理想点没有共形嵌入），平面、直线、motor 是 `From`。
-
-**frames 与其余模块打通**
-- 类型参数改为 `Transform<Dst, Src, G>`，和 `ᴰˢᵗT_Src` 的记号、`world_from_rig` 的命名读起来同一个方向：`world_from_rig: Transform<World, Rig>`。
-- `Transform<Dst, Src, G>` 实现 `Manifold`，右扰动的切向量位于 `Src` 系，所以可以直接作为优化变量。spline、kinematics 和 `liebe-solve` 的公开入口接受带坐标系的类型，坐标系从输入传到输出，调用方不再需要 `.into_inner()` 拆箱。
-- 区分速度旋量和力旋量：`Twist<F>` 和 `Wrench<F>` 是两个不同的类型。twist 用 `Ad` 变换，wrench 用余伴随 `Ad⁻ᵀ` 变换；`twist·wrench` 得到功率（标量）；`Jᵀ` 把末端 wrench 映射为关节力矩。两者混用会编译报错。
-- 为了省去冗余的 `DOF` 参数，提供别名 `So3Spline<S>`、`Se3Spline<S>`、`Sim3Spline<S>`。`CubicSpline<G, DOF>` 本身保留。
-
-**Python 覆盖面**：API 改造完成后，补上 spline、kinematics（含解析 IK）、`liebe-solve` 的 IK 和 fit，以及运行时的 `FrameTree`。编译期坐标系在 Python 里没有对应物，不绑定。
-
-**Python 输入策略**：与 Rust 类型保持一致。`so3` 会归一化，`sim3` 拒绝非法尺度，`pga` 的 motor 按原样使用。
-
-## 提交规范
-
-采用 [Conventional Commits 1.0](https://www.conventionalcommits.org/)：
-
-```
-type(scope): summary
-
-body
-
-footer
-```
-
-- **type**：`feat`、`fix`、`perf`、`refactor`、`test`、`docs`、`build`、`ci`、`chore`。
-- **scope**：受影响的 crate 或模块，如 `core`、`so3`、`pga`、`frames`、`spline`、`optim`、`py`、`proofs`。
-- **summary**：祈使句、英文小写开头、不加句号、不超过 72 个字符。
-- **body**：必须写。空一行后说明做了什么、为什么这样做，以及关键的设计取舍、数值结论和测试覆盖。每行不超过 72 个字符，可以用列表。
-- **footer**：破坏性改动写 `BREAKING CHANGE: ...`；最后一行固定是 `Co-Authored-By`。
-- **合并提交**：标题写 `merge(scope): summary`，body 列出这次合进来的内容，例如新的公开 API、测试数量、推迟的事项。
-
-示例：
-
-```
-feat(spline): add cumulative cubic B-splines on Lie groups
-
-Evaluate pose, body velocity and acceleration of a uniform cumulative
-cubic B-spline over any `G: LieGroup<DOF>`, following design §5.2.
-
-- Cache Ω_k = log(T_k⁻¹ T_{k+1}) at construction, so evaluation costs
-  three `exp` calls and no `log` or allocation.
-- `linearize(t)` returns the four control-point Jacobians under right
-  perturbation; checked against central differences.
-- Out-of-range `t` panics in debug builds and clamps in release builds.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-```
+1. 将 `[Unreleased]` 的内容移入 `## [X.Y.Z] - YYYY-MM-DD`，更新底部对比链接。
+2. 更新工作区版本及锁文件，完成验证后提交 `chore(release): vX.Y.Z`，正文概述版本。
+3. 创建附注标签 `vX.Y.Z`，注释使用更新日志中对应版本的完整小节。先推送提交，再单独推送该标签。

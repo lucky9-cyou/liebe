@@ -33,9 +33,9 @@ harness = false
 name = "multibody"
 harness = false
 
-[lints]
-workspace = true
-
 [[bench]]
 name = "differential"
 harness = false
+
+[lints]
+workspace = true

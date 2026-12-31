@@ -1,19 +1,43 @@
-//! Python bindings for liebe: batched NumPy kernels over `[..., k]` arrays.
+//! NumPy kernels for 3D geometry and PyTorch derivatives, exposed through PyO3.
 //!
-//! The native module `liebe._liebe` is strict: each kernel takes C-contiguous
-//! `float32` or `float64` arrays with matching batch shapes. The Python package
-//! `liebe` promotes dtypes, broadcasts batch dims and copies to C order first.
+//! The public Python modules `liebe.so3`, `liebe.se3`, `liebe.sim3`, `liebe.rot` and
+//! `liebe.pga` broadcast batch dimensions, promote dtypes and copy to C order as needed.
+//! The [Python guide](https://github.com/lucky9-cyou/liebe/blob/main/bindings/liebe-py/README.md)
+//! also covers automatic differentiation with `liebe.torch`.
 //!
-//! Element layouts (trailing dims):
-//! - `SO(3)`: unit quaternion `[w, x, y, z]`, normalized on input.
-//! - `SE(3)`: `[w, x, y, z, tx, ty, tz]`, acting as `p ↦ Rp + t`; the rotation is normalized.
-//! - `Sim(3)`: `[w, x, y, z, tx, ty, tz, s]`, acting as `p ↦ sRp + t`.
-//! - Tangents: `so3` `ω`, `se3` `[v; ω]`, `sim3` `[v; ω; σ]`.
-//! - Matrices: row-major `[..., 3, 3]`, homogeneous `[..., 4, 4]` and `[..., 6, 6]`; `Rot6D` is `[a₁; a₂]`, the first two **columns**.
-//! - PGA: plane `[d, a, b, c]` (`ax + by + cz + d = 0`), point `[x, y, z, w]`,
-//!   line `[d; m]` (direction `[e23, e31, e12]`, moment `[e01, e02, e03]`),
-//!   motor `[s, e23, e31, e12, e0123, e01, e02, e03]`, twist `[v; ω]`. Motors are used
-//!   as given: normalize them explicitly with `pga_normalize`.
+//! # Features
+//!
+//! | Build setting | Effect |
+//! | --- | --- |
+//! | `liebe-core/std` | Always on. Enables the Rust batch kernels. |
+//! | `pyo3/abi3-py310` | One extension for CPython 3.10 and later. |
+//! | `pyo3/extension-module` | Enabled by maturin when building wheels. |
+//!
+//! # Native layout
+//!
+//! Kernels take C-contiguous `float32` or `float64` arrays with matching batch shapes.
+//! For example, the exponential maps two rows of three coordinates to two quaternions.
+//!
+//! ```
+//! use liebe_core::batch::{So3Batch, Vec3Batch};
+//! let omega = Vec3Batch::from_aos(&[0.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0]);
+//! let rotations = So3Batch::exp(&omega);
+//! assert_eq!(rotations.len(), 2);
+//! assert_eq!(rotations.quaternion(0), [1.0, 0.0, 0.0, 0.0]);
+//! assert!((rotations.log().get(1)[2] - 1.0).abs() < 1e-15);
+//! ```
+//!
+//! ## Trailing dimensions
+//!
+//! - `SO(3)` uses unit quaternions `[w, x, y, z]`. Native kernels normalize them on input.
+//! - `SE(3)` uses `[w, x, y, z, tx, ty, tz]` and acts as `p ↦ Rp + t`.
+//! - `Sim(3)` adds a positive scale at the end and acts as `p ↦ sRp + t`.
+//! - Tangents have order `ω`, `[v; ω]` and `[v; ω; σ]`, respectively.
+//! - Matrices are row-major. `Rot6D` stacks the first two **columns** of the rotation.
+//! - PGA uses `[d, a, b, c]` for a plane, `[x, y, z, w]` for a point and direction
+//!   followed by moment for a line. A motor stores `[s, e23, e31, e12, e0123, e01, e02, e03]`.
+//!   Use `pga.normalize` to normalize raw coefficients explicitly.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod batch;
 

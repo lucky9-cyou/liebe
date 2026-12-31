@@ -1,24 +1,18 @@
-//! `liebe-solve`: the solvers of liebe — nonlinear least squares on manifolds (design §6.1),
-//! spline fitting and optimization-based inverse kinematics. Everything here needs `std`.
+//! Nonlinear least squares on manifolds, trajectory fitting and inverse kinematics with `std`.
 //!
-//! - [`Manifold`](liebe::Manifold): `⊞`/`⊟` with a fixed-size tangent; implemented for `So3`, `Se3`,
-//!   `Sim3`, Euclidean [`Vector`](liebe::Vector)s, [`PositiveScalar`], [`S2`] and
-//!   [`InverseDepth`].
-//! - [`Problem`]: typed variables ([`VarId`]), [`Factor`]s and robust [`Loss`]es.
-//! - [`LevenbergMarquardt`]: Nielsen damping behind a [`LinearSolver`]:
-//!   [`DenseLdlt`] (default, small problems), [`SparseLdlt`] (block-sparse,
-//!   no dependencies) or, with the `faer` feature, `FaerCholesky` (AMD
-//!   ordering). The block [`Pattern`] of `H` is computed once per solve.
-//! - [`AugmentedLagrangian`]: equality [`Constraint`]s on the same manifold variables.
-//! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
-//! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits,
-//!   clearances. The default `rayon` feature solves independent starts in parallel.
-//! - [`homotopy`]: polynomial homotopy continuation — linear-product start systems, parameter
-//!   homotopies, a Cauchy endgame — and on it [`ik::General6R`], every IK solution of a
-//!   general 6R arm.
-//! - [`global`]: certifiably correct rotation averaging (chordal initialization, Shonan).
-//! - `parry` (feature `parry`): a [`DistanceQuery`](liebe::kinematics::proximity::DistanceQuery)
-//!   over `parry3d-f64` shapes, for separation goals against any convex shape or mesh.
+//! Build a [`Problem`] from typed [`VarId`]s, [`Factor`]s and robust [`Loss`]es.
+//! Variables implement [`Manifold`](liebe::Manifold), including [`S2`], [`PositiveScalar`],
+//! [`InverseDepth`] and the Lie groups in `liebe`. Use [`check`] to verify Jacobians.
+//!
+//! - [`LevenbergMarquardt`] builds the block [`Pattern`] once per solve. Choose [`DenseLdlt`],
+//!   [`SparseLdlt`] or `FaerCholesky` as the [`LinearSolver`].
+//! - [`AugmentedLagrangian`] adds equality [constraints](Constraint) to the same variables.
+//! - [`fit`] estimates continuous-time splines from asynchronous observations.
+//! - [`ik`] handles joint limits, priors, clearances and relative goals. [`ik::closed`]
+//!   covers loop closure, projected Jacobians and constrained dynamics. The optional
+//!   `parry` module provides a [distance query](liebe::kinematics::proximity::DistanceQuery).
+//! - [`homotopy`] tracks polynomial systems and underlies [`ik::General6R`].
+//! - [`global`] solves rotation averaging problems and checks Shonan certificates.
 //!
 //! # Features
 //!

@@ -1,125 +1,176 @@
-# Benchmarks
+# Rotation and solver benchmarks
 
-`crates/liebe-core/benches/rotations.rs` compares liebe with `nalgebra` 0.35 and `glam` 0.34.
-
-```bash
-cargo bench -p liebe-core --bench rotations
-```
-
-Each measured iteration maps a fixed batch of 1024 pseudo-random inputs through one operation. Inputs and outputs go through `black_box` per element, so nothing is folded away but each kernel can still be inlined. Rotation angles are uniform in `[0, π)`, so the series branches are almost never taken.
+The [rotation benchmark](../crates/liebe-core/benches/rotations.rs) measures
+individual calls in a loop. See [batch benchmarks](benchmarks-batch.md) for
+structure-of-arrays kernels and [grid pose graphs](#sparse-normal-equations)
+for solver timings.
 
 ## Results
 
-AMD EPYC 9K65 (Zen 5), shared machine, Linux 5.15, `rustc 1.103.0-nightly (86e1353db 2026-12-29)`, fat LTO, one codegen unit, 2026-12-31. Times are **ns per operation**; lower is better. "native" is liebe built with `-C target-cpu=native`, which on this CPU enables AVX-512 and FMA. The other three columns use the default generic x86-64 target.
+Times are **nanoseconds per operation**. Each group of three columns compares
+liebe, nalgebra 0.35.0 and glam 0.33.12 with the same compiler flags. The first
+group uses the default x86-64 target. The second uses `-C target-cpu=native`,
+which enables AVX-512 and FMA on this host. A dash means this benchmark has
+no measurement for that library.
+
+This host ran concurrent workloads. The three generic SO(3) `f64` logarithm
+measurements for liebe ranged from 18.89 to 29.33 ns. The tables report
+medians, and small differences are unlikely to transfer between machines.
+
+On the generic target, liebe took 2.97 ns for `f64` composition and
+14.82 ns for the exponential. For `f32` composition, glam took 1.52 ns
+and liebe took 2.74 ns. Reusing the forward projection reduced the `f64`
+Rot9D backward pass from 553.15 to 46.68 ns.
 
 ### `f64`
 
-| op | liebe | nalgebra | glam | liebe, native |
-| :--- | ---: | ---: | ---: | ---: |
-| so3/compose | 3.0 | 9.9 | 10.0 | 3.1 |
-| so3/rotate | 3.2 | 3.2 | 3.6 | 2.9 |
-| so3/exp | 15.8 | 14.6 | 14.2 | 16.3 |
-| so3/log | 19.1 | 19.2 | 18.3 | 19.6 |
-| so3/matrix | 2.8 | 3.1 | 2.8 | 2.7 |
-| so3/left_jacobian | 22.0 | — | — | 19.8 |
-| so3/left_jacobian_inv | 20.9 | — | — | 47.7 |
-| rot/rot6d | 16.2 | — | — | 31.0 |
-| rot/rot6d_vjp | 40.0 | — | — | 54.5 |
-| rot/svd | 452.9 | 558.3 | — | 476.1 |
-| rot/rot9d | 475.0 | 574.6 | — | 495.1 |
-| rot/rot9d_vjp | 532.5 | — | — | 505.7 |
-| rot/rot9d_vjp_reuse | 45.4 | — | — | 39.9 |
+| Operation | liebe | nalgebra | glam | liebe native | nalgebra native | glam native |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `so3/compose` | 2.97 | 9.88 | 10.16 | 10.96 | 11.24 | 11.33 |
+| `so3/rotate` | 3.17 | 3.17 | 3.58 | 2.74 | 2.83 | 3.56 |
+| `so3/exp` | 14.82 | 14.21 | 14.12 | 15.52 | 14.00 | 14.22 |
+| `so3/log` | 22.13 | 19.33 | 18.61 | 19.01 | 19.80 | 18.07 |
+| `so3/matrix` | 2.80 | 3.08 | 2.81 | 2.76 | 3.78 | 3.01 |
+| `so3/left_jacobian` | 21.94 | — | — | 28.27 | — | — |
+| `so3/left_jacobian_inv` | 20.91 | — | — | 47.56 | — | — |
+| `se3/exp` | 38.49 | — | — | 39.92 | — | — |
+| `se3/log` | 24.65 | — | — | 66.66 | — | — |
+| `rot/rot6d` | 40.22 | — | — | 40.14 | — | — |
+| `rot/rot6d_vjp` | 57.28 | — | — | 54.41 | — | — |
+| `rot/svd` | 473.09 | 558.87 | — | 497.95 | 580.62 | — |
+| `rot/rot9d` | 496.55 | 576.06 | — | 509.99 | 594.98 | — |
+| `rot/rot9d_vjp` | 553.15 | — | — | 541.82 | — | — |
+| `rot/rot9d_vjp_reuse` | 46.68 | — | — | 34.41 | — | — |
 
 ### `f32`
 
-| op | liebe | nalgebra | glam | liebe, native |
-| :--- | ---: | ---: | ---: | ---: |
-| so3/compose | 2.7 | 11.5 | 1.6 | 2.7 |
-| so3/rotate | 3.2 | 3.3 | 2.7 | 2.7 |
-| so3/exp | 7.0 | 6.0 | 29.0 | 7.1 |
-| so3/log | 13.2 | 14.2 | 12.6 | 14.0 |
-| so3/matrix | 2.7 | 4.6 | 3.7 | 2.8 |
-| so3/left_jacobian | 16.2 | — | — | 11.7 |
-| so3/left_jacobian_inv | 13.3 | — | — | 37.4 |
-| rot/rot6d | 13.6 | — | — | 13.5 |
-| rot/rot6d_vjp | 37.5 | — | — | 28.9 |
-| rot/svd | 338.1 | 437.6 | — | 319.7 |
-| rot/rot9d | 350.3 | 461.2 | — | 334.3 |
-| rot/rot9d_vjp | 391.0 | — | — | 367.6 |
-| rot/rot9d_vjp_reuse | 39.5 | — | — | 34.2 |
+| Operation | liebe | nalgebra | glam | liebe native | nalgebra native | glam native |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `so3/compose` | 2.74 | 11.45 | 1.52 | 2.75 | 2.00 | 1.78 |
+| `so3/rotate` | 3.24 | 3.28 | 2.68 | 2.73 | 2.81 | 2.54 |
+| `so3/exp` | 7.12 | 5.98 | 29.03 | 6.50 | 5.90 | 28.48 |
+| `so3/log` | 13.24 | 14.24 | 12.74 | 16.51 | 15.86 | 19.94 |
+| `so3/matrix` | 2.74 | 4.64 | 3.70 | 2.75 | 3.50 | 3.56 |
+| `so3/left_jacobian` | 21.91 | — | — | 11.72 | — | — |
+| `so3/left_jacobian_inv` | 13.33 | — | — | 38.94 | — | — |
+| `se3/exp` | 30.65 | — | — | 32.59 | — | — |
+| `se3/log` | 29.43 | — | — | 22.07 | — | — |
+| `rot/rot6d` | 36.70 | — | — | 25.54 | — | — |
+| `rot/rot6d_vjp` | 52.57 | — | — | 40.46 | — | — |
+| `rot/svd` | 341.54 | 438.43 | — | 366.60 | 441.43 | — |
+| `rot/rot9d` | 391.80 | 461.61 | — | 358.01 | 533.00 | — |
+| `rot/rot9d_vjp` | 438.35 | — | — | 405.55 | — | — |
+| `rot/rot9d_vjp_reuse` | 39.58 | — | — | 37.34 | — | — |
 
-`rot9d/nalgebra` is nalgebra's SVD followed by the same `U diag(1, 1, d) Vᵀ` correction. `rot9d_vjp_reuse` reuses the forward pass's `Projection`, which is how training code should call it.
+## Method
 
-## Reading the numbers
-
-- liebe is at parity or faster everywhere except three places:
-  - `glam` `f32` `compose` and `rotate`, which are hand-written SSE (`glam::Quat` is a `__m128`). liebe gets explicit SIMD in M3.
-  - `f64` `exp`, now 8% behind nalgebra (it was 25%). `series::sinc_cos` evaluates `sin` and `cos` unconditionally and only selects the series, so LLVM fuses them into one `sincos` call; see "Fixes so far".
-- The 3 × 3 SVD (one-sided Jacobi on `M` itself) is 20% faster than nalgebra's.
-
-## `target-cpu=native`
+Measurements ran on 2026-12-31 on a shared AMD EPYC 9K65 Linux 5.15 host
+with `rustc 1.103.0-nightly (86e1353db 2026-12-29)`, fat LTO and one
+codegen unit. The generic and native runs were pinned to logical CPUs
+103 and 104 on different physical cores. These commands use the same
+build and sampling settings without requiring specific CPU numbers.
 
 ```bash
-RUSTFLAGS="-C target-cpu=native" cargo bench -p liebe-core --bench rotations
+for run in 1 2 3
+do
+  CARGO_TARGET_DIR=target/generic CRITERION_HOME="target/generic-$run" \
+    cargo bench --locked -p liebe-core --bench rotations -- \
+    --sample-size 20 --warm-up-time 0.3 --measurement-time 1
+  CARGO_TARGET_DIR=target/native CRITERION_HOME="target/native-$run" \
+    RUSTFLAGS="-C target-cpu=native" cargo bench --locked -p liebe-core --bench rotations -- \
+    --sample-size 20 --warm-up-time 0.3 --measurement-time 1
+done
 ```
 
-The repository never hardcodes a target CPU, because a published binary has to run on any x86-64. Use native builds for local experiments and for deployments that are built on the machine they run on.
+Each iteration processes the same 1,024 deterministic inputs (seed `0x5eed`).
+Rotation angles are uniform in `[0, π)`. The loop passes each input and output
+through `black_box`. Generation and setup run outside the timer. Each run uses
+the median of its 20 samples (`median.point_estimate` in Criterion 0.8.2's
+`new/estimates.json`). Divide by 1,024 and take the median of the three runs.
+This measures throughput on independent inputs. A chain of dependent calls
+may take a different time per operation.
 
-**On this machine native is not uniformly faster.** `f64` `left_jacobian_inv` and `rot6d` get about 2× slower. Building with `-C target-feature=-fma` restores them (21.5 and 16.0 ns), so hardware FMA is the trigger. Replacing the `mul_add` folds in `Vector::dot` with plain sums fixed `rot6d` (17.3 ns) but made `f64` `left_jacobian` worse (43 ns). That points at code layout and at whether LLVM still merges `sin`/`cos` into `sincos`, rather than at FMA latency alone. `f32` `left_jacobian_inv` stays at about 38 ns even without FMA, so AVX-512 code generation has its own effect there. Treat native builds as something to measure per kernel, not a free win.
+For `rot9d`, both implementations compute an SVD and apply
+`U diag(1, 1, sign(det(U Vᵀ))) Vᵀ`. The `rot9d_vjp` row includes
+the SVD. The `rot9d_vjp_reuse` row times only the backward pass on a
+`Projection` saved by [`Rot9D::project`](../crates/liebe-core/src/rot/mod.rs).
 
-## Fixes so far
+## Native code generation
 
-ns per operation, generic target:
+Native `f64` composition showed two clusters. A separate run of
+`so3/f64/compose` with `--sample-size 100` put 49 liebe samples below 6 ns
+and 51 above it, with a median of 10.65 ns. Criterion varies the stack
+allocation between samples, and the compiled loop copies each quaternion
+pair through a 64-byte stack slot for `black_box`. Benchmark these short
+kernels in the calling context of your application.
 
-| commit | op | before | after |
-| :--- | :--- | ---: | ---: |
-| `perf(so3)`: `[ω]×²` through `ωωᵀ − θ²I` | `f32` `left_jacobian` | 34.0 | 16.2 |
-| | `f32` `left_jacobian_inv` | 33.8 | 13.3 |
-| | `f64` `left_jacobian` | 22.7 | 22.0 |
-| `perf(so3)`: doubled components in `matrix()` | `f32` `matrix` | 3.9 | 2.7 |
-| | `f64` `matrix` | 3.0 | 2.8 |
+The inverse left Jacobian also slowed down with `target-cpu=native`.
+To isolate code generation, the following runs added one flag at a time to
+the native build and selected `left_jacobian_inv/liebe` in the benchmark.
+Each cell uses the same three-run median in ns per operation.
 
-| `perf(series)`: fused `sinc_cos` in `exp` | `f64` `so3/exp` | 18.3 | 15.8 |
-| | `f64` `se3_exp` | 49.3 | 38.6 |
-| | `f32` `se3_exp` | 31.7 | 31.0 |
-| `perf(pga)`: trig-free `Motor::log` | `f64` `se3_log` | 49.7 | 24.8 |
-| | `f32` `se3_log` | 31.6 | 22.1 |
+| Scalar | Generic | Native | `-C target-feature=-avx512f` | `-C target-feature=-fma` | `-C no-vectorize-slp` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `f64` | 20.91 | 47.56 | 22.07 | 28.59 | 21.72 |
+| `f32` | 13.33 | 38.94 | 37.83 | 38.66 | 13.27 |
 
-With `-C target-cpu=native` the same changes give `f64` `so3/exp` 18.0 → 16.3, `f64` `se3_exp` 49.2 → 38.9, `f64` `se3_log` 51.7 → 33.2 (noisy) and `f32` `se3_log` 31.2 → 22.0 ns. `f32` `so3/exp` does not change on the default target (7.2 ns, `sinf`/`cosf` gain nothing from fusion) and goes 7.2 → 6.7 ns native.
+On this toolchain, `rustc --print cfg -C target-cpu=native -C target-feature=-fma`
+also disables AVX-512. That switch alone cannot isolate the effect of FMA.
+The build with `-C no-vectorize-slp` keeps both instruction sets available
+and disables LLVM's pass that packs independent scalar operations together.
+With that pass disabled, both precisions came within 4% of the generic
+target for this kernel. The native `f64` loop used 512-bit permutations
+to assemble the output matrix. The build without SLP kept those operations
+scalar. These runs cover one kernel and give no estimate of the cost of
+disabling SLP across an application.
 
-glibc's `sincos` differs from separate `sin`/`cos` by 1 ulp on about 0.1% of inputs, so the fused `exp` can differ from the old one by 1 ulp. The batch kernels use the same fused pair, and the bitwise batch-vs-scalar tests still pass, with and without `simd` and with `target-cpu=native`. The Lean oracle fixtures pass unchanged.
+## Sparse normal equations
 
-`Motor::log` reads `sin u = ‖b‖` and `cos u = s` straight off the unit motor, so `u = atan2(‖b‖, s)` is its only transcendental and `u / sin u` is `atan2_over_y`. This drops one `sin` and one `sin_cos` per call.
+The [scaling test](../crates/liebe-solve/tests/scaling.rs) times one complete
+Levenberg–Marquardt solve on a [grid of SE(3) poses](../crates/liebe-solve/tests/common/se3.rs)
+and divides elapsed time by the iteration count. It includes linearization,
+assembly, factorization, the linear solve and trial evaluation. Each backend
+starts from the same noisy odometry and relative pose measurements (seed 43).
+Each pose has six tangent coordinates. Fixing the first pose leaves
+`6(n − 1)` unknowns for `n` poses.
 
-The `f32` Jacobian slowdown came from LLVM's SLP vectorizer, which packed the 3-wide rows of the `k * k` matrix product into shuffle-heavy SSE code with stack spills. Expanding the square through the outer product avoids the matrix product entirely.
+| Grid | Poses | Pose dimensions | Free dimensions | `DenseLdlt` | `SparseLdlt` | `FaerCholesky` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 × 10 | 100 | 600 | 594 | 15.9 ms | 3.5 ms | 1.6 ms |
+| 25 × 40 | 1,000 | 6,000 | 5,994 | 30,517.3 ms | 462.3 ms | 9.8 ms |
+| 50 × 100 | 5,000 | 30,000 | 29,994 | — | 14,809.5 ms | 62.7 ms |
 
-## Sparse normal equations (liebe-solve)
+The solve uses up to 10 iterations per case, with a cap of 2 for the
+1,000-pose dense solve. At 5,000 poses the dense matrix alone would use
+7.2 GB, so the test omits that case. `SparseLdlt` uses insertion order.
+`FaerCholesky` applies approximate minimum-degree ordering to limit fill.
+Both reuse the symbolic analysis within a solve.
 
-Time per Levenberg–Marquardt iteration (assemble `H = JᵀWJ`, factorize, solve,
-evaluate the trial step) on a synthetic SE(3) grid pose graph: `rows × cols`
-poses, odometry along rows and loop closures between neighbouring rows, about
-two 6-dimensional relative-pose factors per pose. All three backends see the
-same problem; the sparse ones assemble straight into the block pattern.
+The scaling test ran in release mode on logical CPU 107 with the generic
+target and sequential faer 0.24.4. Each cell reports milliseconds per iteration
+from one solve and includes a share of the setup cost.
 
-| poses | dim | `DenseLdlt` | `SparseLdlt` | `FaerCholesky` |
-| ---: | ---: | ---: | ---: | ---: |
-| 100 | 600 | 15.4 ms | 0.9 ms | 0.6 ms |
-| 1000 | 6000 | 25 465 ms | 109.3 ms | 5.0 ms |
-| 5000 | 30000 | — | 3 362.7 ms | 39.6 ms |
+```bash
+cargo test --locked --release -p liebe-solve --features faer --test scaling -- --ignored --nocapture
+```
 
-- Dense at 5000 poses would need a 7.2 GB matrix and is skipped; at 1000 poses
-  it is timed over 2 iterations, the others over 10.
-- `SparseLdlt` factors in the order the variables were added. A grid added row
-  by row stays banded (bandwidth ≈ one row of poses), so its cost grows like
-  `n · b²`. `FaerCholesky` reorders by approximate minimum degree first, which
-  is what makes it 20–85× faster here; use it for anything beyond a few hundred
-  poses.
-- Both sparse backends run the symbolic analysis once per solve and only
-  refactorize values afterwards.
+## Robot control and rotation averaging
 
-Machine: AMD EPYC 9K65 (single thread, `Par::Seq`), rustc 1.103.0-nightly
-(2026-12-29), `--release`, no `target-cpu=native`, 2026-12-31. Reproduce with
+On the same EPYC 9K65 host and nightly toolchain, the
+[seven-joint controller](../crates/liebe/benches/differential.rs) took
+**5.22 µs per step** on generic x86-64. Criterion reported 5.2199–5.2230 µs
+over 100 samples, about 960,000 iterations. Each step computes forward
+kinematics, linearizes a pose, a pointing task and a joint posture, then solves
+the bounded velocity QP. The control interval is 2 ms. Measurements exclude
+sensor I/O and scheduling delays.
 
-```text
-cargo test --release -p liebe-solve --features faer --test scaling -- --ignored --nocapture
+The [Shonan scaling test](../crates/liebe-solve/tests/global.rs) certified
+a 10,000-rotation small-world graph at rank 3 in 19 iterations. In two
+release runs, chordal initialization took 103–106 ms and the subsequent
+solve with `faer` took 7.46–8.74 s. The test uses the same seeded graph
+in each run. Other graphs can require higher ranks.
+
+```bash
+cargo bench --locked -p liebe --bench differential
+cargo test --locked --release -p liebe-solve --all-features --test global shonan_scaling -- --ignored --nocapture
 ```

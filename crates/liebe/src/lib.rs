@@ -1,24 +1,18 @@
-//! `liebe`: singularity-free 3D spatial computing.
+//! Typed geometry, trajectories, kinematics, dynamics and state estimation for 3D robots.
 //!
-//! The crate to depend on. It re-exports all of [`liebe_core`] at the root and adds
-//! estimation, trajectory and robotics algorithms:
+//! This crate re-exports `liebe_core`. Use [`frames`] for coordinate systems,
+//! [`pga`] for planes, lines and points, or the optional `cga` module for spheres and circles.
+//! [`So3`], [`Se3`], [`Se23`] and [`Sim3`] share the same [`LieGroup`] operations.
 //!
-//! - the core: plane-based PGA `R(3,0,1)`, the Lie groups `SO(3)` / `SE(3)` / `SE₂(3)` / `Sim(3)` with
-//!   closed-form Jacobians, the `Rot6D` / `Rot9D` learning representations and the
-//!   zero-cost coordinate [`frames`];
-//! - `cga` (feature `cga`, on by default): conformal geometric algebra `R(4,1)` — spheres,
-//!   circles, point pairs, inversions and similarity versors, always written `cga::Point` etc.
-//!   because the bare names belong to PGA;
-//! - [`estimation`]: a fixed-size invariant Kalman filter on [`Se23`] for IMU and position data;
-//! - [`spline`]: continuous-time cumulative B-splines on any Lie group;
-//! - [`kinematics`]: product-of-exponentials chains and trees, damped IK and closed-form
-//!   Paden–Kahan IK;
-//! - [`dynamics`]: rigid-body integrators on `SO(3) × ℝ³` — a variational integrator that
-//!   conserves momentum maps, plus Runge–Kutta–Munthe-Kaas and Crouch–Grossman — and
-//!   articulated-body dynamics on kinematic trees (RNEA, CRBA, ABA, centroidal momentum).
+//! - [`spline`] evaluates cubic Lie group trajectories, body derivatives and control Jacobians.
+//! - [`kinematics`] models serial chains and trees. Choose damped least squares,
+//!   [analytic IK](kinematics::analytic) or [bounded velocity IK](kinematics::differential).
+//! - [`dynamics`] integrates rigid bodies. Its [multibody](dynamics::multibody) module
+//!   computes inverse and forward dynamics, the mass matrix and centroidal momentum.
+//! - [`estimation`] fuses inertial and absolute position measurements on [`Se23`].
 //!
-//! Solvers that need `std` — manifold Levenberg–Marquardt, sparse normal equations, spline
-//! fitting and optimization-based IK — live in the `liebe-solve` crate.
+//! For sparse optimization, hard constraints, closed chains and spline fitting, use
+//! `liebe-solve` with `std`.
 //!
 //! # Features
 //!
@@ -41,11 +35,11 @@
 //! use liebe::spline::{Knots, So3Spline};
 //! use liebe::{LieGroup, Plane, Point, So3, Vec3};
 //!
-//! // Rotations: the logarithm stays exact through the half turn.
+//! // The principal logarithm includes a half turn.
 //! let half_turn = So3::exp(Vec3::new(0.0, 0.0, PI));
 //! assert!((half_turn.log().norm() - PI).abs() < 1e-15);
 //!
-//! // Geometry: two planes meet in a line, and the line meets a third plane in a point.
+//! // Intersect three planes to find a corner.
 //! let (x1, y2, z0) = (
 //!     Plane::new(1.0, 0.0, 0.0, -1.0),
 //!     Plane::new(0.0, 1.0, 0.0, -2.0),
@@ -54,21 +48,21 @@
 //! let corner = z0 ^ (x1 ^ y2);
 //! assert_eq!(corner.xyz(), Point::new(1.0, 2.0, 0.0).xyz());
 //!
-//! // Frames: transforms only compose when their frames chain.
+//! // Express the camera direction in the world frame.
 //! frames!(World, Camera);
 //! let world_from_camera: Transform<World, Camera, So3<f64>> = Transform::new(half_turn);
 //! let forward = In::<Camera, _>::new(Vec3::new(1.0, 0.0, 0.0));
 //! let in_world: In<World, Vec3<f64>> = world_from_camera * forward;
 //! assert!((in_world.get()[0] + 1.0).abs() < 1e-15);
 //!
-//! // Trajectories: a C² spline through rotations, with analytic body velocity.
+//! // Sample a C² rotation spline with analytic body velocity.
 //! let spin = (0..6).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * k as f64))).collect();
 //! let spline = So3Spline::new(Knots::new(0.0, 0.1, 6), spin);
 //! assert!((spline.sample(0.15).velocity[2] - 2.0).abs() < 1e-12);
 //! ```
 //!
-//! Conventions — storage orders, tangent order `[v; ω; σ]`, right perturbation — are fixed
-//! in `docs/decisions.md` and summarized in `docs/guide.md`.
+//! See the [guide](https://github.com/lucky9-cyou/liebe/blob/main/docs/guide.md) for frame
+//! conventions, tangent order and right perturbations.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -88,3 +82,7 @@ pub mod spline;
 #[cfg(doctest)]
 #[doc = include_str!("../../../README.md")]
 mod readme {}
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/guide.md")]
+mod guide {}
