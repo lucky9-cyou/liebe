@@ -10,6 +10,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
+
 ### Changed
 
 ### Fixed

@@ -3,6 +3,7 @@
 Batched, multithreaded NumPy kernels backed by Rust:
 
 - :mod:`liebe.so3`: rotations as unit quaternions ``[w, x, y, z]``;
+- :mod:`liebe.se3`: rigid motions ``[w, x, y, z, tx, ty, tz]``;
 - :mod:`liebe.sim3`: similarities ``[w, x, y, z, tx, ty, tz, s]``;
 - :mod:`liebe.rot`: 6D and 9D rotation representations with VJPs;
 - :mod:`liebe.pga`: planes, points, lines and motors in ``R(3,0,1)``;
@@ -14,6 +15,6 @@ Batched, multithreaded NumPy kernels backed by Rust:
 array([0., 1., 0.])
 """
 
-from . import pga, rot, sim3, so3
+from . import pga, rot, se3, sim3, so3
 
-__all__ = ["pga", "rot", "sim3", "so3"]
+__all__ = ["pga", "rot", "se3", "sim3", "so3"]
