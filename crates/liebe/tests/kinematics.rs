@@ -175,6 +175,38 @@ fn revolute_screws_are_their_axis_lines() {
 }
 
 #[test]
+fn revolute_axis_removes_the_axial_point_offset() {
+    let z = Vec3::<f64>::unit(2);
+    let point = v3(1.0, -2.0, 3.0);
+    let hinge = Screw::revolute(z * 2.0, point);
+    assert_eq!(hinge.revolute_axis(), Some((z, v3(1.0, -2.0, 0.0))));
+    assert!(Screw::prismatic(z).revolute_axis().is_none());
+    assert!(Screw::helical(z, point, 0.25).revolute_axis().is_none());
+    assert!(Screw::helical(z, point, 1e-8).revolute_axis().is_none());
+}
+
+#[test]
+fn a_transformed_revolute_axis_fixes_its_points() {
+    let frame = Se3::new(So3::exp(v3(0.3, -0.7, 0.9)), v3(0.5, 1.2, -3.4));
+    let screw = frame * Screw::revolute(v3(2.0, -1.0, 3.0), v3(-3.0, 1.5, 4.0));
+    let (axis, origin) = screw.revolute_axis().unwrap();
+    // Frame change, normalization and the screw exponential cost a few dozen ulps.
+    let tolerance = 64.0 * f64::EPSILON;
+    assert!((axis.norm() - 1.0).abs() <= tolerance);
+    assert!(axis.dot(&origin).abs() <= tolerance * (1.0 + origin.norm()));
+    for point in [origin, origin + axis] {
+        assert!((screw.motion(1.4) * point - point).norm() <= tolerance * (1.0 + point.norm()));
+    }
+}
+
+#[test]
+fn an_unrepresentable_axis_point_is_rejected() {
+    let screw = Screw::from_parts(v3(f64::NAN, 0.0, 0.0), Vec3::unit(2));
+    assert!(screw.axis().is_none());
+    assert!(screw.revolute_axis().is_none());
+}
+
+#[test]
 fn manipulability_is_frame_invariant_and_vanishes_at_singularities() {
     // Ad_T has unit determinant, so body and space Jacobians give the same measure.
     let chain = ur5();

@@ -231,9 +231,9 @@ fn interval_endpoints_are_attainable_near_a_wrist_singularity() {
 fn single_precision_retains_the_swivel_and_poses() {
     let arm = arm7();
     let axes = arm.screws().map(|screw| {
-        let p = screw.omega().cross(&screw.v());
+        let (axis, point) = screw.revolute_axis().unwrap();
         let single = |v: Vec3<f64>| Vector(v.0.map(f32::lit));
-        Screw::revolute(single(screw.omega()), single(p))
+        Screw::revolute(single(axis), single(point))
     });
     let chain = Chain::new(axes, Se3::from_translation(Vec3::new(0.0, 0.0, 1.2)));
     let ik = SevenSrs::new(&chain).unwrap();

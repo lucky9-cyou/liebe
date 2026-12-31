@@ -99,6 +99,18 @@ class Screw:
         line = self._native.axis()
         return None if line is None else np.asarray(line)
 
+    def revolute_axis(self) -> tuple[_Array, _Array] | None:
+        """Return the unit direction and closest point of a revolute axis.
+
+        The angular part must have unit length and the pitch must be zero
+        to roundoff. Other screws return ``None``.
+        """
+        geometry = self._native.revolute_axis()
+        if geometry is None:
+            return None
+        direction, point = geometry
+        return np.asarray(direction), np.asarray(point)
+
     def motion(self, q: float) -> _Array:
         """The pose ``exp(S q)`` of this joint in isolation."""
         return np.asarray(self._native.motion(_scalar(q, "q")))

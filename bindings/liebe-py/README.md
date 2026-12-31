@@ -136,6 +136,9 @@ arm = Chain(
     [Screw.revolute(z, [0, 0, 0]), Screw.revolute(z, [1, 0, 0])],
     [1, 0, 0, 0, 2, 0, 0],
 ).with_limits([-2, -2], [2, 2])
+direction, point = arm.screws()[1].revolute_axis()
+np.testing.assert_array_equal(direction, z)
+np.testing.assert_array_equal(point, [1, 0, 0])
 poses = arm.forward([[0, 0], [0.3, 0.9]])
 report = arm.solve_ik(poses[1], [0.1, 0.5])
 assert report.converged()

@@ -104,7 +104,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - PGA 存储字段私有，用 `to_array` 导出，用 `from_array` 按存储顺序读入。直线用 `Line::try_from_array` 或 `try_from_plucker` 检查关联条件。`Motor::from_array` 保留原始系数，`Se3::from_motor` 作 Study 投影，`Se3::try_from_motor` 校验后保留原表示。
 - 外部数据用返回 `Option` 或 `Result` 的构造器。`So3::try_from_quaternion` 接受有限非零四元数。平方范数在正规数范围时与 `from_quaternion` 逐位相等，否则先除以最大绝对分量。`Sim3::try_new` 要求所有分量有限且尺度为正。可信构造器的前提见各自 rustdoc。
 - 参数按 `translation_tolerance`、`rotation_damping` 的顺序命名。收敛报告用 `converged()`，残差用 `GoalResidual` 等 `Residual` 后缀，错误类型如 `StructureError` 实现 `Display` 与 `core::error::Error`。
-- 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。
+- 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。`Screw::axis` 返回包含螺旋副在内的有限轴线。`Screw::revolute_axis` 是解析臂与同伦 IK 的共同入口，要求以弧度计量的转动副，返回单位轴向和距原点最近的轴上点。
 - `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
 
 ### 定长坐标与标量
@@ -383,6 +383,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 | `SevenOffset` 腕部两圆 | 记 `σ = copysign(1, cos θ)`，`hₐ,hᵦ` 为沿轴高度，`rₐ,rᵦ` 为圆半径。若 `abs(σhₐ + hᵦ) > rₐ + rᵦ`，由 `(u − σv)(u + σv) = rₐ² − rᵦ²` 恢复横坐标 `u,v`。否则先求小圆的横坐标，再换系得到另一个 | 两轴接近平行或反平行时，分别用高度相减再除以 `sin θ` 会放大舍入误差。靠近极点时半径比高度更准确，靠近赤道时避免除以接近零的高度和 |
 | `SevenOffset::solve_with_limits` | 仅在关节越界不超过 `√ε` 时尝试固定端点。所有候选解均须严格满足全部限位，原链正运动学的旋转和平移误差分别不超过 `64ε`、`64ε(1 + ‖s‖ + ‖w‖)` | 结构容差内的轴间偏移也会产生位姿误差。病态分支越界时，在其余自由轴上做一次线性最小二乘校正，二阶残差为步长的平方量级 |
 | `General6R` 的简单折叠点 | 查询终局半径 `8√ε_f64`，绕数为 2 的中点复用正则起点的投影去重判据 `100√ε_f64`，中点与实 Newton 的位姿容差 `8ε(1 + ‖t*‖)`，至多六次检查 | 两层间隔与半径平方根同阶，小圆排除邻近分支点且保留可分辨的采样间隔。六次关节运动、乘积与对数的舍入误差限制了可区分的法向位移 |
+| `Screw::revolute_axis` | `abs(‖ω‖−1) ≤ 64ε`，`abs(h) ≤ min(64ε(1 + ‖v‖), √ε)`，最近点有限 | 归一化与坐标变换累计数十个 ulp，螺距点积误差随轴距增长。非单位旋量会改变关节角单位，偏差达 `√ε` 已足以破坏正运动学验算 |
 | DLS IK | 平移和旋转阻尼各 `1e-3`，容差 `max(1e-9, 16ε)`，平移再乘 `max(1, ‖t*‖)`，步长再乘 `max(1, ‖q‖)` | 适应长度尺度和单精度可达精度 |
 | 零阻尼 DLS | 若去掉任一分量的阻尼导致有限的 6×6 Gram 矩阵无法正定分解，按 `2(N + 6) ε` 的相对量增加各非零对角元，零行的对角元置 1，重试一次。步长与位姿判停条件不变 | `N` 项点积和 6 维 Cholesky 各有乘加舍入误差。按行缩放保留各自量纲，零行对关节修正无贡献 |
 | 线段最近点 | `L = max(1, 各端点模长)`。`‖d‖² ≤ εL²` 视作点，`sin²θ ≤ ε` 视作平行，核心间距 `≤ εL` 视作相交 | 平行时从第一条线段起点开始求最近点。相交时选择确定的垂直方向作法向 |

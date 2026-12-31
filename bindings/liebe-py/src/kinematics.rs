@@ -76,6 +76,10 @@ impl PyScrew {
         self.0.axis().map(|line| line.to_array())
     }
 
+    fn revolute_axis(&self) -> Option<([f64; 3], [f64; 3])> {
+        self.0.revolute_axis().map(|(axis, point)| (axis.0, point.0))
+    }
+
     fn motion(&self, q: Real) -> PyResult<[f64; 7]> {
         if !q.0.is_finite() {
             return Err(PyValueError::new_err("q must be finite"));

@@ -52,6 +52,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Analytic arms and General6R use `Screw::revolute_axis`. Regression tests reject scaled axes and nonzero pitch.
 - The `rayon` feature controls both multistart and homotopy. Disable it to run all start paths serially.
 - The Se₂(3) adjoint test uses the shared central difference operator. Higher-order checks retain their specialized stencils.
 - `kinematics::task` shares pose, orientation and position residuals and point Jacobians across differential IK, contact and optimization.

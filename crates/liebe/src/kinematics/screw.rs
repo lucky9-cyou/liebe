@@ -66,15 +66,58 @@ impl<S: Scalar> Screw<S> {
         omega.dot(&self.v()) / omega.norm_squared()
     }
 
-    /// The joint axis as a PGA line, or `None` for a prismatic joint (an axis at infinity).
+    /// The axis as a PGA line, or `None` if the axis has no finite point.
     ///
-    /// The closest axis point to the origin is `ω × v / ‖ω‖²`, so the line's moment is
-    /// `v − h ω`: for a revolute joint the screw *is* its axis line, `(d, m) = (ω, v)`.
+    /// Its moment is `v − h ω`. For a revolute joint the screw itself gives the
+    /// line's Plücker coordinates `(ω, v)`. Prismatic joints have no finite axis.
     #[inline]
     pub fn axis(&self) -> Option<Line<S>> {
+        Some(Line::through(self.axis_point()?, self.omega()))
+    }
+
+    /// Unit axis and closest point `(k, o)` for a revolute joint measured in radians.
+    ///
+    /// A scaled raw twist changes the joint coordinate in forward kinematics. The
+    /// analytic and homotopy solvers therefore require a unit angular part and
+    /// zero pitch to roundoff, with a finite point on the axis. Returns `None` otherwise.
+    ///
+    /// ```
+    /// use liebe::{Vec3, kinematics::Screw};
+    ///
+    /// let z = Vec3::<f64>::unit(2);
+    /// let hinge = Screw::revolute(z, Vec3::new(1.0, 0.0, 3.0));
+    /// assert_eq!(hinge.revolute_axis(), Some((z, Vec3::unit(0))));
+    /// assert!(Screw::helical(z, Vec3::zeros(), 0.25).revolute_axis().is_none());
+    /// ```
+    #[inline]
+    pub fn revolute_axis(&self) -> Option<(Vec3<S>, Vec3<S>)> {
         let omega = self.omega();
-        let n2 = omega.norm_squared();
-        (n2 > S::ZERO).then(|| Line::through(omega.cross(&self.v()) * (S::ONE / n2), omega))
+        let norm = omega.norm();
+        // Normalization and frame changes accumulate a few dozen ulps. The dot
+        // product in the pitch scales with ‖v‖. Cap its error at the angular
+        // resolution √ε even for axes far from the origin.
+        let tolerance = S::lit(64.0) * S::EPSILON;
+        let pitch = self.pitch().abs();
+        if (norm - S::ONE).abs() <= tolerance
+            && pitch <= tolerance * (S::ONE + self.v().norm())
+            && pitch <= S::EPSILON.sqrt()
+        {
+            Some((omega * (S::ONE / norm), self.axis_point()?))
+        } else {
+            None
+        }
+    }
+
+    /// Closest point `o = ω × v / ‖ω‖²`, independent of the pitch.
+    #[inline]
+    fn axis_point(&self) -> Option<Vec3<S>> {
+        let omega = self.omega();
+        let squared = omega.norm_squared();
+        if !squared.is_finite() || squared == S::ZERO {
+            return None;
+        }
+        let point = omega.cross(&self.v()) * (S::ONE / squared);
+        point.is_finite().then_some(point)
     }
 
     /// The screw as a PGA bivector `B`, so that `Motor::exp(B · q)` is the joint motion.

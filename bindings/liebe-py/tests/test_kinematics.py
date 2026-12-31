@@ -61,6 +61,14 @@ def test_helical_twist_and_pga_line_match_the_axis():
     np.testing.assert_array_equal(matrix(slide.motion(-0.375)), translation(-0.375 * X))
 
 
+def test_revolute_axis_gives_the_closest_point_and_requires_zero_pitch():
+    direction, point = kin.Screw.revolute(2 * Z, X + 3 * Z).revolute_axis()
+    np.testing.assert_array_equal(direction, Z)
+    np.testing.assert_array_equal(point, X)
+    assert kin.Screw.prismatic(X).revolute_axis() is None
+    assert kin.Screw.helical(Z, X, 0.25).revolute_axis() is None
+
+
 @pytest.mark.parametrize("factor", [np.finfo(float).smallest_subnormal, np.finfo(float).max])
 def test_axis_normalization_at_extreme_scales(factor):
     for axis in (X, X + Y - Z):

@@ -64,17 +64,8 @@ struct Axis<S: Scalar> {
 
 impl<S: Scalar> Axis<S> {
     fn of(screw: &Screw<S>, index: usize) -> Result<Self, StructureError> {
-        let omega = screw.omega();
-        let n = omega.norm();
-        // Each joint coordinate must be a physical angle in radians. A raw twist
-        // with a nonunit axis would give a different joint angle in the forward sweep.
-        require(
-            (n - S::ONE).abs() <= tolerance::<S>() && screw.pitch().abs() <= tolerance::<S>(),
-            StructureError::NotRevolute(index),
-        )?;
-        let o = omega.cross(&screw.v()) * (S::ONE / n.squared());
-        require(o.is_finite(), StructureError::NotRevolute(index))?;
-        Ok(Self { k: omega * (S::ONE / n), o })
+        let (k, o) = screw.revolute_axis().ok_or(StructureError::NotRevolute(index))?;
+        Ok(Self { k, o })
     }
 
     /// The point `o + R(k, θ)(x − o)`: `x` moved by this joint.

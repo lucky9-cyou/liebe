@@ -518,6 +518,20 @@ fn closed_form_solutions_are_among_the_general_ones() {
 }
 
 #[test]
+fn a_nonunit_revolute_twist_cannot_be_a_radian_coordinate() {
+    let arm = skew_arm::<f64>();
+    for i in 0..6 {
+        let mut joints = *arm.screws();
+        let axis = joints[i];
+        // Even a stretch below √ε moves ordinary configurations beyond the FK tolerance.
+        for scale in [2.0, 1.0 + 1.4e-8] {
+            joints[i] = Screw::from_parts(axis.v() * scale, axis.omega() * scale);
+            assert!(General6R::new(&Chain::new(joints, arm.home())).is_none());
+        }
+    }
+}
+
+#[test]
 fn non_revolute_joints_are_rejected() {
     let mut screws = *ur5().screws();
     screws[2] = Screw::prismatic(v3(1.0, 0.0, 0.0));

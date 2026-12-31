@@ -49,8 +49,8 @@ mod fold;
 use core::ops::{Add, Mul, Sub};
 use std::vec::Vec;
 
+use liebe::kinematics::Chain;
 use liebe::kinematics::analytic::{Fit, Solutions, rotate_onto};
-use liebe::kinematics::{Chain, Screw};
 use liebe::{LieGroup, Scalar, Se3, Vec3, Vector};
 
 use super::general_start::{DIRECTIONS, PARAMETERS, PATCHES, SOLUTIONS};
@@ -122,27 +122,23 @@ pub struct General6R<S: Scalar> {
 }
 
 impl<S: Scalar> General6R<S> {
-    /// The solver for `chain`, or `None` if a joint is not revolute or the arm has no isolated
-    /// solutions for a generic target (redundant axes, e.g. two collinear ones).
+    /// The solver for a chain of six revolute axes with joint coordinates in radians.
+    ///
+    /// Returns `None` if a [revolute axis](liebe::kinematics::Screw::revolute_axis)
+    /// is invalid or the generic target yields no isolated starts.
     pub fn new(chain: &Chain<S, 6>) -> Option<Self> {
         let screws = chain.screws();
-        let revolute = |s: &Screw<S>| {
-            s.omega().norm_squared() > S::ZERO && s.pitch().abs() <= S::EPSILON.sqrt()
-        };
-        if !screws.iter().all(revolute) {
-            return None;
-        }
         let system = Placement::from_table();
         let tracker = Tracker::default();
         let universal = PARAMETERS.map(complex::<f64>);
         // The arm replaces the universal geometry; the universal target stays, generic.
         let mut start = universal;
         for (i, screw) in screws[..JOINTS].iter().enumerate() {
-            let (omega, point) = axis(screw);
+            let (omega, point) = screw.revolute_axis()?;
             set(&mut start, 6 * i, omega);
             set(&mut start, 6 * i + 3, point);
         }
-        let (z0, p0) = axis(&screws[5]);
+        let (z0, p0) = screws[5].revolute_axis()?;
         set(&mut start, HOME_AXIS, p0);
         set(&mut start, HOME_AXIS + 3, z0);
 
@@ -204,7 +200,9 @@ impl<S: Scalar> General6R<S> {
     /// Place the last axis and flag unresolved clusters for one reverse sweep.
     fn place(&self, target: &Se3<S>) -> (Solutions<Vector<S, 6>, 16>, bool) {
         let x = *target * self.chain.home().inverse();
-        let (z0, p0) = axis(&self.chain.screws()[5]);
+        // Only the target changes between solves. Reuse the same validated home axis.
+        let vector = |at: usize| Vec3::<S>::from_fn(|i| S::lit(self.start[at + i].re));
+        let (p0, z0) = (vector(HOME_AXIS), vector(HOME_AXIS + 3));
         let mut goal = self.start;
         set(&mut goal, TARGET, x * p0);
         for (k, g) in x.rotation().quaternion().into_iter().enumerate() {
@@ -559,12 +557,6 @@ fn sub<T: Arithmetic>(a: [T; 3], b: [T; 3]) -> [T; 3] {
 
 fn scale<T: Arithmetic>(a: [T; 3], k: T) -> [T; 3] {
     a.map(|x| x * k)
-}
-
-/// A joint's unit axis and its point closest to the origin, `ω × v / ‖ω‖²`.
-fn axis<S: Scalar>(screw: &Screw<S>) -> (Vec3<S>, Vec3<S>) {
-    let omega = screw.omega();
-    (omega.normalized(), omega.cross(&screw.v()) * (S::ONE / omega.norm_squared()))
 }
 
 fn complex<S: Scalar>([re, im]: [f64; 2]) -> Complex<S> {
