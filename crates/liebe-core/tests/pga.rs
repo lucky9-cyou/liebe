@@ -7,7 +7,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use common::{Distance, any_vector, assert_close, unit_axis};
 use liebe_core::series::sin_minus_cos_over_cube;
-use liebe_core::{Bivector, Line, Motor, Plane, Point, Reflect, Scalar, Vec3, Vector};
+use liebe_core::{Bivector, Line, Motor, Plane, Point, Reflect, Scalar, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 // ---- Reference algebra ----------------------------------------------------------------------
@@ -201,9 +201,10 @@ fn any_point() -> impl Strategy<Value = Point<f64>> {
     proptest::array::uniform4(-2.0..2.0).prop_map(Point)
 }
 
-/// A unit quaternion `[w, x, y, z]`.
-fn unit_quaternion() -> impl Strategy<Value = [f64; 4]> {
-    any_vector::<4>(1.0).prop_filter("nonzero", |q| q.norm() > 1e-3).prop_map(|q| q.normalized().0)
+fn any_rotation() -> impl Strategy<Value = So3<f64>> {
+    any_vector::<4>(1.0)
+        .prop_filter("nonzero", |q| q.norm() > 1e-3)
+        .prop_map(|q| So3::from_quaternion(q.0))
 }
 
 fn euclidean_point() -> impl Strategy<Value = Point<f64>> {
@@ -374,8 +375,9 @@ proptest! {
     }
 
     #[test]
-    fn rigid_motion_acts_as_rotation_then_translation(q in unit_quaternion(), t in vec3(3.0), x in vec3(3.0)) {
-        let m = Motor::from_rotation_translation(q, t);
+    fn rigid_motion_acts_as_rotation_then_translation(rotation in any_rotation(), t in vec3(3.0), x in vec3(3.0)) {
+        let q = rotation.quaternion();
+        let m = Motor::new(rotation, t);
         assert_close!((m * Point::from_parts(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, 1e-12);
         assert_close!(Vector(m.rotation()), Vector(q), 0.0);
         assert_close!(m.translation(), t, 1e-12);
@@ -535,7 +537,7 @@ fn pure_translation_roundtrips_through_exp_and_log() {
 #[test]
 fn half_turn_log_uses_the_canonical_axis() {
     // A rotation by π about z has w = 0; both ±M must log to ω = +π ẑ.
-    let m = Motor::from_rotation_translation([0.0, 0.0, 0.0, 1.0], Vec3::zeros());
+    let m = Motor::new(So3::from_quaternion([0.0, 0.0, 0.0, 1.0]), Vec3::zeros());
     for m in [m, -m] {
         let [.., wx, wy, wz] = m.log().twist();
         assert_close!(Vec3::new(wx, wy, wz), Vec3::new(0.0, 0.0, core::f64::consts::PI), 1e-15);

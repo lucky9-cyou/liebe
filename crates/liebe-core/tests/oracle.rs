@@ -138,7 +138,7 @@ fn motor_algebra_matches_the_oracle() {
         );
         c.check("normalized_raw", motor_array(motor(c.input("raw")).normalized()), DIVIDED);
         let t = c.input::<3>("translation");
-        let rigid = Motor::from_rotation_translation(c.input("quaternion"), vec3(t));
+        let rigid = Motor::new(So3::from_quaternion(c.input("quaternion")), vec3(t));
         c.check("rigid", motor_array(rigid), DIVIDED);
         let exact_rigid = motor(c.output("rigid"));
         assert_ulps(&exact_rigid.translation().0, &t, DIVIDED, &format!("{} translation", c.name));
@@ -376,11 +376,12 @@ fn half_turn_logarithms_match_the_oracle() {
     for_each_case("half_turn", |c| {
         let q = c.input::<4>("quaternion");
         assert_eq!(q[0], 0.0, "{}: a half turn has w = 0", c.name);
-        c.check("so3_log", So3::from_quaternion(q).log().0, DIVIDED);
+        let rotation = So3::from_quaternion(q);
+        c.check("so3_log", rotation.log().0, DIVIDED);
         let t = vec3(c.input("translation"));
-        let m = Motor::from_rotation_translation(q, t);
+        let m = Motor::new(rotation, t);
         c.check("motor", motor_array(m), DIVIDED);
         c.check("twist", m.log().twist(), DIVIDED);
-        c.check("twist", Se3::new(So3::from_quaternion(q), t).log().0, DIVIDED);
+        c.check("twist", Se3::new(rotation, t).log().0, DIVIDED);
     });
 }

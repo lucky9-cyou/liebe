@@ -143,7 +143,7 @@ kernels! {
     fn pga_log(m): (MOTOR, PGA6) => |m| motor(m).log().twist();
     /// The motor of `p ↦ R(q) p + t` from `[..., 4]` quaternions and `[..., 3]` translations.
     fn pga_from_rotation_translation(q, t): (QUAT, VEC3, MOTOR) => |q, t| {
-        from_motor(Motor::from_rotation_translation(so3(q).quaternion(), Vector(t)))
+        from_motor(Motor::new(so3(q), Vector(t)))
     };
     /// The rotation quaternions `[..., 4]` of motors.
     fn pga_rotation(m): (MOTOR, QUAT) => |m| motor(m).rotation();

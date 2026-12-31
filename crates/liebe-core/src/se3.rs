@@ -29,7 +29,7 @@ impl<S: Scalar> Se3<S> {
     /// The motion `p ↦ R p + t`.
     #[inline]
     pub fn new(rotation: So3<S>, translation: Vec3<S>) -> Self {
-        Self(Motor::from_rotation_translation(rotation.quaternion(), translation))
+        Self(Motor::new(rotation, translation))
     }
 
     /// The pure rotation `p ↦ R p`.

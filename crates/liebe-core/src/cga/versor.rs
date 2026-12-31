@@ -65,13 +65,13 @@ impl<S: Scalar> Motor<S> {
     /// The translator `1 − ½ t ei`.
     #[inline]
     pub fn translator(t: Vec3<S>) -> Self {
-        Self::from(pga::Motor::from_rotation_translation(So3::IDENTITY.quaternion(), t))
+        Self::from(pga::Motor::new(So3::IDENTITY, t))
     }
 
     /// The rotor of `rotation`: `w − (x e23 + y e31 + z e12)`.
     #[inline]
     pub fn rotor(rotation: So3<S>) -> Self {
-        Self::from(pga::Motor::from_rotation_translation(rotation.quaternion(), Vec3::zeros()))
+        Self::from(pga::Motor::new(rotation, Vec3::zeros()))
     }
 
     /// The even versor.
@@ -152,8 +152,7 @@ impl<S: Scalar> From<Se3<S>> for Motor<S> {
 impl<S: Scalar> From<Sim3<S>> for Similarity<S> {
     #[inline]
     fn from(g: Sim3<S>) -> Self {
-        let rigid =
-            pga::Motor::from_rotation_translation(g.rotation().quaternion(), g.translation());
+        let rigid = pga::Motor::new(g.rotation(), g.translation());
         Self::from(Motor::from(rigid)) * Self::dilator(g.scale())
     }
 }

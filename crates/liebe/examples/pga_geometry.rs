@@ -70,8 +70,7 @@ fn reflections() {
 fn motors() {
     println!("\nmotors");
     let quarter_turn = So3::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), FRAC_PI_2);
-    let motor =
-        Motor::from_rotation_translation(quarter_turn.quaternion(), Vec3::new(1.0, 0.0, 0.0));
+    let motor = Motor::new(quarter_turn, Vec3::new(1.0, 0.0, 0.0));
     println!("  M = quarter turn about z, then translate by (1, 0, 0)");
 
     let p = Point::new(1.0, 0.0, 0.0);

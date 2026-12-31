@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use liebe_core::{Bivector, Motor, Point, Vec3, Vector};
+use liebe_core::{Bivector, Motor, Point, So3, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
 
@@ -12,7 +12,7 @@ use proptest::prelude::*;
 fn rigid_motion() -> impl Strategy<Value = (Motor<f64>, na::Isometry3<f64>)> {
     (quaternion(), wide_vector()).prop_map(|(q, t)| {
         let iso = na::Isometry3::from_parts(na::Translation3::from(na_vec(t)), unit_quaternion(q));
-        (Motor::from_rotation_translation(q, t), iso)
+        (Motor::new(So3::from_quaternion(q), t), iso)
     })
 }
 
@@ -90,7 +90,7 @@ proptest! {
         let rotation = na::Rotation3::from_matrix_unchecked(reference.fixed_view::<3, 3>(0, 0).into_owned());
         let q = wxyz(&na::UnitQuaternion::from_rotation_matrix(&rotation));
         let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
-        let back = Motor::from_rotation_translation(q, t).log().twist();
+        let back = Motor::new(So3::from_quaternion(q), t).log().twist();
         let scale = Vector([xi[0], xi[1], xi[2]]).norm().max(1.0);
         assert_close(back.map(|x| x / scale), xi.map(|x| x / scale), ulps(32.0));
     }

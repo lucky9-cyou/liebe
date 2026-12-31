@@ -22,7 +22,7 @@ fn point() -> impl Strategy<Value = Vec3<f64>> {
 }
 
 fn motor() -> impl Strategy<Value = Motor<f64>> {
-    (rotation(), point()).prop_map(|(r, t)| Motor::from_rotation_translation(r.quaternion(), t))
+    (rotation(), point()).prop_map(|(r, t)| Motor::new(r, t))
 }
 
 fn batch_of<T: Clone + core::fmt::Debug>(

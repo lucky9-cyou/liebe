@@ -37,11 +37,8 @@ fn bench_type<S: BatchScalar>(c: &mut Criterion, name: &str) {
     for n in SIZES {
         let (omegas, points) = inputs::<S>(n);
         let rs = rotations(&omegas);
-        let motors: Vec<Motor<S>> = rs
-            .iter()
-            .zip(&points)
-            .map(|(r, &t)| Motor::from_rotation_translation(r.quaternion(), t))
-            .collect();
+        let motors: Vec<Motor<S>> =
+            rs.iter().zip(&points).map(|(&r, &t)| Motor::new(r, t)).collect();
         let (r_batch, m_batch): (So3Batch<S>, MotorBatch<S>) =
             (rs.iter().copied().collect(), motors.iter().copied().collect());
         let (w_batch, p_batch): (Vec3Batch<S>, Vec3Batch<S>) =

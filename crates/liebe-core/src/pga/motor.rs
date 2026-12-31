@@ -7,18 +7,18 @@
 use core::ops::{Mul, Neg};
 
 use super::{Bivector, Line, Motor, Plane, Point};
-use crate::Scalar;
 use crate::linalg::Vec3;
 use crate::series::{atan2_over_y, sin_minus_cos_over_cube, sin_minus_cos_over_cube_of, sinc_cos};
+use crate::{Scalar, So3};
 
 impl<S: Scalar> Motor<S> {
-    /// The rigid motion `p ↦ R(q) p + t`, for a unit quaternion `q = [w, x, y, z]`.
+    /// The rigid motion `p ↦ R p + t`, with rotor `R` followed by translation `t`.
     #[inline]
-    pub fn from_rotation_translation(q: [S; 4], t: Vec3<S>) -> Self {
-        let [w, x, y, z] = q;
+    pub fn new(rotation: So3<S>, translation: Vec3<S>) -> Self {
+        let [w, x, y, z] = rotation.quaternion();
         let (s, b) = (w, -Vec3::new(x, y, z));
         // The translator `1 − ½ t·e0i` times the rotor `(s, b)`.
-        let m = t * -S::HALF;
+        let m = translation * -S::HALF;
         Self::from_parts(s, b, m.dot(&b), m * s - m.cross(&b))
     }
 

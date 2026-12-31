@@ -375,7 +375,7 @@ proptest! {
 
     #[test]
     fn motors_bridge_pga_exactly(r in rotation(), t in array::<3>(), x in array::<3>()) {
-        let m = pga::Motor::from_rotation_translation(r.quaternion(), v3(t));
+        let m = pga::Motor::new(r, v3(t));
         let c = cga::Motor::from(m);
         prop_assert_eq!(pga::Motor::from(c), m);
         let pga_image = (m * pga::Point::new(x[0], x[1], x[2])).xyz();

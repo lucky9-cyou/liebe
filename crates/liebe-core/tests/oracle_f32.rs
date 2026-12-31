@@ -108,8 +108,8 @@ fn motors_and_sandwiches_match_the_oracle_in_f32() {
         c.check_f32("study_m", m.study_residuals(), EXACT);
         c.check_f32("inverse_m", motor_array(m.inverse()), DIVIDED);
         c.check_f32("normalized_raw", motor_array(motor(c.input_f32("raw")).normalized()), DIVIDED);
-        let rigid = Motor::from_rotation_translation(
-            c.input_f32("quaternion"),
+        let rigid = Motor::new(
+            So3::from_quaternion(c.input_f32("quaternion")),
             vec3(c.input_f32("translation")),
         );
         c.check_f32("rigid", motor_array(rigid), DIVIDED);
@@ -203,8 +203,9 @@ fn exponentials_and_half_turns_match_the_oracle_in_f32() {
     });
     for_each_case("half_turn", |c| {
         let q = c.input_f32::<4>("quaternion");
-        c.check_f32("so3_log", So3::from_quaternion(q).log().0, DIVIDED);
-        let m = Motor::from_rotation_translation(q, vec3(c.input_f32("translation")));
+        let rotation = So3::from_quaternion(q);
+        c.check_f32("so3_log", rotation.log().0, DIVIDED);
+        let m = Motor::new(rotation, vec3(c.input_f32("translation")));
         c.check_f32("twist", m.log().twist(), DIVIDED);
     });
 }
