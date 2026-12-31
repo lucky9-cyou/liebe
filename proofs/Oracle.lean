@@ -931,9 +931,7 @@ def categories : List (String × String × List Case) :=
       run motorExp 11 ++ run motorExpNearPi 12),
    ("half_turn", "Exact half turns (w = 0): canonical log axis, motor and twist", run halfTurn 13),
    ("jacobians", "Left/right Jacobians Σ ad_ζⁿ/(n+1)! and their inverses, row-major, per group",
-      run jacobians 14)]
-
-      run motorExp 11),
+      run jacobians 14),
    ("cga_products", "CGA R(4,1): even products, reversion, outer products, joins and duals (Cga.MV order)",
       run cgaProducts 12),
    ("cga_sandwich", "CGA sandwiches V X Ṽ of general even elements, projected to the grade of X",

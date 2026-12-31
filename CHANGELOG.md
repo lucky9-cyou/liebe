@@ -42,6 +42,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 
+- Lean oracle generation now includes the Jacobian, half-turn and CGA cases together. The merged case list previously failed to compile.
+
 - `Scalar::sin_cos` is compiled once and never inlined, so every caller (scalar, batch, Python, rayon or serial) gets bit-identical results; LLVM fused `sin`/`cos` into `sincos` at some call sites but not others, and the two differ by up to 1 ulp.
 - `liebe-solve`: a `VarId` used with a different `Problem` now panics ("VarId used with a different problem") instead of silently reading the variable at the same position. Clones of a problem's `Values` accept its ids.
 - `Chain::tree` keeps the chain's joint limits: `Tree` joints now carry limits (`Tree::set_limits`, `Tree::limits`) and `IkProblem::new(&tree)` enforces them. Previously an IK problem built from `chain.tree()` ignored the limits. `Chain<S, 0>` is now a compile-time error instead of an underflow in `end_effector`.
