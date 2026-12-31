@@ -163,7 +163,8 @@ impl<S: Scalar> LieJacobian<6> for Se3<S> {
     #[inline]
     fn left_jacobian(xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
         let (v, omega) = split(xi);
-        block_upper_triangular(&So3::left_jacobian(omega), &q(v, omega))
+        let q = coupling(omega);
+        block_upper_triangular(&So3::left_jacobian(omega), &q(v))
     }
 
     /// `J_l⁻¹(ξ) = [[J⁻¹, −J⁻¹ Q J⁻¹], [0, J⁻¹]]`, for rotation angle `< 2π`.
@@ -171,7 +172,8 @@ impl<S: Scalar> LieJacobian<6> for Se3<S> {
     fn left_jacobian_inv(xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
         let (v, omega) = split(xi);
         let j_inv = So3::left_jacobian_inv(omega);
-        block_upper_triangular(&j_inv, &-(j_inv * q(v, omega) * j_inv))
+        let q = coupling(omega);
+        block_upper_triangular(&j_inv, &-(j_inv * q(v) * j_inv))
     }
 }
 
@@ -246,16 +248,20 @@ pub(crate) fn homogeneous<S: Scalar>(a: Mat3<S>, t: Vec3<S>) -> Matrix<S, 4, 4> 
 ///
 /// `Q = ½V + c₂ (WV + VW + WVW) + c₃ (W²V + VW² − 3WVW) + c₄ (WVW² + W²VW)`.
 #[inline]
-fn q<S: Scalar>(v: Vec3<S>, omega: Vec3<S>) -> Mat3<S> {
+pub(crate) fn coupling<S: Scalar>(omega: Vec3<S>) -> impl Fn(Vec3<S>) -> Mat3<S> {
     let (c2, c3, c4) = se3_q(omega.norm());
-    let (v, w) = (v.skew(), omega.skew());
-    let (wv, vw) = (w * v, v * w);
-    let wvw = wv * w;
-    let (wwv, vww) = (w * wv, vw * w);
-    v * S::HALF
-        + (wv + vw + wvw) * c2
-        + (wwv + vww - wvw * S::lit(3.0)) * c3
-        + (wvw * w + w * wvw) * c4
+    let w = omega.skew();
+    // Both columns of SE₂(3) share the angular coefficients.
+    move |v| {
+        let v = v.skew();
+        let (wv, vw) = (w * v, v * w);
+        let wvw = wv * w;
+        let (wwv, vww) = (w * wv, vw * w);
+        v * S::HALF
+            + (wv + vw + wvw) * c2
+            + (wwv + vww - wvw * S::lit(3.0)) * c3
+            + (wvw * w + w * wvw) * c4
+    }
 }
 
 /// `[[diagonal, corner], [0, diagonal]]`.

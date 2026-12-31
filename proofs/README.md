@@ -23,6 +23,10 @@ python3 gen/cga.py rust > ../crates/liebe-core/src/cga/kernel.rs
 - `LiebeProofs/Jacobian.lean`: the small adjoint `ad` on `[v; ω; σ]` is the bracket of the
   generators (`ad_is_bracket`), `ad_ζⁿ ζ = 0` (`adPow_self`), and `J_l(ζ) = Σ ad_ζⁿ/(n + 1)!`
   (`jlApply`, with `jlStep_power` pinning the carried power to `ad_ζⁿ`).
+- `LiebeProofs/Se23.lean` verifies the extended pose on `[v; p; ω]`. Each projection to
+  `SE(3)` commutes with the bracket and every power of `ad` (`project_power`), so the
+  two Jacobian couplings share their angular coefficients. `adjoint_conjugates` checks
+  both vector columns of the adjoint, and `jlStep_power` checks the full 9D series.
 
 Reflections in an arbitrary plane are proven in general: points map to their Householder image
 with weight `−‖n‖² w` (`reflect_point_general`), meets are preserved
@@ -103,6 +107,10 @@ cargo test --workspace            # replays them in f64 (tests/oracle.rs, tests/
   `sim(3)` series (the smaller groups are its leading blocks), with exact Gauss–Jordan
   inverses and per-case condition numbers, from `θ = 0` to `π − 1.5·10⁻⁷` and `σ ∈ [−2, 2]`.
   The number of terms adapts to `‖ad_ζ‖` so the tail stays below `10⁻⁴⁵`.
+- `se23` uses 12 dyadic tangents with independent velocity and position columns. It
+  sums all nine columns of the `ad` series and inverts the result by Gauss–Jordan.
+  The same cases check `ad`, `Ad`, `exp` and `log` using the independent series
+  `W = Σ Kⁿ/(n + 1)!` and `exp ξ = (I + K W, W v, W p)`, where `K = [ω]×`.
 - `motor_exp` reaches rotation angles just below `π`, and `half_turn` covers `w = 0`: the
   canonical axis sign of `log`, with `π` from Machin's formula (rounded to `2⁻¹⁶⁰`) and the
   twist checked against the proven exponential series up to `±` the motor.

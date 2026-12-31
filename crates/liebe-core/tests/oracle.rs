@@ -33,8 +33,8 @@ mod common;
 use common::oracle::{Case, assert_ulps, load};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{
-    Bivector, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Se3, Sim3, So3, Vec3,
-    Vector, series,
+    Bivector, LieAlgebra, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Se3, Se23,
+    Sim3, So3, Vec3, Vector, series,
 };
 
 const EXACT: f64 = 0.0;
@@ -346,6 +346,28 @@ fn jacobians_match_the_oracle() {
         "se3" => check_jacobians::<Se3<f64>, 6, 36>(c),
         "sim3" => check_jacobians::<Sim3<f64>, 7, 49>(c),
         other => panic!("unknown group `{other}`"),
+    });
+}
+
+/// Nine-dimensional powers of `ad`, with both vector columns varied independently.
+#[test]
+fn extended_poses_match_the_oracle() {
+    for_each_case("se23", |c| {
+        check_jacobians::<Se23<f64>, 9, 81>(c);
+        let xi = Vector(c.input("tangent"));
+        c.check::<81>("ad", flatten(&Se23::ad(xi)), EXACT);
+        let q = rotation(c.input("quaternion"));
+        let g = Se23::new(q, xi.segment(0), xi.segment(3));
+        c.check::<81>("adjoint", flatten(&g.adjoint()), NORMALIZED);
+
+        let pose = Se23::exp(xi);
+        c.check::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check("velocity", pose.velocity().0, DIVIDED);
+        c.check("position", pose.position().0, DIVIDED);
+
+        let r = So3::from_matrix(&mat3(c.output("rotation")));
+        let exact = Se23::new(r, vec3(c.output("velocity")), vec3(c.output("position")));
+        assert_ulps(&exact.log().0, &xi.0, NORMALIZED, &format!("{} Se23::log", c.name));
     });
 }
 

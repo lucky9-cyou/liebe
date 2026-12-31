@@ -6,7 +6,7 @@
 //! Lie groups use right perturbation, `x ⊞ δ = x · exp(δ)` (`docs/decisions.md`).
 //! Vectors use addition and subtraction in Euclidean space.
 
-use crate::{LieGroup, Scalar, Se3, Sim3, So3, Vector};
+use crate::{LieGroup, Scalar, Se3, Se23, Sim3, So3, Vector};
 
 /// A fixed-size tangent vector.
 pub trait Tangent: Copy {
@@ -93,7 +93,7 @@ macro_rules! lie_group_manifolds {
     )*};
 }
 
-lie_group_manifolds!(So3: 3, Se3: 6, Sim3: 7);
+lie_group_manifolds!(So3: 3, Se3: 6, Sim3: 7, Se23: 9);
 
 /// Euclidean space `ℝᴺ`: `x ⊞ δ = x + δ`.
 impl<S: Scalar, const N: usize> Manifold for Vector<S, N> {

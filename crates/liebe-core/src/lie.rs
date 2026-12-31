@@ -2,6 +2,7 @@
 //!
 //! Conventions, fixed in `docs/decisions.md`:
 //! - Tangent order is translation, rotation, log-scale: `so3: ω`, `se3: [v; ω]`, `sim3: [v; ω; σ]`.
+//!   The extended pose uses `se23: [v; p; ω]` (velocity, position, rotation).
 //! - Perturbation is on the right: `x ⊞ δ = x · exp(δ)` and `x ⊟ y = log(y⁻¹ · x)`.
 //! - Adjoint: `g · exp(ξ) · g⁻¹ = exp(Ad_g ξ)`.
 //! - `J_r(ξ) = J_l(−ξ)` and `exp(ξ + δ) ≈ exp(ξ) · exp(J_r(ξ) δ)`.

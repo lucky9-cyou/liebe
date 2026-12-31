@@ -6,7 +6,7 @@ Every output below is computed by evaluating, at `Rat`, the very definitions the
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`, `Basis.cumulative`,
 `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`, `Exp.wCoeffs`/`Exp.kpow`,
-`Exp.expSeries`, `Jacobian.jlApply`, `Jacobian.ad`, and for CGA `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact; inputs are
+`Exp.expSeries`, `Jacobian.jlApply`, `Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact; inputs are
 deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
 representable in `f64`. `crates/liebe-core/tests/oracle.rs` replays every case.
 
@@ -755,6 +755,24 @@ def jacobianRotations : List (List Rat) :=
 
 def jacobianScales : List Rat := [0, 1/2^20, 1/8, -1/2, 1, -3/2, 2, -2]
 
+/-- Exact inverse and error budget for a pair of truncated Jacobian series. -/
+def jacobianCase (name : String) (ξ : List Rat) (M : Rat) (N : Nat)
+    (jl jr : List (List Rat)) : Case :=
+  let jlInv := (inverse jl).getD []
+  let jrInv := (inverse jr).getD []
+  let τ := 2 * M ^ N / (Series.factorial (N + 1) : Rat)
+  let bound := max τ (2 * (max (normInf jlInv) (normInf jrInv)) ^ 2 * τ)
+  let d := ξ.length
+  { name
+    inputs := [("tangent", ξ)]
+    outputs := [("jl", jl.flatten), ("jl_inv", jlInv.flatten), ("jr", jr.flatten),
+      ("jr_inv", jrInv.flatten), ("condition", [normInf jl * normInf jlInv]),
+      ("condition_r", [normInf jr * normInf jrInv]), ("bound", [bound])]
+    checks := [("J_l is invertible", jlInv.length == d), ("J_r is invertible", jrInv.length == d),
+      ("J_l J_l⁻¹ = I", matMul jl jlInv == identity d),
+      ("J_r J_r⁻¹ = I", matMul jr jrInv == identity d),
+      ("tail ratio ≤ ½", 2 * M ≤ (N + 2 : Nat)), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
+
 def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
   let group := i / 24
   let ω := jacobianRotations[i % 12]!
@@ -766,25 +784,47 @@ def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
     | 1 => ("se3", [0, 1, 2, 3, 4, 5])
     | _ => ("sim3", [0, 1, 2, 3, 4, 5, 6])
   let ζ := tangentOf (v ++ ω ++ [σ])
-  let N := termsFor (normInf (matrixOf (Jacobian.ad ζ))) 1
+  let M := normInf (matrixOf (Jacobian.ad ζ))
+  let N := termsFor M 1
   let jl := block (matrixOf (Jacobian.jlApply N ζ)) idx
   let jr := block (matrixOf (Jacobian.jlApply N (tangentOf ((v ++ ω ++ [σ]).map (-·))))) idx
-  let jlInv := (inverse jl).getD []
-  let jrInv := (inverse jr).getD []
-  let M := normInf (matrixOf (Jacobian.ad ζ))
-  let τ := 2 * M ^ N / (Series.factorial (N + 1) : Rat)
-  let bound := max τ (2 * (max (normInf jlInv) (normInf jrInv)) ^ 2 * τ)
-  let d := idx.length
-  return {
-    name := s!"{name}/{i % 24}"
-    inputs := [("tangent", idx.map fun k => (v ++ ω ++ [σ])[k]!)]
-    outputs := [("jl", jl.flatten), ("jl_inv", jlInv.flatten), ("jr", jr.flatten),
-      ("jr_inv", jrInv.flatten), ("condition", [normInf jl * normInf jlInv]),
-      ("condition_r", [normInf jr * normInf jrInv]), ("bound", [bound])]
-    checks := [("J_l is invertible", jlInv.length == d), ("J_r is invertible", jrInv.length == d),
-      ("J_l J_l⁻¹ = I", matMul jl jlInv == identity d),
-      ("J_r J_r⁻¹ = I", matMul jr jrInv == identity d),
-      ("tail ratio ≤ ½", 2 * M ≤ (N + 2 : Nat)), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
+  return jacobianCase s!"{name}/{i % 24}" (idx.map fun k => (v ++ ω ++ [σ])[k]!) M N jl jr
+
+/-! ## Extended poses: full nine-dimensional bracket series and independent vector columns -/
+
+def se23Of (l : List Rat) : Se23.Tangent Rat :=
+  ⟨v3Of l, v3Of (l.drop 3), v3Of (l.drop 6)⟩
+
+def se23Matrix (f : Se23.Tangent Rat → Se23.Tangent Rat) : List (List Rat) :=
+  let cols := (List.range 9).map fun k =>
+    let y := f (se23Of (basisVector 9 k))
+    v3List y.v ++ v3List y.p ++ v3List y.ω
+  (List.range 9).map fun i => cols.map fun c => c[i]!
+
+/-- `exp ξ = (I + K W, W v, W p)` from the proven powers of `K = [ω]×`.
+The nine-dimensional adjoint series also bounds the tail for `W` since
+`‖K‖∞ ≤ ‖ad_ξ‖∞`. -/
+def se23 : Gen (List Case) := jacobianRotations.zipIdx.mapM fun (ω, i) => do
+  let v ← dyadics 3
+  let p ← dyadics 3
+  let (q, _) ← integerQuaternion
+  let x := v ++ p ++ ω
+  let ξ := se23Of x
+  let ad := se23Matrix (Se23.ad ξ)
+  let M := normInf ad
+  let N := termsFor M 1
+  let jl := se23Matrix (Se23.jlApply N ξ)
+  let jr := se23Matrix (Se23.jlApply N (se23Of (x.map (-·))))
+  let result := jacobianCase s!"se23/{i}" x M N jl jr
+  let θ2 := ω.foldl (fun s a => s + a * a) 0
+  let (a, b, c) := Exp.wCoeffs 0 θ2 N
+  let W := (Exp.KPoly.mk a b c).toM3 ξ.ω
+  let R := Lie.M3.one.add ((Lie.M3.skew ξ.ω).mul W)
+  let adj := se23Matrix (Se23.adjoint (rotationMatrix q) ξ.v ξ.p)
+  return { result with
+    inputs := result.inputs ++ [("quaternion", q)]
+    outputs := result.outputs ++ [("ad", ad.flatten), ("adjoint", adj.flatten),
+      ("rotation", m3List R), ("velocity", v3List (W.app ξ.v)), ("position", v3List (W.app ξ.p))] }
 
 /-! ## CGA `R(4,1)` (`Cga.MV`, storage order of `docs/decisions.md`) -/
 
@@ -932,6 +972,7 @@ def categories : List (String × String × List Case) :=
    ("half_turn", "Exact half turns (w = 0): canonical log axis, motor and twist", run halfTurn 13),
    ("jacobians", "Left/right Jacobians Σ ad_ζⁿ/(n+1)! and their inverses, row-major, per group",
       run jacobians 14),
+   ("se23", "SE₂(3) exp, ad, Ad and left/right Jacobians on [v; p; ω]", run se23 15),
    ("cga_products", "CGA R(4,1): even products, reversion, outer products, joins and duals (Cga.MV order)",
       run cgaProducts 12),
    ("cga_sandwich", "CGA sandwiches V X Ṽ of general even elements, projected to the grade of X",

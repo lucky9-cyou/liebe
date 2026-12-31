@@ -22,6 +22,7 @@
 //!
 //! - [`so3`], [`se3`] and [`sim3`] implement the [Lie group traits](lie) for rotations,
 //!   rigid motions and similarities. [`manifold`] defines right perturbations.
+//! - [`se23`] pairs the same rotation with both velocity and position for navigation.
 //! - [`frames`] checks coordinate systems at compile time.
 //! - [`pga`] provides planes, lines, points and motors.
 //! - `cga` adds conformal geometry for spheres, circles, point pairs and inversions.
@@ -75,6 +76,7 @@ pub mod numeric;
 pub mod pga;
 pub mod rot;
 pub mod scalar;
+pub mod se23;
 pub mod se3;
 pub mod series;
 pub mod sim3;
@@ -87,5 +89,6 @@ pub use pga::{Bivector, Line, Motor, Plane, Point, Reflect};
 pub use rot::{Rot6D, Rot9D};
 pub use scalar::Scalar;
 pub use se3::Se3;
+pub use se23::Se23;
 pub use sim3::Sim3;
 pub use so3::So3;
