@@ -9,6 +9,7 @@
 //!   [analytic IK](kinematics::analytic) or [bounded velocity IK](kinematics::differential).
 //! - [`dynamics`] integrates rigid bodies. Its [multibody](dynamics::multibody) module
 //!   computes inverse and forward dynamics, the mass matrix and centroidal momentum.
+//! - The optional `model` module loads named links, joint limits and inertias from XML.
 //! - [`estimation`] fuses IMU, absolute position and foot contact measurements on [`Se23`].
 //!
 //! For sparse optimization, hard constraints, closed chains and spline fitting, use
@@ -22,6 +23,7 @@
 //! | `libm` | no | Math functions on targets without `std` |
 //! | `cga` | yes | Conformal geometry in `liebe::cga` |
 //! | `simd` | no | Portable SIMD for the batch kernels |
+//! | `urdf` | no | Fixed-base URDF import with `model::RobotModel` |
 //!
 //! This crate always enables `liebe-core/alloc`. For bare-metal builds with no allocator,
 //! use `liebe-core` with `default-features = false` and `features = ["libm"]`.
@@ -77,6 +79,8 @@ pub use liebe_core::*;
 pub mod dynamics;
 pub mod estimation;
 pub mod kinematics;
+#[cfg(feature = "urdf")]
+pub mod model;
 pub mod spline;
 
 #[cfg(doctest)]

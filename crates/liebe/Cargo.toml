@@ -16,9 +16,12 @@ libm = ["liebe-core/libm"]
 simd = ["liebe-core/simd"]
 # 3D conformal geometric algebra (`liebe::cga`).
 cga = ["liebe-core/cga"]
+# Fixed-base URDF import in no_std + alloc.
+urdf = ["dep:roxmltree"]
 
 [dependencies]
 liebe-core = { workspace = true, features = ["alloc"] }
+roxmltree = { version = "=0.21.1", default-features = false, features = ["positions"], optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -1,0 +1,89 @@
+<?xml version="1.0"?>
+<robot name="arm &amp; slide" version="1.2">
+  <!-- Children precede their parents in the file. -->
+  <joint name="slide" type="prismatic">
+    <parent link="tool"/>
+    <child link="cart"/>
+    <origin xyz="0 0 0.5"/>
+    <limit lower="-0.3" upper="0.8" acceleration="4" jerk="20"/>
+  </joint>
+  <joint name="bolt" type="fixed">
+    <parent link="bracket"/>
+    <child link="tool"/>
+    <origin xyz="1 0 0" quat_xyzw="0 0 -1 1"/>
+  </joint>
+  <joint name="spin" type="continuous">
+    <parent link="arm"/>
+    <child link="wheel"/>
+    <origin xyz="0 0.25 0"/>
+    <axis xyz="0 1 0"/>
+    <limit velocity="10" effort="1.5"/>
+  </joint>
+  <joint name="weld" type="fixed">
+    <parent link="arm"/>
+    <child link="bracket"/>
+    <origin xyz="0.5 0 0" rpy="0 0 1.5707963267948966"/>
+  </joint>
+  <joint name="hinge" type="revolute">
+    <parent link="mount"/>
+    <child link="arm"/>
+    <origin xyz="1 0 0" rpy="1.5707963267948966 0 0"/>
+    <axis xyz="0 0 2"/>
+    <limit lower="-1" upper="1.5" velocity="2.5" effort="30" acceleration="5" deceleration="8"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="fixture" type="fixed">
+    <parent link="base"/>
+    <child link="mount"/>
+    <origin xyz="1 2 0" rpy="0 0 1.5707963267948966"/>
+  </joint>
+  <link name="arm">
+    <inertial>
+      <origin xyz="0.1 -0.2 0.3" rpy="0 0 1.5707963267948966"/>
+      <mass value="2"/>
+      <inertia ixx="3" iyy="4" izz="5" ixy="0.2" ixz="-0.1" iyz="0.3"/>
+    </inertial>
+  </link>
+  <link name="tool">
+    <inertial>
+      <origin xyz="0 0 0.125"/>
+      <mass value="1.5"/>
+      <inertia ixx="1" iyy="1" izz="2" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+    <collision><geometry><mesh filename="package://absent/tool.stl"/></geometry></collision>
+  </link>
+  <link name="bracket">
+    <inertial>
+      <origin xyz="0.25 0 0.25"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.25" iyy="0.375" izz="0.5" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+  <link name="wheel">
+    <inertial>
+      <origin xyz="0.25 -0.5 0"/>
+      <mass value="2"/>
+      <inertia ixx="0.25" iyy="0.375" izz="0.5" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+  <link name="cart">
+    <inertial>
+      <origin xyz="0.125 0.25 0.5"/>
+      <mass value="3"/>
+      <inertia ixx="0.375" iyy="0.5" izz="0.625" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+  <link name="mount">
+    <inertial>
+      <origin xyz="0.5 0 0"/>
+      <mass value="4"/>
+      <inertia ixx="1" iyy="1.5" izz="1.75" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+  <link name="base">
+    <inertial>
+      <mass value="8"/>
+      <inertia ixx="3" iyy="4" izz="5" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+</robot>
