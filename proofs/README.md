@@ -113,7 +113,11 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   where Lean's multivector field order is mapped to blades. Tolerances are given in ulp of
   the largest exact component, and are 0 ulp for polynomial formulas. Set
   `LIEBE_ORACLE_REPORT=1` with `--nocapture` to print the measured error of every check.
-- `jacobians` evaluates `J_l` and `J_r = J_l(−ζ)` for `So3`, `Se3` and `Sim3` from the
+- `jacobians` uses 24 distinct inputs per group, including both sides of
+  the rotation coefficient switches. The Rust tests compare `ad` directly
+  and check the Sim(3) exponential from the two diagonal Jacobian blocks.
+  The logarithm starts from the reference pose to avoid a round-trip test.
+  The oracle evaluates `J_l` and `J_r = J_l(−ζ)` for `So3`, `Se3` and `Sim3` from the
   `sim(3)` series (the smaller groups are its leading blocks), with exact Gauss–Jordan
   inverses and per-case condition numbers, from `θ = 0` to `π − 1.5·10⁻⁷` and `σ ∈ [−2, 2]`.
   The number of terms adapts to `‖ad_ζ‖` so the tail stays below `10⁻⁴⁵`.

@@ -327,9 +327,10 @@ fn jacobian_tolerance(condition: f64) -> f64 {
 
 fn check_jacobians<G, const D: usize, const N: usize>(c: &Case)
 where
-    G: liebe_core::LieJacobian<D, Scalar = f64>,
+    G: liebe_core::LieJacobian<D, Scalar = f64> + LieAlgebra<D>,
 {
     let xi = Vector(c.input::<D>("tangent"));
+    c.check::<N>("ad", flatten(&G::ad(xi)), EXACT);
     let (cl, cr) = (c.output_scalar("condition"), c.output_scalar("condition_r"));
     c.check::<N>("jl", flatten(&G::left_jacobian(xi)), jacobian_tolerance(cl));
     c.check::<N>("jl_inv", flatten(&G::left_jacobian_inv(xi)), jacobian_tolerance(cl));
@@ -350,13 +351,32 @@ fn jacobians_match_the_oracle() {
     });
 }
 
+/// `exp ζ = (I + KJ, Wv, exp σ)` from the rational Jacobian blocks. The scale costs a
+/// single exponential. For `log`, use the rounded reference pose so errors in the two
+/// Rust maps cannot cancel. Matrix-to-quaternion normalization precedes the solve for `v`.
+#[test]
+fn sim3_exponential_and_logarithm_match_the_oracle() {
+    let fixture = load("jacobians");
+    for c in fixture.cases.iter().filter(|c| c.name.starts_with("sim3/")) {
+        let zeta = Vector(c.input("tangent"));
+        let pose = Sim3::exp(zeta);
+        c.check::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check("translation", pose.translation().0, DIVIDED);
+        c.check("scale", [pose.scale()], 2.0);
+
+        let r = So3::from_matrix(&mat3(c.output("rotation")));
+        let [scale] = c.output("scale");
+        let exact = Sim3::new(r, vec3(c.output("translation")), scale);
+        assert_ulps(&exact.log().0, &zeta.0, NORMALIZED, &format!("{} Sim3::log", c.name));
+    }
+}
+
 /// Nine-dimensional powers of `ad`, with both vector columns varied independently.
 #[test]
 fn extended_poses_match_the_oracle() {
     for_each_case("se23", |c| {
         check_jacobians::<Se23<f64>, 9, 81>(c);
         let xi = Vector(c.input("tangent"));
-        c.check::<81>("ad", flatten(&Se23::ad(xi)), EXACT);
         let q = rotation(c.input("quaternion"));
         let g = Se23::new(q, xi.segment(0), xi.segment(3));
         c.check::<81>("adjoint", flatten(&g.adjoint()), NORMALIZED);

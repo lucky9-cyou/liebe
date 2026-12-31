@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- The Lean oracle checks `ad` for SO(3), SE(3) and Sim(3), plus both Sim(3) exponential and logarithm maps in isolation. Twelve repeated SO(3) inputs now exercise additional axes and branch boundaries.
 - Fixed-base RNEA now computes joint torques and their position, velocity and acceleration Jacobians. The allocation-free method also supports external link wrenches.
 - The README includes a tested tool-to-plane example, a frame mismatch caught at compile time and comparisons against nalgebra and glam.
 - The guide now includes 13 tested Rust examples. The reference documents cover the new solvers, numerical conventions and reproducible performance measurements.

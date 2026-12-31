@@ -192,14 +192,34 @@ fn groups_match_the_oracle_in_f32() {
 
 fn check_jacobians<G, const D: usize, const N: usize>(c: &Case)
 where
-    G: LieJacobian<D, Scalar = f32>,
+    G: LieJacobian<D, Scalar = f32> + LieAlgebra<D>,
 {
     let xi = Vector(c.input_f32::<D>("tangent"));
+    c.check_f32::<N>("ad", flatten(&G::ad(xi)), EXACT);
     let tolerance = |key: &str| 8.0 + 8.0 * c.output_scalar(key);
     c.check_f32::<N>("jl", flatten(&G::left_jacobian(xi)), tolerance("condition"));
     c.check_f32::<N>("jl_inv", flatten(&G::left_jacobian_inv(xi)), tolerance("condition"));
     c.check_f32::<N>("jr", flatten(&G::right_jacobian(xi)), tolerance("condition_r"));
     c.check_f32::<N>("jr_inv", flatten(&G::right_jacobian_inv(xi)), tolerance("condition_r"));
+}
+
+/// Repeated rotations must not count as distinct cases merely because the case names differ.
+#[test]
+fn jacobian_tangents_remain_distinct_in_f32() {
+    fn check<const D: usize>(cases: &[Case], group: &str) {
+        let mut tangents = Vec::new();
+        for case in cases.iter().filter(|c| c.name.starts_with(group)) {
+            let xi = Vector(case.input_f32::<D>("tangent"));
+            assert!(!tangents.contains(&xi), "{}: repeated tangent {xi:?}", case.name);
+            tangents.push(xi);
+        }
+        assert!(tangents.len() >= 24, "{group} needs at least 24 distinct tangents");
+    }
+
+    let fixture = load("jacobians");
+    check::<3>(&fixture.cases, "so3/");
+    check::<6>(&fixture.cases, "se3/");
+    check::<7>(&fixture.cases, "sim3/");
 }
 
 /// The `f32` Jacobians, through `f32`'s own switches (`θ < 0.5` takes the series).
@@ -213,13 +233,37 @@ fn jacobians_match_the_oracle_in_f32() {
     });
 }
 
+/// `exp ζ = (I + KJ, Wv, exp σ)` from the rational Jacobian blocks. The scale costs a
+/// single exponential. For `log`, use the rounded reference pose so errors in the two
+/// Rust maps cannot cancel. Matrix-to-quaternion normalization precedes the solve for `v`.
+#[test]
+fn sim3_exponential_and_logarithm_match_the_oracle_in_f32() {
+    let fixture = load("jacobians");
+    for c in fixture.cases.iter().filter(|c| c.name.starts_with("sim3/")) {
+        let zeta = Vector(c.input_f32("tangent"));
+        let pose = Sim3::exp(zeta);
+        c.check_f32::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check_f32("translation", pose.translation().0, DIVIDED);
+        c.check_f32("scale", [pose.scale()], 2.0);
+
+        let r = So3::from_matrix(&mat3(c.output_f32("rotation")));
+        let [scale] = c.output_f32("scale");
+        let exact = Sim3::new(r, vec3(c.output_f32("translation")), scale);
+        assert_ulps_f32(
+            &exact.log().0,
+            &zeta.0,
+            NORMALIZED,
+            &format!("{} Sim3::log (f32)", c.name),
+        );
+    }
+}
+
 /// Nine-dimensional powers of `ad`, with both vector columns varied independently.
 #[test]
 fn extended_poses_match_the_oracle_f32() {
     for_each_case("se23", |c| {
         check_jacobians::<Se23<f32>, 9, 81>(c);
         let xi = Vector(c.input_f32("tangent"));
-        c.check_f32::<81>("ad", flatten(&Se23::ad(xi)), EXACT);
         let q = rotation(c.input_f32("quaternion"));
         let g = Se23::new(q, xi.segment(0), xi.segment(3));
         c.check_f32::<81>("adjoint", flatten(&g.adjoint()), NORMALIZED);

@@ -753,6 +753,15 @@ def jacobianRotations : List (List Rat) :=
    [1/8, -1/16, 1/16], [1/2, 1/4, -1/4], [1, -1/2, 3/4], [3/2, 1, -1/2], [2, -1, 1],
    [15/8, 5/2, 0], [0, 0, 201/64], [0, 6588397/2097152, 0]]
 
+/-- SO(3) has no translation to vary on a second pass. Straddle the switches of
+`sinc(θ/2)` and `γ(θ)` in both precisions, then rotate about oblique axes. -/
+def so3JacobianRotations : List (List Rat) :=
+  let extra : List (List Rat) :=
+    [[0, -13/2^16, 0], [0, -27/2^17, 0], [0, 0, 81/2^12], [0, 0, 83/2^12],
+     [-51/2^9, 0, 0], [-103/2^10, 0, 0], [0, -255/2^9, 0], [0, -257/2^9, 0],
+     [-5/8, -1/4, 3/8], [-1, 1, -1], [-3/2, -2, 1], [0, -15/8, -5/2]]
+  jacobianRotations ++ extra
+
 def jacobianScales : List Rat := [0, 1/2^20, 1/8, -1/2, 1, -3/2, 2, -2]
 
 /-- Exact inverse and error budget for a pair of truncated Jacobian series. -/
@@ -773,9 +782,34 @@ def jacobianCase (name : String) (ξ : List Rat) (M : Rat) (N : Nat)
       ("J_r J_r⁻¹ = I", matMul jr jrInv == identity d),
       ("tail ratio ≤ ½", 2 * M ≤ (N + 2 : Nat)), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
 
+/-- For `K = [ω]×` the diagonal blocks of `J_l` are the series `W = φ(σI + K)` and
+`J = φ(K)`, where `φ(A) = Σ Aⁿ/(n+1)!`. Hence the homogeneous exponential has
+`t = Wv` and `sR = I + (σI + K)W`. Compute `R = I + KJ` and `s = exp σ` separately
+so Rust can also take the logarithm of the reference pose. The tails of all three
+outputs are bounded by `M τ` since `M` dominates `‖K‖∞`, `‖v‖∞` and `|σ|`. -/
+def sim3Exponential (result : Case) (ζ : Jacobian.Tangent Rat) (jl : List (List Rat))
+    (M : Rat) (N : Nat) : Case :=
+  let W := m3Of (block jl [0, 1, 2]).flatten
+  let J := m3Of (block jl [3, 4, 5]).flatten
+  let R := Lie.M3.one.add ((Lie.M3.skew ζ.ω).mul J)
+  let s := psEval Series.exp ζ.σ (N + 1)
+  let sR := Lie.M3.one.add (ζ.gen.A.mul W)
+  let θ2 := (v3List ζ.ω).foldl (fun sum x => sum + x * x) 0
+  let bound := 2 * M ^ (N + 1) / (Series.factorial (N + 1) : Rat)
+  let checks : List (String × Bool) :=
+    [("angle below π", θ2 < piQ * piQ), ("positive scale", s > 0),
+     ("exp tail is far below f64", bound < 1 / 10 ^ 40),
+     ("sR = I + (σI + K)W", ((m3List (R.smul s)).zip (m3List sR)).all fun (x, y) =>
+       absQ (x - y) < 1 / 10 ^ 40)]
+  { result with
+    outputs := result.outputs ++ [("rotation", m3List R), ("translation", v3List (W.app ζ.v)),
+      ("scale", [s])]
+    checks := result.checks ++ checks }
+
 def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
   let group := i / 24
-  let ω := jacobianRotations[i % 12]!
+  let rotations := if group == 0 then so3JacobianRotations else jacobianRotations
+  let ω := rotations[i % rotations.length]!
   let v ← dyadics 3
   let v := if group == 0 then [0, 0, 0] else v
   let σ := if group == 2 then jacobianScales[i % 8]! else 0
@@ -783,12 +817,16 @@ def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
     | 0 => ("so3", [3, 4, 5])
     | 1 => ("se3", [0, 1, 2, 3, 4, 5])
     | _ => ("sim3", [0, 1, 2, 3, 4, 5, 6])
-  let ζ := tangentOf (v ++ ω ++ [σ])
-  let M := normInf (matrixOf (Jacobian.ad ζ))
+  let x := v ++ ω ++ [σ]
+  let ζ := tangentOf x
+  let ad := matrixOf (Jacobian.ad ζ)
+  let M := normInf ad
   let N := termsFor M 1
   let jl := block (matrixOf (Jacobian.jlApply N ζ)) idx
-  let jr := block (matrixOf (Jacobian.jlApply N (tangentOf ((v ++ ω ++ [σ]).map (-·))))) idx
-  return jacobianCase s!"{name}/{i % 24}" (idx.map fun k => (v ++ ω ++ [σ])[k]!) M N jl jr
+  let jr := block (matrixOf (Jacobian.jlApply N ζ.neg)) idx
+  let result := jacobianCase s!"{name}/{i % 24}" (idx.map fun k => x[k]!) M N jl jr
+  let result := { result with outputs := result.outputs ++ [("ad", (block ad idx).flatten)] }
+  return if group == 2 then sim3Exponential result ζ jl M N else result
 
 /-! ## Extended poses: full nine-dimensional bracket series and independent vector columns -/
 
@@ -970,7 +1008,7 @@ def categories : List (String × String × List Case) :=
    ("motor_exp", "Motor exponential of twists [v; ω] as the geometric-product series",
       run motorExp 11 ++ run motorExpNearPi 12),
    ("half_turn", "Exact half turns (w = 0): canonical log axis, motor and twist", run halfTurn 13),
-   ("jacobians", "Left/right Jacobians Σ ad_ζⁿ/(n+1)! and their inverses, row-major, per group",
+   ("jacobians", "ad, left/right Jacobians Σ ad_ζⁿ/(n+1)! and their inverses, plus Sim(3) exp",
       run jacobians 14),
    ("se23", "SE₂(3) exp, ad, Ad and left/right Jacobians on [v; p; ω]", run se23 15),
    ("cga_products", "CGA R(4,1): even products, reversion, outer products, joins and duals (Cga.MV order)",
