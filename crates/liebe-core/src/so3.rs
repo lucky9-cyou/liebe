@@ -303,15 +303,21 @@ impl<V: lanes::Lanes> Quaternion<V> {
         u * (V::splat(Scalar::TWO) * atan2_over_y(u.norm(), w))
     }
 
-    /// The first nonzero of `w, x, y, z` is positive, even at an exact half turn.
+    /// Whether the first nonzero of `w, x, y, z` is negative, even at an exact half turn.
     #[inline(always)]
-    fn canonical(self) -> Self {
+    pub(crate) fn needs_flip(self) -> V::Mask {
         let [w, x, y, z] = self.to_array();
         let zero = V::splat(Scalar::ZERO);
         let leading =
             V::select(w.eq(zero), V::select(x.eq(zero), V::select(y.eq(zero), z, y), x), w);
-        let flip = leading.lt(zero);
-        Self::from_array([w, x, y, z].map(|c| V::select(flip, -c, c)))
+        leading.lt(zero)
+    }
+
+    /// The representative on the principal hemisphere of the double cover.
+    #[inline(always)]
+    fn canonical(self) -> Self {
+        let flip = self.needs_flip();
+        Self::from_array(self.to_array().map(|c| V::select(flip, -c, c)))
     }
 }
 

@@ -9,7 +9,9 @@ use core::ops::{Mul, Neg};
 use super::{Bivector, Line, Motor, Plane, Point};
 use crate::linalg::{Vec3, Vector, compensated_dot};
 use crate::series::{atan2_over_y, sin_minus_cos_over_cube, sin_minus_cos_over_cube_of, sinc_cos};
-use crate::{Scalar, So3};
+use crate::so3::Quaternion;
+// Qualify Lanes to keep scalar methods such as mul_add unambiguous.
+use crate::{Scalar, So3, lanes};
 
 impl<S: Scalar> Motor<S> {
     /// The rigid motion `p ↦ R p + t`, with rotor `R` followed by translation `t`.
@@ -32,8 +34,7 @@ impl<S: Scalar> Motor<S> {
     /// The translation `t` of a unit motor, `p ↦ R p + t`: `t = −2 ⟨M R̃⟩_{e0i} = −2 (h(m) + c b)`.
     #[inline]
     pub fn translation(&self) -> Vec3<S> {
-        let (s, b, c, m) = self.parts();
-        (m * s + m.cross(&b) + b * c) * -S::TWO
+        MotorParts::from(*self).translation()
     }
 
     /// The reverse `M̃ = s − b·e_jk + c e0123 − m·e0i`; the inverse of a unit motor.
@@ -95,7 +96,7 @@ impl<S: Scalar> Motor<S> {
     /// Keeps interpolated or filtered sequences on the shortest path.
     #[inline]
     pub fn align_hemisphere(&self, reference: &Self) -> Self {
-        let dot = (0..4).fold(S::ZERO, |acc, i| self.p1[i].mul_add(reference.p1[i], acc));
+        let dot = Vector(self.p1).dot(&Vector(reference.p1));
         if dot < S::ZERO { -*self } else { *self }
     }
 
@@ -104,9 +105,7 @@ impl<S: Scalar> Motor<S> {
     /// Flip when `w < 0`; at exactly `w = 0`, make the first nonzero of `(x, y, z) = −b` positive.
     #[inline]
     pub fn canonical(&self) -> Self {
-        let [s, b1, b2, b3] = self.p1;
-        let key = [s, -b1, -b2, -b3].into_iter().find(|&k| k != S::ZERO).unwrap_or(S::ONE);
-        if key < S::ZERO { -*self } else { *self }
+        if Quaternion::from_array(self.quaternion()).needs_flip() { -*self } else { *self }
     }
 
     /// `exp(B)` of a bivector `B = d·e_jk + m·e0i`, with `u = ‖d‖` and `w = d·m`:
@@ -142,19 +141,61 @@ impl<S: Scalar> Motor<S> {
         let w = c * inv_sinc;
         Bivector::new(d, (m + d * (w * sin_minus_cos_over_cube_of(u, sin, s))) * inv_sinc)
     }
+}
 
-    /// `R v R̃` on a Euclidean vector: `n² v + 2 h(v × b)`.
+/// `M = s + b·e_jk + c e0123 + m·e0i` for scalar and lane-wise sandwiches.
+#[derive(Clone, Copy)]
+#[must_use]
+pub(crate) struct MotorParts<V> {
+    s: V,
+    b: Vec3<V>,
+    c: V,
+    m: Vec3<V>,
+}
+
+impl<S: Scalar> From<Motor<S>> for MotorParts<S> {
     #[inline(always)]
-    fn rotate(&self, v: Vec3<S>) -> Vec3<S> {
-        let (s, b, ..) = self.parts();
-        v * (s.squared() + b.norm_squared()) + self.h(v.cross(&b)) * S::TWO
+    fn from(motor: Motor<S>) -> Self {
+        let (s, b, c, m) = motor.parts();
+        Self::new(s, b, c, m)
+    }
+}
+
+impl<V: lanes::Lanes> MotorParts<V> {
+    /// Rotor `(s, b)` and ideal part `(c, m)` in PGA storage order.
+    #[inline(always)]
+    pub(crate) const fn new(s: V, b: Vec3<V>, c: V, m: Vec3<V>) -> Self {
+        Self { s, b, c, m }
+    }
+
+    /// `n² = s² + ‖b‖²`, the scale retained by a non-unit rotor.
+    #[inline(always)]
+    fn rotor_norm_squared(self) -> V {
+        self.s.squared() + self.b.norm_squared()
     }
 
     /// `h(v) = s v + v × b`.
     #[inline(always)]
-    fn h(&self, v: Vec3<S>) -> Vec3<S> {
-        let (s, b, ..) = self.parts();
-        v * s + v.cross(&b)
+    fn h(self, v: Vec3<V>) -> Vec3<V> {
+        v * self.s + v.cross(&self.b)
+    }
+
+    /// `R v R̃ = n² v + 2 h(v × b)`.
+    #[inline(always)]
+    fn rotate(self, v: Vec3<V>) -> Vec3<V> {
+        v * self.rotor_norm_squared() + self.h(v.cross(&self.b)) * V::splat(Scalar::TWO)
+    }
+
+    /// `t = −2 (h(m) + c b)`.
+    #[inline(always)]
+    fn translation(self) -> Vec3<V> {
+        (self.h(self.m) + self.b * self.c) * -V::splat(Scalar::TWO)
+    }
+
+    /// `M X M̃ = (R x R̃ + w t, n² w)`, including ideal points at `w = 0`.
+    #[inline(always)]
+    pub(crate) fn point(self, x: Vec3<V>, w: V) -> (Vec3<V>, V) {
+        (self.rotate(x) + self.translation() * w, self.rotor_norm_squared() * w)
     }
 }
 
@@ -191,10 +232,9 @@ impl<S: Scalar> Mul<Point<S>> for Motor<S> {
     /// `M X M̃`: `x ↦ R x + w t` with `t = −2 (h(m) + c b)`, `w ↦ n² w`.
     #[inline]
     fn mul(self, point: Point<S>) -> Point<S> {
-        let (s, b, c, m) = self.parts();
         let (x, w) = point.parts();
-        let t = (self.h(m) + b * c) * -S::TWO;
-        Point::from_parts(self.rotate(x) + t * w, (s.squared() + b.norm_squared()) * w)
+        let (image, weight) = MotorParts::from(self).point(x, w);
+        Point::from_parts(image, weight)
     }
 }
 
@@ -204,10 +244,11 @@ impl<S: Scalar> Mul<Plane<S>> for Motor<S> {
     /// `M P M̃`: `N ↦ R N`, `d ↦ n² d + 2 N·(s m + c b + b × m)`.
     #[inline]
     fn mul(self, plane: Plane<S>) -> Plane<S> {
-        let (s, b, c, m) = self.parts();
+        let motor = MotorParts::from(self);
+        let MotorParts { s, b, c, m } = motor;
         let (normal, offset) = plane.parts();
         let shift = normal.dot(&(m * s + b * c + b.cross(&m))) * S::TWO;
-        Plane::from_parts(self.rotate(normal), (s.squared() + b.norm_squared()) * offset + shift)
+        Plane::from_parts(motor.rotate(normal), motor.rotor_norm_squared() * offset + shift)
     }
 }
 
@@ -217,10 +258,11 @@ impl<S: Scalar> Mul<Bivector<S>> for Motor<S> {
     /// `M B M̃`: `d ↦ R d`, `k ↦ R k + 2 (h(d × m) + (d·m) b − c h(d))`.
     #[inline]
     fn mul(self, bivector: Bivector<S>) -> Bivector<S> {
-        let (_, b, c, m) = self.parts();
+        let motor = MotorParts::from(self);
+        let MotorParts { b, c, m, .. } = motor;
         let Bivector { euclidean: d, ideal: k } = bivector;
-        let coupling = self.h(d.cross(&m)) + b * d.dot(&m) - self.h(d) * c;
-        Bivector::new(self.rotate(d), self.rotate(k) + coupling * S::TWO)
+        let coupling = motor.h(d.cross(&m)) + b * d.dot(&m) - motor.h(d) * c;
+        Bivector::new(motor.rotate(d), motor.rotate(k) + coupling * S::TWO)
     }
 }
 

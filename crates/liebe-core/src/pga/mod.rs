@@ -14,7 +14,7 @@
 //! `proofs/gen/pga.py` generates the full product tables checked by Lean. The expanded Rust
 //! formulas are tested against those tables and an independent 16-component product.
 
-mod motor;
+pub(crate) mod motor;
 mod ops;
 #[cfg(feature = "serde")]
 mod serialization;

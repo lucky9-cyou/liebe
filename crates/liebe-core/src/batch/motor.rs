@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 use super::so3::Transform;
 use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
 use crate::linalg::Mat3;
-use crate::pga::{Motor, Point};
+use crate::pga::Motor;
+use crate::pga::motor::MotorParts;
 use crate::{Vec3, Vector};
 
 /// Motors, stored as columns `s, e23, e31, e12, e0123, e01, e02, e03` (`p1` then `p2`).
@@ -59,13 +60,9 @@ impl<S: BatchScalar> FromIterator<Motor<S>> for MotorBatch<S> {
 impl<S: BatchScalar> Vec3Batch<S> {
     /// `pᵢ ← R pᵢ + t` for one unit motor, through its matrix (a few ulp from `m * pᵢ`).
     pub fn transform(&mut self, m: &Motor<S>) {
-        let image = |p: Point<S>| (*m * p).parts().0;
-        let [e0, e1, e2] = [0, 1, 2].map(|i| {
-            let mut axis = [S::ZERO; 3];
-            axis[i] = S::ONE;
-            image(Point::ideal(axis[0], axis[1], axis[2]))
-        });
-        let t = image(Point::new(S::ZERO, S::ZERO, S::ZERO));
+        let motor = MotorParts::from(*m);
+        let [e0, e1, e2] = [0, 1, 2].map(|i| motor.point(Vec3::unit(i), S::ZERO).0);
+        let t = motor.point(Vec3::zeros(), S::ONE).0;
         run(&Transform(Mat3::from_columns(&e0, &e1, &e2), t.0), self.0.slices_mut(), []);
     }
 
@@ -87,10 +84,8 @@ impl<S: BatchScalar> Kernel<S, 3, 8> for TransformEach {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, x: [V; 3], motor: [V; 8]) -> [V; 3] {
         let [s, b1, b2, b3, c, m1, m2, m3] = motor;
-        let (b, m, x) = (Vector([b1, b2, b3]), Vector([m1, m2, m3]), Vector(x));
-        let h = |v: Vec3<V>| v * s + v.cross(&b);
-        let n2 = s.squared() + b.dot(&b);
-        let t = (h(m) + b * c) * V::splat(-S::TWO);
-        (x * n2 + h(x.cross(&b)) * V::splat(S::TWO) + t).0
+        let motor = MotorParts::new(s, Vec3::new(b1, b2, b3), c, Vec3::new(m1, m2, m3));
+        let (image, _) = motor.point(Vector(x), V::splat(S::ONE));
+        image.0
     }
 }

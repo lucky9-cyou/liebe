@@ -192,6 +192,21 @@ fn f32_kernels_are_bitwise_scalar() {
 }
 
 #[test]
+fn transform_each_preserves_the_raw_sandwich_and_signed_zeros() {
+    let rotation = So3::from_quaternion([-0.0, 0.0, -1.0, 0.0]);
+    let rigid = Motor::new(rotation, Vec3::new(4.0, -2.0, 8.0));
+    let scaled = Motor::from_array(rigid.to_array().map(|x| -2.0 * x));
+    let motors = [Motor::IDENTITY, -rigid, rigid, scaled, -scaled];
+    let p = Vec3::new(-0.0, 3.0, -4.0);
+    let mut batch: Vec3Batch<_> = [p; 5].into_iter().collect();
+    batch.transform_each(&motors.into_iter().collect());
+    for (i, motor) in motors.into_iter().enumerate() {
+        let Vector(expected) = (motor * Point::new(-0.0, 3.0, -4.0)).parts().0;
+        assert_eq!(batch.get(i).0.map(f64::to_bits), expected.map(f64::to_bits));
+    }
+}
+
+#[test]
 fn f32_transform_each_matches_scalar_bits_including_the_tail() {
     let points: Vec<_> = (0..37).map(|i| Vec3::new(0.17 * i as f32, -0.31, -0.0)).collect();
     let motors: MotorBatch<_> =

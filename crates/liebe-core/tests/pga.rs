@@ -585,6 +585,31 @@ fn pure_translation_roundtrips_through_exp_and_log() {
 }
 
 #[test]
+fn canonical_half_turn_flips_both_motor_lanes_including_signed_zeros() {
+    let shift = Vec3::new(2.0, -4.0, 6.0);
+    for q in [[-0.0, 1.0, -2.0, 0.0], [0.0, -0.0, 1.0, -2.0], [-0.0, 0.0, -0.0, 1.0]] {
+        let motor = Motor::new(So3::from_quaternion(q), shift);
+        let expected = motor.to_array().map(f64::to_bits);
+        for m in [motor, -motor] {
+            assert_eq!(m.canonical().to_array().map(f64::to_bits), expected);
+        }
+    }
+}
+
+#[test]
+fn sandwich_scales_homogeneous_points_and_leaves_ideal_points_untranslated() {
+    let half_turn = So3::from_quaternion([0.0, 1.0, 0.0, 0.0]);
+    let rigid = Motor::new(half_turn, Vec3::new(4.0, -2.0, 8.0));
+    let m = Motor::from_array(rigid.to_array().map(|x| 2.0 * x));
+    // Doubling M scales every blade of M X M̃ by four.
+    assert_eq!(
+        (m * Point::from_array([2.0, 3.0, -4.0, -2.0])).to_array(),
+        [-24.0, 4.0, -48.0, -8.0]
+    );
+    assert_eq!((m * Point::ideal(2.0, 3.0, -4.0)).to_array(), [8.0, -12.0, 16.0, 0.0]);
+}
+
+#[test]
 fn half_turn_log_uses_the_canonical_axis() {
     // A rotation by π about z has w = 0; both ±M must log to ω = +π ẑ.
     let m = Motor::new(So3::from_quaternion([0.0, 0.0, 0.0, 1.0]), Vec3::zeros());
