@@ -90,6 +90,7 @@ pub use round::PointError;
 
 use crate::Scalar;
 use crate::linalg::Vec3;
+use crate::scalar::power_of_two_near;
 
 /// A point `w (x + ½‖x‖² ei + e0)`, stored as `[e1, e2, e3, e0, ei]`; `w` is its weight.
 #[must_use]
@@ -194,11 +195,32 @@ impl<S: Scalar> Point<S> {
     /// A null vector with nonzero, finite weight `−X · ei = X₀`, or `None`.
     ///
     /// `X² = 0` is checked to `√ε` relative to the size of the terms of `X · X`.
+    /// Binary scaling keeps the test meaningful when individual squares
+    /// would overflow or underflow. Accepted coefficients are unchanged.
     #[inline]
     pub fn try_from_array(a: [S; 5]) -> Option<Self> {
-        let scale = euclidean(&a).norm_squared() + (a[3] * a[4]).abs() * S::TWO;
-        let null = inner(&a, &a).abs() <= S::EPSILON.sqrt() * scale;
-        (null && a[3] != S::ZERO && a.iter().all(|x| x.is_finite())).then_some(Self(a))
+        let [_, _, _, w, radial] = a;
+        if w == S::ZERO || !a.into_iter().all(S::is_finite) {
+            return None;
+        }
+        // A common binary scale keeps the squares finite and separates zero
+        // from the smallest subnormal, even if both unscaled products vanish.
+        let x = euclidean(&a);
+        let largest = x.0.into_iter().map(S::abs).fold(S::MIN_POSITIVE, S::max);
+        let inv = S::ONE / power_of_two_near(largest);
+        let squared = (x * inv).norm_squared();
+        // Opposite exponents can make w * inv overflow even for a null point.
+        // Delay one scaling until after multiplication in that case.
+        let (small, large) = if w.abs() < radial.abs() { (w, radial) } else { (radial, w) };
+        let scaled_large = large * inv;
+        let product = if scaled_large.is_finite() {
+            (small * inv) * scaled_large
+        } else {
+            (small * inv) * large * inv
+        };
+        let scale = squared + S::TWO * product.abs();
+        let null = (squared - product - product).abs() <= S::EPSILON.sqrt() * scale;
+        (scale.is_finite() && null).then_some(Self(a))
     }
 
     /// `[e1, e2, e3, e0, ei]`.

@@ -37,6 +37,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- CGA point construction checks the null condition without letting overflow or underflow admit invalid homogeneous coordinates.
 - Both precisions now replay all 21 Lean fixture categories. Earlier f32 tests missed PGA products, CGA, the spline basis and 14 fields elsewhere. CGA products use exact comparisons, while rotation and dilation use measured rounding budgets.
 - The Jacobi eigensolver resolves small couplings between nearly equal diagonal entries, including matrices at very large and very small scales.
 - Reusing a mass matrix buffer now clears structural zeros between separate branches of a multibody tree.

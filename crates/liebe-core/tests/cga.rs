@@ -347,6 +347,42 @@ proptest! {
 
 // ---- Geometry -----------------------------------------------------------------------------
 
+#[test]
+fn point_null_check_rejects_spurious_equalities_after_overflow_or_underflow() {
+    for s in [f64::MAX, 1e300, 1e-300, f64::MIN_POSITIVE, f64::from_bits(1)] {
+        assert!(cga::Point::try_from_array([s, 0.0, 0.0, 1.0, 0.0]).is_none());
+        assert!(cga::Point::try_from_array([0.0, 0.0, 0.0, s, s]).is_none());
+    }
+    for s in [f32::MAX, f32::MIN_POSITIVE, f32::from_bits(1)] {
+        assert!(cga::Point::try_from_array([s, 0.0, 0.0, 1.0, 0.0]).is_none());
+        assert!(cga::Point::try_from_array([0.0, 0.0, 0.0, s, s]).is_none());
+    }
+}
+
+#[test]
+fn null_points_keep_extreme_homogeneous_weights() {
+    // (s,s,0,s,s) is null for every nonzero s, including the smallest subnormal.
+    for s in [f64::MAX, -f64::MAX, f64::MIN_POSITIVE, f64::from_bits(1)] {
+        let point = [s, s, 0.0, s, s];
+        assert_eq!(cga::Point::try_from_array(point).unwrap().to_array(), point);
+    }
+    for s in [f32::MAX, -f32::MAX, f32::MIN_POSITIVE, f32::from_bits(1)] {
+        let point = [s, s, 0.0, s, s];
+        assert_eq!(cga::Point::try_from_array(point).unwrap().to_array(), point);
+    }
+}
+
+#[test]
+fn null_check_balances_opposite_weight_and_infinity_exponents() {
+    // x² = 2 w i, with w/x outside the finite range.
+    let (x, w, i) = (2_f64.powi(-25), 2_f64.powi(1023), f64::from_bits(1));
+    assert!(cga::Point::try_from_array([x, 0.0, 0.0, w, i]).is_some());
+    assert!(cga::Point::try_from_array([x, 0.0, 0.0, i, w]).is_some());
+    let (x, w, i) = (2_f32.powi(-11), 2_f32.powi(126), f32::from_bits(1));
+    assert!(cga::Point::try_from_array([x, 0.0, 0.0, w, i]).is_some());
+    assert!(cga::Point::try_from_array([x, 0.0, 0.0, i, w]).is_some());
+}
+
 proptest! {
     #[test]
     fn points_are_null_and_measure_distance(x in array::<3>(), y in array::<3>(), w in 0.5..3.0_f64) {
