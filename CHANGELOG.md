@@ -45,6 +45,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe-solve`: `Options::initial_lambda = 0` (pure Gauss–Newton start) no longer
   gets stuck. The damping update `λ ← λν` left λ at zero after a rejected step,
   so the solve ran until `MaxIterations`.
+- `liebe-solve`: a solve that reaches the minimum, where round-off rejects every further step, now ends with `CostTolerance` (converged) instead of `NoProgress`. Only the first rejection after an accepted step can signal this, so a wrong Jacobian still ends with `NoProgress`.
 
 ## [0.1.0] - TBD
 

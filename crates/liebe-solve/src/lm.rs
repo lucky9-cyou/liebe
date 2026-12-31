@@ -229,6 +229,13 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                     &mut b,
                 );
             } else {
+                // At the minimum, round-off rejects every step. A first rejection after an
+                // accepted step (ν not yet raised) whose model predicts no meaningful decrease
+                // is that case. Later rejections don't count: once λ has grown, a small
+                // prediction only reflects the damping.
+                if nu == S::TWO && predicted.abs() <= o.cost_tolerance * cost {
+                    break Termination::CostTolerance;
+                }
                 (lambda, nu) = raise(lambda, nu);
             }
         };
