@@ -1,0 +1,257 @@
+//! Replays the Lean oracle (`proofs/fixtures`, `lake exe oracle`) against liebe-core.
+//!
+//! The fixtures are exact evaluations of the proven definitions, so a refactor or a SIMD
+//! rewrite that keeps `lake build` green but changes a formula fails here.
+//!
+//! Tolerances are in units of the largest exact component (see `common::oracle::assert_ulps`):
+//! - `EXACT` (0 ulp): polynomial formulas on small dyadic inputs. Every intermediate is a
+//!   dyadic with few bits, so `f64` arithmetic is exact and any deviation is a wrong formula.
+//! - `DIVIDED` (8 ulp): one or two roundings from a division or square root feeding a short
+//!   sum of products.
+//! - `NORMALIZED` (16 ulp): inputs normalized in floating point (`So3::from_quaternion`), then
+//!   composed through a few products (or, for adjoints, re-extracted from a motor before
+//!   forming `[t]× R`); each step adds `≲ 2` ulp.
+//!
+//! Measured headroom (`LIEBE_ORACLE_REPORT=1`): `EXACT` checks are bit-exact, `DIVIDED` ones
+//! stay within 3 ulp and `NORMALIZED` ones within 8 ulp.
+
+mod common;
+
+use common::oracle::{Case, assert_ulps, load};
+use liebe_core::rot::{Rot6D, Rot9D};
+use liebe_core::{
+    Bivector, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Se3, Sim3, So3, Vec3,
+    series,
+};
+
+const EXACT: f64 = 0.0;
+const DIVIDED: f64 = 8.0;
+const NORMALIZED: f64 = 16.0;
+
+// ---- Conversions between fixture arrays and liebe types ----------------------------------------
+
+fn vec3(v: [f64; 3]) -> Vec3<f64> {
+    Vec3::new(v[0], v[1], v[2])
+}
+
+fn motor(m: [f64; 8]) -> Motor<f64> {
+    Motor { p1: [m[0], m[1], m[2], m[3]], p2: [m[4], m[5], m[6], m[7]] }
+}
+
+fn motor_array(m: Motor<f64>) -> [f64; 8] {
+    let ([s, a, b, c], [d, e, f, g]) = (m.p1, m.p2);
+    [s, a, b, c, d, e, f, g]
+}
+
+/// A line from `[d; m]`. Fixture lines are joins of dyadic points, so `d · m = 0` exactly.
+fn line(l: [f64; 6]) -> Line<f64> {
+    Line::from_plucker(vec3([l[0], l[1], l[2]]), vec3([l[3], l[4], l[5]]), 0.0)
+        .expect("fixture lines are simple")
+}
+
+fn line_array(l: Line<f64>) -> [f64; 6] {
+    bivector_array(l.bivector())
+}
+
+fn bivector(b: [f64; 6]) -> Bivector<f64> {
+    Bivector::new(vec3([b[0], b[1], b[2]]), vec3([b[3], b[4], b[5]]))
+}
+
+fn bivector_array(b: Bivector<f64>) -> [f64; 6] {
+    let ([a, b1, c], [d, e, f]) = (b.euclidean.0, b.ideal.0);
+    [a, b1, c, d, e, f]
+}
+
+fn mat3(m: [f64; 9]) -> Mat3<f64> {
+    Matrix::from_fn(|i, j| m[3 * i + j])
+}
+
+/// Row-major entries of an `R × C` matrix (`N = R C`).
+fn flatten<const R: usize, const C: usize, const N: usize>(m: &Matrix<f64, R, C>) -> [f64; N] {
+    core::array::from_fn(|k| m[k / C][k % C])
+}
+
+fn mat3_array(m: &Mat3<f64>) -> [f64; 9] {
+    flatten(m)
+}
+
+fn rotation(q: [f64; 4]) -> So3<f64> {
+    So3::from_quaternion(q)
+}
+
+fn for_each_case(category: &str, check: impl Fn(&Case)) {
+    let fixture = load(category);
+    assert_eq!(fixture.category, category);
+    for case in &fixture.cases {
+        check(case);
+    }
+}
+
+// ---- PGA ------------------------------------------------------------------------------------------
+
+#[test]
+fn incidence_matches_the_oracle() {
+    for_each_case("pga_incidence", |c| {
+        let (p, q) = (Plane(c.input("plane_p")), Plane(c.input("plane_q")));
+        let (l, k) = (line(c.input("line_l")), line(c.input("line_k")));
+        let (x, y) = (Point(c.input("point_x")), Point(c.input("point_y")));
+        c.check("p_meet_q", line_array(p ^ q), EXACT);
+        c.check("p_meet_l", (p ^ l).0, EXACT);
+        c.check("l_meet_p", (l ^ p).0, EXACT);
+        c.check("p_meet_x", [p ^ x], EXACT);
+        c.check("x_meet_p", [x ^ p], EXACT);
+        c.check("l_meet_k", [l ^ k], EXACT);
+        c.check("x_join_y", line_array(x & y), EXACT);
+        c.check("x_join_l", (x & l).0, EXACT);
+        c.check("l_join_x", (l & x).0, EXACT);
+        c.check("dual_p", (!p).0, EXACT);
+        c.check("dual_x", (!x).0, EXACT);
+        c.check("dual_l", line_array(!l), EXACT);
+    });
+}
+
+#[test]
+fn motor_algebra_matches_the_oracle() {
+    for_each_case("pga_motor", |c| {
+        let (m, n) = (motor(c.input("m")), motor(c.input("n")));
+        c.check("m_times_n", motor_array(m * n), EXACT);
+        c.check("reverse_m", motor_array(m.reverse()), EXACT);
+        c.check("study_m", m.study_residuals(), EXACT);
+        c.check("inverse_m", motor_array(m.inverse()), DIVIDED);
+        c.check(
+            "p_times_q",
+            motor_array(Plane(c.input("plane_p")) * Plane(c.input("plane_q"))),
+            EXACT,
+        );
+        c.check("normalized_raw", motor_array(motor(c.input("raw")).normalized()), DIVIDED);
+        let t = c.input::<3>("translation");
+        let rigid = Motor::from_rotation_translation(c.input("quaternion"), vec3(t));
+        c.check("rigid", motor_array(rigid), DIVIDED);
+        let exact_rigid = motor(c.output("rigid"));
+        assert_ulps(&exact_rigid.translation().0, &t, DIVIDED, &format!("{} translation", c.name));
+    });
+}
+
+#[test]
+fn sandwiches_match_the_oracle() {
+    for_each_case("pga_sandwich", |c| {
+        let m = motor(c.input("m"));
+        c.check("plane", (m * Plane(c.input("plane"))).0, EXACT);
+        c.check("point", (m * Point(c.input("point"))).0, EXACT);
+        c.check("line", line_array(m * line(c.input("line"))), EXACT);
+        c.check("bivector", bivector_array(m * bivector(c.input("bivector"))), EXACT);
+    });
+}
+
+#[test]
+fn reflections_match_the_oracle() {
+    for_each_case("pga_reflect", |c| {
+        let mirror = Plane(c.input("mirror"));
+        let (x, y) = (Point(c.input("point_x")), Point(c.input("point_y")));
+        c.check("plane", mirror.reflect(Plane(c.input("plane"))).0, DIVIDED);
+        c.check("point_x", mirror.reflect(x).0, DIVIDED);
+        c.check("line", line_array(mirror.reflect(line(c.input("line")))), DIVIDED);
+        c.check("reflected_join", line_array(mirror.reflect(x & y)), DIVIDED);
+        c.check("join_of_reflections", line_array(mirror.reflect(x) & mirror.reflect(y)), DIVIDED);
+    });
+}
+
+// ---- Groups ---------------------------------------------------------------------------------------
+
+#[test]
+fn so3_matches_the_oracle() {
+    for_each_case("so3", |c| {
+        let (a, b) = (rotation(c.input("a")), rotation(c.input("b")));
+        c.check("a_unit", a.quaternion(), NORMALIZED);
+        c.check("a_matrix", mat3_array(&a.matrix()), NORMALIZED);
+        c.check("a_times_b", (a * b).quaternion(), NORMALIZED);
+        c.check("a_times_b_matrix", mat3_array(&(a * b).matrix()), NORMALIZED);
+        c.check("a_times_vector", (a * vec3(c.input("vector"))).0, NORMALIZED);
+    });
+}
+
+fn sim3(c: &Case, prefix: &str) -> Sim3<f64> {
+    Sim3::new(
+        rotation(c.input(&format!("{prefix}_quaternion"))),
+        vec3(c.input(&format!("{prefix}_translation"))),
+        c.input_scalar(&format!("{prefix}_scale")),
+    )
+}
+
+#[test]
+fn sim3_matches_the_oracle() {
+    for_each_case("sim3", |c| {
+        let (a, b) = (sim3(c, "a"), sim3(c, "b"));
+        let ab = a * b;
+        c.check("ab_rotation", mat3_array(&ab.rotation().matrix()), NORMALIZED);
+        c.check("ab_translation", ab.translation().0, NORMALIZED);
+        c.check("ab_scale", [ab.scale()], EXACT);
+        c.check("a_point", (a * vec3(c.input("point"))).0, NORMALIZED);
+        let inverse = a.inverse();
+        c.check("a_inverse_rotation", mat3_array(&inverse.rotation().matrix()), NORMALIZED);
+        c.check("a_inverse_translation", inverse.translation().0, NORMALIZED);
+        c.check("a_inverse_scale", [inverse.scale()], 1.0);
+    });
+}
+
+#[test]
+fn adjoints_match_the_oracle() {
+    for_each_case("adjoint", |c| {
+        let (q, t) = (rotation(c.input("quaternion")), vec3(c.input("translation")));
+        let se3 = Se3::from_rotation_translation(q, t);
+        c.check::<36>("se3", flatten(&se3.adjoint()), NORMALIZED);
+        let sim3 = Sim3::new(q, t, c.input_scalar("scale"));
+        c.check::<49>("sim3", flatten(&sim3.adjoint()), NORMALIZED);
+    });
+}
+
+// ---- Learning representations ---------------------------------------------------------------------
+
+#[test]
+fn rot6d_matches_the_oracle() {
+    for_each_case("rot6d", |c| {
+        let rot = Rot6D::new(vec3(c.input("a1")), vec3(c.input("a2")));
+        c.check("matrix", mat3_array(&rot.to_matrix()), NORMALIZED);
+    });
+}
+
+/// `M = R V Σ̃ Vᵀ` is exact in Lean but rounded on the way into `f64`, so the projection sees a
+/// relative perturbation `‖δM‖/σ₁ ≲ ε`. First-order perturbation of the polar factor amplifies
+/// it by `κ = σ₁ / min(σ̃ᵢ + σ̃ⱼ)` in `R` and by `κ²` in the VJP, whose Sylvester solve divides by
+/// the gaps once more; the tolerances are `16 κ` and `32 κ²` ulp (measured: ≤ 4.5 and ≤ 15 ulp,
+/// the latter 12 ulp at `κ = 1`, with `κ ∈ [1, 2.7]`).
+#[test]
+fn rot9d_matches_the_oracle() {
+    for_each_case("rot9d", |c| {
+        let [s1, s2, s3] = c.input::<3>("signed_singular_values");
+        let gap = (s1 + s2).min(s1 + s3).min(s2 + s3);
+        let kappa = s1 / gap;
+        let projection = Rot9D(mat3(c.input("matrix"))).project();
+        c.check("rotation", mat3_array(&projection.rotation()), 16.0 * kappa);
+        let gradient = projection.vjp(&mat3(c.input("grad")));
+        c.check("gradient", mat3_array(&gradient), 32.0 * kappa * kappa);
+    });
+}
+
+// ---- Series ---------------------------------------------------------------------------------------
+
+/// The truncated polynomials of `series.rs` below their switches. `series.rs` evaluates the
+/// same coefficients by Horner, so it must agree to a few roundings (`2` ulp per Horner step
+/// is generous for these short, rapidly decaying sums); `bound` records how far the
+/// truncation itself is from the true function.
+#[test]
+fn series_match_the_oracle() {
+    for_each_case("series", |c| {
+        let (kind, _) = c.name.split_once('/').expect("series cases are `kind/index`");
+        let actual = match kind {
+            "sinc" => series::sinc(c.input_scalar("x")),
+            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(c.input_scalar("x")),
+            "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(c.input_scalar("x")),
+            "jl_inv_gamma" => series::jl_inv_gamma(c.input_scalar("x")),
+            "atan2_over_y" => series::atan2_over_y(c.input_scalar("y"), c.input_scalar("x")),
+            "exp_m1_over_x" => series::exp_m1_over_x(c.input_scalar("x")),
+            other => panic!("unknown series `{other}`"),
+        };
+        c.check("value", [actual], 4.0);
+    });
+}

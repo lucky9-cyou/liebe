@@ -67,4 +67,31 @@ mod tests {
         assert!(close(end.curvature, shifted(start.curvature, 0.0)));
         assert_eq!([start.value[2], start.rate[2], start.curvature[2]], [0.0; 3]);
     }
+
+    /// Replays the Lean oracle's `Basis.jet (Basis.cumulative j) u` (`spline_basis`). The
+    /// steps are powers of two, so rescaling the exact `u`-derivatives to time is exact; the
+    /// cubics cost a few roundings each (measured ≤ 1 ulp).
+    #[test]
+    fn basis_matches_the_lean_oracle() {
+        use super::oracle::{assert_ulps, load};
+
+        for c in &load("spline_basis").cases {
+            let u = c.input_scalar("u");
+            for step in [1.0, 0.25] {
+                let basis = Basis::<f64>::at(u, step);
+                let rate = c.output::<3>("du").map(|x| x / step);
+                let curvature = c.output::<3>("du2").map(|x| x / (step * step));
+                let what = |key: &str| format!("{} `{key}` (step {step})", c.name);
+                assert_ulps(&basis.value, &c.output::<3>("value"), 4.0, &what("value"));
+                assert_ulps(&basis.rate, &rate, 4.0, &what("rate"));
+                assert_ulps(&basis.curvature, &curvature, 4.0, &what("curvature"));
+            }
+        }
+    }
 }
+
+/// The fixture loader shared with liebe-core's oracle tests.
+#[cfg(test)]
+#[path = "../../liebe-core/tests/common/oracle.rs"]
+#[allow(dead_code)]
+mod oracle;

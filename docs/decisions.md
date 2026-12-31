@@ -63,6 +63,9 @@
 - Sim(3) 伴随（作用在 `[v; ω; σ]` 上）：`Ad = [[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
 - 平移提取：`t = −2⟨M R̃⟩_{e0i}`，其中 `R` 是 Motor 的转子部分。
 
+## Lean oracle（`proofs/fixtures`）
+Lean oracle 生成的 fixtures 是权威结果，Rust 必须逐条回放通过：`lake exe oracle` 在有理数上直接求值已证明的定义，`crates/liebe-core/tests/oracle.rs` 等测试读入逐条对拍，CI 会检查 fixtures 没有过期。改公式、重构或上 SIMD 时，Lean 和 Rust 两边都要过。容差以"最大精确分量的 ulp"为单位，小二进制有理数输入上的多项式公式要求 0 ulp，即逐位一致。
+
 ## M1 范围（审计 §6.1 裁剪后）
 - 交付：PGA（Plane/Line/Point/Motor、meet/join、三明治积、反射、Study 归一化）；`So3`/`Se3` 全套（含 `J_l`、`J_r` 及其逆）；`Sim3` 群运算、exp/log、`Ad`、⊞/⊟；`Rot6D`/`Rot9D` 及 VJP；`liebe-frames`（静态 frame + `dyn-frame`）；Lean 4 Tier 1；proptest 数值矩阵；criterion 基准。
 - 推迟：`Sim3` 的 7×7 解析雅可比、非均匀样条、jerk 正则、Triggs、QR 回退、Schur 补、Shonan/SE-Sync（Post-1.0 独立 crate）。
