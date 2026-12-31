@@ -901,7 +901,6 @@ version = "0.0.1"
 dependencies = [
  "faer",
  "liebe",
- "liebe-core",
  "parry3d-f64",
  "proptest",
 ]

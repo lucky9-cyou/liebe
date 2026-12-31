@@ -3,7 +3,7 @@
 
 use liebe::kinematics::analytic::{SphericalWrist, ThreeParallel};
 use liebe::kinematics::{Chain, Screw};
-use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use liebe_solve::homotopy::{
     Complex, Endpoint, LinearProduct, ParameterPath, ParametricSystem, Ring, StraightLine, System,
     Tracker,

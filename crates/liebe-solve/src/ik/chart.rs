@@ -23,7 +23,7 @@
 //! its failures are genuine constrained minima on the boundary. The price is a kink at each
 //! limit, where an iterate that overshoots is mirrored back and the step rejected or damped.
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 /// The chart of one joint.
 #[derive(Clone, Copy, Debug, PartialEq)]

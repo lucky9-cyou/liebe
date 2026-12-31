@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Between, Rng, angle_between};
-use liebe_core::{LieGroup, So3};
+use liebe::{LieGroup, So3};
 use liebe_solve::global::{
     RotationGraph, Shonan, ShonanOptions, smallest_eigenpair, symmetric_eigen,
 };

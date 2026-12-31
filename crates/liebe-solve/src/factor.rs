@@ -1,6 +1,6 @@
 //! Residual factors and their Jacobian blocks.
 
-use liebe_core::{Manifold, Matrix, Scalar, Tangent, Vector};
+use liebe::{Manifold, Matrix, Scalar, Tangent, Vector};
 
 use crate::values::{Key, Values, VarId};
 
@@ -11,7 +11,7 @@ use crate::values::{Key, Values, VarId};
 /// `∂r(x ⊞ δ)/∂δ` at `δ = 0`.
 ///
 /// ```
-/// use liebe_core::{LieGroup, LieJacobian, So3, Vector};
+/// use liebe::{LieGroup, LieJacobian, So3, Vector};
 /// use liebe_solve::{Factor, Jacobians, Keys, Values, VarId};
 ///
 /// /// `r = log(R̄⁻¹ R)`.

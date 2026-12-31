@@ -1,13 +1,14 @@
 //! Manifolds for directions, positive scalars and inverse-depth landmarks.
 
-use liebe_core::series::{atan2_over_y, sinc};
-use liebe_core::{Manifold, Matrix, Scalar, Vec3, Vector};
+use liebe::series::{atan2_over_y, sinc};
+use liebe::{Manifold, Matrix, Scalar, Vec3, Vector};
 
 /// A strictly positive scalar with the multiplicative chart `ρ ⊞ δ = ρ eᵟ`.
 ///
 /// Positivity holds for every step, so no constraint is needed in the solver.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 #[repr(transparent)]
+#[must_use]
 pub struct PositiveScalar<S>(S);
 
 impl<S: Scalar> PositiveScalar<S> {
@@ -28,7 +29,7 @@ impl<S: Scalar> PositiveScalar<S> {
 
     /// The value `ρ`.
     #[inline(always)]
-    pub const fn get(self) -> S {
+    pub const fn value(self) -> S {
         self.0
     }
 }
@@ -66,6 +67,7 @@ impl<S: Scalar> Manifold for PositiveScalar<S> {
 /// base point, so its seam at `z = 0` never shows up in a step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
+#[must_use]
 pub struct S2<S: Scalar>(Vec3<S>);
 
 impl<S: Scalar> S2<S> {
@@ -87,7 +89,7 @@ impl<S: Scalar> S2<S> {
 
     /// The unit vector.
     #[inline(always)]
-    pub const fn get(self) -> Vec3<S> {
+    pub const fn direction(self) -> Vec3<S> {
         self.0
     }
 
@@ -138,6 +140,7 @@ impl<S: Scalar> Manifold for S2<S> {
 /// A point as a unit bearing and a positive inverse distance `ρ` along it,
 /// `p = bearing / ρ` (§6.1). Far points stay well conditioned as `ρ → 0`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct InverseDepth<S: Scalar> {
     /// Unit direction from the anchor.
     pub bearing: S2<S>,
@@ -147,6 +150,9 @@ pub struct InverseDepth<S: Scalar> {
 
 impl<S: Scalar> InverseDepth<S> {
     /// The landmark at Euclidean position `p ≠ 0` relative to the anchor.
+    ///
+    /// # Panics
+    /// If the norm of `p` or its reciprocal is zero or non-finite.
     #[inline]
     pub fn from_point(p: Vec3<S>) -> Self {
         Self { bearing: S2::new(p), rho: PositiveScalar::new(S::ONE / p.norm()) }
@@ -155,7 +161,7 @@ impl<S: Scalar> InverseDepth<S> {
     /// The Euclidean position `bearing / ρ`.
     #[inline]
     pub fn point(&self) -> Vec3<S> {
-        self.bearing.get() * (S::ONE / self.rho.get())
+        self.bearing.direction() * (S::ONE / self.rho.value())
     }
 }
 

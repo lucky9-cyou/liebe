@@ -6,7 +6,7 @@
 //! Every product below works block by block, so all costs are `O(n p)` plus
 //! one pass over the edges.
 
-use liebe_core::{Mat3, Matrix, Vec3, Vector};
+use liebe::{Mat3, Matrix, Vec3, Vector};
 
 /// A `3n × p` matrix, row-major, viewed as `n` blocks of `3 × p`.
 #[derive(Clone, Debug, PartialEq)]

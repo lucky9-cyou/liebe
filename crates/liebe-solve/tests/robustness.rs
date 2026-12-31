@@ -1,9 +1,9 @@
 //! Regressions for solver edge cases found by the numerics review: non-finite
 //! inputs, steps that are never accepted, and precision-dependent defaults.
 
-use liebe_core::{Manifold, Matrix, Scalar, Vec3, Vector};
+use liebe::{Manifold, Matrix, Scalar, Vec3, Vector};
 use liebe_solve::{
-    Factor, Jacobians, Keys, LevenbergMarquardt, Loss, PositiveScalar, Problem, S2, Termination,
+    Factor, Jacobians, Keys, LevenbergMarquardt, LmTermination, Loss, PositiveScalar, Problem, S2,
     Values, VarId,
 };
 
@@ -52,7 +52,7 @@ fn jacobian_check_propagates_nan() {
 fn nan_gradient_is_not_reported_as_converged() {
     let (mut problem, x) = offset_problem(5.0, f64::NAN);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, Termination::NonFinite, "{summary:?}");
+    assert_eq!(summary.termination, LmTermination::NonFinite, "{summary:?}");
     assert!(!summary.converged());
     assert_eq!(problem[x][0], 5.0);
 }
@@ -65,7 +65,7 @@ fn rejected_steps_are_not_reported_as_converged() {
     let (mut problem, x) = offset_problem(5.0, -1.0);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
     assert_eq!(summary.successful_steps, 0, "{summary:?}");
-    assert_eq!(summary.termination, Termination::NoProgress, "{summary:?}");
+    assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
     assert!(!summary.converged());
     assert_eq!(problem[x][0], 5.0);
 }
@@ -74,7 +74,7 @@ fn rejected_steps_are_not_reported_as_converged() {
 fn nan_residual_is_not_reported_as_converged() {
     let (mut problem, _) = offset_problem(f64::NAN, 1.0);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, Termination::NonFinite, "{summary:?}");
+    assert_eq!(summary.termination, LmTermination::NonFinite, "{summary:?}");
     assert!(!summary.converged());
 }
 
@@ -83,24 +83,24 @@ fn nan_residual_is_not_reported_as_converged() {
 #[test]
 fn positive_scalar_zero_step_is_the_identity_across_the_f64_range() {
     for rho in [1e-300, 1e-40, 1.0, 1e40, 1e300] {
-        assert_eq!(PositiveScalar::new(rho).boxplus(Vector([0.0])).get(), rho);
+        assert_eq!(PositiveScalar::new(rho).boxplus(Vector([0.0])).value(), rho);
     }
-    assert_eq!(PositiveScalar::new(1e-30_f32).boxplus(Vector([0.0])).get(), 1e-30);
+    assert_eq!(PositiveScalar::new(1e-30_f32).boxplus(Vector([0.0])).value(), 1e-30);
 }
 
 #[test]
 fn positive_scalar_clamps_to_the_normal_range_of_its_own_type() {
     let tiny = PositiveScalar::new(1.0_f64).boxplus(Vector([-1e4]));
-    assert_eq!(tiny.get(), f64::MIN_POSITIVE);
+    assert_eq!(tiny.value(), f64::MIN_POSITIVE);
     let huge = PositiveScalar::new(1.0_f64).boxplus(Vector([1e4]));
-    assert_eq!(huge.get(), f64::MAX);
-    assert_eq!(PositiveScalar::new(1.0_f32).boxplus(Vector([-1e4])).get(), f32::MIN_POSITIVE);
+    assert_eq!(huge.value(), f64::MAX);
+    assert_eq!(PositiveScalar::new(1.0_f32).boxplus(Vector([-1e4])).value(), f32::MIN_POSITIVE);
 }
 
 /// `max` used to replace a NaN step by the lower bound, a valid-looking value.
 #[test]
 fn positive_scalar_propagates_a_nan_step() {
-    assert!(PositiveScalar::new(2.0_f64).boxplus(Vector([f64::NAN])).get().is_nan());
+    assert!(PositiveScalar::new(2.0_f64).boxplus(Vector([f64::NAN])).value().is_nan());
 }
 
 /// `S2 ⊞` went through the checked constructor and panicked on a NaN step,
@@ -108,15 +108,15 @@ fn positive_scalar_propagates_a_nan_step() {
 #[test]
 fn sphere_propagates_a_nan_step_instead_of_panicking() {
     let x = S2::new(Vec3::new(0.0, 0.0, 1.0));
-    assert!(x.boxplus(Vector([f64::NAN, 0.0])).get().iter().all(|c| c.is_nan()));
-    assert!(x.boxplus(Vector([f64::INFINITY, 0.0])).get().iter().all(|c| c.is_nan()));
+    assert!(x.boxplus(Vector([f64::NAN, 0.0])).direction().iter().all(|c| c.is_nan()));
+    assert!(x.boxplus(Vector([f64::INFINITY, 0.0])).direction().iter().all(|c| c.is_nan()));
 }
 
 #[test]
 fn sphere_step_stays_unit_length() {
     let x = S2::new(Vec3::new(0.3, -0.4, 0.8));
     for step in [[0.0, 0.0], [1e-9, 2e-9], [0.7, -1.3], [3.0, 2.0]] {
-        assert!((x.boxplus(Vector(step)).get().norm() - 1.0).abs() < 4.0 * f64::EPSILON);
+        assert!((x.boxplus(Vector(step)).direction().norm() - 1.0).abs() < 4.0 * f64::EPSILON);
     }
 }
 
@@ -178,7 +178,7 @@ fn f32_solve_converges_with_default_options() {
 fn f32_rejected_steps_end_with_no_progress_before_the_damping_overflows() {
     let (mut problem, x) = offset_problem(5.0_f32, -1.0);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, Termination::NoProgress, "{summary:?}");
+    assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
     assert!(summary.iterations < 50, "{summary:?}");
     assert_eq!(problem[x][0], 5.0);
 }
@@ -191,7 +191,7 @@ fn zero_initial_damping_recovers_after_a_rejected_step() {
     // Near the extremum of x² − 2 the Gauss–Newton step overshoots to x ≈ 100.
     let x = problem.add_variable(Vector([0.01]));
     problem.add_factor(Square { x });
-    let options = liebe_solve::Options { initial_lambda: 0.0, ..Default::default() };
+    let options = liebe_solve::LmOptions { initial_lambda: 0.0, ..Default::default() };
     let summary = LevenbergMarquardt::new(options).solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
     assert!(summary.successful_steps > 0, "{summary:?}");
@@ -226,7 +226,7 @@ fn loss_validity() {
 
 #[test]
 fn f64_defaults_are_unchanged() {
-    let o = liebe_solve::Options::<f64>::default();
+    let o = liebe_solve::LmOptions::<f64>::default();
     assert_eq!((o.gradient_tolerance, o.step_tolerance, o.cost_tolerance), (1e-10, 1e-10, 1e-12));
 }
 

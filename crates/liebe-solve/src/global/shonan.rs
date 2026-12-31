@@ -1,7 +1,7 @@
 //! Shonan rotation averaging (Dellaert et al. 2020) on the Riemannian staircase of
 //! SE-Sync (Rosen et al. 2019).
 
-use liebe_core::{Mat3, So3};
+use liebe::{Mat3, So3};
 
 use super::eigen::{smallest_eigenpair, symmetric_eigen};
 use super::graph::{RotationGraph, anchored, block_transpose, nearest_rotation};

@@ -1,12 +1,12 @@
 //! The coupled spline fitter.
 
 use liebe::spline::{ControlPoint, CubicSpline, Knots, SegmentTime};
-use liebe_core::{LieGroup, Matrix, Scalar, Vector};
+use liebe::{LieGroup, Matrix, Scalar, Vector};
 
 use super::factors::{Derivative, Motion, Pose, Window};
 use super::group::SplineGroup;
 use crate::linear::LinearSolver;
-use crate::lm::{LevenbergMarquardt, Summary};
+use crate::lm::{LevenbergMarquardt, LmSummary};
 use crate::loss::Loss;
 use crate::problem::Problem;
 use crate::values::VarId;
@@ -14,8 +14,9 @@ use crate::values::VarId;
 /// Fits a uniform cumulative cubic spline on `G` to timestamped measurements.
 ///
 /// ```
-/// use liebe_core::{LieGroup, Manifold, Matrix, Se3, Vector};
-/// use liebe_solve::{LevenbergMarquardt, Loss, SplineFitter};
+/// use liebe::{LieGroup, Manifold, Matrix, Se3, Vector};
+/// use liebe_solve::fit::SplineFitter;
+/// use liebe_solve::{LevenbergMarquardt, Loss};
 /// use liebe::spline::Knots;
 ///
 /// let truth = |t: f64| Se3::exp(Vector([t, 0.5 * t, 0.0, 0.0, 0.0, 0.8 * t]));
@@ -165,7 +166,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitte
     pub fn solve<L: LinearSolver<G::Scalar>>(
         mut self,
         solver: &mut LevenbergMarquardt<G::Scalar, L>,
-    ) -> (CubicSpline<G, DOF, P>, Summary<G::Scalar>) {
+    ) -> (CubicSpline<G, DOF, P>, LmSummary<G::Scalar>) {
         if !self.initialized {
             self.initialize_from_poses();
         }

@@ -1,6 +1,6 @@
 //! Polynomial systems and the homotopies between them.
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use super::{Complex, Jet, Ring};
 

@@ -6,7 +6,7 @@
 
 use core::ops::{Add, Mul, Neg, Sub};
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use super::Complex;
 

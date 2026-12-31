@@ -2,7 +2,7 @@
 
 use std::vec::Vec;
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use super::complex::max_abs;
 use super::dense::solve;
@@ -137,6 +137,9 @@ impl<S: Scalar> Tracker<S> {
     /// The endpoints of all paths, in order, tracked on all available cores: paths are
     /// independent and each takes milliseconds, far more than a thread costs. Use
     /// [`track`](Self::track) in a loop to stay on the calling thread.
+    ///
+    /// # Panics
+    /// If a tracking thread cannot be created or a path evaluation panics.
     pub fn track_all<const N: usize, H: Homotopy<S, N> + Sync>(
         &self,
         h: &H,

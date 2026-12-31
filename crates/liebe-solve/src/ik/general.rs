@@ -49,7 +49,7 @@ use std::vec::Vec;
 
 use liebe::kinematics::analytic::{Fit, Solutions, rotate_onto};
 use liebe::kinematics::{Chain, Screw};
-use liebe_core::{LieGroup, Scalar, Se3, Vec3, Vector};
+use liebe::{LieGroup, Scalar, Se3, Vec3, Vector};
 
 use super::general_start::{DIRECTIONS, PARAMETERS, PATCHES, SOLUTIONS};
 use crate::homotopy::{
@@ -80,7 +80,7 @@ const TARGET: usize = 36;
 ///
 /// ```
 /// use liebe::kinematics::{Chain, Screw};
-/// use liebe_core::{LieGroup, Se3, So3, Vec3, Vector};
+/// use liebe::{LieGroup, Se3, So3, Vec3, Vector};
 /// use liebe_solve::ik::General6R;
 ///
 /// let v = Vec3::new;
@@ -501,9 +501,8 @@ mod tests {
     /// Directions `a = w + κc`, `b = c` with `c = u + iv` isotropic (`c·c = 0`) for random
     /// orthonormal real `u`, `v` and `w = u × v` (see the module docs).
     fn isotropic_pair(rng: &mut Rng) -> [Complex<f64>; 6] {
-        let random = |rng: &mut Rng| {
-            liebe_core::Vec3::new(rng.uniform::<f64>(), rng.uniform(), rng.uniform())
-        };
+        let random =
+            |rng: &mut Rng| liebe::Vec3::new(rng.uniform::<f64>(), rng.uniform(), rng.uniform());
         let u = random(rng).normalized();
         let v = {
             let r = random(rng);
@@ -563,7 +562,7 @@ mod tests {
     #[test]
     fn construction_keeps_every_genuine_start() {
         use liebe::kinematics::{Chain, Screw};
-        use liebe_core::{LieGroup, Se3, So3, Vec3};
+        use liebe::{LieGroup, Se3, So3, Vec3};
         let mut rng = Rng(77);
         let mut random = |r: f64| {
             Vec3::new(rng.uniform::<f64>() * r, rng.uniform::<f64>() * r, rng.uniform::<f64>() * r)

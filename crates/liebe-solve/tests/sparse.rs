@@ -5,13 +5,13 @@ mod common;
 
 use common::se3::{PoseGraph, Relative, grid_pose_graph};
 use common::{Between, Rng, angle_between};
-use liebe_core::{LieGroup, Matrix, Se3, So3, Vector};
+use liebe::{LieGroup, Matrix, Se3, So3, Vector};
 #[cfg(feature = "faer")]
 use liebe_solve::FaerCholesky;
 use liebe_solve::check::max_jacobian_error;
 use liebe_solve::{
-    Block, DenseLdlt, Factor, Jacobians, Keys, LevenbergMarquardt, LinearSolver, Loss,
-    NormalMatrix, NotPositiveDefinite, Options, Pattern, Problem, SparseLdlt, SparseSymmetric,
+    Block, DenseLdlt, Factor, Jacobians, Keys, LevenbergMarquardt, LinearSolver, LmOptions, Loss,
+    NormalMatrix, NotPositiveDefinite, Pattern, Problem, SparseLdlt, SparseSymmetric,
     SymmetricMatrix, Values, VarId,
 };
 
@@ -141,6 +141,27 @@ where
 }
 
 #[test]
+fn factorization_counts_include_rejected_pivots() {
+    fn check(mut solver: impl LinearSolver<f64>, symbolic: usize) {
+        let pattern = Pattern::new([1], []);
+        assert_eq!(solver.factorizations(), Default::default());
+        let h = solver.allocate(&pattern);
+        let mut x = [0.0];
+        assert_eq!(solver.solve(&h, &[-1.0], &[2.0], &mut x), Err(NotPositiveDefinite));
+        assert_eq!(solver.factorizations().numeric, 1);
+        solver.solve(&h, &[1.0], &[2.0], &mut x).unwrap();
+        assert_eq!(x, [2.0]);
+        let counts = solver.factorizations();
+        assert_eq!((counts.symbolic, counts.numeric), (symbolic, 2));
+    }
+
+    check(DenseLdlt::new(), 0);
+    check(SparseLdlt::new(), 1);
+    #[cfg(feature = "faer")]
+    check(FaerCholesky::new(), 1);
+}
+
+#[test]
 fn sparse_ldlt_solves_like_dense_and_analyzes_once() {
     let mut solver = SparseLdlt::new();
     let pattern = mixed_pattern();
@@ -214,7 +235,7 @@ fn rotation_pose_graph_is_identical_dense_and_sparse() {
     let (mut dense, dense_ids) = build();
     let (mut sparse, sparse_ids) = build();
     let dense_summary = LevenbergMarquardt::default().solve(&mut dense);
-    let mut solver = LevenbergMarquardt::with_solver(Options::default(), SparseLdlt::new());
+    let mut solver = LevenbergMarquardt::with_solver(LmOptions::default(), SparseLdlt::new());
     let sparse_summary = solver.solve(&mut sparse);
 
     assert!(dense_summary.converged(), "{dense_summary:?}");
@@ -239,13 +260,10 @@ fn relative_pose_jacobians_match_finite_differences() {
     assert!(max_jacobian_error(&factor, problem.values(), 1e-6) < 1e-7);
 }
 
-fn assert_grid_converges<L: LinearSolver<f64>>(
-    solver: L,
-    factorizations: impl Fn(&L) -> (usize, usize),
-) {
+fn assert_grid_converges<L: LinearSolver<f64>>(solver: L) {
     let (rows, cols) = (40, 50);
     let PoseGraph { mut problem, ids, truth } = grid_pose_graph(rows, cols, 43);
-    let options = Options { max_iterations: 30, ..Options::default() };
+    let options = LmOptions { max_iterations: 30, ..LmOptions::default() };
     let mut lm = LevenbergMarquardt::with_solver(options, solver);
     let summary = lm.solve(&mut problem);
 
@@ -264,26 +282,20 @@ fn assert_grid_converges<L: LinearSolver<f64>>(
         .fold(0.0, nan_max);
     assert!(worst < 0.2, "largest pose error {worst}");
 
-    let (symbolic, numeric) = factorizations(lm.linear_solver());
-    assert_eq!(symbolic, 1, "the symbolic analysis must be reused");
-    assert!(numeric >= summary.successful_steps);
+    let count = lm.linear_solver().factorizations();
+    assert_eq!(count.symbolic, 1, "the symbolic analysis must be reused");
+    assert!(count.numeric >= summary.successful_steps);
 }
 
 #[test]
 fn se3_grid_pose_graph_converges_with_sparse_ldlt() {
-    assert_grid_converges(SparseLdlt::new(), |s| {
-        let f = s.factorizations();
-        (f.symbolic, f.numeric)
-    });
+    assert_grid_converges(SparseLdlt::new());
 }
 
 #[cfg(feature = "faer")]
 #[test]
 fn se3_grid_pose_graph_converges_with_faer() {
-    assert_grid_converges(FaerCholesky::new(), |s| {
-        let f = s.factorizations();
-        (f.symbolic, f.numeric)
-    });
+    assert_grid_converges(FaerCholesky::new());
 }
 
 /// `r = x − y` whose Jacobian with respect to `y` is reported as zero, as a
@@ -336,11 +348,11 @@ fn vanishing_couplings_keep_their_structural_slots() {
     problem.add_robust_factor(Lopsided { x, y }, Loss::Cauchy(1e-6));
     problem.add_factor(Anchor { y });
 
-    let pattern = problem.sparsity();
+    let pattern = problem.pattern();
     assert_eq!(pattern.above(1), &[0], "the coupling is structural, whatever its value");
     assert_eq!(SparseSymmetric::<f64>::new(&pattern).nnz(), 6 + 6 + 9);
 
-    let mut lm = LevenbergMarquardt::with_solver(Options::default(), SparseLdlt::new());
+    let mut lm = LevenbergMarquardt::with_solver(LmOptions::default(), SparseLdlt::new());
     let summary = lm.solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
     assert!((problem[x] - Vector([1.0, 2.0, 3.0])).norm() < 1e-6);

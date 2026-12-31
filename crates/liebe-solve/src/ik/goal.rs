@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use liebe::kinematics::JointId;
 use liebe::kinematics::proximity::DistanceQuery;
-use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3};
+use liebe::{LieGroup, Scalar, Se3, So3, Vec3};
 
 use crate::Loss;
 
@@ -130,7 +130,8 @@ impl<S: Scalar> Goal<S> {
 
 /// How far a solution is from one goal; `None` where the goal does not constrain it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GoalError<S> {
+#[must_use]
+pub struct GoalResidual<S> {
     /// `‖p − p*‖` for pose and position goals.
     pub translation: Option<S>,
     /// The angle between `R` and `R*` for pose and orientation goals.
@@ -152,24 +153,24 @@ impl<S: Scalar> Target<S> {
     }
 
     /// The error at the link poses `poses`.
-    pub(crate) fn error(&self, poses: &[Se3<S>]) -> GoalError<S> {
-        let none = GoalError { translation: None, rotation: None, distance: None };
+    pub(crate) fn error(&self, poses: &[Se3<S>]) -> GoalResidual<S> {
+        let none = GoalResidual { translation: None, rotation: None, distance: None };
         let translation = |pose: &Se3<S>, p: &Vec3<S>| Some((pose.translation() - *p).norm());
         let rotation = |pose: &Se3<S>, r: &So3<S>| Some((r.inverse() * pose.rotation()).angle());
         match self {
             Self::Pose(link, t) => {
                 let pose = &poses[link.index()];
-                GoalError {
+                GoalResidual {
                     translation: translation(pose, &t.translation()),
                     rotation: rotation(pose, &t.rotation()),
                     ..none
                 }
             }
             Self::Position(link, p) => {
-                GoalError { translation: translation(&poses[link.index()], p), ..none }
+                GoalResidual { translation: translation(&poses[link.index()], p), ..none }
             }
             Self::Orientation(link, r) => {
-                GoalError { rotation: rotation(&poses[link.index()], r), ..none }
+                GoalResidual { rotation: rotation(&poses[link.index()], r), ..none }
             }
             Self::Separation { a, b, query, .. } => {
                 let at = |anchor: &Anchor| match anchor {
@@ -178,7 +179,7 @@ impl<S: Scalar> Target<S> {
                 };
                 let infinity = S::lit(f64::INFINITY);
                 let distance = query.0.query(&at(a), &at(b), infinity).map(|c| c.distance);
-                GoalError { distance, ..none }
+                GoalResidual { distance, ..none }
             }
         }
     }

@@ -9,8 +9,9 @@ use std::time::Instant;
 use common::Rng;
 use liebe::numeric::central_difference;
 use liebe::spline::Knots;
-use liebe_core::{LieGroup, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
-use liebe_solve::{LevenbergMarquardt, Loss, Options, SparseLdlt, SplineFitter, SplitSe3Fitter};
+use liebe::{LieGroup, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
+use liebe_solve::fit::{SplineFitter, SplitSe3Fitter};
+use liebe_solve::{LevenbergMarquardt, LmOptions, Loss, SparseLdlt};
 
 /// A helix with a nodding attitude: `p = (r cos ωt, r sin ωt, ct)`,
 /// `R = R_z(ωt) R_x(0.3 sin 2t)`.
@@ -200,7 +201,7 @@ fn sparse_and_dense_solvers_fit_the_same_spline() {
     let [dense, sparse] = fitters;
     let (dense, _) = dense.solve(&mut LevenbergMarquardt::default());
     let (sparse, _) =
-        sparse.solve(&mut LevenbergMarquardt::with_solver(Options::default(), SparseLdlt::new()));
+        sparse.solve(&mut LevenbergMarquardt::with_solver(LmOptions::default(), SparseLdlt::new()));
     for (a, b) in dense.points().iter().zip(sparse.points()) {
         assert!(a.boxminus(b).norm() < 1e-8);
     }
@@ -228,7 +229,7 @@ fn long_spline_solver_timing() {
         };
         let sparse_start = Instant::now();
         let (_, summary) = build()
-            .solve(&mut LevenbergMarquardt::with_solver(Options::default(), SparseLdlt::new()));
+            .solve(&mut LevenbergMarquardt::with_solver(LmOptions::default(), SparseLdlt::new()));
         let sparse = sparse_start.elapsed().as_secs_f64() / summary.iterations as f64;
         let dense = (duration <= 30.0).then(|| {
             let start = Instant::now();

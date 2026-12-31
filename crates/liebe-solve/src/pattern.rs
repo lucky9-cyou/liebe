@@ -61,18 +61,27 @@ impl Pattern {
     }
 
     /// First scalar column of block `k`.
+    ///
+    /// # Panics
+    /// If `k` exceeds the number of blocks. The final offset equals [`dim()`](Self::dim).
     #[inline]
     pub fn start(&self, k: usize) -> usize {
         self.starts[k]
     }
 
     /// Scalar width of block `k`.
+    ///
+    /// # Panics
+    /// If `k` is outside the block range.
     #[inline]
     pub fn width(&self, k: usize) -> usize {
         self.starts[k + 1] - self.starts[k]
     }
 
     /// The blocks `r < c` coupled to block `c`, sorted.
+    ///
+    /// # Panics
+    /// If `c` is outside the block range.
     #[inline]
     pub fn above(&self, c: usize) -> &[usize] {
         &self.above[c]

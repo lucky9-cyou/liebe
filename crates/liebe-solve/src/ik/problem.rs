@@ -5,14 +5,14 @@ use std::vec::Vec;
 
 use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{Chain, JointId, Tree};
-use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
 use super::factors::{
     Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, SeparationFactor,
 };
-use super::goal::{Anchor, Goal, GoalError, Target};
-use crate::{LevenbergMarquardt, LinearSolver, Options, Problem, Summary};
+use super::goal::{Anchor, Goal, GoalResidual, Target};
+use crate::{LevenbergMarquardt, LinearSolver, LmOptions, LmSummary, Problem};
 
 /// Inverse kinematics as manifold least squares on a [`Tree`] (or a [`Chain`]).
 ///
@@ -20,8 +20,9 @@ use crate::{LevenbergMarquardt, LinearSolver, Options, Problem, Summary};
 /// re-solve, e.g. for random restarts.
 ///
 /// ```
-/// use liebe_core::{Se3, So3, Vec3, Vector};
-/// use liebe_solve::ik::{IkProblem, Options};
+/// use liebe::{Se3, So3, Vec3, Vector};
+/// use liebe_solve::ik::IkProblem;
+/// use liebe_solve::LmOptions;
 /// use liebe::kinematics::{Chain, Screw};
 ///
 /// let z = Vec3::new(0.0, 0.0, 1.0);
@@ -34,7 +35,7 @@ use crate::{LevenbergMarquardt, LinearSolver, Options, Problem, Summary};
 /// let tip = arm.end_effector();
 /// let solution = IkProblem::from(&arm)
 ///     .position(tip, Vec3::new(1.0, 1.0, 0.0), 1.0)
-///     .solve(&[0.0, 0.5], &Options::default());
+///     .solve(&[0.0, 0.5], &LmOptions::default());
 ///
 /// assert!(solution.summary.converged());
 /// assert!(solution.errors[0].translation.unwrap() < 1e-9);
@@ -55,9 +56,9 @@ pub struct IkSolution<S: Scalar> {
     /// Joint values, always inside the limits.
     pub q: Vec<S>,
     /// The Levenberg–Marquardt summary.
-    pub summary: Summary<S>,
+    pub summary: LmSummary<S>,
     /// The error of every goal, in the order they were added.
-    pub errors: Vec<GoalError<S>>,
+    pub errors: Vec<GoalResidual<S>>,
 }
 
 impl<S: Scalar> IkProblem<S> {
@@ -91,18 +92,27 @@ impl<S: Scalar> IkProblem<S> {
     }
 
     /// Bring `link` to `pose`, weighting translation and rotation alike.
+    ///
+    /// # Panics
+    /// If `link` is absent from the tree.
     #[must_use]
-    pub fn target(self, link: JointId, pose: Se3<S>, weight: S) -> Self {
+    pub fn pose(self, link: JointId, pose: Se3<S>, weight: S) -> Self {
         self.goal(Goal::pose(link, pose).weight(weight))
     }
 
     /// Bring the origin of `link` to `position`.
+    ///
+    /// # Panics
+    /// If `link` is absent from the tree.
     #[must_use]
     pub fn position(self, link: JointId, position: Vec3<S>, weight: S) -> Self {
         self.goal(Goal::position(link, position).weight(weight))
     }
 
     /// Turn `link` to `orientation`.
+    ///
+    /// # Panics
+    /// If `link` is absent from the tree.
     #[must_use]
     pub fn orientation(self, link: JointId, orientation: So3<S>, weight: S) -> Self {
         self.goal(Goal::orientation(link, orientation).weight(weight))
@@ -110,6 +120,9 @@ impl<S: Scalar> IkProblem<S> {
 
     /// Keep the shapes of `query` on `a` and `b` at least `margin` apart; see
     /// [`Goal::separation`].
+    ///
+    /// # Panics
+    /// If both anchors are the world, a link is absent, or `margin` is non-finite.
     #[must_use]
     pub fn separation(
         self,
@@ -127,6 +140,9 @@ impl<S: Scalar> IkProblem<S> {
     /// A small `w` biases the goals only by `O(w²)`, but progress along the redundant
     /// directions is then slow, since Levenberg–Marquardt sees their curvature `w²` next to
     /// the goals' much larger one; allow a few hundred iterations for weights around `1e-5`.
+    ///
+    /// # Panics
+    /// If `rest` does not contain one value per joint.
     #[must_use]
     pub fn prior(mut self, rest: &[S], weight: S) -> Self {
         assert_eq!(rest.len(), self.tree.len(), "one rest value per joint");
@@ -139,12 +155,18 @@ impl<S: Scalar> IkProblem<S> {
     /// Joints that no goal or prior depends on keep their start value. Uses the dense linear
     /// solver, which suits the small systems of a single arm or hand; see
     /// [`solve_with`](Self::solve_with) to choose another.
-    pub fn solve(&self, q0: &[S], options: &Options<S>) -> IkSolution<S> {
+    ///
+    /// # Panics
+    /// If `q0` does not contain one value per joint or a goal has an invalid loss.
+    pub fn solve(&self, q0: &[S], options: &LmOptions<S>) -> IkSolution<S> {
         self.solve_with(q0, &mut LevenbergMarquardt::new(*options))
     }
 
     /// [`solve`](Self::solve) with a caller-configured solver, e.g. a sparse backend for large
     /// kinematic trees. The solver's linear-algebra state is reused across calls.
+    ///
+    /// # Panics
+    /// If `q0` does not contain one value per joint or a goal has an invalid loss.
     pub fn solve_with<L: LinearSolver<S>>(
         &self,
         q0: &[S],
@@ -203,11 +225,11 @@ impl<S: Scalar> IkProblem<S> {
     /// basin that reaches the goals.
     ///
     /// # Panics
-    /// If `starts` is empty.
+    /// If `starts` is empty or any start violates the requirements of [`solve`](Self::solve).
     pub fn solve_multistart<Q: AsRef<[S]>>(
         &self,
         starts: impl IntoIterator<Item = Q>,
-        options: &Options<S>,
+        options: &LmOptions<S>,
     ) -> IkSolution<S> {
         starts
             .into_iter()
@@ -254,6 +276,13 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Rc<Model<S>>, goal: &Go
     }
 }
 
+impl<S: Scalar> From<&Tree<S>> for IkProblem<S> {
+    /// A problem with the tree's joint limits, ready for goals.
+    fn from(tree: &Tree<S>) -> Self {
+        Self::new(tree)
+    }
+}
+
 impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
     /// The chain as a single-branch tree with its joint limits; goals for the end effector
     /// use [`Chain::end_effector`].
@@ -264,6 +293,9 @@ impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
 
 impl<S: Scalar> IkSolution<S> {
     /// The joint values as a fixed-size vector, for a [`Chain`] with `N` joints.
+    ///
+    /// # Panics
+    /// If `N` differs from the number of joints.
     pub fn joints<const N: usize>(&self) -> Vector<S, N> {
         assert_eq!(self.q.len(), N, "joint count mismatch");
         Vector::from_fn(|i| self.q[i])

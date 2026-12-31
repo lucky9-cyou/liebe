@@ -1,11 +1,11 @@
 //! What a group must provide for its splines to be fitted.
 
 use liebe::spline::{Linearization, MotionLinearization, Segment};
-use liebe_core::{LieAlgebra, LieJacobian, Matrix, Scalar, Se3, Sim3, So3, Vector};
+use liebe::{LieAlgebra, LieJacobian, Matrix, Scalar, Se3, Sim3, So3, Vector};
 
 /// A Lie group whose cumulative splines can be fitted: the pose and motion of a
 /// [`Segment`] together with their control-point Jacobians, and `J_r⁻¹` for the
-/// right-invariant pose residual.
+/// right ⊟ pose residual `log(T*⁻¹ T)`, the body-frame error.
 ///
 /// Every group uses the analytic Jacobians of `liebe::spline` and its own
 /// `LieJacobian`; there is no numeric-difference path, which would break wherever a

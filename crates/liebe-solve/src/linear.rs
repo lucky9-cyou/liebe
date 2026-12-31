@@ -9,7 +9,7 @@
 use core::fmt;
 use core::ops::{Index, IndexMut};
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use crate::pattern::Pattern;
 
@@ -31,12 +31,18 @@ pub struct Block<'a, S> {
 
 impl<S: Copy> Block<'_, S> {
     /// Number of rows.
+    ///
+    /// # Panics
+    /// If `cols` is zero.
     #[inline(always)]
     pub const fn rows(&self) -> usize {
         self.values.len() / self.cols
     }
 
     /// Entry `(i, j)` of the block.
+    ///
+    /// # Panics
+    /// If the computed index is outside `values`.
     #[inline(always)]
     pub const fn get(&self, i: usize, j: usize) -> S {
         self.values[i * self.cols + j]
@@ -49,9 +55,15 @@ pub trait NormalMatrix<S: Scalar> {
     fn fill_zero(&mut self);
 
     /// The diagonal entry `Hᵢᵢ`.
+    ///
+    /// # Panics
+    /// If `i` is out of range.
     fn diagonal(&self, i: usize) -> S;
 
     /// `H[block] += block`, mirrored below the diagonal where the storage needs it.
+    ///
+    /// # Panics
+    /// If the block is malformed or outside the allocated pattern.
     fn add(&mut self, block: Block<'_, S>);
 }
 
@@ -76,10 +88,20 @@ pub trait LinearSolver<S: Scalar> {
     /// How this solver stores `H`.
     type Matrix: NormalMatrix<S>;
 
+    /// Cumulative structural analyses and attempted numerical factorizations.
+    ///
+    /// Dense solvers need no symbolic analysis. A failed pivot still counts as
+    /// a numerical attempt, since the next damping trial refactorizes the matrix.
+    fn factorizations(&self) -> Factorizations;
+
     /// Allocates a zero `H` with the given block structure.
     fn allocate(&mut self, pattern: &Pattern) -> Self::Matrix;
 
     /// Writes the solution into `x`.
+    ///
+    /// # Panics
+    /// The slices must each have length `h.dim()`. Sparse backends also require
+    /// `h` to have the pattern from their most recent [`allocate`](Self::allocate).
     ///
     /// # Errors
     /// [`NotPositiveDefinite`] if a pivot is not positive; the caller raises the damping.
@@ -97,7 +119,7 @@ pub trait LinearSolver<S: Scalar> {
 pub struct Factorizations {
     /// Structural analyses (orderings, elimination trees).
     pub symbolic: usize,
-    /// Numerical factorizations.
+    /// Numerical attempts, including those that fail.
     pub numeric: usize,
 }
 
@@ -123,6 +145,9 @@ impl<S: Scalar> SymmetricMatrix<S> {
     }
 
     /// Row `i`.
+    ///
+    /// # Panics
+    /// If `i` is out of range.
     #[inline(always)]
     pub fn row(&self, i: usize) -> &[S] {
         &self.data[i * self.n..(i + 1) * self.n]
@@ -179,18 +204,20 @@ pub struct DenseLdlt<S> {
     pivots: Vec<S>,
     /// Row `i` of `L D`, reused while factorizing row `i`.
     ld: Vec<S>,
+    numeric: usize,
 }
 
 impl<S: Scalar> DenseLdlt<S> {
     /// A solver with empty workspace; it grows on first use.
     pub const fn new() -> Self {
-        Self { l: Vec::new(), pivots: Vec::new(), ld: Vec::new() }
+        Self { l: Vec::new(), pivots: Vec::new(), ld: Vec::new(), numeric: 0 }
     }
 
     /// Factorizes `A = H + diag(d) = L D Lᵀ` row by row:
     /// `Lᵢⱼ = (Aᵢⱼ − Σₖ Lᵢₖ Dₖ Lⱼₖ) / Dⱼ` and `Dᵢ = Aᵢᵢ − Σₖ Lᵢₖ Dₖ Lᵢₖ`.
     fn factorize(&mut self, h: &SymmetricMatrix<S>, d: &[S]) -> Result<(), NotPositiveDefinite> {
         let n = h.dim();
+        self.numeric += 1;
         self.l.resize(n * n, S::ZERO);
         self.pivots.resize(n, S::ZERO);
         self.ld.resize(n, S::ZERO);
@@ -214,6 +241,10 @@ impl<S: Scalar> DenseLdlt<S> {
 
 impl<S: Scalar> LinearSolver<S> for DenseLdlt<S> {
     type Matrix = SymmetricMatrix<S>;
+
+    fn factorizations(&self) -> Factorizations {
+        Factorizations { symbolic: 0, numeric: self.numeric }
+    }
 
     fn allocate(&mut self, pattern: &Pattern) -> SymmetricMatrix<S> {
         SymmetricMatrix::zeros(pattern.dim())

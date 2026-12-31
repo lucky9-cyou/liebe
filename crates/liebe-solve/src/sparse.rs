@@ -7,7 +7,7 @@
 //! Because each scalar column of a block repeats the same row structure, a
 //! block's position inside a column is a per-block offset computed once.
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use crate::linear::{
     Block, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite, check_pivot,
@@ -188,11 +188,6 @@ impl<S: Scalar> SparseLdlt<S> {
         }
     }
 
-    /// Factorizations performed so far.
-    pub const fn factorizations(&self) -> Factorizations {
-        self.count
-    }
-
     /// Nonzeros of `L` (strictly lower part).
     pub const fn factor_nnz(&self) -> usize {
         self.l_idx.len()
@@ -294,6 +289,10 @@ impl<S: Scalar> SparseLdlt<S> {
 
 impl<S: Scalar> LinearSolver<S> for SparseLdlt<S> {
     type Matrix = SparseSymmetric<S>;
+
+    fn factorizations(&self) -> Factorizations {
+        self.count
+    }
 
     fn allocate(&mut self, pattern: &Pattern) -> SparseSymmetric<S> {
         let h = SparseSymmetric::new(pattern);

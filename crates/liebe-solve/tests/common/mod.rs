@@ -3,7 +3,7 @@
 
 pub mod se3;
 
-use liebe_core::{LieGroup, LieJacobian, So3, Vec3, Vector};
+use liebe::{LieGroup, LieJacobian, So3, Vec3, Vector};
 use liebe_solve::{Factor, Jacobians, Keys, Values, VarId};
 
 /// xorshift64*: deterministic, so solver tests never flake.

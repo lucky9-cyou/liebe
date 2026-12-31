@@ -2,7 +2,7 @@
 
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 /// `re + i·im`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

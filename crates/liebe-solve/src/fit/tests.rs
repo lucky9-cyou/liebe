@@ -1,6 +1,6 @@
 //! Every spline factor's analytic Jacobian against central differences on the manifold.
 
-use liebe_core::{LieGroup, LieJacobian, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
+use liebe::{LieGroup, LieJacobian, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
 
 use super::factors::{
     Accelerometer, Derivative, Gyroscope, Motion, Pose, SplitPose, SplitSmoothness, SplitWindow,

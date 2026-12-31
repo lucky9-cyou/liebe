@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::ops::{Index, IndexMut, Range};
 
-use liebe_core::{Manifold, Scalar};
+use liebe::{Manifold, Scalar};
 
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::linear::{Block, NormalMatrix};
@@ -16,6 +16,21 @@ use crate::pattern::Pattern;
 use crate::values::{Key, Values, VarId};
 
 /// Variables, factors and robust kernels.
+///
+/// A variable contributes one block to the normal matrix until it is fixed.
+///
+/// ```
+/// use liebe::{So3, Vec3};
+/// use liebe_solve::Problem;
+///
+/// let mut problem = Problem::new();
+/// let attitude = problem.add_variable(So3::<f64>::IDENTITY);
+/// let position = problem.add_variable(Vec3::new(1.0, 2.0, 3.0));
+/// assert_eq!(problem.pattern().dim(), 6);
+/// problem.fix(attitude);
+/// assert_eq!(problem.pattern().dim(), 3);
+/// assert_eq!(problem[position][2], 3.0);
+/// ```
 pub struct Problem<S: Scalar> {
     pub(crate) values: Values<S>,
     fixed: HashSet<Key>,
@@ -118,6 +133,9 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// Adds a factor with the squared loss.
+    ///
+    /// # Panics
+    /// If the factor lists a variable twice or uses one from another problem.
     pub fn add_factor<F: Factor<S, R>, const R: usize>(&mut self, factor: F) {
         self.add_robust_factor(factor, Loss::Squared);
     }
@@ -158,8 +176,8 @@ impl<S: Scalar> Problem<S> {
 
     /// The block structure of the normal matrix `H` for the current variables,
     /// fixed variables excluded. It depends on the factor keys only.
-    pub fn sparsity(&self) -> Pattern {
-        self.pattern(&self.layout())
+    pub fn pattern(&self) -> Pattern {
+        self.pattern_for(&self.layout())
     }
 
     /// The total cost `½ Σᵢ ρᵢ(‖rᵢ‖²)` at the current values.
@@ -183,7 +201,7 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// The block structure of `H`: free variables coupled by a shared factor.
-    pub(crate) fn pattern(&self, layout: &Layout) -> Pattern {
+    pub(crate) fn pattern_for(&self, layout: &Layout) -> Pattern {
         let mut couplings = Vec::new();
         let mut blocks = Vec::new();
         for e in &self.factors {

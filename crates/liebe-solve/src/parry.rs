@@ -10,7 +10,7 @@
 //!
 //! ```
 //! use liebe::kinematics::{Chain, Screw};
-//! use liebe_core::{Se3, So3, Vec3};
+//! use liebe::{Se3, So3, Vec3};
 //! use liebe_solve::ik::{Anchor, Goal};
 //! use liebe_solve::parry::ParryPair;
 //! use parry3d_f64::math::Vector;
@@ -24,7 +24,7 @@
 //! ```
 
 use liebe::kinematics::proximity::{Contact, DistanceQuery};
-use liebe_core::{Se3, So3, Vec3};
+use liebe::{Se3, So3, Vec3};
 use parry3d_f64::math::{Pose, Rotation, Vector};
 use parry3d_f64::query;
 use parry3d_f64::shape::SharedShape;

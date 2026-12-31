@@ -2,7 +2,7 @@
 
 use std::vec::Vec;
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use super::dense::solve_in_place;
 use super::{Complex, Ring, System};

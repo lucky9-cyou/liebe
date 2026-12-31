@@ -18,7 +18,7 @@ use core::marker::PhantomData;
 use core::ops::{Index, IndexMut};
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use liebe_core::{Manifold, Scalar, Tangent};
+use liebe::{Manifold, Scalar, Tangent};
 
 /// Type-erased handle to a variable: the problem that owns it, its bucket and slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

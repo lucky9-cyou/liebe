@@ -1,6 +1,6 @@
 //! Complex Gaussian elimination with partial pivoting, for the small systems of Newton steps.
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use super::Complex;
 

@@ -5,9 +5,9 @@
 mod common;
 
 use common::{Between, Rng};
-use liebe_core::{LieGroup, So3};
+use liebe::{LieGroup, So3};
 use liebe_solve::{
-    DenseLdlt, LevenbergMarquardt, LinearSolver, Options, Problem, SparseLdlt, Summary,
+    DenseLdlt, LevenbergMarquardt, LinearSolver, LmOptions, LmSummary, Problem, SparseLdlt,
 };
 
 /// A rotation pose graph; without a fixed node its gauge leaves `H` singular.
@@ -29,12 +29,12 @@ fn pose_graph(fix_gauge: bool) -> Problem<f64> {
     problem
 }
 
-fn solve_with<L: LinearSolver<f64>>(solver: L, fix_gauge: bool, lambda: f64) -> Summary<f64> {
-    let options = Options { initial_lambda: lambda, ..Options::default() };
+fn solve_with<L: LinearSolver<f64>>(solver: L, fix_gauge: bool, lambda: f64) -> LmSummary<f64> {
+    let options = LmOptions { initial_lambda: lambda, ..LmOptions::default() };
     LevenbergMarquardt::with_solver(options, solver).solve(&mut pose_graph(fix_gauge))
 }
 
-fn summaries(fix_gauge: bool, lambda: f64) -> Vec<Summary<f64>> {
+fn summaries(fix_gauge: bool, lambda: f64) -> Vec<LmSummary<f64>> {
     let dense = solve_with(DenseLdlt::new(), fix_gauge, lambda);
     let sparse = solve_with(SparseLdlt::new(), fix_gauge, lambda);
     #[cfg(feature = "faer")]
@@ -43,7 +43,7 @@ fn summaries(fix_gauge: bool, lambda: f64) -> Vec<Summary<f64>> {
     vec![dense, sparse]
 }
 
-fn assert_same_outcome(all: &[Summary<f64>]) {
+fn assert_same_outcome(all: &[LmSummary<f64>]) {
     for s in all {
         assert!(s.converged(), "{all:#?}");
         assert_eq!(s.termination, all[0].termination, "{all:#?}");

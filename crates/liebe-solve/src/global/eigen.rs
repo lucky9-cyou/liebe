@@ -7,6 +7,9 @@
 /// Only used on small matrices (the `p × p` Gram matrix of a lifted estimate and the
 /// Lanczos tridiagonal), where its `O(n³)` sweeps are negligible and its accuracy —
 /// small eigenvalues to high relative precision — is the point.
+///
+/// # Panics
+/// If `a` contains fewer than `n²` entries.
 pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut a = a.to_vec();
     let mut v: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n))).collect();
@@ -69,6 +72,9 @@ pub struct Eigenpair {
 ///
 /// A Ritz value is always `≥ λ_min`, so `value < 0` is a proof that the operator is
 /// indefinite and `vector` is a direction of negative curvature, converged or not.
+///
+/// # Panics
+/// If `start` is empty. The operator must preserve the input dimension.
 pub fn smallest_eigenpair(
     apply: impl Fn(&[f64]) -> Vec<f64>,
     start: &[f64],

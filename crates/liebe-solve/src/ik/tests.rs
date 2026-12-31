@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair, Sphere};
 use liebe::kinematics::{Screw, Tree};
-use liebe_core::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 use super::chart::Chart;

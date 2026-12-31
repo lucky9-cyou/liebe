@@ -20,7 +20,7 @@ use faer::sparse::linalg::cholesky::{
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMatRef};
 use faer::traits::RealField;
 use faer::{Conj, MatMut, Par, Side};
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use crate::linear::{Factorizations, LinearSolver, NotPositiveDefinite};
 use crate::pattern::Pattern;
@@ -48,11 +48,6 @@ impl<S: Scalar + RealField> FaerCholesky<S> {
         Self { analysis: None, count: Factorizations { symbolic: 0, numeric: 0 } }
     }
 
-    /// Factorizations performed so far.
-    pub const fn factorizations(&self) -> Factorizations {
-        self.count
-    }
-
     /// Nonzeros of the factor `L`, fill included.
     pub fn factor_nnz(&self) -> usize {
         self.analysis.as_ref().map_or(0, |a| a.factor.len())
@@ -75,6 +70,10 @@ fn structure<S: Scalar>(h: &SparseSymmetric<S>) -> SymbolicSparseColMatRef<'_, u
 
 impl<S: Scalar + RealField> LinearSolver<S> for FaerCholesky<S> {
     type Matrix = SparseSymmetric<S>;
+
+    fn factorizations(&self) -> Factorizations {
+        self.count
+    }
 
     /// # Panics
     /// If faer runs out of memory during the analysis.

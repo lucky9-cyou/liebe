@@ -1,8 +1,8 @@
 //! `liebe-solve`: the solvers of liebe — nonlinear least squares on manifolds (design §6.1),
 //! spline fitting and optimization-based inverse kinematics. Everything here needs `std`.
 //!
-//! - [`Manifold`](liebe_core::Manifold): `⊞`/`⊟` with a fixed-size tangent; implemented for `So3`, `Se3`,
-//!   `Sim3`, Euclidean [`Vector`](liebe_core::Vector)s, [`PositiveScalar`], [`S2`] and
+//! - [`Manifold`](liebe::Manifold): `⊞`/`⊟` with a fixed-size tangent; implemented for `So3`, `Se3`,
+//!   `Sim3`, Euclidean [`Vector`](liebe::Vector)s, [`PositiveScalar`], [`S2`] and
 //!   [`InverseDepth`].
 //! - [`Problem`]: typed variables ([`VarId`]), [`Factor`]s and robust [`Loss`]es.
 //! - [`LevenbergMarquardt`]: Nielsen damping behind a [`LinearSolver`]:
@@ -19,8 +19,18 @@
 //! - `parry` (feature `parry`): a [`DistanceQuery`](liebe::kinematics::proximity::DistanceQuery)
 //!   over `parry3d-f64` shapes, for separation goals against any convex shape or mesh.
 //!
+//! # Features
+//!
+//! | Feature | Effect |
+//! | --- | --- |
+//! | Default | Dense and sparse LDLᵀ, spline fitting, IK, continuation and rotation averaging |
+//! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
+//! | `parry` | Distance queries for `parry3d-f64` shapes |
+//!
+//! # Fit a rotation with a Huber loss
+//!
 //! ```
-//! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
+//! use liebe::{LieGroup, LieJacobian, So3, Vector};
 //! use liebe_solve::{Factor, Jacobians, Keys, LevenbergMarquardt, Loss, Problem, Values, VarId};
 //!
 //! struct Prior { rotation: VarId<So3<f64>>, measured: So3<f64> }
@@ -45,6 +55,8 @@
 //! assert!((measured.inverse() * problem[rotation]).angle() < 1e-9);
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod check;
 mod factor;
 #[cfg(feature = "faer")]
@@ -67,12 +79,11 @@ mod values;
 pub use factor::{Factor, Jacobians, Keys};
 #[cfg(feature = "faer")]
 pub use faer_cholesky::FaerCholesky;
-pub use fit::{SplineFitter, SplineGroup, SplitSe3Fitter};
 pub use linear::{
     Block, DenseLdlt, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite,
     SymmetricMatrix,
 };
-pub use lm::{LevenbergMarquardt, Options, Summary, Termination};
+pub use lm::{LevenbergMarquardt, LmOptions, LmSummary, LmTermination};
 pub use loss::Loss;
 pub use manifold::{InverseDepth, PositiveScalar, S2};
 pub use pattern::Pattern;

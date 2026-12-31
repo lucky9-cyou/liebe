@@ -37,6 +37,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Options` / `Summary` / `Termination` → `LmOptions` / `LmSummary` / `LmTermination`. Import `Loss` and LM options from `liebe_solve`, fitters from `fit`. `sparsity` → `pattern`, `GoalError` → `GoalResidual`, `IkProblem::target` → `pose`, `PositiveScalar::get` → `value`, `S2::get` → `direction`. `LinearSolver::factorizations` now includes dense solves. The solver uses `liebe` for all core types.
+
 - `CubicSpline::on` and `SplitSe3Spline::on` → `new(knots, …)`. `Knot` → `SegmentTime`, `count` → `point_count` and `segment_count`. `jacobians` → `pose_jacobians`, motion blocks → `velocity_jacobians` / `acceleration_jacobians`, `SplitLinearization.rotation` → `rotation_jacobians`. Split `velocity`, `acceleration`, `proper_acceleration`, `rotation()` → `linear_velocity`, `linear_acceleration`, `specific_force`, `attitude()`. Typed tracks and fitters preserve source and destination frames. Added `So3Spline`, `Se3Spline`, `Sim3Spline`, and `SplitSegment`.
 
 - `Chain::tree` → `to_tree`, `Tree::add` → `Result<JointId, TreeError>`, `JointId.0` → `index()`, `Screw.0` → `twist()`, `screw.transported(&g)` → `g * screw`. `Structure` → `StructureError`, `IkReport.converged` → `converged()`. `IkOptions` uses `translation_damping`, `rotation_damping`, `translation_tolerance`, `rotation_tolerance` and `step_tolerance`. `Tree::kinematics` shares body Jacobians with IK. `FramedChain` checks tip and base frames. In dynamics `Wrench` → `ExternalLoad`, `Spatial` → `Twist` or `Wrench`, `SpatialInertia::matrix` → `to_matrix`, `inertia.transported(&g)` → `g * inertia`.

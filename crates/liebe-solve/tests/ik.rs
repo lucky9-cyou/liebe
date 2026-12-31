@@ -1,9 +1,9 @@
 //! Optimization-based IK: random starts against the DLS solver, limits, redundancy, trees.
 
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
-use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
-use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem, Loss, Options};
-use liebe_solve::{LevenbergMarquardt, SparseLdlt};
+use liebe::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
+use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem};
+use liebe_solve::{LevenbergMarquardt, LmOptions, Loss, SparseLdlt};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -68,8 +68,8 @@ impl Samples {
 const REACHED: f64 = 1e-6;
 const STARTS: usize = 16;
 
-fn options() -> Options<f64> {
-    Options { max_iterations: 200, ..Options::default() }
+fn options() -> LmOptions<f64> {
+    LmOptions { max_iterations: 200, ..LmOptions::default() }
 }
 
 /// How often each solver reaches random targets from random starts inside the limits.
@@ -93,7 +93,7 @@ fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> T
     for _ in 0..trials {
         let target = chain.forward(&samples.joints(&lower, &upper));
         let starts: Vec<_> = (0..STARTS).map(|_| samples.joints(&lower, &upper).0).collect();
-        let problem = IkProblem::from(chain).target(chain.end_effector(), target, 1.0);
+        let problem = IkProblem::from(chain).pose(chain.end_effector(), target, 1.0);
 
         let single = problem.solve(&starts[0], &options());
         assert!(inside(&single.q), "optimization IK left the joint limits");
@@ -166,7 +166,7 @@ fn without_limits_one_start_reaches_every_target_of_the_redundant_arm() {
         let target = arm.forward(&samples.joints(&-range, &range));
         let q0 = samples.joints(&-range, &range);
         let solution =
-            IkProblem::from(&arm).target(arm.end_effector(), target, 1.0).solve(&q0.0, &options());
+            IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0).solve(&q0.0, &options());
         let (t, r) = solution.worst_error();
         assert!(t.max(r) < REACHED, "{t:e}, {r:e}");
     }
@@ -178,7 +178,7 @@ fn a_prior_selects_the_redundant_solution_closest_to_rest() {
     let rest = [0.1, 0.4, -0.2, 1.0, 0.3, -0.5, 0.2];
     let target = arm.forward(&Vector(rest));
     let solution = IkProblem::from(&arm)
-        .target(arm.end_effector(), target, 1.0)
+        .pose(arm.end_effector(), target, 1.0)
         .prior(&rest, 0.1)
         .solve(&[0.0; 7], &options());
     let (t, r) = solution.worst_error();
@@ -219,6 +219,20 @@ fn hand() -> (Tree<f64>, [JointId; 5]) {
 }
 
 #[test]
+fn tree_and_chain_pose_goals_preserve_the_same_limits() {
+    let arm = limited(ur5(), 0.5);
+    let tree = arm.to_tree();
+    let tip = arm.end_effector();
+    let target = arm.forward(&Vector([0.2; 6]));
+    let start = [1.0; 6];
+    let budget = LmOptions { max_iterations: 0, ..options() };
+    let chain = IkProblem::from(&arm).pose(tip, target, 1.0).solve(&start, &budget);
+    let tree = IkProblem::from(&tree).pose(tip, target, 1.0).solve(&start, &budget);
+    assert_eq!(tree, chain);
+    assert!(tree.q.iter().all(|q| q.abs() <= 0.5));
+}
+
+#[test]
 fn a_hand_reaches_five_fingertip_targets_at_once() {
     let (tree, tips) = hand();
     let mut problem = IkProblem::new(&tree);
@@ -234,7 +248,7 @@ fn a_hand_reaches_five_fingertip_targets_at_once() {
     let rest = vec![0.0; tree.len()];
     // A weak prior biases the goals by O(w²) but also makes progress along the redundant
     // directions slow (~450 accepted steps here), hence the larger budget.
-    let budget = Options { max_iterations: 1000, ..options() };
+    let budget = LmOptions { max_iterations: 1000, ..options() };
     let solution = problem.prior(&rest, 1e-5).solve(&rest, &budget);
     let (t, _) = solution.worst_error();
     assert!(t < 1e-7, "worst fingertip error {t:e}");
@@ -298,7 +312,7 @@ fn compare_seeding(chain: &Chain<f64, 6>, trials: usize, seed: u64) -> Seeding {
     for _ in 0..trials {
         let target = chain.forward(&samples.joints(&lower, &upper));
         let random: Vec<_> = (0..STARTS).map(|_| samples.joints(&lower, &upper).0).collect();
-        let problem = IkProblem::from(chain).target(chain.end_effector(), target, 1.0);
+        let problem = IkProblem::from(chain).pose(chain.end_effector(), target, 1.0);
 
         let clock = Instant::now();
         let best = problem.solve_multistart(&random, &options());
@@ -416,7 +430,7 @@ fn ik_can_run_on_a_sparse_linear_solver() {
     let problem = tips.iter().fold(IkProblem::new(&tree).prior(&[0.0; 22], 1e-5), |p, &tip| {
         p.position(tip, poses[tip.index()].translation(), 1.0)
     });
-    let options = Options { max_iterations: 1000, ..options() };
+    let options = LmOptions { max_iterations: 1000, ..options() };
     let dense = problem.solve(&[0.0; 22], &options);
     let mut lm = LevenbergMarquardt::with_solver(options, SparseLdlt::new());
     let sparse = problem.solve_with(&[0.0; 22], &mut lm);

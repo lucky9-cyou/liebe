@@ -17,8 +17,8 @@
 //!   [`AnalyticSeeds`] supplies one start per closed-form solution, and for any other
 //!   six-revolute arm [`General6R`] supplies every solution, by homotopy continuation.
 //!
-//! Residuals are right-invariant, `log(T*⁻¹ T)`, and their Jacobians chain the body Jacobian
-//! through `J_r⁻¹` and the chart slope; see the `factors` module for the table.
+//! Pose goals use the right ⊟ residual `log(T*⁻¹ T)`, the body-frame error. Its Jacobian
+//! combines the body Jacobian with `J_r⁻¹` and the joint chart slope.
 
 mod chart;
 mod factors;
@@ -33,8 +33,6 @@ mod seed;
 mod tests;
 
 pub use general::General6R;
-pub use goal::{Anchor, Goal, GoalError};
+pub use goal::{Anchor, Goal, GoalResidual};
 pub use problem::{IkProblem, IkSolution};
 pub use seed::AnalyticSeeds;
-
-pub use crate::{Loss, Options};

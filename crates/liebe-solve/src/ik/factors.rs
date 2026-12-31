@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use liebe::kinematics::proximity::Contact;
 use liebe::kinematics::{JointId, Tree};
-use liebe_core::{LieGroup, LieJacobian, Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, LieJacobian, Matrix, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
 use super::goal::{Anchor, Query};

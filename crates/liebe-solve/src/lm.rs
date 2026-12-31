@@ -11,14 +11,15 @@
 //! allocates it once from the block pattern of the factor graph (and runs any
 //! symbolic analysis then), and every iteration only refills its values.
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 use crate::linear::{DenseLdlt, LinearSolver, NormalMatrix};
 use crate::problem::Problem;
 
 /// Stopping criteria and initial damping.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Options<S> {
+#[must_use]
+pub struct LmOptions<S> {
     /// Maximum number of iterations (accepted or rejected steps).
     pub max_iterations: usize,
     /// Stop when `‖∇F‖∞` falls below this.
@@ -35,7 +36,7 @@ pub struct Options<S> {
 
 /// Tolerances depend on the precision: the `f64` values are far below what
 /// `f32` rounding allows (its ε is 1.2e-7), so an `f32` solve could never meet them.
-impl<S: Scalar> Default for Options<S> {
+impl<S: Scalar> Default for LmOptions<S> {
     fn default() -> Self {
         Self {
             max_iterations: 100,
@@ -49,7 +50,7 @@ impl<S: Scalar> Default for Options<S> {
 
 /// Why the solver stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Termination {
+pub enum LmTermination {
     /// `‖∇F‖∞` is below the gradient tolerance.
     GradientTolerance,
     /// An accepted step is below the step tolerance.
@@ -66,7 +67,8 @@ pub enum Termination {
 
 /// Outcome of a solve.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Summary<S> {
+#[must_use]
+pub struct LmSummary<S> {
     /// Cost before the first step.
     pub initial_cost: S,
     /// Cost at the returned values.
@@ -76,15 +78,15 @@ pub struct Summary<S> {
     /// Accepted steps.
     pub successful_steps: usize,
     /// Why the solver stopped.
-    pub termination: Termination,
+    pub termination: LmTermination,
 }
 
-impl<S> Summary<S> {
+impl<S> LmSummary<S> {
     /// Whether one of the tolerances was met.
     pub const fn converged(&self) -> bool {
         !matches!(
             self.termination,
-            Termination::MaxIterations | Termination::NoProgress | Termination::NonFinite
+            LmTermination::MaxIterations | LmTermination::NoProgress | LmTermination::NonFinite
         )
     }
 }
@@ -120,26 +122,26 @@ fn by_precision<S: Scalar>(double: f64, single: f64) -> S {
 #[derive(Clone, Debug)]
 pub struct LevenbergMarquardt<S, L = DenseLdlt<S>> {
     /// Stopping criteria and initial damping.
-    pub options: Options<S>,
+    pub options: LmOptions<S>,
     solver: L,
 }
 
 impl<S: Scalar> Default for LevenbergMarquardt<S> {
     fn default() -> Self {
-        Self::new(Options::default())
+        Self::new(LmOptions::default())
     }
 }
 
 impl<S: Scalar> LevenbergMarquardt<S> {
     /// A solver with the dense `L D Lᵀ` backend.
-    pub const fn new(options: Options<S>) -> Self {
+    pub const fn new(options: LmOptions<S>) -> Self {
         Self { options, solver: DenseLdlt::new() }
     }
 }
 
 impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     /// A solver with a custom linear backend, e.g. [`SparseLdlt`](crate::SparseLdlt).
-    pub const fn with_solver(options: Options<S>, solver: L) -> Self {
+    pub const fn with_solver(options: LmOptions<S>, solver: L) -> Self {
         Self { options, solver }
     }
 
@@ -149,7 +151,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     }
 
     /// Minimizes the cost of `problem`, leaving the best values found in it.
-    pub fn solve(&mut self, problem: &mut Problem<S>) -> Summary<S> {
+    pub fn solve(&mut self, problem: &mut Problem<S>) -> LmSummary<S> {
         let o = self.options;
         let layout = problem.layout();
         let n = layout.dim();
@@ -157,7 +159,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let mut residuals = vec![S::ZERO; problem.residual_dim()];
         let mut trial_residuals = residuals.clone();
         let mut workspace = problem.workspace();
-        let mut h = self.solver.allocate(&problem.pattern(&layout));
+        let mut h = self.solver.allocate(&problem.pattern_for(&layout));
         let mut b = vec![S::ZERO; n];
         let mut damping = vec![S::ZERO; n];
         let mut delta = vec![S::ZERO; n];
@@ -172,16 +174,16 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let termination = loop {
             // Checked first: `max_abs` below skips NaN and would report convergence.
             if !cost.is_finite() || !b.iter().all(|x| x.is_finite()) {
-                break Termination::NonFinite;
+                break LmTermination::NonFinite;
             }
             if lambda > max_lambda::<S>() {
-                break Termination::NoProgress;
+                break LmTermination::NoProgress;
             }
             if max_abs(&b) <= o.gradient_tolerance {
-                break Termination::GradientTolerance;
+                break LmTermination::GradientTolerance;
             }
             if iterations == o.max_iterations {
-                break Termination::MaxIterations;
+                break LmTermination::MaxIterations;
             }
             iterations += 1;
 
@@ -215,10 +217,10 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 // Only an accepted step can show convergence: after rejections λ alone
                 // shrinks δ, so a tiny rejected step says nothing about the minimum.
                 if norm(&delta) <= o.step_tolerance {
-                    break Termination::StepTolerance;
+                    break LmTermination::StepTolerance;
                 }
                 if decrease <= o.cost_tolerance * (cost + decrease) {
-                    break Termination::CostTolerance;
+                    break LmTermination::CostTolerance;
                 }
                 problem.linearize(
                     &problem.values,
@@ -234,13 +236,13 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 // is that case. Later rejections don't count: once λ has grown, a small
                 // prediction only reflects the damping.
                 if nu == S::TWO && predicted.abs() <= o.cost_tolerance * cost {
-                    break Termination::CostTolerance;
+                    break LmTermination::CostTolerance;
                 }
                 (lambda, nu) = raise(lambda, nu);
             }
         };
 
-        Summary { initial_cost, final_cost: cost, iterations, successful_steps, termination }
+        LmSummary { initial_cost, final_cost: cost, iterations, successful_steps, termination }
     }
 }
 

@@ -3,8 +3,9 @@
 
 use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair};
 use liebe::kinematics::{Chain, Screw};
-use liebe_core::{Se3, So3, Vec3, Vector};
-use liebe_solve::ik::{Anchor, IkProblem, IkSolution, Options};
+use liebe::{Se3, So3, Vec3, Vector};
+use liebe_solve::LmOptions;
+use liebe_solve::ik::{Anchor, IkProblem, IkSolution};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -57,8 +58,8 @@ fn forearm_pose(arm: &Chain<f64, 7>, solution: &IkSolution<f64>) -> Se3<f64> {
 fn avoid<Q: DistanceQuery<f64> + 'static>(obstacle: impl Fn(Vec3<f64>) -> Q) {
     let arm = arm7();
     let target = arm.forward(&Vector(GENERATING));
-    let reach = IkProblem::from(&arm).target(arm.end_effector(), target, 1.0);
-    let options = Options { max_iterations: 300, ..Options::default() };
+    let reach = IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0);
+    let options = LmOptions { max_iterations: 300, ..LmOptions::default() };
 
     let free = reach.clone().solve_multistart(starts(), &options);
     let [a, b] = forearm().ends().map(|p| forearm_pose(&arm, &free) * p);
@@ -91,7 +92,7 @@ fn seven_dof_arm_keeps_its_forearm_clear_of_a_capsule() {
 
 #[cfg(feature = "parry")]
 mod parry {
-    use liebe_core::{LieGroup, Manifold};
+    use liebe::{LieGroup, Manifold};
     use liebe_solve::parry::{ParryPair, from_parry, pose_from_parry, to_parry};
     use parry3d_f64::math::Vector as Point;
     use parry3d_f64::shape::SharedShape;

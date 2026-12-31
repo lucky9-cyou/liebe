@@ -4,11 +4,12 @@
 mod common;
 
 use common::{Between, Prior, Rng, angle_between};
-use liebe_core::{LieGroup, Mat3, Matrix, So3, Vec3, Vector};
+use liebe::{LieGroup, Mat3, Matrix, So3, Vec3, Vector};
 use liebe_solve::check::max_jacobian_error;
 use liebe_solve::{
-    DenseLdlt, Factor, InverseDepth, Jacobians, Keys, LevenbergMarquardt, LinearSolver, Loss,
-    NotPositiveDefinite, PositiveScalar, Problem, S2, SymmetricMatrix, Termination, Values, VarId,
+    DenseLdlt, Factor, InverseDepth, Jacobians, Keys, LevenbergMarquardt, LinearSolver,
+    LmTermination, Loss, NotPositiveDefinite, PositiveScalar, Problem, S2, SymmetricMatrix, Values,
+    VarId,
 };
 
 /// `r = aᵀx − b`.
@@ -44,7 +45,7 @@ impl Factor<f64, 3> for Bearing {
     }
 
     fn residual(&self, x: &Values<f64>) -> Vector<f64, 3> {
-        x[self.u].get() - self.measured
+        x[self.u].direction() - self.measured
     }
 
     /// `∂ exp_u(B δ)/∂δ = B(u)` at `δ = 0`.
@@ -65,12 +66,12 @@ impl Factor<f64, 1> for Pull {
     }
 
     fn residual(&self, x: &Values<f64>) -> Vector<f64, 1> {
-        Vector([x[self.rho].get() - self.target])
+        Vector([x[self.rho].value() - self.target])
     }
 
     /// `∂(ρ eᵟ)/∂δ = ρ`.
     fn jacobians(&self, x: &Values<f64>, j: &mut Jacobians<f64, 1>) {
-        j.set(self.rho, Matrix([[x[self.rho].get()]]));
+        j.set(self.rho, Matrix([[x[self.rho].value()]]));
     }
 }
 
@@ -92,8 +93,8 @@ impl Factor<f64, 3> for Landmark {
     /// `∂p/∂δ = [B(b)/ρ, −b/ρ]` for `p = b/ρ`.
     fn jacobians(&self, x: &Values<f64>, j: &mut Jacobians<f64, 3>) {
         let landmark = x[self.x];
-        let inv_rho = 1.0 / landmark.rho.get();
-        let (basis, b) = (landmark.bearing.basis(), landmark.bearing.get());
+        let inv_rho = 1.0 / landmark.rho.value();
+        let (basis, b) = (landmark.bearing.basis(), landmark.bearing.direction());
         j.set(self.x, Matrix::from_fn(|i, k| if k < 2 { basis[i][k] } else { -b[i] } * inv_rho));
     }
 }
@@ -241,7 +242,7 @@ fn bearing_fit_converges_next_to_the_south_pole() {
         assert!(summary.converged(), "{summary:?}");
         // The chordal mean on S² is the normalized Euclidean mean.
         let mean = measurements.iter().fold(Vec3::zeros(), |acc, &m| acc + m).normalized();
-        assert!((problem[u].get() - mean).norm() < 1e-9);
+        assert!((problem[u].direction() - mean).norm() < 1e-9);
     }
 }
 
@@ -250,8 +251,8 @@ fn positive_scalar_stays_positive_when_pulled_below_zero() {
     let mut problem = Problem::new();
     let rho = problem.add_variable(PositiveScalar::new(10.0));
     problem.add_factor(Pull { rho, target: -1.0 });
-    LevenbergMarquardt::default().solve(&mut problem);
-    let rho = problem[rho].get();
+    let _ = LevenbergMarquardt::default().solve(&mut problem);
+    let rho = problem[rho].value();
     assert!(rho > 0.0 && rho < 1e-3, "ρ = {rho}");
 }
 
@@ -264,7 +265,7 @@ fn positive_scalar_reaches_a_tiny_target() {
     assert!(summary.converged(), "{summary:?}");
     // The gradient tolerance is absolute and ∂r/∂δ = ρ is small here, so the
     // solver stops at a relative error of ~1e-7 rather than at machine precision.
-    assert!((problem[rho].get() / 2e-3 - 1.0).abs() < 1e-6);
+    assert!((problem[rho].value() / 2e-3 - 1.0).abs() < 1e-6);
 }
 
 #[test]
@@ -286,7 +287,7 @@ fn fixed_variables_do_not_move() {
     problem.fix(rotation);
     problem.add_factor(Prior { rotation, measured: So3::IDENTITY });
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, Termination::GradientTolerance);
+    assert_eq!(summary.termination, LmTermination::GradientTolerance);
     assert_eq!(problem[rotation], start);
 }
 

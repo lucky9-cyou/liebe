@@ -5,7 +5,7 @@
 //! the segment from the current control points is all evaluation needs.
 
 use liebe::spline::{ControlPoint, Segment, SplitSegment, Weights};
-use liebe_core::{LieGroup, Manifold, Matrix, Scalar, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Matrix, Scalar, So3, Vec3, Vector};
 
 use super::group::SplineGroup;
 use crate::factor::{Factor, Jacobians, Keys};
@@ -20,7 +20,7 @@ fn read<M: Manifold>(x: &Values<M::Scalar>, window: &Window<M>) -> [M; 4] {
     window.map(|id| x[id])
 }
 
-/// `W log(T̄⁻¹ T(t))`: a pose observation with the right-invariant residual.
+/// `W log(T*⁻¹ T(t))` weights the right ⊟ pose residual in the body frame.
 pub(crate) struct Pose<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF> = G> {
     pub window: Window<P>,
     pub u: G::Scalar,

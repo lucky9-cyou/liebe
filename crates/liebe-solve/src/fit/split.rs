@@ -3,12 +3,12 @@
 use liebe::spline::{
     ControlPoint, Knots, SegmentTime, SplitAttitude, SplitControlPoint, SplitSe3Spline,
 };
-use liebe_core::{LieGroup, Manifold, Matrix, Scalar, Se3, So3, Tangent, Vec3};
+use liebe::{LieGroup, Manifold, Matrix, Scalar, Se3, So3, Tangent, Vec3};
 
 use super::factors::{Accelerometer, Gyroscope, SplitPose, SplitSmoothness, SplitWindow};
 use super::fitter::{geodesic, interpolate, midpoints};
 use crate::linear::LinearSolver;
-use crate::lm::{LevenbergMarquardt, Summary};
+use crate::lm::{LevenbergMarquardt, LmSummary};
 use crate::loss::Loss;
 use crate::problem::Problem;
 use crate::values::VarId;
@@ -179,7 +179,7 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
     pub fn solve<L: LinearSolver<S>>(
         mut self,
         solver: &mut LevenbergMarquardt<S, L>,
-    ) -> (SplitSe3Spline<S, P::Attitude>, Summary<S>) {
+    ) -> (SplitSe3Spline<S, P::Attitude>, LmSummary<S>) {
         if !self.initialized {
             self.initialize_from_poses();
         }

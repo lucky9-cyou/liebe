@@ -13,7 +13,7 @@ use std::time::Instant;
 use common::se3::grid_pose_graph;
 #[cfg(feature = "faer")]
 use liebe_solve::FaerCholesky;
-use liebe_solve::{DenseLdlt, LevenbergMarquardt, LinearSolver, Options, SparseLdlt};
+use liebe_solve::{DenseLdlt, LevenbergMarquardt, LinearSolver, LmOptions, SparseLdlt};
 
 /// Milliseconds per LM iteration with `solver`, over `iterations` iterations.
 fn time_per_iteration<L: LinearSolver<f64>>(
@@ -23,12 +23,12 @@ fn time_per_iteration<L: LinearSolver<f64>>(
     solver: L,
 ) -> f64 {
     let mut problem = grid_pose_graph(rows, cols, 43).problem;
-    let options = Options {
+    let options = LmOptions {
         max_iterations: iterations,
         gradient_tolerance: 0.0,
         step_tolerance: 0.0,
         cost_tolerance: 0.0,
-        ..Options::default()
+        ..LmOptions::default()
     };
     let start = Instant::now();
     let summary = LevenbergMarquardt::with_solver(options, solver).solve(&mut problem);

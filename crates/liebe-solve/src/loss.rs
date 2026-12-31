@@ -3,7 +3,7 @@
 //! The cost of a factor is `½ ρ(s)`. Linearization uses IRLS: the factor is
 //! weighted by `ρ'(s)`, without the second-order Triggs correction (deferred).
 
-use liebe_core::Scalar;
+use liebe::Scalar;
 
 /// A robust kernel. The scale `k` must be positive and finite: `Cauchy(0)` is
 /// `0/0` at `s = 0` and `Huber(k < 0)` has a negative cost.

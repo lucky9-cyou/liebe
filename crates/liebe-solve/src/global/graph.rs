@@ -1,7 +1,7 @@
 //! Rotation graphs, their chordal cost and chordal initialization.
 
-use liebe_core::rot::Rot9D;
-use liebe_core::{LieGroup, Mat3, So3};
+use liebe::rot::Rot9D;
+use liebe::{LieGroup, Mat3, So3};
 
 use super::lifted::{Connection, Lifted};
 use super::trust_region::{self, Stopping};

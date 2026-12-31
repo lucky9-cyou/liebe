@@ -33,7 +33,7 @@ struct Point {
     z: Lifted,
     cost: f64,
     gradient: Lifted,
-    multipliers: Vec<liebe_core::Mat3<f64>>,
+    multipliers: Vec<liebe::Mat3<f64>>,
 }
 
 impl Point {

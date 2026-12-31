@@ -1,6 +1,6 @@
 //! An SE(3) relative-pose factor and a synthetic grid pose graph.
 
-use liebe_core::{LieGroup, LieJacobian, Se3, So3, Vector};
+use liebe::{LieGroup, LieJacobian, Se3, So3, Vector};
 use liebe_solve::{Factor, Jacobians, Keys, Problem, Values, VarId};
 
 use super::Rng;

@@ -2,7 +2,7 @@
 
 use liebe::kinematics::Chain;
 use liebe::kinematics::analytic::{SphericalWrist, ThreeParallel};
-use liebe_core::{Scalar, Se3, Vector};
+use liebe::{Scalar, Se3, Vector};
 
 /// Starts for [`IkProblem::solve_multistart`](super::IkProblem::solve_multistart) taken from
 /// closed-form IK: every analytic solution of a target, one per basin it lands in.
@@ -12,9 +12,10 @@ use liebe_core::{Scalar, Se3, Vector};
 /// pulled inside by it, which from there is a short local step rather than a search.
 ///
 /// ```
-/// use liebe_core::{Se3, So3, Vec3, Vector};
+/// use liebe::{Se3, So3, Vec3, Vector};
 /// use liebe::kinematics::{Chain, Screw};
-/// use liebe_solve::ik::{AnalyticSeeds, IkProblem, Options};
+/// use liebe_solve::ik::{AnalyticSeeds, IkProblem};
+/// use liebe_solve::LmOptions;
 ///
 /// # let (x, y, z) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
 /// # let wrist = Vec3::new(0.9, 0.0, 1.2);
@@ -34,8 +35,8 @@ use liebe_core::{Scalar, Se3, Vector};
 /// let target = arm.forward(&Vector([0.4, -0.3, 0.8, 0.2, 0.6, -1.1]));
 ///
 /// let solution = IkProblem::from(&arm)
-///     .target(arm.end_effector(), target, 1.0)
-///     .solve_multistart(seeds.starts(&target), &Options::default());
+///     .pose(arm.end_effector(), target, 1.0)
+///     .solve_multistart(seeds.starts(&target), &LmOptions::default());
 /// assert!(solution.worst_error().0 < 1e-9);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]

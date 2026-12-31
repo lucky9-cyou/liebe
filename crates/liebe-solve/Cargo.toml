@@ -16,7 +16,6 @@ faer = ["dep:faer"]
 parry = ["dep:parry3d-f64"]
 
 [dependencies]
-liebe-core = { workspace = true, features = ["std"] }
 liebe = { workspace = true, features = ["std"] }
 faer = { version = "=0.24.4", default-features = false, features = ["std", "sparse-linalg"], optional = true }
 parry3d-f64 = { version = "=0.31.1", optional = true }
