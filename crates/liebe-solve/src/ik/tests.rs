@@ -3,14 +3,18 @@
 use std::rc::Rc;
 use std::vec::Vec;
 
+use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair, Sphere};
 use liebe::kinematics::{JointId, Screw, Tree};
 use liebe_core::{LieGroup, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 use super::chart::Chart;
-use super::factors::{Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor};
-use crate::Problem;
+use super::factors::{
+    Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, SeparationFactor,
+};
+use super::goal::{Anchor, Query};
 use crate::check::max_jacobian_error;
+use crate::{Factor, Key, Keys, Problem, Values};
 
 /// A two-branch tree mixing every joint kind, under every chart kind.
 fn tree() -> (Tree<f64>, [Chart<f64>; 5]) {
@@ -131,5 +135,124 @@ fn branch_pose_matches_tree_forward_kinematics() {
     for link in 0..5 {
         let pose = Branch::new(model.clone(), JointId(link)).pose(problem.values());
         assert!(pose.boxminus(&poses[link]).norm() < 1e-14);
+    }
+}
+
+// ---- Separation ----------------------------------------------------------------------------
+
+/// A separation factor between two anchors, with a margin large enough to be active.
+fn separation(
+    model: &Rc<Model<f64>>,
+    a: Anchor,
+    b: Anchor,
+    query: impl DistanceQuery<f64> + 'static,
+) -> SeparationFactor<f64> {
+    SeparationFactor {
+        a: Branch::of(model.clone(), a),
+        b: Branch::of(model.clone(), b),
+        query: Query(Rc::new(query)),
+        margin: 50.0,
+        weight: 1.7,
+    }
+}
+
+fn keys_of<F: Factor<f64, 1>>(factor: &F) -> Vec<Key> {
+    let mut keys = Vec::new();
+    factor.keys().for_each_key(|key| keys.push(key));
+    keys
+}
+
+/// Whether the residual is smooth at `x` along every coordinate. The distance is only C⁰
+/// where the closest features switch, and a central difference across such a kink means
+/// nothing, so compare the one-sided slopes first.
+fn smooth_at<F: Factor<f64, 1>>(factor: &F, x: &Values<f64>) -> bool {
+    let r0 = factor.residual(x)[0];
+    let mut perturbed = x.clone();
+    keys_of(factor).into_iter().all(|key| {
+        let mut slope = |h: f64| {
+            perturbed.retract_one(x, key, &[h]);
+            let r = factor.residual(&perturbed)[0];
+            perturbed.retract_one(x, key, &[0.0]);
+            (r - r0) / h
+        };
+        (slope(1e-5) - slope(-1e-5)).abs() < 1e-3
+    })
+}
+
+proptest! {
+    #[test]
+    fn separation_jacobians_match_central_differences(phi in coordinates()) {
+        let (problem, model) = setup(phi);
+        let v = Vec3::new;
+        let capsule = Capsule::new(v(0.0, 0.0, 0.0), v(0.3, 0.1, 0.4), 0.05);
+        let ball = Sphere::new(v(0.2, -0.1, 0.1), 0.08);
+        let obstacle = Capsule::new(v(-1.0, 2.0, 0.5), v(1.0, 2.5, 0.0), 0.1);
+        let (link2, link4) = (Anchor::Link(JointId(2)), Anchor::Link(JointId(4)));
+        // Links 2 and 4 share joint 0, whose column must add both contributions.
+        let cases = [
+            separation(&model, link2, link4, ShapePair::new(capsule, ball)),
+            separation(&model, link4, Anchor::World, ShapePair::new(capsule, obstacle)),
+            separation(&model, Anchor::World, link2, ShapePair::new(obstacle, ball)),
+        ];
+        for factor in &cases {
+            if smooth_at(factor, problem.values()) {
+                prop_assert!(max_jacobian_error(factor, problem.values(), H) < 1e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_ancestors_are_listed_once() {
+    let (_, model) = setup([0.1, 0.2, 0.3, 0.4, 0.5]);
+    let ball = Sphere::new(Vec3::zeros(), 0.1);
+    let (link2, link4) = (Anchor::Link(JointId(2)), Anchor::Link(JointId(4)));
+    let factor = separation(&model, link2, link4, ShapePair::new(ball, ball));
+    // Link 2's path is 0, 1, 2 and link 4's is 0, 3, 4: five distinct joints.
+    assert_eq!(keys_of(&factor).len(), 5);
+}
+
+#[test]
+fn shared_joint_column_adds_both_branches() {
+    // Two balls make the distance smooth everywhere, so no kink filter is needed here.
+    let (problem, model) = setup([0.1, 0.2, 0.3, 0.4, 0.5]);
+    let ball = Sphere::new(Vec3::new(0.1, 0.2, 0.0), 0.1);
+    let (link2, link4) = (Anchor::Link(JointId(2)), Anchor::Link(JointId(4)));
+    let factor = separation(&model, link2, link4, ShapePair::new(ball, ball));
+    assert!(factor.residual(problem.values())[0] > 0.0);
+    assert!(max_jacobian_error(&factor, problem.values(), H) < 1e-7);
+}
+
+#[test]
+fn separation_is_inactive_beyond_the_margin() {
+    let (problem, model) = setup([0.1, 0.2, 0.3, 0.4, 0.5]);
+    let ball = Sphere::new(Vec3::zeros(), 0.01);
+    let link2 = Anchor::Link(JointId(2));
+    let mut factor = separation(&model, link2, Anchor::World, ShapePair::new(ball, ball));
+    factor.margin = 1e-3;
+    assert_eq!(factor.residual(problem.values())[0], 0.0);
+    assert_eq!(max_jacobian_error(&factor, problem.values(), H), 0.0);
+}
+
+#[cfg(feature = "parry")]
+mod parry {
+    use parry3d_f64::shape::SharedShape;
+
+    use super::*;
+    use crate::parry::ParryPair;
+
+    proptest! {
+        /// The gradient liebe derives from parry's witnesses matches central differences
+        /// for a ball against a box, which is C¹ outside the box.
+        #[test]
+        fn parry_separation_jacobians_match_central_differences(phi in coordinates()) {
+            let (problem, model) = setup(phi);
+            let rotation = So3::exp(Vector([0.3, 0.2, -0.4]));
+            let offset = Se3::from_rotation_translation(rotation, Vec3::new(0.0, 3.0, 1.0));
+            let pair = ParryPair::new(SharedShape::ball(0.1), SharedShape::cuboid(0.4, 0.3, 0.2))
+                .with_offsets(Se3::IDENTITY, offset);
+            let factor = separation(&model, Anchor::Link(JointId(4)), Anchor::World, pair);
+            prop_assert!(max_jacobian_error(&factor, problem.values(), H) < 1e-6);
+        }
     }
 }

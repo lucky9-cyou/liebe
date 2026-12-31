@@ -3,12 +3,15 @@
 use std::rc::Rc;
 use std::vec::Vec;
 
+use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{Chain, JointId, Tree};
 use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
-use super::factors::{Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor};
-use super::goal::{Goal, GoalError, Target};
+use super::factors::{
+    Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, SeparationFactor,
+};
+use super::goal::{Anchor, Goal, GoalError, Target};
 use crate::{LevenbergMarquardt, Options, Problem, Summary};
 
 /// Inverse kinematics as manifold least squares on a [`Tree`] (or a [`Chain`]).
@@ -83,9 +86,12 @@ impl<S: Scalar> IkProblem<S> {
     }
 
     /// Adds a goal.
+    ///
+    /// # Panics
+    /// If the goal names a link the tree does not have.
     #[must_use]
     pub fn goal(mut self, goal: Goal<S>) -> Self {
-        assert!(goal.link.0 < self.tree.len(), "unknown link");
+        assert!(goal.target.links().all(|link| link.0 < self.tree.len()), "unknown link");
         self.goals.push(goal);
         self
     }
@@ -106,6 +112,19 @@ impl<S: Scalar> IkProblem<S> {
     #[must_use]
     pub fn orientation(self, link: JointId, orientation: So3<S>, weight: S) -> Self {
         self.goal(Goal::orientation(link, orientation).weight(weight))
+    }
+
+    /// Keep the shapes of `query` on `a` and `b` at least `margin` apart; see
+    /// [`Goal::separation`].
+    #[must_use]
+    pub fn separation(
+        self,
+        a: impl Into<Anchor>,
+        b: impl Into<Anchor>,
+        query: impl DistanceQuery<S> + 'static,
+        margin: S,
+    ) -> Self {
+        self.goal(Goal::separation(a, b, query, margin))
     }
 
     /// Pull every joint towards `rest` with residual `w (q − q̄)`: it resolves redundancy
@@ -136,8 +155,8 @@ impl<S: Scalar> IkProblem<S> {
             .map(|(chart, &q)| problem.add_variable(Vector([chart.coordinate(q)])))
             .collect();
         let mut moved = std::vec![self.prior.is_some(); self.tree.len()];
-        for goal in &self.goals {
-            self.tree.path(goal.link).into_iter().for_each(|j| moved[j.0] = true);
+        for link in self.goals.iter().flat_map(|g| g.target.links()) {
+            self.tree.path(link).into_iter().for_each(|j| moved[j.0] = true);
         }
         for ((variable, chart), moved) in variables.iter().zip(&charts).zip(&moved) {
             if !moved || chart.is_fixed() {
@@ -166,7 +185,7 @@ impl<S: Scalar> IkProblem<S> {
         let q = (0..self.tree.len()).map(|j| model.charts[j].joint(x[model.variables[j]][0]));
         let q: Vec<S> = q.collect();
         let poses = self.tree.forward(&q);
-        let errors = self.goals.iter().map(|g| g.target.error(&poses[g.link.0])).collect();
+        let errors = self.goals.iter().map(|g| g.target.error(&poses)).collect();
         IkSolution { q, summary, errors }
     }
 }
@@ -198,22 +217,33 @@ impl<S: Scalar> IkProblem<S> {
 }
 
 fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Rc<Model<S>>, goal: &Goal<S>) {
-    let branch = Branch::new(model.clone(), goal.link);
+    let branch = |link| Branch::new(model.clone(), link);
     let (wt, wr) = (goal.translation_weight, goal.rotation_weight);
-    match goal.target {
-        Target::Pose(pose) => problem.add_robust_factor(
+    match goal.target.clone() {
+        Target::Pose(link, pose) => problem.add_robust_factor(
             PoseFactor {
-                branch,
+                branch: branch(link),
                 target_inverse: pose.inverse(),
                 weight: Vector([wt, wt, wt, wr, wr, wr]),
             },
             goal.loss,
         ),
-        Target::Position(target) => {
-            problem.add_robust_factor(PositionFactor { branch, target, weight: wt }, goal.loss)
-        }
-        Target::Orientation(r) => problem.add_robust_factor(
-            OrientationFactor { branch, target_inverse: r.inverse(), weight: wr },
+        Target::Position(link, target) => problem.add_robust_factor(
+            PositionFactor { branch: branch(link), target, weight: wt },
+            goal.loss,
+        ),
+        Target::Orientation(link, r) => problem.add_robust_factor(
+            OrientationFactor { branch: branch(link), target_inverse: r.inverse(), weight: wr },
+            goal.loss,
+        ),
+        Target::Separation { a, b, query, margin } => problem.add_robust_factor(
+            SeparationFactor {
+                a: Branch::of(model.clone(), a),
+                b: Branch::of(model.clone(), b),
+                query,
+                margin,
+                weight: wt,
+            },
             goal.loss,
         ),
     }

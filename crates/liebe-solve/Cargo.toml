@@ -12,11 +12,14 @@ publish.workspace = true
 default = []
 # Sparse Cholesky with AMD ordering through faer.
 faer = ["dep:faer"]
+# Distance queries for separation goals through parry3d-f64 (any convex shape or mesh).
+parry = ["dep:parry3d-f64"]
 
 [dependencies]
 liebe-core = { workspace = true, features = ["std"] }
 liebe = { workspace = true, features = ["std"] }
 faer = { version = "=0.24.4", default-features = false, features = ["std", "sparse-linalg"], optional = true }
+parry3d-f64 = { version = "=0.31.1", optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

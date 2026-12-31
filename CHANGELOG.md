@@ -17,9 +17,13 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
 - `liebe::dynamics`: rigid-body integrators on `SO(3) × ℝ³` behind one `Integrator` trait — `Lgvi` (Lee–Leok–McClamroch Lie-group variational integrator, second order; spatial angular momentum and symmetry momentum maps conserved to round-off, energy error bounded), `RkMk4` (fourth-order Runge–Kutta–Munthe-Kaas) and `CrouchGrossman3`; configuration-dependent `Loads` (torque in the body frame, force in the world frame). About 70 ns per LGVI step.
+- `kinematics::proximity`: signed distances between spheres and capsules with world-frame witnesses (`Contact`), and the `DistanceQuery` trait through which any collision library can plug in. `Contact::gradient` differentiates the distance for both poses, so queries supply no derivatives.
+- `liebe_solve::ik`: `Goal::separation` / `IkProblem::separation` keep two bodies (links, or `Anchor::World` for fixed obstacles) at least a margin apart with the hinge residual `max(0, margin − d)`; `GoalError::distance` reports the clearance.
+- `liebe-solve` feature `parry`: `ParryPair` adapts `parry3d-f64` (pinned `=0.31.1`) shapes to `DistanceQuery`, with hand-written pose conversion (`to_parry`, `pose_from_parry`; glam's `[x, y, z, w]` vs liebe's `[w, x, y, z]`).
 
 ### Changed
 
+- `liebe_solve::ik::Goal` is no longer `Copy` (a separation goal holds a shared query), and its builders are no longer `const fn`.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 

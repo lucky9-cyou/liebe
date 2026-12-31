@@ -10,7 +10,10 @@
 //!   no dependencies) or, with the `faer` feature, `FaerCholesky` (AMD
 //!   ordering). The block [`Pattern`] of `H` is computed once per solve.
 //! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
-//! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits.
+//! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits,
+//!   clearances.
+//! - `parry` (feature `parry`): a [`DistanceQuery`](liebe::kinematics::proximity::DistanceQuery)
+//!   over `parry3d-f64` shapes, for separation goals against any convex shape or mesh.
 //!
 //! ```
 //! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
@@ -48,6 +51,8 @@ mod linear;
 mod lm;
 mod loss;
 mod manifold;
+#[cfg(feature = "parry")]
+pub mod parry;
 mod pattern;
 mod problem;
 mod sparse;
