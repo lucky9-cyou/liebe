@@ -5,6 +5,7 @@
 
 use core::ops::Mul;
 
+use liebe_core::series::{one_minus_cos_over_sq, sinc};
 use liebe_core::{LieGroup, Manifold, Matrix, Vector};
 use proptest::prelude::*;
 
@@ -24,11 +25,7 @@ impl Se2 {
 
     /// `V(ω)` columns: `sin ω / ω` and `(1 − cos ω) / ω`.
     fn v_coefficients(omega: f64) -> (f64, f64) {
-        if omega.abs() < 1e-9 {
-            (1.0, 0.5 * omega)
-        } else {
-            (omega.sin() / omega, (1.0 - omega.cos()) / omega)
-        }
+        (sinc(omega), omega * one_minus_cos_over_sq(omega))
     }
 }
 

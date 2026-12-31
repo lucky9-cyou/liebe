@@ -83,10 +83,12 @@ fn jacobi_ratio_overflow_keeps_the_resolved_singular_values() {
             Matrix([[S::ONE, S::ZERO, S::ZERO], [S::ZERO, second, small], [S::ZERO, small, small]]);
         let svd = matrix.svd();
         let recovered = svd.u() * Matrix::diagonal(&svd.sigma()) * svd.v().transpose();
+        // A perturbation of one ulp at σ₁ = 1 can erase σ₃ altogether in both
+        // precisions. The reported singular value must still be nonnegative.
         assert!((recovered - matrix).max_abs() <= S::EPSILON);
         assert_eq!(svd.sigma()[0], S::ONE);
         assert!((svd.sigma()[1] - second).abs() <= S::EPSILON);
-        assert!(svd.sigma()[2] <= S::EPSILON);
+        assert!(S::ZERO <= svd.sigma()[2] && svd.sigma()[2] <= S::EPSILON);
     }
     check(1e-311_f64);
     check(1e-42_f32);

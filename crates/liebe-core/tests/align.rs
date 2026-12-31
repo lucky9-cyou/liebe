@@ -4,11 +4,18 @@ mod common;
 
 use core::f64::consts::PI;
 
-use common::{any_vector, assert_close, rotation_vector};
+use common::{any_vector, assert_close, rotation_vector, ulps};
 use liebe_core::align::{AlignError, Alignment, MeanOptions, chordal_mean, mean};
 use liebe_core::{LieGroup, Manifold, Scalar, Se3, Sim3, So3, Vec3, Vector};
 use nalgebra::{Matrix4, Vector4};
 use proptest::prelude::*;
+
+// Up to twenty centered outer products followed by a 3 × 3 Jacobi SVD.
+// The samples are random, so reserve another factor of ten for conditioning.
+const REGISTRATION: f64 = ulps(32.0) * 20.0 * 10.0;
+// The default fixed-point stopping criterion is 64 ε (1 + spread).
+// Compare two runs and allow for the chart and final matrix conversion.
+const MEAN: f64 = ulps(64.0) * 2.0 * 4.0;
 
 #[test]
 fn a_mean_without_iterations_has_no_finite_step() {
@@ -169,8 +176,8 @@ proptest! {
         let estimate = alignment.rigid();
         prop_assume!(estimate.is_ok()); // nearly collinear random clouds
         let estimate = estimate.unwrap();
-        prop_assert!(rotation_gap(estimate.rotation(), r) < 1e-9);
-        prop_assert!((estimate.translation() - t).norm() < 1e-9);
+        prop_assert!(rotation_gap(estimate.rotation(), r) < REGISTRATION);
+        prop_assert!((estimate.translation() - t).norm() < REGISTRATION);
     }
 
     #[test]
@@ -190,9 +197,12 @@ proptest! {
         // accuracy is about ε(1 + ‖t‖ / (s·‖p‖)), amplified by the cloud's conditioning.
         let extent = liebe_core::linalg::max_abs(source.iter().map(|p| p.norm()));
         let conditioning = 1.0 + t.norm() / (scale * extent);
-        prop_assert!((estimate.scale() / scale - 1.0).abs() < 1e-9 * conditioning);
-        prop_assert!(rotation_gap(estimate.rotation(), r) < 1e-9 * conditioning);
-        prop_assert!((estimate.translation() - t).norm() < 1e-9 * (1.0 + t.norm()));
+        prop_assert!((estimate.scale() / scale - 1.0).abs() < REGISTRATION * conditioning);
+        prop_assert!(rotation_gap(estimate.rotation(), r) < REGISTRATION * conditioning);
+        // Centering and undoing a scale up to 10⁶ loses absolute precision
+        // in the recovered translation even when t is near zero.
+        let absolute = ulps(4.0) * 1e6;
+        prop_assert!((estimate.translation() - t).norm() < absolute * (1.0 + t.norm()));
     }
 
     #[test]
@@ -200,7 +210,7 @@ proptest! {
         let target: Vec<_> = source.iter().map(|&p| r * p).collect();
         let estimate = Alignment::new(&source, &target, None).unwrap().rotation();
         prop_assume!(estimate.is_ok());
-        prop_assert!(rotation_gap(estimate.unwrap(), r) < 1e-9);
+        prop_assert!(rotation_gap(estimate.unwrap(), r) < REGISTRATION);
     }
 
     #[test]
@@ -209,7 +219,9 @@ proptest! {
         let truth = Se3::new(r, t);
         let target: Vec<_> = source.iter().enumerate().map(|(k, &p)| truth * p + noise(k) * 0.05).collect();
         let estimate = Alignment::new(&source, &target, None).unwrap().rigid().unwrap();
-        prop_assert!(rotation_gap(estimate.rotation(), horn_rotation(&source, &target)) < 1e-9);
+        // The reference does 20 000 shifted four-term products and normalizations.
+        let tolerance = ulps(16.0) * 20_000.0;
+        prop_assert!(rotation_gap(estimate.rotation(), horn_rotation(&source, &target)) < tolerance);
     }
 
     #[test]
@@ -223,14 +235,14 @@ proptest! {
         let moved: Vec<_> = rotations.iter().map(|&x| g.0 * x).collect();
         let r_moved = mean(&moved, None, moved[0], &options).unwrap();
         prop_assert!(r.converged() && r_moved.converged());
-        prop_assert!(rotation_gap(r_moved.mean(), g.0 * r.mean()) < 1e-12);
+        prop_assert!(rotation_gap(r_moved.mean(), g.0 * r.mean()) < MEAN);
 
         let motions: Vec<_> = spread.iter().map(|&(v, w, _)| Se3::exp(Vector::concat(v, w))).collect();
         let h = Se3::new(g.0, g.1);
         let m = mean(&motions, None, motions[0], &options).unwrap();
         let m_moved = mean(&motions.iter().map(|&x| h * x).collect::<Vec<_>>(), None, h * motions[0], &options).unwrap();
         prop_assert!(m.converged() && m_moved.converged());
-        prop_assert!(m_moved.mean().boxminus(&(h * m.mean())).norm() < 1e-11);
+        prop_assert!(m_moved.mean().boxminus(&(h * m.mean())).norm() < MEAN * 10.0);
 
         let similarities: Vec<_> = spread.iter()
             .map(|&(v, w, s)| Sim3::exp(common::sim3_tangent(v, w, s)))
@@ -239,7 +251,7 @@ proptest! {
         let s = mean(&similarities, None, similarities[0], &options).unwrap();
         let s_moved = mean(&similarities.iter().map(|&x| k * x).collect::<Vec<_>>(), None, k * similarities[0], &options).unwrap();
         prop_assert!(s.converged() && s_moved.converged());
-        prop_assert!(s_moved.mean().boxminus(&(k * s.mean())).norm() < 1e-11);
+        prop_assert!(s_moved.mean().boxminus(&(k * s.mean())).norm() < MEAN * 10.0);
     }
 
     #[test]
@@ -256,7 +268,7 @@ proptest! {
         let b = a * So3::exp(xi);
         let result = mean(&[a, b], Some(&[1.0 - t, t]), a, &MeanOptions::default()).unwrap();
         prop_assert!(result.converged());
-        prop_assert!(rotation_gap(result.mean(), a * So3::exp(xi * t)) < 1e-12);
+        prop_assert!(rotation_gap(result.mean(), a * So3::exp(xi * t)) < MEAN);
     }
 }
 
@@ -274,7 +286,7 @@ fn half_turns_are_recovered_for_spatial_and_planar_clouds() {
         for source in [&spatial[..], &planar[..]] {
             let target: Vec<_> = source.iter().map(|&p| half_turn * p).collect();
             let estimate = Alignment::new(source, &target, None).unwrap().rotation().unwrap();
-            assert!(rotation_gap(estimate, half_turn) < 1e-12, "axis {axis:?}");
+            assert!(rotation_gap(estimate, half_turn) < ulps(64.0) * 4.0, "axis {axis:?}");
         }
     }
 }
@@ -285,11 +297,13 @@ fn mirrored_data_gets_the_best_proper_rotation_not_a_reflection() {
     let mirror = |p: Vec3<f64>| Vec3::new(p[0], p[1], -p[2]);
     let target: Vec<_> = source.iter().map(|&p| mirror(p)).collect();
     let estimate = Alignment::new(&source, &target, None).unwrap().rotation().unwrap();
-    assert_close!(estimate.to_matrix().determinant(), 1.0, 1e-12);
+    assert_close!(estimate.to_matrix().determinant(), 1.0, ulps(32.0));
     let best = cost(|p| estimate * p, &source, &target);
     for k in 0..500 {
         let other = So3::exp(noise(k + 100) * 3.0);
-        assert!(best <= cost(|p| other * p, &source, &target) + 1e-9);
+        // Twelve squared distances, each bounded by (4√3)².
+        let tolerance = ulps(32.0) * 12.0 * 48.0;
+        assert!(best <= cost(|p| other * p, &source, &target) + tolerance);
     }
 }
 
@@ -304,8 +318,8 @@ fn zero_weights_remove_outliers_exactly() {
         weights[k] = 0.0;
     }
     let estimate = Alignment::new(&source, &target, Some(&weights)).unwrap().rigid().unwrap();
-    assert!(rotation_gap(estimate.rotation(), truth.rotation()) < 1e-12);
-    assert!((estimate.translation() - truth.translation()).norm() < 1e-12);
+    assert!(rotation_gap(estimate.rotation(), truth.rotation()) < ulps(64.0) * 10.0);
+    assert!((estimate.translation() - truth.translation()).norm() < ulps(64.0) * 10.0);
 }
 
 #[test]
@@ -315,7 +329,8 @@ fn far_from_the_origin_the_centred_moments_keep_full_precision() {
     let source: Vec<_> = (0..10).map(|k| offset + noise(k)).collect();
     let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
     let estimate = Alignment::new(&source, &target, None).unwrap().rigid().unwrap();
-    assert!(rotation_gap(estimate.rotation(), truth.rotation()) < 1e-9);
+    // Centering unit-scale variation costs a few ulps of the original coordinates.
+    assert!(rotation_gap(estimate.rotation(), truth.rotation()) < ulps(2.0) * offset.max_abs());
 }
 
 #[test]
@@ -437,7 +452,7 @@ fn mean_converges_from_a_start_near_the_cut_locus() {
     let far_start = center * So3::from_axis_angle(axis, 2.9);
     let result = mean(&cluster, None, far_start, &options).unwrap();
     assert!(result.converged(), "{result:?}");
-    assert!(rotation_gap(result.mean(), reference.mean()) < 1e-12);
+    assert!(rotation_gap(result.mean(), reference.mean()) < MEAN);
     assert!(reference.iterations() < result.iterations(), "the chordal start should help");
 }
 
@@ -464,7 +479,7 @@ fn symmetric_spread_averages_back_to_its_center() {
     let result = mean(&points, None, points[0], &MeanOptions::default()).unwrap();
     assert!(result.converged());
     // Symmetric in the tangent at the center, so the barycenter equation holds there.
-    assert!(result.mean().boxminus(&center).norm() < 1e-12);
+    assert!(result.mean().boxminus(&center).norm() < MEAN);
 }
 
 #[test]
@@ -475,8 +490,10 @@ fn f32_alignment_and_mean_track_f64() {
         (0..12).map(|k| Vector(noise(k).0.map(|x| x as f32)) * 2.0).collect();
     let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
     let estimate = Alignment::new(&source, &target, None).unwrap().similarity().unwrap();
-    assert!((estimate.scale() - 3.0).abs() < 1e-5);
-    assert!((estimate.rotation().to_matrix() - r.to_matrix()).max_abs() < 1e-5);
+    // Twelve centered products per entry, followed by Jacobi and a scale division.
+    let tolerance = 24.0 * f32::EPSILON * 3.0;
+    assert!((estimate.scale() - 3.0).abs() < tolerance);
+    assert!((estimate.rotation().to_matrix() - r.to_matrix()).max_abs() < tolerance);
 
     let cluster: Vec<So3<f32>> =
         (0..10).map(|k| r * So3::exp(Vector(noise(k).0.map(|x| x as f32)) * 0.2)).collect();

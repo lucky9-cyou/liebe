@@ -3,7 +3,8 @@
 
 pub use liebe_core::assert_close;
 pub use liebe_core::numeric::Distance;
-use liebe_core::{Scalar, Vec3, Vector};
+use liebe_core::numeric::central_difference;
+use liebe_core::{LieAlgebra, Matrix, Scalar, Vec3, Vector};
 use proptest::prelude::*;
 
 pub mod oracle;
@@ -47,4 +48,31 @@ pub fn stress_angle() -> impl Strategy<Value = f64> {
         (PI - 1e-6)..PI,
         Just(PI),
     ]
+}
+
+/// `k` spacings at one. Multiply by the scale of the terms before cancellation.
+pub const fn ulps(k: f64) -> f64 {
+    k * f64::EPSILON
+}
+
+/// Perturbation used for double-precision Lie group derivatives.
+pub const H: f64 = 1e-6;
+
+/// Unit-scale central difference error from the two rounded samples and cubic remainder.
+pub const DIFFERENCE_ERROR: f64 = f64::EPSILON / H + H * H;
+
+/// `ad_ξ eₖ = d/dt (Ad(exp(t ξ)) eₖ)|₀`, checked on the entire basis.
+pub fn check_adjoint_derivative<G: LieAlgebra<D, Scalar = f64>, const D: usize>(
+    xi: Vector<f64, D>,
+) {
+    let ad = G::ad(xi);
+    for k in 0..D {
+        let column = |Vector([t])| G::exp(xi * t).adjoint().column(k);
+        // Near identity, each column needs one exponential and a short product.
+        assert_close!(
+            ad.column(k),
+            central_difference(column, H).column(0),
+            32.0 * DIFFERENCE_ERROR
+        );
+    }
 }

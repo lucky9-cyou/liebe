@@ -27,6 +27,7 @@ mod double {
 #[test]
 fn aligned_glam_types_preserve_the_action_on_points() {
     use ::glam::{Affine3A, Mat3A, Vec3A};
+    use liebe_core::interop::ConversionError;
     use liebe_core::{Mat3, Se3, Sim3, So3, Vec3};
 
     let rotation = So3::from_quaternion([0.5, 0.5, 0.5, 0.5]);
@@ -45,5 +46,5 @@ fn aligned_glam_types_preserve_the_action_on_points() {
     assert_eq!(scaled_map.transform_point3a(Vec3A::X), Vec3A::new(3.0, 4.0, 1.0));
     assert_eq!(Se3::try_from(rigid_map), Ok(pose));
     assert_eq!(Sim3::try_from(scaled_map), Ok(similarity));
-    assert!(Se3::try_from(scaled_map).is_err());
+    assert_eq!(Se3::try_from(scaled_map), Err(ConversionError::Rotation));
 }

@@ -12,10 +12,12 @@
 //! let world_from_camera = Se3::new(So3::exp(yaw), Vec3::new(0.0, 0.0, 2.0));
 //! let camera_point = Point::new(1.0, 0.0, 0.0);
 //! let world_point = world_from_camera * camera_point;
-//! assert!((world_point.xyz() - Vec3::new(0.0, 1.0, 2.0)).norm() < 1e-15);
+//! // Two ulps at the camera height cover the quarter turn and its inverse.
+//! let tolerance = 2.0 * f64::EPSILON * 2.0;
+//! assert!((world_point.xyz() - Vec3::new(0.0, 1.0, 2.0)).norm() < tolerance);
 //!
 //! let recovered = world_from_camera.inverse() * world_point;
-//! assert!((recovered.xyz() - camera_point.xyz()).norm() < 1e-15);
+//! assert!((recovered.xyz() - camera_point.xyz()).norm() < tolerance);
 //! ```
 //!
 //! # Modules

@@ -9,7 +9,7 @@ use std::f64::consts::FRAC_PI_2;
 use std::ops::{Add, Mul};
 
 use common::oracle::{Case, blades_from_lean, blades_to_lean, load};
-use common::{Distance, any_vector, assert_close, unit_axis};
+use common::{Distance, any_vector, assert_close, ulps, unit_axis};
 use liebe_core::series::sin_minus_cos_over_cube;
 use liebe_core::{Bivector, Line, Motor, Plane, Point, Reflect, Scalar, So3, Vec3, Vector};
 use proptest::prelude::*;
@@ -316,6 +316,14 @@ fn line_array_preserves_the_plucker_condition() {
     assert!(Line::try_from_array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 0.0).is_none());
 }
 
+// A product component sums at most sixteen terms. Inputs are bounded by two,
+// or four for a line moment. Sandwiched components can sum 8² triple products.
+const PRODUCT: f64 = ulps(16.0) * 16.0 * 4.0 * 4.0;
+const SANDWICH: f64 = ulps(32.0) * 64.0 * 16.0;
+// Plane normals are bounded below by 0.1, so normalization before
+// composition can magnify a coordinate by another factor of ten.
+const REFLECTION: f64 = SANDWICH * 10.0;
+
 #[test]
 fn line_through_preserves_a_one_ulp_offset_from_the_axis() {
     fn check<S: Scalar>() {
@@ -368,12 +376,12 @@ fn point_joins_and_dual_plane_meets_retain_small_plucker_coordinates() {
 proptest! {
     #[test]
     fn motor_product_is_the_geometric_product(a in any_even(), b in any_even()) {
-        assert_close!((a * b).mv(), a.mv().gp(b.mv()), 1e-12);
+        assert_close!((a * b).mv(), a.mv().gp(b.mv()), PRODUCT);
     }
 
     #[test]
     fn plane_product_is_the_geometric_product(p in any_plane(), q in any_plane()) {
-        assert_close!((p * q).mv(), p.mv().gp(q.mv()), 1e-12);
+        assert_close!((p * q).mv(), p.mv().gp(q.mv()), PRODUCT);
     }
 
     #[test]
@@ -383,38 +391,38 @@ proptest! {
 
     #[test]
     fn sandwich_on_points_is_m_x_m_reverse(m in any_even(), x in any_point()) {
-        assert_close!((m * x).mv(), sandwich(&m, x.mv()), 1e-11);
+        assert_close!((m * x).mv(), sandwich(&m, x.mv()), SANDWICH);
     }
 
     #[test]
     fn sandwich_on_planes_is_m_x_m_reverse(m in any_even(), p in any_plane()) {
-        assert_close!((m * p).mv(), sandwich(&m, p.mv()), 1e-11);
+        assert_close!((m * p).mv(), sandwich(&m, p.mv()), SANDWICH);
     }
 
     #[test]
     fn sandwich_on_bivectors_is_m_x_m_reverse(m in any_even(), b in any_bivector()) {
-        assert_close!((m * b).mv(), sandwich(&m, b.mv()), 1e-11);
+        assert_close!((m * b).mv(), sandwich(&m, b.mv()), SANDWICH);
     }
 
     #[test]
     fn meets_are_outer_products(p in any_plane(), q in any_plane(), l in any_line(), x in any_point()) {
-        assert_close!((p ^ q).mv(), p.mv().outer(q.mv()), 1e-12);
-        assert_close!((p ^ l).mv(), p.mv().outer(l.mv()), 1e-12);
-        assert_close!((l ^ p).mv(), l.mv().outer(p.mv()), 1e-12);
-        assert_close!(Mv::pseudoscalar(p ^ x), p.mv().outer(x.mv()), 1e-12);
-        assert_close!(Mv::pseudoscalar(x ^ p), x.mv().outer(p.mv()), 1e-12);
+        assert_close!((p ^ q).mv(), p.mv().outer(q.mv()), PRODUCT);
+        assert_close!((p ^ l).mv(), p.mv().outer(l.mv()), PRODUCT);
+        assert_close!((l ^ p).mv(), l.mv().outer(p.mv()), PRODUCT);
+        assert_close!(Mv::pseudoscalar(p ^ x), p.mv().outer(x.mv()), PRODUCT);
+        assert_close!(Mv::pseudoscalar(x ^ p), x.mv().outer(p.mv()), PRODUCT);
     }
 
     #[test]
     fn line_meet_line_is_the_outer_product(a in any_line(), b in any_line()) {
-        assert_close!(Mv::pseudoscalar(a ^ b), a.mv().outer(b.mv()), 1e-12);
+        assert_close!(Mv::pseudoscalar(a ^ b), a.mv().outer(b.mv()), PRODUCT);
     }
 
     #[test]
     fn joins_are_regressive_products(x in any_point(), y in any_point(), l in any_line()) {
-        assert_close!((x & y).mv(), x.mv().regressive(y.mv()), 1e-12);
-        assert_close!((x & l).mv(), x.mv().regressive(l.mv()), 1e-12);
-        assert_close!((l & x).mv(), l.mv().regressive(x.mv()), 1e-12);
+        assert_close!((x & y).mv(), x.mv().regressive(y.mv()), PRODUCT);
+        assert_close!((x & l).mv(), x.mv().regressive(l.mv()), PRODUCT);
+        assert_close!((l & x).mv(), l.mv().regressive(x.mv()), PRODUCT);
     }
 
     #[test]
@@ -422,14 +430,14 @@ proptest! {
         assert_close!((!p).mv(), p.mv().complement(), 0.0);
         assert_close!((!x).mv(), x.mv().complement(), 0.0);
         assert_close!((!b).mv(), b.mv().complement(), 0.0);
-        assert_close!(p.mv().outer((!p).mv()), Mv::pseudoscalar(p.to_array().iter().map(|c| c * c).sum()), 1e-12);
+        assert_close!(p.mv().outer((!p).mv()), Mv::pseudoscalar(p.to_array().iter().map(|c| c * c).sum()), PRODUCT);
     }
 
     #[test]
     fn reflections_are_graded_sandwiches(p in any_plane(), q in any_plane(), l in any_line(), x in any_point()) {
-        assert_close!(p.reflect(q).mv(), reflection(&p, q.mv()), 1e-11);
-        assert_close!(p.reflect(l).mv(), reflection(&p, l.mv()), 1e-11);
-        assert_close!(p.reflect(x).mv(), reflection(&p, x.mv()), 1e-11);
+        assert_close!(p.reflect(q).mv(), reflection(&p, q.mv()), SANDWICH);
+        assert_close!(p.reflect(l).mv(), reflection(&p, l.mv()), SANDWICH);
+        assert_close!(p.reflect(x).mv(), reflection(&p, x.mv()), SANDWICH);
     }
 }
 
@@ -438,24 +446,24 @@ proptest! {
 proptest! {
     #[test]
     fn motors_are_outermorphisms(m in rigid_motion(), p in any_plane(), q in any_plane(), l in any_line()) {
-        assert_close!((m * (p ^ q)).mv(), ((m * p) ^ (m * q)).mv(), 1e-11);
-        assert_close!((m * (p ^ l)).mv(), ((m * p) ^ (m * l)).mv(), 1e-11);
+        assert_close!((m * (p ^ q)).mv(), ((m * p) ^ (m * q)).mv(), SANDWICH);
+        assert_close!((m * (p ^ l)).mv(), ((m * p) ^ (m * l)).mv(), SANDWICH);
     }
 
     #[test]
     fn motors_preserve_joins(m in rigid_motion(), x in any_point(), y in any_point()) {
-        assert_close!((m * (x & y)).mv(), ((m * x) & (m * y)).mv(), 1e-11);
+        assert_close!((m * (x & y)).mv(), ((m * x) & (m * y)).mv(), SANDWICH);
     }
 
     #[test]
     fn reflections_preserve_meets(r in any_plane(), p in any_plane(), q in any_plane(), l in any_line()) {
-        assert_close!(r.reflect(p ^ q).mv(), (r.reflect(p) ^ r.reflect(q)).mv(), 1e-10);
-        assert_close!(r.reflect(p ^ l).mv(), (r.reflect(p) ^ r.reflect(l)).mv(), 1e-10);
+        assert_close!(r.reflect(p ^ q).mv(), (r.reflect(p) ^ r.reflect(q)).mv(), REFLECTION);
+        assert_close!(r.reflect(p ^ l).mv(), (r.reflect(p) ^ r.reflect(l)).mv(), REFLECTION);
     }
 
     #[test]
     fn reflections_negate_joins(r in any_plane(), x in any_point(), y in any_point()) {
-        assert_close!(r.reflect(x & y).mv(), (-(r.reflect(x) & r.reflect(y))).mv(), 1e-10);
+        assert_close!(r.reflect(x & y).mv(), (-(r.reflect(x) & r.reflect(y))).mv(), REFLECTION);
     }
 
     #[test]
@@ -464,56 +472,56 @@ proptest! {
         let p = x.xyz();
         let mirrored = r.reflect(x);
         assert_close!(mirrored.parts().1, -1.0, 0.0);
-        assert_close!(mirrored.xyz(), p - n * (2.0 * (n.dot(&p) + d)), 1e-12);
+        assert_close!(mirrored.xyz(), p - n * (2.0 * (n.dot(&p) + d)), PRODUCT);
     }
 
     #[test]
     fn two_reflections_are_the_plane_product_motor(p in unit_plane(), q in unit_plane(), x in any_point()) {
-        assert_close!(p.reflect(q.reflect(x)).mv(), ((p * q) * x).mv(), 1e-10);
+        assert_close!(p.reflect(q.reflect(x)).mv(), ((p * q) * x).mv(), REFLECTION);
     }
 
     #[test]
     fn joined_line_contains_both_points(x in any_point(), y in any_point()) {
         let line = x & y;
-        assert_close!((x & line).mv(), Mv::zero(), 1e-12);
-        assert_close!((y & line).mv(), Mv::zero(), 1e-12);
+        assert_close!((x & line).mv(), Mv::zero(), PRODUCT);
+        assert_close!((y & line).mv(), Mv::zero(), PRODUCT);
     }
 
     #[test]
     fn plane_through_three_points_contains_them(x in any_point(), y in any_point(), z in any_point()) {
         let plane = (x & y) & z;
         for point in [x, y, z] {
-            assert_close!(plane ^ point, 0.0, 1e-10);
+            assert_close!(plane ^ point, 0.0, SANDWICH);
         }
     }
 
     #[test]
     fn meet_of_planes_lies_in_both(p in any_plane(), q in any_plane()) {
         let line = p ^ q;
-        assert_close!((p ^ line).mv(), Mv::zero(), 1e-12);
-        assert_close!((q ^ line).mv(), Mv::zero(), 1e-12);
+        assert_close!((p ^ line).mv(), Mv::zero(), PRODUCT);
+        assert_close!((q ^ line).mv(), Mv::zero(), PRODUCT);
     }
 
     #[test]
     fn meet_of_plane_and_line_lies_on_both(p in any_plane(), l in any_line()) {
         let x = p ^ l;
-        assert_close!(p ^ x, 0.0, 1e-12);
-        assert_close!((x & l).mv(), Mv::zero(), 1e-12);
+        assert_close!(p ^ x, 0.0, PRODUCT);
+        assert_close!((x & l).mv(), Mv::zero(), PRODUCT);
     }
 
     #[test]
     fn rigid_motion_acts_as_rotation_then_translation(rotation in any_rotation(), t in vec3(3.0), x in vec3(3.0)) {
         let q = rotation.quaternion();
         let m = Motor::new(rotation, t);
-        assert_close!((m * Point::from_homogeneous(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, 1e-12);
+        assert_close!((m * Point::from_homogeneous(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, PRODUCT);
         assert_close!(Vector(m.quaternion()), Vector(q), 0.0);
-        assert_close!(m.translation(), t, 1e-12);
-        assert_close!(Vector(m.study_residuals()), Vector([0.0; 2]), 1e-14);
+        assert_close!(m.translation(), t, PRODUCT);
+        assert_close!(Vector(m.study_residuals()), Vector([0.0; 2]), ulps(32.0));
     }
 
     #[test]
     fn motor_acts_on_planes_like_on_points(m in rigid_motion(), p in any_plane(), x in any_point()) {
-        assert_close!((m * p) ^ (m * x), p ^ x, 1e-11);
+        assert_close!((m * p) ^ (m * x), p ^ x, SANDWICH);
     }
 }
 
@@ -530,11 +538,15 @@ fn point_join_runs_from_first_to_second() {
     assert_close!(line.direction(), Vec3::new(1.0, 0.0, 0.0), 0.0);
 }
 
+// A user-supplied relative incidence threshold, nine decades below the
+// longitudinal perturbation in the rejection sample.
+const PLUCKER_TOLERANCE: f64 = 1e-12;
+
 #[test]
 fn plucker_constructor_rejects_screws() {
     let (d, m) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-    assert!(Line::try_from_plucker(d, m, 1e-12).is_some());
-    assert!(Line::try_from_plucker(d, m + d * 1e-3, 1e-12).is_none());
+    assert!(Line::try_from_plucker(d, m, PLUCKER_TOLERANCE).is_some());
+    assert!(Line::try_from_plucker(d, m + d * 1e-3, PLUCKER_TOLERANCE).is_none());
 }
 
 // ---- Study condition ------------------------------------------------------------------------
@@ -543,15 +555,17 @@ proptest! {
     #[test]
     fn inverse_is_the_two_sided_inverse(m in any_even()) {
         prop_assume!(m.to_array()[..4].iter().map(|x| x * x).sum::<f64>() > 1e-2);
-        assert_close!((m * m.inverse()).mv(), Motor::IDENTITY.mv(), 1e-10);
-        assert_close!((m.inverse() * m).mv(), Motor::IDENTITY.mv(), 1e-10);
+        // The inverse dual term divides by the squared rotor norm twice.
+        let tolerance = ulps(32.0) / (1e-2 * 1e-2);
+        assert_close!((m * m.inverse()).mv(), Motor::IDENTITY.mv(), tolerance);
+        assert_close!((m.inverse() * m).mv(), Motor::IDENTITY.mv(), tolerance);
     }
 
     #[test]
     fn motor_times_reverse_is_n_squared_plus_two_beta_e0123(m in any_even()) {
         let [defect, beta] = m.study_residuals();
         let expected = Mv::scalar(defect + 1.0) + Mv::pseudoscalar(2.0 * beta);
-        assert_close!(m.mv().gp(m.reverse().mv()), expected, 1e-12);
+        assert_close!(m.mv().gp(m.reverse().mv()), expected, PRODUCT);
     }
 
     #[test]
@@ -563,8 +577,11 @@ proptest! {
 
 fn assert_normalization_is_an_idempotent_projection(m: Motor<f64>) {
     let n = m.normalized();
-    assert_close!(Vector(n.study_residuals()), Vector([0.0; 2]), 1e-14);
-    assert_close!(n.normalized().mv(), n.mv(), 1e-14);
+    // The rotor norm can be as small as 0.1. Its reciprocal magnifies
+    // the four-term Study correction, including the recorded case below.
+    let tolerance = ulps(4.0) * 10.0;
+    assert_close!(Vector(n.study_residuals()), Vector([0.0; 2]), tolerance);
+    assert_close!(n.normalized().mv(), n.mv(), tolerance);
 }
 
 /// Recorded by proptest: re-normalizing this unit motor moves a component by 8 ulp,
@@ -589,7 +606,7 @@ proptest! {
     fn hemisphere_alignment_keeps_the_motion(m in rigid_motion(), r in rigid_motion(), x in any_point()) {
         let aligned = (-m).align_hemisphere(&r);
         assert!((0..4).map(|i| aligned.to_array()[i] * r.to_array()[i]).sum::<f64>() >= 0.0);
-        assert_close!((aligned * x).mv(), (m * x).mv(), 1e-12);
+        assert_close!((aligned * x).mv(), (m * x).mv(), PRODUCT);
     }
 }
 
@@ -601,39 +618,46 @@ fn study_residual_stays_tiny_after_ten_thousand_compositions() {
         m = m * step;
     }
     let drift = m.study_residuals().map(f64::abs);
-    assert!(drift.iter().all(|&r| r < 1e-9), "drift {drift:?}");
+    // The axial dual component grows by |d·m|/‖d‖ < 0.017 per step.
+    // Accumulate drift at the final scale over all 10 000 products.
+    let tolerance = ulps(2.0) * 10_000.0 * 170.0;
+    assert!(drift.iter().all(|&r| r < tolerance), "drift {drift:?}");
     let renormalized = m.normalized().study_residuals().map(f64::abs);
     assert!(renormalized.iter().all(|&r| r < f64::STUDY_TOL), "residual {renormalized:?}");
 }
 
 // ---- Exponential and logarithm --------------------------------------------------------------
 
+// On 0 ≤ u ≤ π/2, 1/sinc(u) ≤ π/2. The ideal column has norm ≤ 3√3 < 6.
+// Budget for both trigonometric evaluations and the screw coupling.
+const MOTOR_ROUNDTRIP: f64 = ulps(64.0) * 6.0;
+
 proptest! {
     #[test]
     fn exp_is_a_rigid_motion(b in any_bivector()) {
-        assert_close!(Vector(Motor::exp(b).study_residuals()), Vector([0.0; 2]), 1e-13);
+        assert_close!(Vector(Motor::exp(b).study_residuals()), Vector([0.0; 2]), MOTOR_ROUNDTRIP);
     }
 
     #[test]
     fn log_inverts_exp(b in principal_bivector()) {
         let back = Motor::exp(b).log();
-        assert_close!(back.euclidean(), b.euclidean(), 1e-9);
-        assert_close!(back.ideal(), b.ideal(), 1e-9);
+        assert_close!(back.euclidean(), b.euclidean(), MOTOR_ROUNDTRIP);
+        assert_close!(back.ideal(), b.ideal(), MOTOR_ROUNDTRIP);
     }
 
     #[test]
     fn exp_inverts_log(m in rigid_motion()) {
-        assert_close!(Motor::exp(m.log()).mv(), m.canonical().mv(), 1e-12);
+        assert_close!(Motor::exp(m.log()).mv(), m.canonical().mv(), MOTOR_ROUNDTRIP);
     }
 
     #[test]
     fn log_ignores_the_double_cover(m in rigid_motion()) {
-        assert_close!((-m).log().mv(), m.log().mv(), 1e-12);
+        assert_close!((-m).log().mv(), m.log().mv(), MOTOR_ROUNDTRIP);
     }
 
     #[test]
     fn exp_is_a_one_parameter_subgroup(b in any_bivector(), s in -1.0..1.0, t in -1.0..1.0) {
-        assert_close!((Motor::exp(b * s) * Motor::exp(b * t)).mv(), Motor::exp(b * (s + t)).mv(), 1e-11);
+        assert_close!((Motor::exp(b * s) * Motor::exp(b * t)).mv(), Motor::exp(b * (s + t)).mv(), SANDWICH);
     }
 
     #[test]
@@ -641,8 +665,8 @@ proptest! {
         let xi = Vector::concat(v, omega);
         let m = Motor::exp(Bivector::from_twist(xi));
         let (rotation, translation) = se3_exp(v, omega);
-        assert_close!((m * Point::from_homogeneous(x, 1.0)).xyz(), rotation(x) + translation, 1e-11);
-        assert_close!(Bivector::from_twist(xi).twist(), xi, 1e-15);
+        assert_close!((m * Point::from_homogeneous(x, 1.0)).xyz(), rotation(x) + translation, SANDWICH);
+        assert_close!(Bivector::from_twist(xi).twist(), xi, ulps(4.0));
     }
 }
 
@@ -653,8 +677,8 @@ fn log_is_exact_near_the_branch_points() {
     for u in [0.0, 1e-12, 1e-7, 1e-4, 0.1, FRAC_PI_2 - 1e-7, FRAC_PI_2 - 1e-12] {
         let b = Bivector::new(axis * u, m);
         let back = Motor::exp(b).log();
-        assert_close!(back.euclidean(), b.euclidean(), 1e-12);
-        assert_close!(back.ideal(), b.ideal(), 1e-9);
+        assert_close!(back.euclidean(), b.euclidean(), MOTOR_ROUNDTRIP);
+        assert_close!(back.ideal(), b.ideal(), MOTOR_ROUNDTRIP);
     }
 }
 
@@ -663,9 +687,9 @@ fn pure_translation_roundtrips_through_exp_and_log() {
     let t = Vec3::new(2.0, -3.0, 4.0);
     let xi = Vector::concat(t, Vec3::zeros());
     let m = Motor::exp(Bivector::from_twist(xi));
-    assert_close!(m.translation(), t, 1e-15);
+    assert_close!(m.translation(), t, ulps(4.0));
     assert_close!(Bivector::from_twist(Vector::zeros()).twist(), Vector::<f64, 6>::zeros(), 0.0);
-    assert_close!(m.log().twist(), xi, 1e-15);
+    assert_close!(m.log().twist(), xi, ulps(4.0));
 }
 
 #[test]
@@ -699,7 +723,7 @@ fn half_turn_log_uses_the_canonical_axis() {
     let m = Motor::new(So3::from_quaternion([0.0, 0.0, 0.0, 1.0]), Vec3::zeros());
     for m in [m, -m] {
         let omega = m.log().twist().segment(3);
-        assert_close!(omega, Vec3::new(0.0, 0.0, core::f64::consts::PI), 1e-15);
+        assert_close!(omega, Vec3::new(0.0, 0.0, core::f64::consts::PI), ulps(4.0));
     }
 }
 
@@ -707,13 +731,15 @@ fn half_turn_log_uses_the_canonical_axis() {
 fn screw_coupling_series_meets_the_closed_form() {
     let closed = |u: f64| (u.sin() - u * u.cos()) / u.powi(3);
     let switch = f64::SMALL_EPS_HIGH;
+    // At 0.1 the first omitted term u⁸/3991680 ≈ 2.5e-15 adds
+    // to cancellation in the closed form and the change in u.
     assert_close!(
         sin_minus_cos_over_cube(switch * (1.0 - 1e-12)),
         closed(switch * (1.0 + 1e-12)),
-        1e-14
+        ulps(44.0)
     );
     assert_close!(sin_minus_cos_over_cube(0.0), 1.0 / 3.0, 0.0);
-    assert_close!(sin_minus_cos_over_cube(1.3), closed(1.3), 1e-16);
+    assert_close!(sin_minus_cos_over_cube(1.3), closed(1.3), ulps(1.0) / 3.0);
 }
 
 // ---- Reference rotations --------------------------------------------------------------------
@@ -797,7 +823,7 @@ fn plucker_validation_is_invariant_under_extreme_scaling() {
     for scale in [f64::from_bits(1), 1e-200, 1e200, f64::MAX] {
         let d = Vec3::new(scale, 0.0, 0.0);
         let m = Vec3::new(0.0, scale, 0.0);
-        assert!(Line::try_from_plucker(d, d, 1e-12).is_none());
+        assert!(Line::try_from_plucker(d, d, PLUCKER_TOLERANCE).is_none());
         assert!(Line::try_from_plucker(d, m, 0.0).is_some());
     }
     let d = Vec3::new(1.0, 0.0, 0.0);

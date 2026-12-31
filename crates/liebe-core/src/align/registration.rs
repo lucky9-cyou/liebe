@@ -23,7 +23,9 @@ use crate::{Mat3, Scalar, Se3, Sim3, So3, Vec3, Vector};
 /// let target = source.map(|p| truth * p);
 ///
 /// let estimate = Alignment::new(&source, &target, None)?.rigid()?;
-/// assert!((estimate.translation() - truth.translation()).norm() < 1e-12);
+/// // Allow for centering, the SVD and a rotation on points within three units.
+/// let tolerance = 64.0 * f64::EPSILON * 3.0;
+/// assert!((estimate.translation() - truth.translation()).norm() < tolerance);
 /// # Ok::<(), liebe_core::align::AlignError>(())
 /// ```
 #[must_use]

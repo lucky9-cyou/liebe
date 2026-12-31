@@ -62,6 +62,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Core geometry and series tests track their numerical budgets. Separate extended-pose inverse, identity, velocity and position properties.
 - Motion, model and spline tests give scale and truncation budgets for dynamics, finite differences and interpolation.
 - Analytic IK tests derive separate angle and pose error budgets and check precise structure errors on seven-axis chains.
 - Python tests use explicit precision and scale budgets, including arrays crossing the documented parallel threshold.

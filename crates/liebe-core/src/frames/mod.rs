@@ -22,10 +22,12 @@
 //! let world_from_hand = world_from_camera * camera_from_hand;
 //! let fingertip = Vec3::new(0.1, 0.0, 0.0).in_frame::<Hand>();
 //! let in_world = (world_from_hand * fingertip).into_inner();
-//! assert!((in_world - Vec3::new(0.5, 0.1, 2.0)).norm() < 1e-12);
+//! // Composition, action and inversion round at the two-unit camera height.
+//! let tolerance = 32.0 * f64::EPSILON * 2.0;
+//! assert!((in_world - Vec3::new(0.5, 0.1, 2.0)).norm() < tolerance);
 //!
 //! let back = world_from_hand.inverse() * (world_from_hand * fingertip);
-//! assert!((back.into_inner() - fingertip.into_inner()).norm() < 1e-12);
+//! assert!((back.into_inner() - fingertip.into_inner()).norm() < tolerance);
 //! ```
 //!
 //! Composing in the wrong order is a type error:

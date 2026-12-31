@@ -6,13 +6,8 @@ use liebe_core::{Mat3, Matrix, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
 
-pub use crate::common::unit_axis;
 use crate::common::{assert_close, stress_angle};
-
-/// `k` units in the last place at magnitude 1, the unit every tolerance here is stated in.
-pub const fn ulps(k: f64) -> f64 {
-    k * f64::EPSILON
-}
+pub use crate::common::{ulps, unit_axis};
 
 /// Asserts `|a − b| ≤ tol · scale` component-wise.
 #[track_caller]

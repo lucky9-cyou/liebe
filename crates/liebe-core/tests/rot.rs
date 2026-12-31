@@ -2,12 +2,20 @@
 
 mod common;
 
-use common::{Distance, any_vector, assert_close, rotation_vector};
+use common::{DIFFERENCE_ERROR, Distance, H, any_vector, assert_close, rotation_vector, ulps};
 use liebe_core::linalg::max_abs;
 use liebe_core::numeric::central_difference;
 use liebe_core::rot::{Rot6D, Rot9D, Svd3};
 use liebe_core::{Mat3, Matrix, Scalar, Vec3, Vector};
 use proptest::prelude::*;
+
+// Unit-scale orthogonality checks combine short dot products, normalization
+// and a cross product. Projection also combines three columns in each
+// Gram–Schmidt basis or Jacobi sweep.
+const ORTHOGONALITY: f64 = ulps(32.0);
+const PROJECTION: f64 = 3.0 * ORTHOGONALITY;
+// Axis-aligned and exactly degenerate examples have only a few rounded operations.
+const AXIAL: f64 = ulps(4.0);
 
 // ---- helpers ------------------------------------------------------------------------
 
@@ -110,7 +118,7 @@ fn rotation_vjps_keep_small_skew_gradients_beside_large_diagonals() {
 proptest! {
     #[test]
     fn rot6d_is_special_orthogonal(a in any_vector::<6>(10.0)) {
-        assert_special_orthogonal(&Rot6D::from_vector(a).to_matrix(), 1e-12);
+        assert_special_orthogonal(&Rot6D::from_vector(a).to_matrix(), PROJECTION);
     }
 
     #[test]
@@ -120,12 +128,12 @@ proptest! {
         noise in any_vector::<3>(1e-12),
     ) {
         let r = Rot6D::new(a1, a1 * k + noise).to_matrix();
-        assert_special_orthogonal(&r, 1e-12);
+        assert_special_orthogonal(&r, PROJECTION);
     }
 
     #[test]
     fn rot6d_roundtrips_rotations(r in any_rotation()) {
-        assert_close!(Rot6D::from_matrix(&r).to_matrix(), r, 1e-12);
+        assert_close!(Rot6D::from_matrix(&r).to_matrix(), r, PROJECTION);
     }
 
     #[test]
@@ -137,7 +145,9 @@ proptest! {
         g in any_matrix(1.0),
     ) {
         let loss = |x: Vector<f64, 6>| frobenius(&g, &Rot6D::from_vector(x).to_matrix());
-        assert_close!(Rot6D::from_vector(a).vjp(&g), numeric_gradient(loss, a, 1e-6), 1e-7);
+        // The separation filter caps the angular amplification at ten.
+        let tolerance = 32.0 * DIFFERENCE_ERROR * 10.0;
+        assert_close!(Rot6D::from_vector(a).vjp(&g), numeric_gradient(loss, a, H), tolerance);
     }
 }
 
@@ -157,7 +167,7 @@ fn rot6d_degenerate_inputs_stay_finite() {
     for (a1, a2) in [(zero, zero), (zero, x), (x, zero), (x, x * -3.0), (y, y * 1.5107638117043904)]
     {
         let rot = Rot6D::new(a1, a2);
-        assert_special_orthogonal(&rot.to_matrix(), 1e-15);
+        assert_special_orthogonal(&rot.to_matrix(), AXIAL);
         assert!(rot.vjp(&Mat3::identity()).iter().all(|g| g.is_finite()));
     }
 }
@@ -176,9 +186,9 @@ proptest! {
     ) {
         let k = 10f64.powi(exponent);
         let (unit, scaled) = (Rot6D::from_vector(a), Rot6D::from_vector(a * k));
-        assert_close!(scaled.to_matrix(), unit.to_matrix(), 1e-14);
+        assert_close!(scaled.to_matrix(), unit.to_matrix(), ORTHOGONALITY);
         let (vjp, scaled_vjp) = (unit.vjp(&g), scaled.vjp(&g) * k);
-        assert_close!(scaled_vjp, vjp, 1e-13 * max_abs([1.0, vjp.norm()]));
+        assert_close!(scaled_vjp, vjp, PROJECTION * max_abs([1.0, vjp.norm()]));
     }
 }
 
@@ -195,7 +205,7 @@ fn rot6d_tiny_first_column_keeps_its_direction() {
     // ∂b₁/∂a₁ scales as 1/‖a₁‖: compare against the same input at unit scale.
     let g = Matrix([[0.3, -0.2, 0.5], [0.1, 0.4, -0.6], [0.7, 0.2, 0.9]]);
     let unit = Rot6D::new(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)).vjp(&g);
-    assert_close!(rot.vjp(&g).segment::<3>(0) * 1e-20, unit.segment::<3>(0), 1e-15);
+    assert_close!(rot.vjp(&g).segment::<3>(0) * 1e-20, unit.segment::<3>(0), AXIAL);
 }
 
 #[test]
@@ -203,12 +213,12 @@ fn rot6d_handles_huge_and_subnormal_columns() {
     let (a1, a2) = (Vec3::new(1.0, 2.0, -0.5), Vec3::new(-0.3, 0.8, 1.1));
     let expected = Rot6D::new(a1, a2).to_matrix();
     for k in [1e300, 1e-300] {
-        assert_close!(Rot6D::new(a1 * k, a2 * k).to_matrix(), expected, 1e-12);
+        assert_close!(Rot6D::new(a1 * k, a2 * k).to_matrix(), expected, PROJECTION);
     }
     // Subnormal inputs keep only a few significant digits, so only orthogonality is exact.
-    assert_special_orthogonal(&Rot6D::new(a1 * 4e-320, a2 * 4e-320).to_matrix(), 1e-15);
+    assert_special_orthogonal(&Rot6D::new(a1 * 4e-320, a2 * 4e-320).to_matrix(), AXIAL);
     let r = Rot6D::new(Vec3::new(1e30f32, 2e30, -5e29), Vec3::new(-3e29, 8e29, 1.1e30)).to_matrix();
-    assert!((r.transpose() * r - Mat3::identity()).max_abs() < 1e-6);
+    assert!((r.transpose() * r - Mat3::identity()).max_abs() < 8.0 * f32::EPSILON);
 }
 
 #[test]
@@ -268,7 +278,7 @@ fn rot6d_propagates_nan() {
 proptest! {
     #[test]
     fn svd_reconstructs_random_matrices(m in any_matrix(10.0)) {
-        assert_valid_svd(&m, &m.svd(), 1e-13);
+        assert_valid_svd(&m, &m.svd(), PROJECTION);
     }
 
     #[test]
@@ -279,7 +289,10 @@ proptest! {
         let sigma = [1.0, 1e-5, 1e-10];
         let svd = compose_svd(u, sigma, v).svd();
         for (computed, exact) in svd.sigma().iter().zip(sigma) {
-            prop_assert!((computed - exact).abs() <= 1e-6 * exact + 1e-15, "{computed} vs {exact}");
+            // Forming U diag(σ) Vᵀ perturbs all entries at scale σ₁ = 1.
+            // The column rotations then accumulate relative error at scale σᵢ.
+            let tolerance = ulps(4.0) + PROJECTION * exact;
+            prop_assert!((computed - exact).abs() <= tolerance, "{computed} vs {exact}");
         }
     }
 }
@@ -295,8 +308,8 @@ fn svd_completes_a_null_direction_right_handed() {
     let signed_zero = Matrix([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, -0.0]]);
     for m in [recorded, signed_zero, Mat3::zeros()] {
         let svd = m.svd();
-        assert_valid_svd(&m, &svd, 1e-14);
-        assert_close!(svd.u().determinant(), 1.0, 1e-14);
+        assert_valid_svd(&m, &svd, ORTHOGONALITY);
+        assert_close!(svd.u().determinant(), 1.0, ORTHOGONALITY);
     }
 }
 
@@ -310,9 +323,8 @@ proptest! {
         let (b1, b2) = (b.segment::<3>(0), b.segment::<3>(3));
         let m = a * Mat3::from_columns(&b1, &b2, &Vec3::zeros()).transpose();
         let svd = m.svd();
-        prop_assume!(svd.sigma()[2] <= f64::EPSILON * svd.sigma()[0]);
-        assert_valid_svd(&m, &svd, 1e-12);
-        assert_close!(svd.u().determinant(), 1.0, 1e-12);
+        assert_valid_svd(&m, &svd, PROJECTION);
+        assert_close!(svd.u().determinant(), 1.0, PROJECTION);
     }
 }
 
@@ -331,7 +343,7 @@ fn svd_handles_repeated_and_degenerate_spectra() {
         Mat3::diagonal(&Vector([1e-300, 1e-300, 0.0])),
     ];
     for m in cases {
-        assert_valid_svd(&m, &m.svd(), 1e-14);
+        assert_valid_svd(&m, &m.svd(), ORTHOGONALITY);
     }
 }
 
@@ -340,19 +352,19 @@ fn svd_handles_repeated_and_degenerate_spectra() {
 proptest! {
     #[test]
     fn rot9d_is_special_orthogonal(m in any_matrix(10.0)) {
-        assert_special_orthogonal(&Rot9D::from_matrix(&m).to_matrix(), 1e-12);
+        assert_special_orthogonal(&Rot9D::from_matrix(&m).to_matrix(), PROJECTION);
     }
 
     #[test]
     fn rot9d_is_the_polar_factor(m in any_matrix(10.0)) {
         // M = R P with P symmetric, so RᵀM is symmetric.
         let p = Rot9D::from_matrix(&m).to_matrix().transpose() * m;
-        assert_close!(p, p.transpose(), 1e-12 * max_abs([1.0, m.max_abs()]));
+        assert_close!(p, p.transpose(), PROJECTION * max_abs([1.0, m.max_abs()]));
     }
 
     #[test]
     fn rot9d_roundtrips_rotations(r in any_rotation()) {
-        assert_close!(Rot9D::from_matrix(&r).to_matrix(), r, 1e-13);
+        assert_close!(Rot9D::from_matrix(&r).to_matrix(), r, PROJECTION);
     }
 
     #[test]
@@ -365,7 +377,9 @@ proptest! {
         }),
         g in any_matrix(1.0),
     ) {
-        prop_assert!(rot9d_gradient_error(m, g, 1e-6) < 1e-6);
+        // Nine terms in the loss and projection sensitivity 2/(σ₂ + dσ₃).
+        let tolerance = 32.0 * DIFFERENCE_ERROR * 9.0 * (2.0 / 0.3);
+        prop_assert!(rot9d_gradient_error(m, g, H) < tolerance);
     }
 }
 
@@ -388,7 +402,10 @@ fn rot9d_vjp_matches_central_differences_at_edge_cases() {
     ];
     for (m, h) in cases {
         let err = rot9d_gradient_error(m, g, h);
-        assert!(err < 1e-5, "relative gradient error {err:e} for {m:?}");
+        // Normalize by the analytic gradient to cancel the inverse gap.
+        // Two projected losses use two SVDs and a nine-term contraction.
+        let tolerance = 32.0 * 12.0 * (f64::EPSILON / h + h * h);
+        assert!(err < tolerance, "relative gradient error {err:e} for {m:?}");
     }
 }
 
@@ -431,7 +448,7 @@ fn rot9d_vjp_survives_overflow_of_singular_values_or_their_sum() {
 fn rot9d_cut_locus_gradients_stay_finite() {
     for m in [-Mat3::identity(), Mat3::zeros(), Mat3::diagonal(&Vector([1.0, 1.0, 0.0]))] {
         let rot = Rot9D::from_matrix(&m);
-        assert_special_orthogonal(&rot.to_matrix(), 1e-15);
+        assert_special_orthogonal(&rot.to_matrix(), AXIAL);
         let g = rot.vjp(&Matrix([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]));
         assert!(g.iter().flatten().all(|x| x.is_finite()), "{g:?}");
     }
@@ -444,13 +461,15 @@ fn f32_representations_are_special_orthogonal() {
     let a = Vector([0.3f32, -1.2, 0.8, 0.5, 0.4, -2.0]);
     let m = Matrix([[0.9f32, -0.3, 0.2], [0.1, 1.4, -0.6], [-0.5, 0.2, -0.7]]);
     for r in [Rot6D::from_vector(a).to_matrix(), Rot9D::from_matrix(&m).to_matrix()] {
+        // On these well-separated matrices the three-term Gram products,
+        // determinant and reconstruction stay within eight f32 ulps.
         let err = (r.transpose() * r - Mat3::identity()).max_abs();
-        assert!(err < 1e-6, "‖RᵀR − I‖ = {err:e}");
-        assert!((r.determinant() - 1.0).abs() < 1e-6);
+        assert!(err < 8.0 * f32::EPSILON, "‖RᵀR − I‖ = {err:e}");
+        assert!((r.determinant() - 1.0).abs() < 8.0 * f32::EPSILON);
     }
     let svd = m.svd();
     let (u, sigma, v) = (svd.u(), svd.sigma(), svd.v());
-    assert!((u * Mat3::diagonal(&sigma) * v.transpose() - m).max_abs() < 1e-6);
+    assert!((u * Mat3::diagonal(&sigma) * v.transpose() - m).max_abs() < 8.0 * f32::EPSILON);
 }
 
 /// Squared column norms overflowed for large `‖M‖` (f32 near `1e19`), so every Jacobi
@@ -463,19 +482,24 @@ fn svd_is_scale_invariant_across_the_float_range() {
     for scale in [1e-300, 1e-30, 1.0, 1e10, 1e30, 1e150, 1e300] {
         let svd = (core * scale).svd();
         let sigma = svd.sigma() * (1.0 / scale);
-        assert_close!(sigma, Vector([3.0, 2.0, 1.0]), 1e-13);
-        assert_close!(svd.u().transpose() * svd.u(), Mat3::identity(), 1e-14);
-        assert_close!(svd.v().transpose() * svd.v(), Mat3::identity(), 1e-14);
+        assert_close!(sigma, Vector([3.0, 2.0, 1.0]), ORTHOGONALITY * 3.0);
+        assert_close!(svd.u().transpose() * svd.u(), Mat3::identity(), ORTHOGONALITY);
+        assert_close!(svd.v().transpose() * svd.v(), Mat3::identity(), ORTHOGONALITY);
     }
     let core32: Mat3<f32> = Matrix::from_fn(|i, j| core[i][j] as f32);
     for scale in [1e-30f32, 1e-10, 1.0, 1e10, 1e19, 1e30] {
         let svd = (core32 * scale).svd();
         let sigma = svd.sigma() * (1.0 / scale);
         for (k, expected) in [3.0f32, 2.0, 1.0].into_iter().enumerate() {
-            assert!((sigma[k] - expected).abs() < 1e-5, "scale {scale}: σ = {:?}", svd.sigma());
+            // Scale the per-column f32 budget by the leading singular value.
+            assert!(
+                (sigma[k] - expected).abs() < 16.0 * f32::EPSILON * 3.0,
+                "scale {scale}: σ = {:?}",
+                svd.sigma()
+            );
         }
         let gram = svd.u().transpose() * svd.u() - Mat3::identity();
-        assert!(gram.max_abs() < 1e-6, "scale {scale}: UᵀU − I = {gram:?}");
+        assert!(gram.max_abs() < 8.0 * f32::EPSILON, "scale {scale}: UᵀU − I = {gram:?}");
     }
 }
 

@@ -14,10 +14,20 @@ frames!(World, Camera, Hand);
 type T<Dst, Src> = Transform<Dst, Src, Se2>;
 type P<F> = In<F, Vector<f64, 2>>;
 
-const TOL: f64 = 1e-9;
+// Two transforms and an inverse each cost a few products and trig calls.
+// In the adjoint test ‖v‖ + |ω| ‖t‖ ≤ √8 + 3√50 < 25.
+const TOL: f64 = 32.0 * f64::EPSILON * 25.0;
 
 fn close(a: Vector<f64, 2>, b: Vector<f64, 2>) -> bool {
     (a - b).norm() < TOL
+}
+
+#[test]
+fn tiny_planar_turn_keeps_the_first_order_lateral_displacement() {
+    // cos ω rounds to 1. The first omitted term in (1 − cos ω)/ω is ω³/24.
+    let omega = 0.5 * f64::EPSILON.sqrt();
+    let pose = Se2::exp(Vector([1.0, 0.0, omega]));
+    assert!((pose.t[1] - 0.5 * omega).abs() <= f64::EPSILON * omega);
 }
 
 #[test]

@@ -10,7 +10,9 @@ use se2::{Se2, any_se2, distance};
 
 frames!(World, Camera);
 
-const TOL: f64 = 1e-9;
+// Each edge has ‖t‖ ≤ √50 < 8. A round trip composes two four-edge paths,
+// with a sine, a cosine, range reduction and two short dot products per edge.
+const TOL: f64 = 8.0 * 8.0 * f64::EPSILON * 32.0;
 
 /// `world ─ base ─ arm ─ hand` and `world ─ camera`, plus an unrelated root.
 #[derive(Debug)]
@@ -189,5 +191,8 @@ fn static_round_trip_checks_ids() {
 
     let p = In::<Camera, _>::new(Vector([1.0, 2.0])).into_dyn(camera);
     assert_eq!(p.try_into_static::<Camera>(camera).map(In::into_inner), Ok(Vector([1.0, 2.0])));
-    assert!(p.try_into_static::<Camera>(world).is_err());
+    assert_eq!(
+        p.try_into_static::<Camera>(world).map(In::into_inner),
+        Err(FrameError::Mismatch { expected: world, found: camera }),
+    );
 }

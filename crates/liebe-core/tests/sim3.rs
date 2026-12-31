@@ -5,7 +5,8 @@ mod common;
 use core::f64::consts::PI;
 
 use common::{
-    any_vector, assert_close, rotation_vector, sim3_tangent, stress_angle, unit_quaternion,
+    DIFFERENCE_ERROR, H, any_vector, assert_close, rotation_vector, sim3_tangent, stress_angle,
+    ulps, unit_quaternion,
 };
 use liebe_core::linalg::max_abs;
 use liebe_core::numeric::central_difference;
@@ -15,6 +16,15 @@ use liebe_core::{
 use proptest::prelude::*;
 
 type Mat4 = Matrix<f64, 4, 4>;
+
+// Component bounds of ten put ‖p‖ and ‖t‖ below 18. A product or a
+// chart round trip costs a few dozen ulps before scaling the columns.
+const RADIUS: f64 = 18.0;
+const MOTION: f64 = ulps(64.0) * RADIUS;
+// On |σ| ≤ 14, ‖ω‖ ≤ π the Jacobian uses at most five doublings.
+// A block product costs several dot products, each with up to seven terms.
+const JACOBIAN: f64 = ulps(32.0) * 32.0;
+const DIFFERENCE_TOLERANCE: f64 = 64.0 * DIFFERENCE_ERROR * 6.0;
 
 /// `ζ^ = [[[ω]× + σI, v], [0, 0]]`.
 fn hat(zeta: Vector<f64, 7>) -> Mat4 {
@@ -86,7 +96,8 @@ proptest! {
         let expected = expm(hat(zeta));
         let actual = Sim3::exp(zeta).to_matrix();
         let error = (actual - expected).max_abs() / max_abs([1.0, expected.max_abs()]);
-        prop_assert!(error < 1e-12, "relative error {error:e}");
+        // Eight squarings amplify the initial 4 × 4 product error up to 256-fold.
+        prop_assert!(error < ulps(16.0) * 256.0, "relative error {error:e}");
     }
 
     #[test]
@@ -95,16 +106,17 @@ proptest! {
         let g = Sim3::exp(zeta);
         let back = g.log();
         if theta < PI - 1e-9 {
-            assert_close!(back, zeta, 1e-10);
+            // The scale dominates the tangent norm on the largest samples.
+            assert_close!(back, zeta, ulps(64.0) * (1.0 + zeta.norm()));
         } else {
             // At θ = π, ω and −ω are the same rotation but give different v.
-            prop_assert!(distance(Sim3::exp(back), g) < 1e-12);
+            prop_assert!(distance(Sim3::exp(back), g) < MOTION);
         }
     }
 
     #[test]
     fn exp_log_roundtrip(g in any_sim3()) {
-        prop_assert!(distance(Sim3::exp(g.log()), g) < 1e-12);
+        prop_assert!(distance(Sim3::exp(g.log()), g) < MOTION);
     }
 
     #[test]
@@ -113,34 +125,40 @@ proptest! {
         omega in rotation_vector(stress_angle()),
     ) {
         let zeta = sim3_tangent(v, omega, 0.0);
-        assert_close!(Sim3::exp(zeta).translation(), So3::left_jacobian(omega) * v, 1e-14);
+        assert_close!(Sim3::exp(zeta).translation(), So3::left_jacobian(omega) * v, ulps(16.0) * 2.0);
     }
 
     #[test]
     fn adjoint_conjugates_the_exponential(g in any_sim3(), zeta in tangent(0.0..3.0)) {
         let conjugated = g * Sim3::exp(zeta) * g.inverse();
-        prop_assert!(distance(conjugated, Sim3::exp(g.adjoint() * zeta)) < 1e-10);
+        // The inner adjoint can cancel terms of size |σ| ‖t‖ and ‖ω‖ ‖t‖.
+        let tolerance = 2.0 * MOTION * (1.0 + PI + zeta[6].abs());
+        prop_assert!(distance(conjugated, Sim3::exp(g.adjoint() * zeta)) < tolerance);
     }
 
     #[test]
     fn adjoint_is_a_homomorphism(a in any_sim3(), b in any_sim3()) {
         let (ab, a_b) = ((a * b).adjoint(), a.adjoint() * b.adjoint());
         let scale = max_abs([1.0, ab.max_abs()]);
-        prop_assert!((ab - a_b).max_abs() / scale < 1e-12);
+        prop_assert!((ab - a_b).max_abs() / scale < 3.0 * MOTION);
     }
 
     #[test]
-    fn inverse_and_identity(g in any_sim3()) {
-        prop_assert!(distance(g * g.inverse(), Sim3::IDENTITY) < 1e-12);
-        prop_assert!(distance(g.inverse() * g, Sim3::IDENTITY) < 1e-12);
-        prop_assert!(distance(g * Sim3::IDENTITY, g) < 1e-15);
+    fn inverse_cancels_the_similarity_on_both_sides(g in any_sim3()) {
+        prop_assert!(distance(g * g.inverse(), Sim3::IDENTITY) < MOTION);
+        prop_assert!(distance(g.inverse() * g, Sim3::IDENTITY) < MOTION);
+    }
+
+    #[test]
+    fn right_identity_preserves_the_similarity(g in any_sim3()) {
+        prop_assert!(distance(g * Sim3::IDENTITY, g) < ulps(4.0));
     }
 
     #[test]
     fn product_is_associative(a in any_sim3(), b in any_sim3(), c in any_sim3()) {
         let (left, right) = ((a * b) * c, a * (b * c));
         let scale = max_abs([1.0, left.to_matrix().max_abs()]);
-        prop_assert!((left.to_matrix() - right.to_matrix()).max_abs() / scale < 1e-12);
+        prop_assert!((left.to_matrix() - right.to_matrix()).max_abs() / scale < 3.0 * MOTION);
     }
 
     #[test]
@@ -149,18 +167,19 @@ proptest! {
         assert_close!(g * p, expected, 0.0);
         let m = g.to_matrix();
         let via_matrix = Vector::from_fn(|i| (0..3).map(|j| m[i][j] * p[j]).sum::<f64>() + m[i][3]);
-        assert_close!(g * p, via_matrix, 1e-9 * max_abs([1.0, m.max_abs()]));
+        assert_close!(g * p, via_matrix, MOTION * max_abs([1.0, m.max_abs()]));
     }
 
     #[test]
     fn action_is_a_homomorphism(a in any_sim3(), b in any_sim3(), p in any_point()) {
         let (composed, chained) = ((a * b) * p, a * (b * p));
-        assert_close!(composed, chained, 1e-12 * max_abs([1.0, composed.norm()]));
+        assert_close!(composed, chained, 3.0 * MOTION * max_abs([1.0, composed.norm()]));
     }
 
     #[test]
     fn boxplus_inverts_boxminus(g in any_sim3(), other in any_sim3()) {
-        prop_assert!(distance(other.boxplus(g.boxminus(&other)), g) < 1e-10);
+        // The relative logarithm spans twice the generated |σ| range.
+        prop_assert!(distance(other.boxplus(g.boxminus(&other)), g) < 2.0 * MOTION * 28.0);
     }
 }
 
@@ -184,8 +203,9 @@ fn adjoint_preserves_the_scale_of_a_half_turn_just_below_maximum() {
 #[test]
 fn pure_scaling_fixes_the_origin() {
     let g = Sim3::exp(Vector([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0f64.ln()]));
-    assert_close!(g.scale(), 2.0, 1e-15);
-    assert_close!(g * Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 4.0, 6.0), 1e-15);
+    // A single log/exp round trip at scale two.
+    assert_close!(g.scale(), 2.0, ulps(4.0));
+    assert_close!(g * Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 4.0, 6.0), ulps(4.0));
 }
 
 #[test]
@@ -195,7 +215,8 @@ fn f32_roundtrips_over_its_scale_range() {
             let zeta = Vector([0.3, -0.7, 1.1, theta * 0.6, -theta * 0.8, 0.0, sigma]);
             let back = Sim3::exp(zeta).log();
             let error = (back - zeta).max_abs();
-            assert!(error < 2e-4, "σ = {sigma}, θ = {theta}: error {error:e}");
+            // Solving Wv = t follows exp and log at |σ| < 7.
+            assert!(error < 64.0 * f32::EPSILON * 7.0, "σ = {sigma}, θ = {theta}: error {error:e}");
         }
     }
 }
@@ -226,30 +247,32 @@ proptest! {
     fn left_jacobian_times_its_inverse_is_identity(zeta in tangent(stress_angle())) {
         let j = Sim3::left_jacobian(zeta);
         let j_inv = Sim3::left_jacobian_inv(zeta);
+        // After scaling by both factors, budget for the seven-term dot
+        // and the block solves used to form the inverse.
         let scale = j.max_abs() * j_inv.max_abs();
-        prop_assert!((j * j_inv - Mat7::identity()).max_abs() < 1e-13 * scale);
-        prop_assert!((j_inv * j - Mat7::identity()).max_abs() < 1e-13 * scale);
+        prop_assert!((j * j_inv - Mat7::identity()).max_abs() < ulps(32.0) * 7.0 * scale);
+        prop_assert!((j_inv * j - Mat7::identity()).max_abs() < ulps(32.0) * 7.0 * scale);
     }
 
     #[test]
     fn left_jacobian_matches_central_differences(zeta in tangent(0.0..3.0)) {
         let base = Sim3::exp(zeta).inverse();
-        let numeric = central_difference(|delta| (Sim3::exp(zeta + delta) * base).log(), 1e-6);
-        prop_assert!(relative(Sim3::left_jacobian(zeta), numeric) < 1e-7);
+        let numeric = central_difference(|delta| (Sim3::exp(zeta + delta) * base).log(), H);
+        prop_assert!(relative(Sim3::left_jacobian(zeta), numeric) < DIFFERENCE_TOLERANCE);
     }
 
     #[test]
     fn right_jacobian_matches_central_differences(zeta in tangent(0.0..3.0)) {
         let base = Sim3::exp(zeta).inverse();
-        let numeric = central_difference(|delta| (base * Sim3::exp(zeta + delta)).log(), 1e-6);
-        prop_assert!(relative(Sim3::right_jacobian(zeta), numeric) < 1e-7);
+        let numeric = central_difference(|delta| (base * Sim3::exp(zeta + delta)).log(), H);
+        prop_assert!(relative(Sim3::right_jacobian(zeta), numeric) < DIFFERENCE_TOLERANCE);
     }
 
     #[test]
     fn left_jacobian_is_the_adjoint_times_the_right_jacobian(zeta in tangent(stress_angle())) {
         let left = Sim3::left_jacobian(zeta);
         let right = Sim3::exp(zeta).adjoint() * Sim3::right_jacobian(zeta);
-        prop_assert!(relative(right, left) < 1e-12);
+        prop_assert!(relative(right, left) < JACOBIAN);
     }
 
     #[test]
@@ -259,7 +282,8 @@ proptest! {
         sigma in -1.5..1.5f64,
     ) {
         let zeta = sim3_tangent(v, omega, sigma);
-        prop_assert!(relative(Sim3::left_jacobian(zeta), left_jacobian_series(zeta)) < 1e-13);
+        // At most three doublings for this smaller range of ζ.
+        prop_assert!(relative(Sim3::left_jacobian(zeta), left_jacobian_series(zeta)) < ulps(32.0) * 8.0);
     }
 
     #[test]
@@ -271,10 +295,10 @@ proptest! {
         let zeta = Vector::concat(xi, Vector([0.0]));
         let se3 = Se3::left_jacobian(xi);
         let sim3 = Sim3::left_jacobian(zeta).block::<6, 6>(0, 0);
-        prop_assert!((sim3 - se3).max_abs() < 1e-13 * max_abs([1.0, se3.max_abs()]));
+        prop_assert!((sim3 - se3).max_abs() < ulps(32.0) * 8.0 * max_abs([1.0, se3.max_abs()]));
         let se3_inv = Se3::left_jacobian_inv(xi);
         let sim3_inv = Sim3::left_jacobian_inv(zeta).block::<6, 6>(0, 0);
-        prop_assert!((sim3_inv - se3_inv).max_abs() < 1e-12 * max_abs([1.0, se3_inv.max_abs()]));
+        prop_assert!((sim3_inv - se3_inv).max_abs() < JACOBIAN * max_abs([1.0, se3_inv.max_abs()]));
     }
 }
 
@@ -296,7 +320,7 @@ fn left_jacobian_is_continuous_where_the_halving_count_changes() {
                 Sim3::left_jacobian(sim3_tangent(v, axis * (m * angle.sin()), m * angle.cos()))
             };
             let jump = relative(at(modulus * (1.0 - 1e-15)), at(modulus * (1.0 + 1e-15)));
-            assert!(jump < 1e-12, "|z| = {modulus}, arg = {angle}: jump {jump:e}");
+            assert!(jump < JACOBIAN, "|z| = {modulus}, arg = {angle}: jump {jump:e}");
         }
     }
 }
@@ -310,10 +334,13 @@ fn f32_left_jacobian_tracks_f64_over_its_scale_range() {
             let narrow = Vector(zeta.0.map(|x| x as f32));
             let j = Sim3::<f32>::left_jacobian(narrow);
             let error = relative(widen(j), Sim3::left_jacobian(zeta));
-            assert!(error < 1e-5, "σ = {sigma}, θ = {theta}: relative error {error:e}");
+            // On this grid |σ| ≤ ln(10³). Four doublings amplify the
+            // input rounding, and the inverse check adds seven-term dots.
+            let tolerance = 4.0 * f64::from(f32::EPSILON) * 16.0;
+            assert!(error < tolerance, "σ = {sigma}, θ = {theta}: relative error {error:e}");
             let defect =
                 (widen(j * Sim3::<f32>::left_jacobian_inv(narrow)) - Mat7::identity()).max_abs();
-            assert!(defect < 1e-4, "σ = {sigma}, θ = {theta}: J J⁻¹ − I = {defect:e}");
+            assert!(defect < 7.0 * tolerance, "σ = {sigma}, θ = {theta}: J J⁻¹ − I = {defect:e}");
         }
     }
 }
@@ -338,9 +365,11 @@ fn log_recovers_the_translation_at_large_log_scales() {
     for sigma in [240.0, 500.0, 700.0] {
         let zeta = sim3_tangent(v, omega, sigma);
         let back = Sim3::exp(zeta).log();
-        assert_close!(back, zeta, 1e-10 * sigma);
+        // The logarithm undoes a scale-σ exponential and a scaled 3 × 3 solve.
+        assert_close!(back, zeta, ulps(64.0) * sigma);
         let product = Sim3::left_jacobian_inv(zeta) * Sim3::left_jacobian(zeta);
-        assert_close!(product, Matrix::identity(), 1e-9);
+        // Up to eleven doublings for |σ| ≤ 700, each using short block products.
+        assert_close!(product, Matrix::identity(), ulps(32.0) * 2048.0);
     }
 }
 
@@ -350,7 +379,7 @@ fn f32_log_recovers_the_translation_at_large_log_scales() {
         let zeta = Vector([0.7f32, -0.4, 0.25, 0.3, -0.5, 0.2, sigma]);
         let back = Sim3::exp(zeta).log();
         let err = f64::from((back - zeta).max_abs());
-        assert!(err < 2e-4 * f64::from(sigma), "σ = {sigma}: {back:?}");
+        assert!(err < 64.0 * f64::from(f32::EPSILON) * f64::from(sigma), "σ = {sigma}: {back:?}");
     }
 }
 

@@ -29,8 +29,10 @@ use crate::so3::So3;
 ///     [0.0,  0.0, 0.0, 1.0],
 /// ]);
 /// let g = Se3::from_matrix(&m);
-/// assert!((g.to_matrix() - m).max_abs() < 1e-15);
-/// assert!((g * Vec3::unit(0) - Vec3::new(1.0, 3.0, 3.0)).norm() < 2e-15);
+/// // A few ulps at unit scale for the quarter turn and again for the point action.
+/// let tolerance = 4.0 * f64::EPSILON;
+/// assert!((g.to_matrix() - m).max_abs() < tolerance);
+/// assert!((g * Vec3::unit(0) - Vec3::new(1.0, 3.0, 3.0)).norm() < 2.0 * tolerance);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]

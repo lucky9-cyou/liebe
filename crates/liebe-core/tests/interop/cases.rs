@@ -78,7 +78,7 @@ mod nalgebra {
         assert_eq!(Sim3::try_from(similarity), Ok(scaled));
         assert_eq!(na::Matrix4::from(rigid), pose.to_homogeneous());
         assert_eq!(na::Matrix4::from(scaled), similarity.to_homogeneous());
-        assert!(Se3::try_from(similarity.to_homogeneous()).is_err());
+        assert_eq!(Se3::try_from(similarity.to_homogeneous()), Err(ConversionError::Rotation));
     }
 
     #[test]

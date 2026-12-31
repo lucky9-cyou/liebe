@@ -48,7 +48,7 @@
 //! let pga_point = Point::new(1.0, 2.0, 3.0); // PGA
 //! let cga_point = cga::Point::try_from(pga_point).unwrap(); // CGA, explicitly converted
 //! let sphere = cga::Sphere::new(Vec3::new(1.0, 2.0, 0.0), 3.0);
-//! assert!(sphere.power(&cga_point).abs() < 1e-12);
+//! assert_eq!(sphere.power(&cga_point), 0.0); // Small integer coordinates here are exact.
 //! let back: Point<f64> = cga_point.into();
 //! assert_eq!(back.xyz(), pga_point.xyz());
 //! ```
@@ -66,9 +66,11 @@
 //! let foot = k * k.dot(&p1);
 //! let swept = cga::Sphere::new(foot, (p1 - foot).norm()) ^ cga::Plane::new(k, -k.dot(&p1));
 //! let [a, b] = (swept ^ cga::Sphere::new(p2, d)).points().unwrap();
+//! // The two meets and point extraction round at the scale of p₂.
+//! let tolerance = 32.0 * f64::EPSILON * 2.0;
 //! for x in [a.position(), b.position()] {
-//!     assert!(((x - p2).norm() - d).abs() < 1e-12); // at distance d from p₂ …
-//!     assert!(((x - foot).norm() - 1.0).abs() < 1e-12 && (x[2] - 0.5).abs() < 1e-12); // … on the circle
+//!     assert!(((x - p2).norm() - d).abs() < tolerance); // at distance d from p₂ …
+//!     assert!(((x - foot).norm() - 1.0).abs() < tolerance && (x[2] - 0.5).abs() < tolerance); // … on the circle
 //! }
 //! let angles = [a, b].map(|x| x.position()[1].atan2(x.position()[0])); // the two rotation angles
 //! # assert!((angles[0] - angles[1]).abs() > 0.1);

@@ -9,8 +9,9 @@
 
 mod common;
 
+use common::ulps;
 use liebe_core::linalg::Vec3;
-use liebe_core::{Sim3, So3, cga, pga};
+use liebe_core::{Sim3, So3, Vector, cga, pga};
 use proptest::prelude::*;
 
 // ---- Reference algebra ------------------------------------------------------------------
@@ -164,12 +165,18 @@ fn embed(start: usize, xs: &[f64]) -> Mv {
     out
 }
 
+// The reference sums up to 32 products per blade, with four basis
+// conversions in a sandwich. Include cancellation before grade projection.
+const PRODUCT: f64 = ulps(32.0) * 32.0 * 4.0;
+// Two short Euclidean dot products, divisions or square roots at unit scale.
+const GEOMETRY: f64 = ulps(32.0);
+
 /// The grade-`g` part of `a`, which must be all of it.
 fn grade<const N: usize>(a: &Mv, g: usize) -> [f64; N] {
     let others: f64 =
         a.iter().enumerate().filter(|(k, _)| grade_of(*k) != g).map(|(_, x)| x.abs()).sum();
     assert!(
-        others < 1e-9 * (1.0 + a.iter().map(|x| x.abs()).sum::<f64>()),
+        others < 32.0 * PRODUCT * (1.0 + a.iter().map(|x| x.abs()).sum::<f64>()),
         "not pure grade {g}: {a:?}"
     );
     project(a, g)
@@ -205,10 +212,8 @@ fn even_of(a: &Mv) -> [f64; 16] {
 }
 
 fn close<const N: usize>(a: &[f64; N], b: &[f64; N], tol: f64) {
-    let scale = 1.0 + liebe_core::linalg::max_abs(b.iter().copied());
-    for i in 0..N {
-        assert!((a[i] - b[i]).abs() <= tol * scale, "[{i}]: {a:?} vs {b:?}");
-    }
+    let scale = 1.0 + Vector(*b).max_abs();
+    common::assert_close!(Vector(*a), Vector(*b), tol * scale);
 }
 
 const fn v3(a: [f64; 3]) -> Vec3<f64> {
@@ -256,12 +261,15 @@ fn similarity() -> impl Strategy<Value = Sim3<f64>> {
 fn reference_is_r41_on_the_null_basis() {
     let r = Reference::new();
     let (e0, ei) = (embed(4, &[1.0]), embed(5, &[1.0]));
-    assert!((r.gp(&e0, &ei)[0] + 1.0).abs() < 1e-15, "e0 · ei = −1");
-    assert!(r.gp(&e0, &e0).iter().all(|x| x.abs() < 1e-15), "e0² = 0");
-    assert!(r.gp(&ei, &ei).iter().all(|x| x.abs() < 1e-15), "ei² = 0");
+    assert!((r.gp(&e0, &ei)[0] + 1.0).abs() < ulps(4.0), "e0 · ei = −1");
+    assert!(r.gp(&e0, &e0).iter().all(|x| x.abs() < ulps(4.0)), "e0² = 0");
+    assert!(r.gp(&ei, &ei).iter().all(|x| x.abs() < ulps(4.0)), "ei² = 0");
     let i = r.pseudoscalar();
     let ii = r.gp(&i, &i);
-    assert!((ii[0] + 1.0).abs() < 1e-14 && ii[1..].iter().all(|x| x.abs() < 1e-14), "I² = −1");
+    assert!(
+        (ii[0] + 1.0).abs() < GEOMETRY && ii[1..].iter().all(|x| x.abs() < GEOMETRY),
+        "I² = −1"
+    );
 }
 
 proptest! {
@@ -269,19 +277,19 @@ proptest! {
     fn meets_are_outer_products(a in sphere(), b in sphere(), c in sphere(), p in plane(), q in plane()) {
         let r = Reference::new();
         let v = |x: [f64; 5]| embed(1, &x);
-        close(&(a ^ b).to_array(), &grade(&r.wedge(&v(a.to_array()), &v(b.to_array())), 2), 1e-12);
-        close(&(a ^ p).to_array(), &grade(&r.wedge(&v(a.to_array()), &v(p.to_array())), 2), 1e-12);
-        close(&(p ^ a).to_array(), &grade(&r.wedge(&v(p.to_array()), &v(a.to_array())), 2), 1e-12);
-        close(&(p ^ q).to_array(), &grade(&r.wedge(&v(p.to_array()), &v(q.to_array())), 2), 1e-12);
+        close(&(a ^ b).to_array(), &grade(&r.wedge(&v(a.to_array()), &v(b.to_array())), 2), PRODUCT);
+        close(&(a ^ p).to_array(), &grade(&r.wedge(&v(a.to_array()), &v(p.to_array())), 2), PRODUCT);
+        close(&(p ^ a).to_array(), &grade(&r.wedge(&v(p.to_array()), &v(a.to_array())), 2), PRODUCT);
+        close(&(p ^ q).to_array(), &grade(&r.wedge(&v(p.to_array()), &v(q.to_array())), 2), PRODUCT);
         let circle = a ^ b;
         let expected = r.wedge(&embed(6, &circle.to_array()), &v(c.to_array()));
-        close(&(circle ^ c).to_array(), &grade(&expected, 3), 1e-12);
-        close(&(c ^ circle).to_array(), &grade(&expected, 3), 1e-12);
+        close(&(circle ^ c).to_array(), &grade(&expected, 3), PRODUCT);
+        close(&(c ^ circle).to_array(), &grade(&expected, 3), PRODUCT);
         let expected = r.wedge(&embed(6, &circle.to_array()), &v(p.to_array()));
-        close(&(circle ^ p).to_array(), &grade(&expected, 3), 1e-12);
+        close(&(circle ^ p).to_array(), &grade(&expected, 3), PRODUCT);
         let line = p ^ q;
         let expected = r.wedge(&embed(6, &line.to_array()), &v(c.to_array()));
-        close(&(line ^ c).to_array(), &grade(&expected, 3), 1e-12);
+        close(&(line ^ c).to_array(), &grade(&expected, 3), PRODUCT);
     }
 
     #[test]
@@ -290,20 +298,20 @@ proptest! {
         let v = |p: [f64; 5]| embed(1, &p);
         let (px, py, pz, pw) = (v(x.to_array()), v(y.to_array()), v(z.to_array()), v(w.to_array()));
         let pair = x & y;
-        close(&pair.to_array(), &grade(&r.dual(&r.wedge(&px, &py)), 3), 1e-12);
+        close(&pair.to_array(), &grade(&r.dual(&r.wedge(&px, &py)), 3), PRODUCT);
         let opns_circle = r.wedge(&r.wedge(&px, &py), &pz);
-        close(&(pair & z).to_array(), &grade(&r.dual(&opns_circle), 2), 1e-12);
-        close(&cga::Circle::through(&x, &y, &z).to_array(), &grade(&r.dual(&opns_circle), 2), 1e-12);
+        close(&(pair & z).to_array(), &grade(&r.dual(&opns_circle), 2), PRODUCT);
+        close(&cga::Circle::through(&x, &y, &z).to_array(), &grade(&r.dual(&opns_circle), 2), PRODUCT);
         let opns_sphere = r.wedge(&opns_circle, &pw);
-        close(&((pair & z) & w).to_array(), &grade(&opns_sphere, 4), 1e-12);
+        close(&((pair & z) & w).to_array(), &grade(&opns_sphere, 4), PRODUCT);
         let ds = cga::DualSphere::through(&x, &y, &z, &w);
-        close(&ds.to_array(), &grade(&opns_sphere, 4), 1e-12);
-        close(&(!s).to_array(), &grade(&r.undual(&v(s.to_array())), 4), 1e-12);
+        close(&ds.to_array(), &grade(&opns_sphere, 4), PRODUCT);
+        close(&(!s).to_array(), &grade(&r.undual(&v(s.to_array())), 4), PRODUCT);
         let back = (!s).to_sphere().unwrap();
-        close(&back.to_array(), &s.to_array(), 1e-15);
+        close(&back.to_array(), &s.to_array(), ulps(4.0));
         let line = cga::Line::through_points(&x, &y);
         let ei = embed(5, &[1.0]);
-        close(&line.to_array(), &grade(&r.dual(&r.wedge(&r.wedge(&px, &py), &ei)), 2), 1e-12);
+        close(&line.to_array(), &grade(&r.dual(&r.wedge(&r.wedge(&px, &py), &ei)), 2), PRODUCT);
     }
 
     #[test]
@@ -313,14 +321,14 @@ proptest! {
         let r = Reference::new();
         let (v, w) = (cga::Versor::from_array(va), cga::Versor::from_array(wa));
         let (ve, we) = (even(&va), even(&wa));
-        close(&(v * w).to_array(), &even_of(&r.gp(&ve, &we)), 1e-12);
+        close(&(v * w).to_array(), &even_of(&r.gp(&ve, &we)), PRODUCT);
         close(&v.reverse().to_array(), &even_of(&reverse(&ve)), 0.0);
         let x = embed(1, &s.to_array());
-        close(&(v * s).to_array(), &project(&r.sandwich(&ve, &x), 1), 1e-12);
+        close(&(v * s).to_array(), &project(&r.sandwich(&ve, &x), 1), PRODUCT);
         let circle = cga::Circle::from_array(c);
-        close(&(v * circle).to_array(), &project(&r.sandwich(&ve, &embed(6, &c)), 2), 1e-12);
+        close(&(v * circle).to_array(), &project(&r.sandwich(&ve, &embed(6, &c)), 2), PRODUCT);
         let pair = cga::PointPair::from_array(t);
-        close(&(v * pair).to_array(), &project(&r.sandwich(&ve, &embed(16, &t)), 3), 1e-12);
+        close(&(v * pair).to_array(), &project(&r.sandwich(&ve, &embed(16, &t)), 3), PRODUCT);
     }
 
     #[test]
@@ -329,17 +337,20 @@ proptest! {
         let circle = a ^ b;
         let k = r.undual(&embed(6, &circle.to_array()));
         let ei = embed(5, &[1.0]);
+        // Extracting the center divides a second product by its weight.
+        // Nearby centers can cancel in that weight before division.
         if let Some(center) = circle.center() {
             let expected: [f64; 5] = grade(&r.gp(&r.gp(&k, &ei), &k), 1);
             let weight = expected[3];
-            close(&center.position().0, &[expected[0] / weight, expected[1] / weight, expected[2] / weight], 1e-9);
+            close(&center.position().0, &[expected[0] / weight, expected[1] / weight, expected[2] / weight], 32.0 * PRODUCT);
         }
         // Inversion: ‖x' − c‖ ‖x − c‖ = r² on the ray from the center.
+        // After inversion scale by the lengths of the rays before subtraction.
         let sphere = cga::Sphere::new(a.center(), 1.5);
         if let Some(image) = sphere.invert(&x) {
             let (d, d2) = (x.position() - a.center(), image.position() - a.center());
-            prop_assert!((d.norm() * d2.norm() - 2.25).abs() < 1e-9 * (1.0 + d2.norm()));
-            prop_assert!(d.cross(&d2).norm() < 1e-9 * (1.0 + d.norm() * d2.norm()));
+            prop_assert!((d.norm() * d2.norm() - 2.25).abs() < PRODUCT * (1.0 + d2.norm()));
+            prop_assert!(d.cross(&d2).norm() < PRODUCT * (1.0 + d.norm() * d2.norm()));
             prop_assert!(d.dot(&d2) > 0.0);
         }
     }
@@ -429,24 +440,24 @@ proptest! {
         let (p, q) = (cga::Point::new(v3(x)), cga::Point::new(v3(y)));
         prop_assert!(cga::Point::try_from_array(p.to_array()).is_some());
         let weighted = cga::Point::try_from_array(p.to_array().map(|c| c * w)).unwrap();
-        prop_assert!((weighted.position() - v3(x)).norm() < 1e-14);
-        prop_assert!((p.distance_squared(&q) - (v3(x) - v3(y)).norm_squared()).abs() < 1e-12);
-        prop_assert!((weighted.distance_squared(&q) - (v3(x) - v3(y)).norm_squared()).abs() < 1e-12);
+        prop_assert!((weighted.position() - v3(x)).norm() < GEOMETRY);
+        prop_assert!((p.distance_squared(&q) - (v3(x) - v3(y)).norm_squared()).abs() < PRODUCT);
+        prop_assert!((weighted.distance_squared(&q) - (v3(x) - v3(y)).norm_squared()).abs() < PRODUCT);
     }
 
     #[test]
     fn similarity_versors_act_like_sim3(g in similarity(), x in array::<3>()) {
         let v = cga::Similarity::from(g);
         let image = v * cga::Point::new(v3(x));
-        common::assert_close!(image.position(), g * v3(x), 1e-12);
+        common::assert_close!(image.position(), g * v3(x), PRODUCT);
         let back = Sim3::from(v);
-        common::assert_close!(back * v3(x), g * v3(x), 1e-12);
-        prop_assert!((back.scale() / g.scale() - 1.0).abs() < 1e-13);
+        common::assert_close!(back * v3(x), g * v3(x), PRODUCT);
+        prop_assert!((back.scale() / g.scale() - 1.0).abs() < ulps(64.0));
         // Spheres map to spheres with scaled radius.
         let s = cga::Sphere::new(v3(x), 0.75);
         let moved = v * s;
-        common::assert_close!(moved.center(), g * v3(x), 1e-12);
-        prop_assert!((moved.radius_squared().sqrt() - 0.75 * g.scale()).abs() < 1e-12 * g.scale());
+        common::assert_close!(moved.center(), g * v3(x), PRODUCT);
+        prop_assert!((moved.radius_squared().sqrt() - 0.75 * g.scale()).abs() < PRODUCT * g.scale());
     }
 
     #[test]
@@ -455,13 +466,13 @@ proptest! {
         let c = cga::Motor::from(m);
         prop_assert_eq!(pga::Motor::from(c), m);
         let pga_image = (m * pga::Point::new(x[0], x[1], x[2])).xyz();
-        common::assert_close!((c * cga::Point::new(v3(x))).position(), pga_image, 1e-12);
+        common::assert_close!((c * cga::Point::new(v3(x))).position(), pga_image, PRODUCT);
         prop_assert_eq!(c.versor().try_to_motor(), Some(c));
         prop_assert!(cga::Similarity::dilator(2.0).versor().try_to_motor().is_none());
         let se3 = liebe_core::Se3::from_motor(m);
-        common::assert_close!((cga::Motor::from(se3) * cga::Point::new(v3(x))).position(), se3 * v3(x), 1e-12);
+        common::assert_close!((cga::Motor::from(se3) * cga::Point::new(v3(x))).position(), se3 * v3(x), PRODUCT);
         let composed = c * c.reverse();
-        close(&composed.versor().to_array(), &cga::Versor::IDENTITY.to_array(), 1e-14);
+        close(&composed.versor().to_array(), &cga::Versor::IDENTITY.to_array(), GEOMETRY);
     }
 
     #[test]
@@ -469,11 +480,11 @@ proptest! {
         let (pp, pq) = (pga::Plane::from(p), pga::Plane::from(q));
         prop_assert_eq!(cga::Plane::from(pp), p);
         let line = cga::Line::from(pp ^ pq);
-        close(&line.to_array(), &(p ^ q).to_array(), 1e-15);
+        close(&line.to_array(), &(p ^ q).to_array(), ulps(4.0));
         prop_assert_eq!(pga::Line::from(line), pp ^ pq);
         let point = pga::Point::from_homogeneous(v3(x) * 2.0, 2.0);
         let cpoint = cga::Point::try_from(point).unwrap();
-        common::assert_close!(cpoint.position(), v3(x), 1e-15);
+        common::assert_close!(cpoint.position(), v3(x), ulps(4.0));
         prop_assert_eq!(pga::Point::from(cpoint), point);
         prop_assert_eq!(cga::Point::try_from(pga::Point::ideal(1.0, 0.0, 0.0)), Err(cga::PointError::Ideal));
         prop_assert_eq!(cga::Point::try_from(pga::Point::new(f64::NAN, 0.0, 0.0)), Err(cga::PointError::NonFinite));
@@ -482,8 +493,8 @@ proptest! {
         // Motions agree on planes and lines too.
         let m = cga::Motor::translator(v3(x)) * cga::Motor::rotor(So3::from_axis_angle(v3([0.0, 0.0, 1.0]), 0.7));
         let pm = pga::Motor::from(m);
-        close(&(m * p).to_array(), &cga::Plane::from(pm * pp).to_array(), 1e-12);
-        close(&(m * line).to_array(), &cga::Line::from(pm * (pp ^ pq)).to_array(), 1e-12);
+        close(&(m * p).to_array(), &cga::Plane::from(pm * pp).to_array(), PRODUCT);
+        close(&(m * line).to_array(), &cga::Line::from(pm * (pp ^ pq)).to_array(), PRODUCT);
     }
 }
 
@@ -497,11 +508,11 @@ fn three_spheres_meet_in_a_point_pair() {
     let pair = a ^ b ^ c;
     let z = (3.0_f64 - 0.875 * 0.875).sqrt();
     let [low, high] = by_z(pair);
-    common::assert_close!(low, v3([1.0, 0.875, -z]), 1e-14);
-    common::assert_close!(high, v3([1.0, 0.875, z]), 1e-14);
+    common::assert_close!(low, v3([1.0, 0.875, -z]), GEOMETRY);
+    common::assert_close!(high, v3([1.0, 0.875, z]), GEOMETRY);
     let [p, q] = pair.points().unwrap();
     for s in [a, b, c] {
-        assert!(s.power(&p).abs() < 1e-14 && s.power(&q).abs() < 1e-14);
+        assert!(s.power(&p).abs() < GEOMETRY && s.power(&q).abs() < GEOMETRY);
     }
     // Spheres that miss: the pair is imaginary.
     let far = cga::Sphere::new(v3([10.0, 0.0, 0.0]), 1.0);
@@ -515,8 +526,8 @@ fn a_sphere_cuts_a_line_in_two_points() {
         (line ^ cga::Sphere::new(v3([0.0, 0.0, 0.0]), 2.0)).points().unwrap().map(|p| p.position());
     points.sort_by(|a, b| a[1].total_cmp(&b[1]));
     let y = 3.0_f64.sqrt();
-    common::assert_close!(points[0], v3([1.0, -y, 0.0]), 1e-14);
-    common::assert_close!(points[1], v3([1.0, y, 0.0]), 1e-14);
+    common::assert_close!(points[0], v3([1.0, -y, 0.0]), GEOMETRY);
+    common::assert_close!(points[1], v3([1.0, y, 0.0]), GEOMETRY);
 }
 
 #[test]
@@ -524,8 +535,8 @@ fn circles_spheres_and_planes_through_points() {
     let p = |x: [f64; 3]| cga::Point::new(v3(x));
     let circle =
         cga::Circle::through(&p([3.0, 1.0, 1.0]), &p([1.0, 3.0, 1.0]), &p([-1.0, 1.0, 1.0]));
-    common::assert_close!(circle.center().unwrap().position(), v3([1.0, 1.0, 1.0]), 1e-14);
-    assert!((circle.radius_squared() - 4.0).abs() < 1e-13);
+    common::assert_close!(circle.center().unwrap().position(), v3([1.0, 1.0, 1.0]), GEOMETRY);
+    assert!((circle.radius_squared() - 4.0).abs() < ulps(64.0));
     let sphere = cga::Sphere::through(
         &p([1.0, 0.0, 0.0]),
         &p([0.0, 1.0, 0.0]),
@@ -533,13 +544,13 @@ fn circles_spheres_and_planes_through_points() {
         &p([0.0, 0.0, 1.0]),
     )
     .unwrap();
-    common::assert_close!(sphere.center(), v3([0.0, 0.0, 0.0]), 1e-15);
-    assert!((sphere.radius_squared() - 1.0).abs() < 1e-15);
+    common::assert_close!(sphere.center(), v3([0.0, 0.0, 0.0]), ulps(4.0));
+    assert!((sphere.radius_squared() - 1.0).abs() < ulps(4.0));
     let plane =
         cga::Plane::through(&p([0.0, 0.0, 2.0]), &p([1.0, 0.0, 2.0]), &p([0.0, 1.0, 2.0])).unwrap();
     let (normal, offset) = plane.parts();
-    assert!((offset / normal.norm() + normal[2].signum() * 2.0).abs() < 1e-14);
-    assert!(plane.signed_distance(&p([5.0, -3.0, 2.0])).abs() < 1e-14);
+    assert!((offset / normal.norm() + normal[2].signum() * 2.0).abs() < GEOMETRY);
+    assert!(plane.signed_distance(&p([5.0, -3.0, 2.0])).abs() < GEOMETRY);
     assert!(
         cga::Sphere::through(
             &p([0.0, 0.0, 2.0]),
@@ -552,11 +563,11 @@ fn circles_spheres_and_planes_through_points() {
     // Sphere ∩ plane is a circle with the expected radius.
     let cut =
         cga::Sphere::new(v3([0.0, 0.0, 0.0]), 2.0) ^ cga::Plane::new(v3([0.0, 0.0, 1.0]), -1.0);
-    common::assert_close!(cut.center().unwrap().position(), v3([0.0, 0.0, 1.0]), 1e-14);
-    assert!((cut.radius_squared() - 3.0).abs() < 1e-14);
+    common::assert_close!(cut.center().unwrap().position(), v3([0.0, 0.0, 1.0]), GEOMETRY);
+    assert!((cut.radius_squared() - 3.0).abs() < GEOMETRY);
     let a = cga::Plane::new(v3([1.0, 0.0, 0.0]), 0.0);
     let b = cga::Plane::new(v3([1.0, 1.0, 0.0]), 3.0);
-    assert!((a.angle(&b) - core::f64::consts::FRAC_PI_4).abs() < 1e-15);
+    assert!((a.angle(&b) - core::f64::consts::FRAC_PI_4).abs() < ulps(4.0));
 }
 
 /// Three spheres near `‖x‖ ≈ scale` through a known point pair, intersected in global
@@ -591,13 +602,14 @@ fn localization_keeps_precision_far_from_the_origin() {
         eprintln!("cga: three spheres at ‖x‖ ≈ {scale:e}: global {global:.1e}, local {local:.1e}");
         // Local errors stay at a few ulp of the coordinates themselves.
         assert!(
-            local <= 1e-14 * liebe_core::linalg::max_abs([1.0, scale]) * 16.0,
+            local <= GEOMETRY * liebe_core::linalg::max_abs([1.0, scale]),
             "local error {local:e} at {scale:e}"
         );
     }
     let (global, local) = far_from_origin(1e6);
     assert!(
-        global > 1e3 * liebe_core::linalg::max_abs([local, 1e-12]),
+        // Demand three orders of separation even if the local answer rounds exactly.
+        global > 1e3 * liebe_core::linalg::max_abs([local, ulps(1.0) * 1e6]),
         "global coordinates should lose precision: {global:e}"
     );
 }
@@ -609,14 +621,20 @@ fn f32_sphere_intersection_and_similarity_match_cartesian_geometry() {
     let c = cga::Sphere::new(Vec3::new(1.0_f32, 1.0, 0.0), 1.5);
     let [p, q] = (a ^ b ^ c).points().unwrap();
     let p = if p.position()[2] < q.position()[2] { p } else { q };
-    assert!((p.position() - Vec3::new(1.0, 0.875, -(3.0_f32 - 0.765_625).sqrt())).norm() < 1e-5);
+    // Coordinates up to three and one sandwich or quadratic root.
+    let tolerance = 24.0 * f32::EPSILON * 3.0;
+    assert!(
+        (p.position() - Vec3::new(1.0, 0.875, -(3.0_f32 - 0.765_625).sqrt())).norm() < tolerance
+    );
     let g = Sim3::new(
         So3::from_axis_angle(Vec3::new(0.0_f32, 0.0, 1.0), 0.5),
         Vec3::new(1.0, 2.0, 3.0),
         1.5,
     );
     let x = Vec3::new(0.3_f32, -0.2, 0.7);
-    assert!(((cga::Similarity::from(g) * cga::Point::new(x)).position() - g * x).norm() < 1e-5);
+    assert!(
+        ((cga::Similarity::from(g) * cga::Point::new(x)).position() - g * x).norm() < tolerance
+    );
 }
 
 #[test]

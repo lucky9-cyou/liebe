@@ -335,31 +335,31 @@ mod tests {
         }
     }
 
-    /// The ratio is well conditioned on both sides of the switch for nonzero `t`.
-    fn closed_sinc(t: f64) -> f64 {
-        t.sin() / t
-    }
-
     #[test]
     fn series_meet_closed_forms_at_the_switch() {
         for &t in &[f64::SMALL_EPS_LOW, f64::SMALL_EPS_HIGH] {
             for t in [t * (1.0 - 1e-9), t * (1.0 + 1e-9)] {
-                assert!((sinc(t) - closed_sinc(t)).abs() < 1e-15);
+                // Neither sin(t)/t nor its series cancels. Both round near one.
+                assert!((sinc(t) - t.sin() / t).abs() < 4.0 * f64::EPSILON);
             }
         }
         let t = f64::SMALL_EPS_HIGH;
+        // The closed numerators are ~t²/6 and ~t²/12 after scaling.
+        // Allow three rounding errors at the worse condition number.
+        let relative = 3.0 * f64::EPSILON * 12.0 / (t * t);
         let below = theta_minus_sin_over_cube(t * (1.0 - 1e-12));
         let above = theta_minus_sin_over_cube(t * (1.0 + 1e-12));
-        assert!((below - above).abs() / above < 1e-12);
+        assert!((below - above).abs() / above < relative);
         let below = jl_inv_gamma(t * (1.0 - 1e-12));
         let above = jl_inv_gamma(t * (1.0 + 1e-12));
-        assert!((below - above).abs() / above < 1e-12);
+        assert!((below - above).abs() / above < relative);
     }
 
     #[test]
     fn gamma_at_pi_is_inverse_pi_squared() {
         let pi = core::f64::consts::PI;
-        assert!((jl_inv_gamma(pi) - 1.0 / (pi * pi)).abs() < 1e-15);
+        // At π the numerator is one up to the rounding of cos(π/2).
+        assert!((jl_inv_gamma(pi) - 1.0 / (pi * pi)).abs() < 4.0 * f64::EPSILON / (pi * pi));
     }
 
     #[test]
@@ -367,7 +367,8 @@ mod tests {
         let t = f32::SMALL_EPS_HIGH;
         let below = theta_minus_sin_over_cube(t * (1.0 - 1e-6));
         let above = theta_minus_sin_over_cube(t * (1.0 + 1e-6));
-        assert!((below - above).abs() / above < 1e-5);
+        // The sine error is amplified by ~6/t². Include the small change in angle.
+        assert!((below - above).abs() / above < 2.0 * f32::EPSILON * 6.0 / (t * t));
     }
 
     #[test]
@@ -376,34 +377,44 @@ mod tests {
         let y = f64::SMALL_EPS_LOW * x;
         let below = atan2_over_y(y * (1.0 - 1e-9), x);
         let above = atan2_over_y(y * (1.0 + 1e-9), x);
-        assert!((below - above).abs() / above < 1e-12);
-        assert!((atan2_over_y(0.0, 2.0) - 0.5).abs() < 1e-16);
-        assert!((atan2_over_y(1.0, 0.0) - core::f64::consts::FRAC_PI_2).abs() < 1e-16);
-        // x < 0: the closed form, approaching π/y next to the antipode.
-        assert!((atan2_over_y(1.0, -1.0) - 0.75 * core::f64::consts::PI).abs() < 1e-15);
-        assert!((atan2_over_y(1e-300, -1.0) * 1e-300 - core::f64::consts::PI).abs() < 1e-15);
+        // The first correction is quadratic in y/x, so this step moves it by < ε.
+        assert!((below - above).abs() / above < 8.0 * f64::EPSILON);
+        assert_eq!(atan2_over_y(0.0, 2.0), 0.5);
+        assert_eq!(atan2_over_y(1.0, 0.0), core::f64::consts::FRAC_PI_2);
+        // For x < 0, allow one rounding per atan2, division and rescaling near π.
+        assert!(
+            (atan2_over_y(1.0, -1.0) - 0.75 * core::f64::consts::PI).abs() < 4.0 * f64::EPSILON
+        );
+        assert!(
+            (atan2_over_y(1e-300, -1.0) * 1e-300 - core::f64::consts::PI).abs()
+                < 4.0 * f64::EPSILON
+        );
         assert_eq!(atan2_over_y(0.0, -1.0), f64::INFINITY);
     }
 
     #[test]
     fn exp_m1_over_x_is_continuous() {
         let x = f64::SMALL_EPS_LOW;
+        // Four ulps at one cover the cubic series, exp_m1 and final division.
         for x in [x, -x] {
             let below = exp_m1_over_x(x * (1.0 - f64::EPSILON));
             let above = exp_m1_over_x(x * (1.0 + f64::EPSILON));
-            assert!((below - above).abs() < 1e-15);
+            assert!((below - above).abs() < 4.0 * f64::EPSILON);
         }
         assert_eq!(exp_m1_over_x(0.0), 1.0);
     }
 
     #[test]
     fn sim3_w_is_continuous_across_the_unit_circle() {
+        // The two-variable recurrence and closed form combine unit-scale
+        // exponentials and trigonometric terms over about thirty operations.
+        let tolerance = 32.0 * f64::EPSILON;
         for angle in [0.0, 0.3, 0.8, 1.2, 2.0, 2.6, 3.1, 3.6, 4.4, 5.5] {
             let (cos, sin) = (f64::cos(angle), f64::sin(angle));
             let at = |r: f64| sim3_w(r * cos, (r * sin).abs());
             let ((_, b0, c0), (_, b1, c1)) = (at(1.0 - f64::EPSILON), at(1.0 + f64::EPSILON));
-            assert!((b0 - b1).abs() < 1e-14, "B jumps by {:e} at angle {angle}", b0 - b1);
-            assert!((c0 - c1).abs() < 1e-14, "C jumps by {:e} at angle {angle}", c0 - c1);
+            assert!((b0 - b1).abs() < tolerance, "B jumps by {:e} at angle {angle}", b0 - b1);
+            assert!((c0 - c1).abs() < tolerance, "C jumps by {:e} at angle {angle}", c0 - c1);
         }
     }
 
@@ -411,9 +422,10 @@ mod tests {
     fn sim3_w_reduces_to_so3_at_zero_scale() {
         for theta in [0.0, 1e-9, 1e-4, 0.5, 0.999, 1.0, 2.0, core::f64::consts::PI] {
             let (a, b, c) = sim3_w(0.0, theta);
-            assert!((a - 1.0).abs() < 1e-16);
-            assert!((b - one_minus_cos_over_sq(theta)).abs() < 1e-15);
-            assert!((c - theta_minus_sin_over_cube(theta)).abs() < 1e-15);
+            // A is exact. B and C follow separate series below the unit circle.
+            assert_eq!(a, 1.0);
+            assert!((b - one_minus_cos_over_sq(theta)).abs() < 4.0 * f64::EPSILON);
+            assert!((c - theta_minus_sin_over_cube(theta)).abs() < 4.0 * f64::EPSILON);
         }
     }
 
@@ -424,8 +436,10 @@ mod tests {
             let b_ref = ((sigma - 1.0) * s + 1.0) / (sigma * sigma);
             let c_ref = (s * (0.5 * sigma * sigma - sigma + 1.0) - 1.0) / (sigma * sigma * sigma);
             let (_, b, c) = sim3_w(sigma, 0.0);
-            assert!((b - b_ref).abs() / b_ref < 1e-13, "B at σ = {sigma}");
-            assert!((c - c_ref).abs() / c_ref < 1e-12, "C at σ = {sigma}");
+            // At |σ| ≥ 0.5, cancellation amplifies the ≤ 8 rounded operations
+            // in the reference by at most 24 (B) and 160 (C) on these samples.
+            assert!((b - b_ref).abs() / b_ref < 8.0 * f64::EPSILON * 24.0, "B at σ = {sigma}");
+            assert!((c - c_ref).abs() / c_ref < 8.0 * f64::EPSILON * 160.0, "C at σ = {sigma}");
         }
         let (a, b, c) = sim3_w(0.0, 0.0);
         assert_eq!((a, b, c), (1.0, 0.5, 1.0 / 6.0));
@@ -506,12 +520,17 @@ mod tests {
         }
     }
 
+    // At θ = 1 the closed numerators are ≈0.081 and ≈0.016. Before cancellation
+    // their terms are of order one. The same conditioning applies in both precisions.
+    fn check_q_switch<S: Scalar>(below: S, above: S) {
+        let ((_, c3_lo, c4_lo), (_, c3_hi, c4_hi)) = (se3_q(below), se3_q(above));
+        assert!((c3_lo - c3_hi).abs() / c3_hi < S::lit(40.0) * S::EPSILON);
+        assert!((c4_lo - c4_hi).abs() / c4_hi < S::lit(384.0) * S::EPSILON);
+    }
+
     #[test]
     fn se3_q_is_continuous_at_the_unit_switch() {
-        let ((_, c3_lo, c4_lo), (_, c3_hi, c4_hi)) =
-            (se3_q(1.0 - f64::EPSILON), se3_q(1.0 + f64::EPSILON));
-        assert!((c3_lo - c3_hi).abs() / c3_hi < 1e-14);
-        assert!((c4_lo - c4_hi).abs() / c4_hi < 1e-13);
+        check_q_switch(1.0 - f64::EPSILON, 1.0 + f64::EPSILON);
         assert_eq!(se3_q(0.0), (1.0 / 6.0, 1.0 / 24.0, 1.0 / 120.0));
     }
 
@@ -536,29 +555,33 @@ mod tests {
         for theta in [1.5, 2.0, core::f64::consts::PI, 5.0] {
             let (sin, cos) = (f64::sin(theta), f64::cos(theta));
             let (c2, c3, c4) = se3_q(theta);
+            // Both forms share the trig inputs. Allow the final regrouping
+            // six roundings at the coefficient scale (|c₃|, |c₄| < 1/16).
+            let tolerance = 6.0 * f64::EPSILON / 16.0;
             assert_eq!(c2, theta_minus_sin_over_cube(theta));
-            assert!((c3 - (theta * theta + 2.0 * cos - 2.0) / (2.0 * theta.powi(4))).abs() < 1e-16);
+            assert!(
+                (c3 - (theta * theta + 2.0 * cos - 2.0) / (2.0 * theta.powi(4))).abs() < tolerance
+            );
             let c4_ref = (2.0 * theta - 3.0 * sin + theta * cos) / (2.0 * theta.powi(5));
-            assert!((c4 - c4_ref).abs() < 1e-16);
+            assert!((c4 - c4_ref).abs() < tolerance);
         }
     }
 
     #[test]
     fn f32_se3_q_is_continuous() {
-        let ((_, c3_lo, c4_lo), (_, c3_hi, c4_hi)) =
-            (se3_q(1.0f32 - f32::EPSILON), se3_q(1.0f32 + f32::EPSILON));
-        assert!((c3_lo - c3_hi).abs() / c3_hi < 1e-5);
-        assert!((c4_lo - c4_hi).abs() / c4_hi < 1e-4);
+        check_q_switch(1.0 - f32::EPSILON, 1.0 + f32::EPSILON);
     }
 
     #[test]
     fn f32_sim3_w_is_continuous() {
+        // The shorter f32 recurrence works on coefficients bounded by one.
+        let tolerance = 8.0 * f32::EPSILON;
         for angle in [0.0f32, 0.8, 2.0, 3.1, 4.4] {
             let (cos, sin) = (angle.cos(), angle.sin());
             let at = |r: f32| sim3_w(r * cos, (r * sin).abs());
             let ((_, b0, c0), (_, b1, c1)) = (at(1.0 - f32::EPSILON), at(1.0 + f32::EPSILON));
-            assert!((b0 - b1).abs() < 1e-6, "B jumps by {:e} at angle {angle}", b0 - b1);
-            assert!((c0 - c1).abs() < 1e-6, "C jumps by {:e} at angle {angle}", c0 - c1);
+            assert!((b0 - b1).abs() < tolerance, "B jumps by {:e} at angle {angle}", b0 - b1);
+            assert!((c0 - c1).abs() < tolerance, "C jumps by {:e} at angle {angle}", c0 - c1);
         }
     }
 }

@@ -74,7 +74,8 @@ impl<S: Scalar, const N: usize> Tangent for Vector<S, N> {
 /// assert_eq!(halfway(Vector::zeros(), delta), delta * 0.5);
 /// let base = So3::IDENTITY;
 /// let middle = halfway(base, base.boxplus(delta));
-/// assert!((middle.boxminus(&base) - delta * 0.5).norm() < 1e-15);
+/// // A few ulps at unit scale for the two short exp/log round trips.
+/// assert!((middle.boxminus(&base) - delta * 0.5).norm() < 4.0 * f64::EPSILON);
 /// ```
 pub trait Manifold: Copy + 'static {
     /// Scalar type.

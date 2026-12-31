@@ -45,8 +45,7 @@ fn any_quaternion() -> impl Strategy<Value = [f64; 4]> {
 /// `‖a − b‖∞ ≤ ulps · ε · scale`, where `scale` bounds the magnitude of the inputs:
 /// rounding is relative to them, not to a result that may have cancelled.
 fn assert_ulps(a: Vec3<f64>, b: Vec3<f64>, ulps: f64, scale: f64) {
-    let err = (a - b).max_abs();
-    assert!(err <= ulps * f64::EPSILON * scale, "‖a − b‖∞ = {err:e}\n  a = {a:?}\n  b = {b:?}");
+    common::assert_close!(a, b, ulps * f64::EPSILON * scale);
 }
 
 proptest! {
@@ -124,7 +123,8 @@ proptest! {
         points.rotate_each(&rotations);
         points.rotate_each(&rotations.inverse());
         for (i, &(_, p)) in pairs.iter().enumerate() {
-            common::assert_close!(points.get(i), p, 1e-13);
+            // Two quaternion rotations, each with two cross products.
+            assert_ulps(points.get(i), p, 32.0, p.max_abs());
         }
     }
 

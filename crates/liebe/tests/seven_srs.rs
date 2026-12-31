@@ -173,8 +173,14 @@ fn constructor_rejects_nonrevolute_and_misaligned_axes() {
         build(2, Screw::revolute(Vec3::unit(1), Vec3::zeros())),
         Err(StructureError::Parallel(1, 2))
     );
-    assert!(build(6, Screw::revolute(Vec3::unit(0), Vec3::zeros())).is_err());
-    assert!(build(0, Screw::revolute(z, Vec3::unit(0))).is_err());
+    assert_eq!(
+        build(6, Screw::revolute(Vec3::unit(0), Vec3::zeros())),
+        Err(StructureError::NotIntersecting(5, 6))
+    );
+    assert_eq!(
+        build(0, Screw::revolute(z, Vec3::unit(0))),
+        Err(StructureError::NotIntersecting(0, 1))
+    );
 }
 
 #[test]
