@@ -63,6 +63,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- An equality-only first solve checks closure directly at dead center. Four-bar tests cover the singular position and nearby configurations.
 - Closed-chain assembly accepts solver options and measures position closure in local mechanism units. Regressions span ten orders of magnitude in linkage scale.
 - Subnormal covariance tests cover indefinite priors, rank-two innovations and equal-noise updates whose exact gain is one half.
 - Position and foot-contact updates reject rank lost to roundoff, including cancellation after frame transport. Regressions verify unchanged state on rejection.

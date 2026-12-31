@@ -263,6 +263,8 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     ///
     /// The other entries of `q₀` select the local assembly branch. Apply
     /// [`Tree::forward`] to the returned coordinates for the link poses.
+    /// The default scaled closure tolerance is `64ε`. At a dead centre
+    /// passive angle errors can grow like the square root of the gap.
     /// To customize the tolerance or iteration budget, use [`Self::forward_with`].
     ///
     /// # Errors
@@ -272,7 +274,10 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         q0: &Vector<S, N>,
         driven: &[JointId],
     ) -> Result<Vector<S, N>, ClosureError> {
-        self.forward_with(q0, driven, &mut AugmentedLagrangian::default())
+        // At a toggle, even a few ulps of closure error cost √ε in angle.
+        let mut solver = AugmentedLagrangian::default();
+        solver.options.constraint_tolerance = S::lit(64.0) * S::EPSILON;
+        self.forward_with(q0, driven, &mut solver)
     }
 
     /// [`Self::forward`] with a caller-supplied solver and its reusable workspace.

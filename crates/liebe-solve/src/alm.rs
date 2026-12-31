@@ -115,6 +115,11 @@ impl<S> AlmSummary<S> {
 /// adds only the constant `‖λ‖²/(2μ)` to the augmented Lagrangian. The shift
 /// leaves the constraint Jacobians and the sparse block pattern unchanged.
 ///
+/// With only hard equalities, the first inner solve minimizes the norm of
+/// their unshifted residuals. It checks feasibility directly before using
+/// step or gradient tolerances, since near a singularity the gradient can
+/// be tiny while the residuals are still significant.
+///
 /// A small violation measures feasibility. Accuracy along the feasible set also
 /// depends on the inner solve. For shallow objectives the default LM budget may
 /// give [`AlmTermination::InnerFailure`]. Increase `inner.options.max_iterations`
@@ -173,12 +178,17 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
         let mut mu = o.initial_penalty;
         let mut previous = violation(problem, &mut c);
         let mut iterations = 0;
+        // Only the first pure feasibility solve has residuals exactly c(x).
+        let pure =
+            problem.constraint_dim() > 0 && problem.constraint_dim() == problem.residual_dim();
+        let mut feasibility = pure.then_some(o.constraint_tolerance);
         // Keep evidence of accepted steps across multiplier updates. The next
         // subproblem can start at round-off accuracy before taking its own step.
         let mut made_progress = false;
         loop {
             iterations += 1;
-            let inner = self.inner.solve_augmented(problem, &lambda, mu, made_progress);
+            let inner =
+                self.inner.solve_augmented(problem, &lambda, mu, made_progress, feasibility.take());
             made_progress |= inner.successful_steps > 0;
             let violation = violation(problem, &mut c);
             let termination =

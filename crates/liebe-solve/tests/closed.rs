@@ -393,3 +393,29 @@ fn a_scaled_rod_recovers_a_large_finite_normal_acceleration() {
         dynamics.forward_dynamics(&Vector::zeros(), &Vector([0.0, 1.0]), &Vector::zeros()).unwrap();
     assert_eq!(response.acceleration, Vector([1.0 / length, 0.0]));
 }
+
+#[test]
+fn a_four_bar_still_assembles_at_a_dead_centre() {
+    let (linkage, [crank, _, _]) = four_bar();
+    for offset in [1e-4, 1e-5, 0.0] {
+        let t = core::f64::consts::FRAC_PI_2 - offset;
+        let q = linkage.forward(&Vector([t, -t + 0.05, t + 0.05]), &[crank]).unwrap();
+        assert_eq!(q[0], t);
+        // Singular values vanish linearly. At the toggle the remaining
+        // normal displacement is quadratic in the passive angle errors.
+        let tol = 64.0 * f64::EPSILON;
+        assert!((q - DRIVE * t).norm() < 4.0 * tol / (offset + tol.sqrt()), "{offset}: {q:?}");
+        assert!(linkage.projector(&q).is_ok());
+    }
+}
+
+#[test]
+fn a_small_gradient_does_not_hide_a_dead_centre_gap_in_constrained_ik() {
+    let (linkage, [crank, _, _]) = four_bar();
+    let t = core::f64::consts::FRAC_PI_2 - 1e-5;
+    let mut solver = AugmentedLagrangian::default();
+    let solution =
+        linkage.ik().limit(crank, t, t).solve_constrained(&[t, -t + 0.05, t + 0.05], &mut solver);
+    assert!(solution.summary.converged(), "{:?}", solution.summary);
+    assert!(solution.summary.violation <= solver.options.constraint_tolerance);
+}

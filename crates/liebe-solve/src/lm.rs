@@ -56,8 +56,8 @@ pub enum LmTermination {
     GradientTolerance,
     /// An accepted step is below the step tolerance.
     StepTolerance,
-    /// The relative cost decrease is below the cost tolerance, or the
-    /// residuals of an equality-only problem are exactly zero.
+    /// The relative cost decrease is below the cost tolerance, or an
+    /// equality-only problem has met its residual tolerance.
     CostTolerance,
     /// The iteration limit was reached.
     MaxIterations,
@@ -159,7 +159,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     /// If the problem has hard constraints. Use [`crate::AugmentedLagrangian`] for those.
     pub fn solve(&mut self, problem: &mut Problem<S>) -> LmSummary<S> {
         assert_eq!(problem.constraint_dim(), 0, "equality constraints require AugmentedLagrangian");
-        self.solve_augmented(problem, &[], S::ONE, false)
+        self.solve_augmented(problem, &[], S::ONE, false, None)
     }
 
     pub(crate) fn solve_augmented(
@@ -168,6 +168,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         multipliers: &[S],
         mu: S,
         mut made_progress: bool,
+        feasibility: Option<S>,
     ) -> LmSummary<S> {
         let o = self.options;
         let layout = problem.layout();
@@ -183,16 +184,10 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let mut trial = problem.values.clone();
 
         let mut cost = problem.evaluate(&problem.values, &mut residuals, multipliers, mu);
-        // An exact feasible start already minimizes an equality-only problem.
         // For a tiny rod and a sliding joint, J ∝ 1/ℓ can be representable
-        // while JᵀJ is not. No normal equations are needed here.
-        if problem.constraint_dim() > 0
-            && problem.constraint_dim() == residuals.len()
-            && multipliers.iter().all(|&x| x == S::ZERO)
-            && residuals.iter().all(|&x| x == S::ZERO)
-            && o.initial_lambda.is_finite()
-            && cost.is_finite()
-        {
+        // while JᵀJ is not. A feasible start needs no normal equations.
+        let feasible = |c: &[S]| feasibility.is_some_and(|tol| max_abs(c.iter().copied()) <= tol);
+        if feasible(&residuals) && o.initial_lambda.is_finite() && cost.is_finite() {
             return LmSummary {
                 initial_cost: cost,
                 final_cost: cost,
@@ -230,7 +225,10 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 };
                 *d = lambda * scale;
             }
-            if gradient <= o.gradient_tolerance {
+            // Near a toggle, c = O(δ²) but Jᵀc = O(δ³). A small nonzero
+            // gradient can leave enough gap to trigger a multiplier update.
+            let tolerance = if feasibility.is_some() { S::ZERO } else { o.gradient_tolerance };
+            if gradient <= tolerance {
                 break LmTermination::GradientTolerance;
             }
             if iterations == o.max_iterations {
@@ -268,10 +266,10 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 nu = S::TWO;
                 // Only an accepted step can show convergence: after rejections λ alone
                 // shrinks δ, so a tiny rejected step says nothing about the minimum.
-                if norm(&delta) <= o.step_tolerance {
+                if feasibility.is_none() && norm(&delta) <= o.step_tolerance {
                     break LmTermination::StepTolerance;
                 }
-                if decrease <= o.cost_tolerance * (cost + decrease) {
+                if feasible(&residuals) || decrease <= o.cost_tolerance * (cost + decrease) {
                     break LmTermination::CostTolerance;
                 }
                 problem.linearize(
