@@ -5,6 +5,9 @@
 //! - [`Chain`]: a serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M`, sized at compile time;
 //!   pose, space and body Jacobians in one sweep, and damped least-squares IK.
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
+//! - [`proximity`]: signed distances between posed shapes, with gradients, through the
+//!   [`DistanceQuery`](proximity::DistanceQuery) hook that external collision libraries
+//!   can implement.
 //! - [`analytic`]: closed-form IK from Paden–Kahan / IK-Geo subproblems, with up to eight
 //!   solutions for UR-type and spherical-wrist arms.
 //!
@@ -37,6 +40,7 @@ pub mod analytic;
 mod chain;
 mod dense;
 mod ik;
+pub mod proximity;
 mod screw;
 mod tree;
 
