@@ -1,50 +1,12 @@
 //! Shared test helpers. Include with `mod common;` from an integration test.
-#![allow(dead_code, unused_imports, unused_macros)]
+#![allow(dead_code, unused_imports)]
 
-use liebe_core::{Matrix, Scalar, Vec3, Vector};
+pub use liebe_core::assert_close;
+pub use liebe_core::numeric::Distance;
+use liebe_core::{Scalar, Vec3, Vector};
 use proptest::prelude::*;
 
 pub mod oracle;
-
-/// Asserts `‖a − b‖∞ ≤ tol` for scalars, [`Vector`]s or [`Matrix`]es.
-macro_rules! assert_close {
-    ($a:expr, $b:expr, $tol:expr $(,)?) => {{
-        let (a, b, tol) = ($a, $b, $tol);
-        let err = $crate::common::Distance::distance(&a, &b);
-        assert!(err <= tol, "‖a − b‖∞ = {err:e} > {tol:e}\n  a = {a:?}\n  b = {b:?}");
-    }};
-}
-pub(crate) use assert_close;
-
-/// Max-norm distance between two values of the same shape.
-pub trait Distance {
-    /// `‖self − other‖∞`.
-    fn distance(&self, other: &Self) -> f64;
-}
-
-impl Distance for f64 {
-    fn distance(&self, other: &Self) -> f64 {
-        (self - other).abs()
-    }
-}
-
-impl Distance for f32 {
-    fn distance(&self, other: &Self) -> f64 {
-        f64::from((self - other).abs())
-    }
-}
-
-impl<S: Scalar, const N: usize> Distance for Vector<S, N> {
-    fn distance(&self, other: &Self) -> f64 {
-        (*self - *other).max_abs().to_f64()
-    }
-}
-
-impl<S: Scalar, const R: usize, const C: usize> Distance for Matrix<S, R, C> {
-    fn distance(&self, other: &Self) -> f64 {
-        (*self - *other).max_abs().to_f64()
-    }
-}
 
 /// A vector with entries in `[-r, r]`.
 pub fn any_vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N>> {

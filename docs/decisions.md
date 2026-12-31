@@ -524,7 +524,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 4. **分支要有数学依据。** 可去奇点由 `series` 处理。新增系数需在切换点两侧检查连续性、在 `proofs/LiebeProofs/Diff/Series.lean` 核对有理系数，并生成 oracle 用例。NaN 必须传播或显式报错，避免被极值函数吞掉。
 5. **控制复杂度。** 注释解释选择理由，长推导放在文档和证明中。宏仅消除机械重复。避免无依据的 `clone`、`unwrap`、类型转换和无调用者的配置。
 6. **先验证再优化。** 热路径优先定长数组、透明封装和可复用缓冲区，减少分支、分配和 panic。先用 Criterion 确认热点，再按相同配置对照改动前后的结果。
-7. **测试描述性质。** 生成策略用名词，测试名说明性质。雅可比用 `liebe_core::numeric::central_difference` 或 `liebe_solve::check::max_jacobian_error` 核对。修复前先复现反例，保留具名回归测试。不得通过放宽容差、删除、忽略测试或压制告警使检查通过。
+7. **测试描述性质。** 生成策略用名词，测试名说明性质。近似相等用 `liebe_core::assert_close!(a, b, tol)`，由 `numeric::Distance` 比较最大绝对分量。若性质要求二范数，直接将误差范数与零比较。容差按 `k·ε·scale` 给出，注明运算、尺度与误差放大的来源。雅可比用 `liebe_core::numeric::central_difference` 或 `liebe_solve::check::max_jacobian_error` 核对。修复前先复现反例，保留具名回归测试。不得通过放宽容差、删除、忽略测试或压制告警使检查通过。
 
 ## 提交规范
 

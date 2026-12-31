@@ -1,7 +1,7 @@
 //! Independent KKT enumeration and degeneracies of the velocity QP.
 
 use liebe::kinematics::differential::qp::{Equalities, Halfspace, QpError, solve, solve_from};
-use liebe::{Mat3, Matrix, Vec3, Vector};
+use liebe::{Mat3, Matrix, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
 /// Solve the full saddle system for one candidate face, by pivoted Gaussian elimination.
@@ -514,7 +514,7 @@ fn a_dependent_row_cannot_block_motion_along_a_face() {
     let upper = Vector([1.0; 3]);
     let solution = solve(&Matrix::identity(), &g, &-upper, &upper, &rows, &[]).unwrap();
     // Three Givens rotations and the final projection onto the box.
-    assert!((solution.x() - Vector([1.0, -1.0, 1.0])).norm() <= 16.0 * f64::EPSILON);
+    assert_close!((solution.x() - Vector([1.0, -1.0, 1.0])).norm(), 0.0, 16.0 * f64::EPSILON);
     assert_eq!(solution.active_count(), 4);
 }
 
