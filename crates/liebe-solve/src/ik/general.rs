@@ -72,8 +72,9 @@ const TARGET: usize = 36;
 ///
 /// Construction tracks 48 paths once; every [`solve`](Self::solve) then tracks the regular
 /// ones to the target, on all cores (about 15 ms per query on a many-core machine). Paths
-/// that fail or collide are re-tracked along bent routes, so the 16 genuine solutions
-/// survive; a few spurious starts may degenerate on special arms. Arms with a closed-form
+/// that fail or collide are re-tracked along bent routes. Construction also retries any
+/// singular or divergent endpoint, since only a regular start supports continuation.
+/// Special geometry can reduce the number of isolated starts. Arms with a closed-form
 /// solver are far faster through
 /// [`SphericalWrist`](liebe::kinematics::analytic::SphericalWrist) or
 /// [`ThreeParallel`](liebe::kinematics::analytic::ThreeParallel).
@@ -138,14 +139,13 @@ impl<S: Scalar> General6R<S> {
         set(&mut start, HOME_AXIS, p0);
         set(&mut start, HOME_AXIS + 3, z0);
 
-        // Construction runs once, so it can afford more routes than a query.
-        let ends = track(
+        let (start, ends) = track(
             &tracker,
             &system,
             universal,
             start,
             &SOLUTIONS.map(|x| x.map(complex)),
-            &[0.3, -0.3, 0.7, -0.7, 1.1, -1.1],
+            Destination::Generic,
         );
         let mut starts: Vec<[Complex<S>; UNKNOWNS]> = Vec::with_capacity(ends.len());
         for end in ends {
@@ -158,8 +158,10 @@ impl<S: Scalar> General6R<S> {
         (!starts.is_empty()).then_some(Self { chain: *chain, system, start, starts, tracker })
     }
 
-    /// The number of paths each [`solve`](Self::solve) tracks: 48 for a generic arm, at least
-    /// the 16 genuine ones always.
+    /// The number of distinct regular starts retained for each [`solve`](Self::solve).
+    ///
+    /// A generic arm has 48, of which 16 solve the unprojected placement equations.
+    /// A lower count can reflect special geometry or a numerically unresolved path.
     pub const fn paths(&self) -> usize {
         self.starts.len()
     }
@@ -176,8 +178,9 @@ impl<S: Scalar> General6R<S> {
         }
 
         let mut solutions = Solutions::new(Fit::Exact);
-        let routes = [0.3, -0.3, 0.7];
-        for end in track(&self.tracker, &self.system, self.start, goal, &self.starts, &routes) {
+        let (_, ends) =
+            track(&self.tracker, &self.system, self.start, goal, &self.starts, Destination::Pose);
+        for end in ends {
             let Some(q) = end.solution().and_then(|y| self.joints(y, &x, z0)) else { continue };
             let fresh = solutions.iter().all(|s| max_angle_gap(&s, &q) > S::EPSILON.sqrt());
             if fresh && solutions.len() < 16 && self.reproduces(&q, target) {
@@ -219,54 +222,85 @@ impl<S: Scalar> General6R<S> {
     }
 }
 
+/// Only regular endpoints at the generic complex target can start the next homotopy.
+/// At a real pose a singular endpoint can itself be a valid solution.
+#[derive(Clone, Copy)]
+enum Destination {
+    Generic,
+    Pose,
+}
+
+impl Destination {
+    /// Construction runs once, so it can afford more bend angles than a query.
+    const fn routes(self) -> &'static [f64] {
+        match self {
+            Self::Generic => &[0.3, -0.3, 0.7, -0.7, 1.1, -1.1],
+            Self::Pose => &[0.3, -0.3, 0.7],
+        }
+    }
+}
+
 /// Tracks every start from parameters `from` to `to`; if any path is suspect, tracks them all
 /// again, with a quarter of the step, along routes bent by `γ` (see [`ParameterPath`]):
 ///
-/// - a failed path passed too close to the discriminant;
+/// - a failed path may have passed too close to the discriminant,
+/// - a singular or divergent generic start would be discarded,
 /// - two regular endpoints that coincide mean one path jumped onto the other — regular
 ///   solutions are distinct.
 ///
 /// Every route matches starts to endpoints one to one, but different routes may match them
 /// differently, so a retry re-tracks the whole set along one route rather than patching
-/// single paths from several. `routes` are the bend angles `arg γ` to try; the first clean
-/// route wins, else the one with fewest suspects.
+/// single paths from several. The first clean route wins, else the one with fewest suspects.
+/// Return the selected destination together with its endpoints.
 fn track<S: Scalar>(
     tracker: &Tracker<S>,
     system: &Placement<S>,
     from: [Complex<S>; PARAMETERS_LEN],
     to: [Complex<S>; PARAMETERS_LEN],
     starts: &[[Complex<S>; UNKNOWNS]],
-    routes: &[f64],
-) -> Vec<Endpoint<S, UNKNOWNS>> {
+    destination: Destination,
+) -> ([Complex<S>; PARAMETERS_LEN], Vec<Endpoint<S, UNKNOWNS>>) {
+    let mut selected = to;
     let mut best = tracker.track_all(&ParameterPath::new(system, from, to), starts);
-    let mut worst = suspects(&best);
+    let mut worst = suspects(&best, destination);
     let careful = Tracker::new(TrackerOptions {
         max_step: tracker.options.max_step * S::lit(0.25),
         ..tracker.options
     });
-    for &angle in routes {
+    for &angle in destination.routes() {
         if worst == 0 {
             break;
         }
-        let route =
-            ParameterPath::with_gamma(system, from, to, Complex::polar(S::ONE, S::lit(angle)));
+        let gamma = Complex::polar(S::ONE, S::lit(angle));
+        let mut goal = to;
+        if matches!(destination, Destination::Generic) {
+            // Bending the path alone cannot improve a poorly conditioned endpoint.
+            // Rotate P* and the scalar part of g by γ while keeping the arm fixed.
+            for z in &mut goal[TARGET..TARGET + 4] {
+                *z = *z * gamma;
+            }
+        }
+        let route = ParameterPath::with_gamma(system, from, goal, gamma);
         let ends = careful.track_all(&route, starts);
-        let count = suspects(&ends);
+        let count = suspects(&ends, destination);
         if count < worst {
-            (best, worst) = (ends, count);
+            (selected, best, worst) = (goal, ends, count);
         }
     }
-    best
+    (selected, best)
 }
 
-/// The number of failed paths and of regular endpoints shared by more than one path.
-fn suspects<S: Scalar>(ends: &[Endpoint<S, UNKNOWNS>]) -> usize {
+/// The number of paths lost to unusable endpoints or collisions.
+fn suspects<S: Scalar>(ends: &[Endpoint<S, UNKNOWNS>], destination: Destination) -> usize {
     (0..ends.len())
         .filter(|&i| match &ends[i] {
             Endpoint::Failed => true,
-            Endpoint::Regular(x) => (0..ends.len())
-                .any(|j| j != i && matches!(&ends[j], Endpoint::Regular(y) if same(x, y))),
-            Endpoint::Singular { .. } | Endpoint::AtInfinity => false,
+            Endpoint::Regular(x) => {
+                ends[..i].iter().any(|end| matches!(end, Endpoint::Regular(y) if same(x, y)))
+            }
+            Endpoint::Singular { .. } | Endpoint::AtInfinity => {
+                matches!(destination, Destination::Generic)
+            }
         })
         .count()
 }

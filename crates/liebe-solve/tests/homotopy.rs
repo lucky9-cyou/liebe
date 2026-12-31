@@ -240,6 +240,24 @@ fn general_arms_yield_every_generating_configuration() {
 }
 
 #[test]
+fn a_singular_start_on_the_straight_route_is_recovered() {
+    // One genuine path reaches a winding-one endpoint that fails complex Newton polishing.
+    let mut samples = Samples(0x3e51_01c6_f0b6_965b);
+    let screws = core::array::from_fn(|i| {
+        let along = v3(0.3 * i as f64, 0.0, 0.0);
+        Screw::revolute(samples.vector(1.0), along + samples.vector(1.0) * 0.4)
+    });
+    let arm = Chain::new(screws, Se3::IDENTITY);
+    let ik = General6R::new(&arm).expect("six skew axes");
+    let q = Vector([0.5, 2.4, -2.9, -2.8, -2.5, 2.3]);
+    let solutions = ik.solve(&arm.forward(&q));
+    // At this pose the branches are well separated. The √ε check spans roundoff of the
+    // complex correction and conversion to six real angles.
+    assert!(solutions.iter().any(|s| angle_gap(&s, &q) < f64::EPSILON.sqrt()));
+    assert_eq!(ik.paths(), 48);
+}
+
+#[test]
 fn closed_form_solutions_are_among_the_general_ones() {
     let mut samples = Samples(0x636c_6f73_6564);
     for (arm, analytic) in [
