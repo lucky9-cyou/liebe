@@ -665,6 +665,31 @@ fn nan_limits_preserve_the_previous_interval() {
 }
 
 #[test]
+fn coincident_infinite_limits_preserve_the_previous_interval() {
+    let mut tree = mixed().to_tree();
+    let joint = mixed().end_effector();
+    tree.set_limits(joint, -1.0, 1.0).unwrap();
+    for bound in [f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(tree.set_limits(joint, bound, bound), Err(TreeError::InvalidLimits(joint)));
+        assert_eq!(tree.limits(joint), (-1.0, 1.0));
+    }
+}
+
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn a_chain_rejects_coincident_positive_infinite_limits() {
+    let stop = Vector([0.0, 0.0, f64::INFINITY, 0.0]);
+    let _ = mixed().with_limits(stop, stop);
+}
+
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn a_chain_rejects_coincident_negative_infinite_limits() {
+    let stop = Vector([0.0, f64::NEG_INFINITY, 0.0, 0.0]);
+    let _ = mixed().with_limits(stop, stop);
+}
+
+#[test]
 fn kinematics_visits_each_ancestor_once_from_link_to_root() {
     let mut tree = Tree::new();
     let slide = Screw::prismatic(Vec3::unit(2));

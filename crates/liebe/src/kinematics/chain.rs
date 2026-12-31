@@ -5,6 +5,7 @@ use liebe_core::{LieGroup, Matrix, Scalar, Se3, Vector};
 use crate::kinematics::dense::determinant;
 use crate::kinematics::screw::{Screw, transport};
 use crate::kinematics::tree::{JointId, Tree};
+use crate::kinematics::valid_joint_limits;
 
 /// A serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M` with space-frame screws and home pose `M`.
 ///
@@ -60,14 +61,13 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         Self { screws, home, lower: Vector([-S::INFINITY; N]), upper: Vector([S::INFINITY; N]) }
     }
 
-    /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK. An infinite bound
-    /// means no limit on that side.
+    /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK.
+    /// Use `−∞` for no lower limit and `+∞` for no upper limit.
     ///
     /// # Panics
-    /// If some `lower[i] > upper[i]` or a bound is NaN: limits are validated where they enter
-    /// the library, so every solver downstream can rely on them.
+    /// If any joint's bounds admit no finite coordinate (see [`valid_joint_limits`]).
     pub fn with_limits(self, lower: Vector<S, N>, upper: Vector<S, N>) -> Self {
-        assert!((0..N).all(|i| lower[i] <= upper[i]), "empty or NaN joint range");
+        assert!((0..N).all(|i| valid_joint_limits(lower[i], upper[i])), "empty or NaN joint range");
         Self { lower, upper, ..self }
     }
 

@@ -6,6 +6,7 @@ use core::fmt;
 use liebe_core::{LieGroup, Scalar, Se3, Vector};
 
 use super::screw::{Screw, transport};
+use super::valid_joint_limits;
 
 /// Index of a joint in a [`Tree`] and of the link it moves.
 ///
@@ -30,7 +31,7 @@ pub enum TreeError {
     UnknownParent(JointId),
     /// The joint to update is outside this tree.
     UnknownJoint(JointId),
-    /// The lower limit exceeds the upper limit or a bound is NaN.
+    /// No finite joint coordinate satisfies the bounds.
     InvalidLimits(JointId),
 }
 
@@ -199,14 +200,15 @@ impl<S: Scalar> Tree<S> {
         (0..self.len()).map(JointId)
     }
 
-    /// Limits `lower ≤ q ≤ upper` on `joint`. An infinite bound means none on that side.
+    /// Limits `lower ≤ q ≤ upper` on `joint`. Use `−∞` for no lower limit and `+∞` for no upper limit.
     ///
     /// # Errors
     /// [`TreeError::UnknownJoint`] for an out-of-range index or [`TreeError::InvalidLimits`]
-    /// for `lower > upper` or a NaN bound. The tree is unchanged on error.
+    /// if the bounds admit no finite coordinate (see [`valid_joint_limits`]).
+    /// The tree is unchanged on error.
     pub fn set_limits(&mut self, joint: JointId, lower: S, upper: S) -> Result<(), TreeError> {
         let entry = self.joints.get_mut(joint.index()).ok_or(TreeError::UnknownJoint(joint))?;
-        if lower <= upper {
+        if valid_joint_limits(lower, upper) {
             (entry.lower, entry.upper) = (lower, upper);
             Ok(())
         } else {

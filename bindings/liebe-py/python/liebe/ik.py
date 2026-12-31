@@ -246,7 +246,7 @@ class IkProblem:
 
     Each builder method returns an independent problem. Solve from a single
     joint vector of shape ``(n,)`` or from ``(k, n)`` starts. Joint limits use
-    reflecting coordinates and equal bounds pin a joint.
+    reflecting coordinates and equal finite bounds pin a joint.
     """
 
     def __init__(self, model: Chain | Tree) -> None:
@@ -261,7 +261,10 @@ class IkProblem:
         return problem
 
     def limit(self, joint: int, lower: float, upper: float) -> IkProblem:
-        """Override one joint interval, with ±infinity for unbounded ends."""
+        """Override a joint interval. It must contain a finite coordinate.
+
+        Use ``-np.inf`` for no lower limit and ``np.inf`` for no upper limit.
+        """
         i = _index(joint, len(self._native))
         return self._from_native(self._native.limit(
             i, _scalar(lower, "lower"), _scalar(upper, "upper"),

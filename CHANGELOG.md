@@ -119,6 +119,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `valid_joint_limits` now rejects `[+∞,+∞]` and `[−∞,−∞]` consistently. Regression tests cover one-sided bounds, fixed joints and failed updates.
 - `SplitSegment::weighted_position([S; 4])` → `position`, `linear_velocity`, `linear_acceleration` with `&Weights`, or `weighted_position(Vector<S, 4>)` for arbitrary coefficients. Derivative weights expand on demand. Static paths stay still in IMU fitting.
 - CGA joins and meets share the compensated PGA line construction. Regress cancellation in both coordinate conventions.
 - Build line coordinates from compensated minors in Rust and Python so nearly collinear points and directions survive validation. Clarify Study normalization.

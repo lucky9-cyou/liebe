@@ -23,6 +23,7 @@
 //! its failures are genuine constrained minima on the boundary. The price is a kink at each
 //! limit, where an iterate that overshoots is mirrored back and the step rejected or damped.
 
+use liebe::kinematics::valid_joint_limits;
 use liebe::{Manifold, Scalar, Vector};
 
 /// The chart of one joint.
@@ -72,9 +73,12 @@ impl<S: Scalar> Manifold for Coordinate<S> {
 }
 
 impl<S: Scalar> Chart<S> {
-    /// The chart for `lower ≤ q ≤ upper`; infinite bounds mean no limit.
+    /// The chart for `lower ≤ q ≤ upper`.
+    ///
+    /// # Panics
+    /// If the bounds admit no finite coordinate.
     pub(crate) fn new(lower: S, upper: S) -> Self {
-        debug_assert!(lower <= upper, "empty joint range");
+        assert!(valid_joint_limits(lower, upper), "empty or NaN joint range");
         match (lower.is_finite(), upper.is_finite()) {
             (true, true) if lower == upper => Self::Fixed(lower),
             (true, true) => Self::Interval { lower, upper },

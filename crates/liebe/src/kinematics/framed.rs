@@ -82,7 +82,7 @@ impl<Base: Frame, Tip: Frame, S: Scalar, const N: usize> FramedChain<Base, Tip, 
     /// The same chain with joint limits `lower ≤ q ≤ upper`.
     ///
     /// # Panics
-    /// If a lower bound exceeds its upper bound or a bound is NaN.
+    /// If any joint's bounds admit no finite coordinate (see [`Chain::with_limits`]).
     #[inline]
     pub fn with_limits(self, lower: Vector<S, N>, upper: Vector<S, N>) -> Self {
         self.chain.with_limits(lower, upper).in_frames()

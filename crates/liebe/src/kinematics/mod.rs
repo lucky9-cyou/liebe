@@ -56,5 +56,23 @@ mod tree;
 pub use chain::{Chain, Kinematics};
 pub use framed::{FramedChain, FramedKinematics};
 pub use ik::{IkOptions, IkReport};
+use liebe_core::Scalar;
 pub use screw::Screw;
 pub use tree::{JointId, LinkKinematics, Tree, TreeError};
+
+/// Whether `lower ≤ q ≤ upper` admits at least one finite joint coordinate `q`.
+///
+/// Use `−∞` for no lower limit and `+∞` for no upper limit. Equal finite
+/// bounds fix the joint. Reversed bounds, NaNs and equal infinities are invalid.
+///
+/// ```
+/// use liebe::kinematics::valid_joint_limits;
+///
+/// assert!(valid_joint_limits(0.0, f32::INFINITY));
+/// assert!(valid_joint_limits(0.5, 0.5));
+/// assert!(!valid_joint_limits(f32::INFINITY, f32::INFINITY));
+/// ```
+#[inline]
+pub fn valid_joint_limits<S: Scalar>(lower: S, upper: S) -> bool {
+    lower <= upper && lower < S::INFINITY && upper > -S::INFINITY
+}

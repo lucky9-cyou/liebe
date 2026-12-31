@@ -385,6 +385,7 @@ def problem():
     lambda p: p.limit(0, 1, 0),
     lambda p: p.limit(0, np.nan, 0),
     lambda p: p.limit(0, np.inf, np.inf),
+    lambda p: p.limit(0, -np.inf, -np.inf),
     lambda p: p.prior([1, 2], 1),
     lambda p: p.prior([np.nan], 1),
     lambda p: p.prior([1], -1),

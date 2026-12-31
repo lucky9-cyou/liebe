@@ -97,13 +97,13 @@ impl<S: Scalar> IkProblem<S> {
         Self::from(Arc::new(tree.clone()))
     }
 
-    /// Limits `lower ≤ q ≤ upper` on one joint; an infinite bound means none.
+    /// Limits `lower ≤ q ≤ upper` on one joint. Use `−∞` for no lower limit and `+∞` for no upper limit.
     ///
     /// # Panics
-    /// If the index is outside this tree, `lower > upper`, or a bound is NaN.
+    /// If the index is outside this tree or the bounds admit no finite coordinate
+    /// (see [`liebe::kinematics::valid_joint_limits`]).
     #[must_use]
     pub fn limit(mut self, joint: JointId, lower: S, upper: S) -> Self {
-        assert!(lower <= upper, "empty or NaN joint range");
         self.charts[joint.index()] = Chart::new(lower, upper);
         self
     }

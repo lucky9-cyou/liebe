@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::dynamics::multibody::{Multibody, SpatialInertia};
-use crate::kinematics::{JointId, Screw, Tree};
+use crate::kinematics::{JointId, Screw, Tree, valid_joint_limits};
 use crate::{Scalar, Se3, Vec3};
 
 #[cfg(feature = "mjcf")]
@@ -246,7 +246,7 @@ impl<S: Scalar> RobotModel<S> {
             return Err(ModelError::new(format!("offset of link '{name}' overflows")));
         }
         let frame = if let Some(joint) = joint {
-            if joint.lower > joint.upper || joint.lower.is_nan() || joint.upper.is_nan() {
+            if !valid_joint_limits(joint.lower, joint.upper) {
                 return Err(ModelError::new(format!("invalid limits for joint '{}'", joint.name)));
             }
             let id = self

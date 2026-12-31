@@ -161,7 +161,11 @@ class Tree:
         return self._native.add(i, screw._native, _vector(home, 7, "home"))
 
     def set_limits(self, joint: int, lower: float, upper: float) -> None:
-        """Set a closed joint interval, using ±infinity for open ends."""
+        """Set a joint interval containing at least one finite coordinate.
+
+        Use ``-np.inf`` for no lower limit and ``np.inf`` for no upper limit.
+        On ``ValueError`` the previous interval remains in effect.
+        """
         self._native.set_limits(
             _index(joint, len(self)), _scalar(lower, "lower"), _scalar(upper, "upper")
         )
@@ -259,7 +263,11 @@ class Chain:
         return tree
 
     def with_limits(self, lower: ArrayLike, upper: ArrayLike) -> Chain:
-        """An independent chain with one closed interval per joint."""
+        """An independent chain with one closed interval per joint.
+
+        Each interval must contain a finite coordinate. Equal finite bounds
+        fix the joint. Use ``-np.inf`` and ``np.inf`` for unbounded ends.
+        """
         lo = float64_array(lower, "lower", (len(self),))
         hi = float64_array(upper, "upper", (len(self),))
         chain = Chain.__new__(Chain)

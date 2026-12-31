@@ -1,7 +1,7 @@
 //! Python models for space-frame screw kinematics.
 
 use liebe::kinematics::analytic::{self, Fit, SevenSrs, Solutions, SphericalWrist, ThreeParallel};
-use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
+use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree, valid_joint_limits};
 use liebe::{Se3, Vec3, Vector};
 use numpy::ndarray::Array2;
 use numpy::{
@@ -258,7 +258,7 @@ pub(crate) fn coordinates<'a>(q: &'a PyReadonlyArray1<'_, f64>, len: usize) -> P
 /// # Errors
 /// Reject empty intervals and bounds that exclude all finite coordinates.
 pub(crate) fn validate_limits(lower: f64, upper: f64) -> PyResult<()> {
-    if lower <= upper && lower < f64::INFINITY && upper > f64::NEG_INFINITY {
+    if valid_joint_limits(lower, upper) {
         Ok(())
     } else {
         Err(PyValueError::new_err("joint limits must contain a finite value"))

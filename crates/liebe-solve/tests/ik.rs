@@ -401,6 +401,49 @@ fn chains_reject_nan_limits() {
     let _ = pendulum().with_limits(Vector([f64::NAN]), Vector([1.0]));
 }
 
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn ik_rejects_coincident_positive_infinite_limits() {
+    let arm = pendulum();
+    let _ = IkProblem::from(&arm).limit(arm.end_effector(), f64::INFINITY, f64::INFINITY);
+}
+
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn ik_rejects_coincident_negative_infinite_limits() {
+    let arm = pendulum();
+    let _ = IkProblem::from(&arm).limit(arm.end_effector(), f64::NEG_INFINITY, f64::NEG_INFINITY);
+}
+
+#[test]
+fn chain_tree_and_ik_agree_on_unbounded_and_fixed_limits() {
+    fn check<S: Scalar>() {
+        let arm = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::<S>::IDENTITY);
+        let joint = arm.end_effector();
+        let mut tree = arm.to_tree();
+        for (lower, upper, expected) in [
+            (-S::INFINITY, -S::ONE, -S::ONE),
+            (S::ONE, S::INFINITY, S::ONE),
+            (S::TWO, S::TWO, S::TWO),
+            (-S::INFINITY, S::INFINITY, S::ZERO),
+        ] {
+            let chain = arm.with_limits(Vector([lower]), Vector([upper]));
+            tree.set_limits(joint, lower, upper).unwrap();
+            assert_eq!(tree.limits(joint), (lower, upper));
+            assert_eq!(chain.clamp(Vector::zeros()), Vector([expected]));
+            for problem in [
+                IkProblem::from(&chain),
+                IkProblem::from(&tree),
+                IkProblem::from(&arm).limit(joint, lower, upper),
+            ] {
+                assert_eq!(problem.solve(&[S::ZERO], &LmOptions::default()).q(), [expected]);
+            }
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
 /// Building the problem from `chain.to_tree()` used to drop the chain's limits, so the elbow
 /// went past them; the tree now carries them.
 #[test]

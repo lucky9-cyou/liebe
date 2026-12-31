@@ -10,6 +10,7 @@ use super::{
     Axis, Chain, Fit, Solutions, StructureError, require, rotate, rotate_into_plane, rotate_onto,
     wrap,
 };
+use crate::kinematics::valid_joint_limits;
 
 /// Closed-form inverse kinematics for seven revolute joints with spherical shoulder and
 /// wrist (SRS). The shoulder axes 1–3 meet at `s`, the wrist axes 5–7 meet at `w`, and
@@ -439,7 +440,7 @@ impl<S: Scalar> Elbow<S> {
         // Rounding at a double root can move both bends out of the box.
         // When reach cannot distinguish the endpoints, the midpoint minimizes
         // the worst angular error. Check it in reach space as well.
-        if bends.regular.is_empty() && limit.lo <= limit.hi {
+        if bends.regular.is_empty() && valid_joint_limits(limit.lo, limit.hi) {
             if fits(limit.lo) {
                 let mid = limit.lo + (limit.hi - limit.lo) * S::HALF;
                 bends.regular.push(if fits(limit.hi) && fits(mid) { mid } else { limit.lo });
@@ -696,7 +697,7 @@ impl<S: Scalar> Limit<S> {
 
     /// `θ + 2πk` with `k = ⌈(lo − θ)/(2π)⌉`, reflected for an upper stop.
     pub(super) fn lift(self, angle: S) -> Option<S> {
-        if !angle.is_finite() || self.lo.is_nan() || self.hi.is_nan() || self.hi < self.lo {
+        if !angle.is_finite() || !valid_joint_limits(self.lo, self.hi) {
             return None;
         }
         if self.lo <= angle && angle <= self.hi {
