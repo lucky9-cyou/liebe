@@ -1,0 +1,19 @@
+[package]
+name = "liebe"
+description = "Singularity-free 3D spatial computing: PGA, Lie groups, typed frames"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+std = ["liebe-core/std", "liebe-frames/std"]
+
+[dependencies]
+liebe-core.workspace = true
+liebe-frames.workspace = true
+
+[lints]
+workspace = true

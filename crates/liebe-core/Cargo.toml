@@ -1,0 +1,22 @@
+[package]
+name = "liebe-core"
+description = "3D PGA, SO(3)/SE(3)/Sim(3) Lie groups and ML rotation representations"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+std = []
+libm = ["dep:libm"]
+
+[dependencies]
+libm = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

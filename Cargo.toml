@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+authors = ["lucky9cyou <lucky@lucky9.cyou>"]
+repository = "https://github.com/lucky9-cyou/liebe"
+publish = false
+
+[workspace.dependencies]
+liebe-core = { path = "crates/liebe-core", default-features = false }
+liebe-frames = { path = "crates/liebe-frames", default-features = false }
+libm = "0.2"
+proptest = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+many_single_char_names = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+
+[profile.test]
+opt-level = 1

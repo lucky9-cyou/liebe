@@ -1,0 +1,28 @@
+//! `liebe-core`: Layer 1 math kernel (design doc §3).
+//!
+//! - [`pga`]: plane-based 3D PGA `R(3,0,1)` — planes, lines, points, motors.
+//! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
+//! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
+//!
+//! Conventions are fixed in `docs/decisions.md`; read it before touching the math.
+#![no_std]
+
+#[cfg(feature = "std")]
+extern crate std;
+
+pub mod lie;
+pub mod linalg;
+pub mod pga;
+pub mod rot;
+pub mod scalar;
+pub mod se3;
+pub mod sim3;
+pub mod so3;
+
+pub use lie::{LieGroup, LieJacobian};
+pub use linalg::{Mat3, Matrix, Vec3, Vector};
+pub use pga::{Line, Motor, Plane, Point};
+pub use scalar::Scalar;
+pub use se3::Se3;
+pub use sim3::Sim3;
+pub use so3::So3;

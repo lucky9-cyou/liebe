@@ -1,0 +1,232 @@
+//! Sealed floating-point scalar abstraction (`f32` / `f64` only).
+
+use core::fmt::Debug;
+use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for f32 {}
+    impl Sealed for f64 {}
+}
+
+/// Floating-point scalar, implemented only for `f32` and `f64`.
+///
+/// Small-angle thresholds are graded by the order of the series they guard (§3.4):
+/// [`SMALL_EPS_LOW`](Scalar::SMALL_EPS_LOW) for `θ¹..θ³` denominators and
+/// [`SMALL_EPS_HIGH`](Scalar::SMALL_EPS_HIGH) for `θ⁴..θ⁵` denominators (`γ(θ)`, Barfoot `Q`).
+pub trait Scalar:
+    sealed::Sealed
+    + Copy
+    + Default
+    + Debug
+    + PartialOrd
+    + Send
+    + Sync
+    + 'static
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+    + Neg<Output = Self>
+    + AddAssign
+    + SubAssign
+    + MulAssign
+    + DivAssign
+{
+    /// `0`.
+    const ZERO: Self;
+    /// `1`.
+    const ONE: Self;
+    /// `2`.
+    const TWO: Self;
+    /// `½`.
+    const HALF: Self;
+    /// `π`.
+    const PI: Self;
+    /// Machine epsilon.
+    const EPSILON: Self;
+    /// Series switch for `θ¹..θ³` denominators.
+    const SMALL_EPS_LOW: Self;
+    /// Series switch for `θ⁴..θ⁵` denominators.
+    const SMALL_EPS_HIGH: Self;
+    /// Tolerance on Motor Study-condition residuals.
+    const STUDY_TOL: Self;
+
+    /// Conversion from an `f64` literal coefficient.
+    fn lit(x: f64) -> Self;
+    /// Widening conversion to `f64`.
+    fn to_f64(self) -> f64;
+
+    /// `√self`.
+    fn sqrt(self) -> Self;
+    /// `sin self`.
+    fn sin(self) -> Self;
+    /// `cos self`.
+    fn cos(self) -> Self;
+    /// `(sin self, cos self)`.
+    fn sin_cos(self) -> (Self, Self);
+    /// `tan self`.
+    fn tan(self) -> Self;
+    /// Four-quadrant `atan(self / x)`.
+    fn atan2(self, x: Self) -> Self;
+    /// `eˢᵉˡᶠ`.
+    fn exp(self) -> Self;
+    /// `eˢᵉˡᶠ − 1`, accurate near zero.
+    fn exp_m1(self) -> Self;
+    /// `ln self`.
+    fn ln(self) -> Self;
+    /// `ln(1 + self)`, accurate near zero.
+    fn ln_1p(self) -> Self;
+    /// `sinh self`.
+    fn sinh(self) -> Self;
+    /// `cosh self`.
+    fn cosh(self) -> Self;
+    /// `|self|`.
+    fn abs(self) -> Self;
+    /// Larger of two values (NaN-ignoring).
+    fn max(self, other: Self) -> Self;
+    /// Smaller of two values (NaN-ignoring).
+    fn min(self, other: Self) -> Self;
+    /// `|self|` with the sign of `sign`.
+    fn copysign(self, sign: Self) -> Self;
+    /// Neither infinite nor NaN.
+    fn is_finite(self) -> bool;
+
+    /// `self · a + b`: one fused instruction when the target has FMA, plain
+    /// multiply-add otherwise (never the slow software `fma`).
+    #[inline(always)]
+    fn mul_add(self, a: Self, b: Self) -> Self {
+        self * a + b
+    }
+
+    /// `x²`.
+    #[inline(always)]
+    fn squared(self) -> Self {
+        self * self
+    }
+}
+
+/// Forwards to the inherent `std` method, or to `libm` under `no_std`.
+macro_rules! forward {
+    ($($name:ident => $libm:ident($($arg:ident),*) -> $ret:ty;)*) => {$(
+        #[inline(always)]
+        fn $name(self $(, $arg: Self)*) -> $ret {
+            #[cfg(feature = "std")]
+            { <Self>::$name(self $(, $arg)*) }
+            #[cfg(not(feature = "std"))]
+            { libm::$libm(self $(, $arg)*) }
+        }
+    )*};
+}
+
+macro_rules! impl_scalar {
+    ($t:ident { low: $low:expr, high: $high:expr, study: $study:expr }, $suffix:ident) => {
+        impl Scalar for $t {
+            const ZERO: Self = 0.0;
+            const ONE: Self = 1.0;
+            const TWO: Self = 2.0;
+            const HALF: Self = 0.5;
+            const PI: Self = core::$t::consts::PI;
+            const EPSILON: Self = $t::EPSILON;
+            const SMALL_EPS_LOW: Self = $low;
+            const SMALL_EPS_HIGH: Self = $high;
+            const STUDY_TOL: Self = $study;
+
+            #[inline(always)]
+            fn lit(x: f64) -> Self {
+                x as $t
+            }
+
+            #[inline(always)]
+            fn to_f64(self) -> f64 {
+                self as f64
+            }
+
+            paste_libm!($suffix);
+
+            #[inline(always)]
+            fn abs(self) -> Self {
+                $t::abs(self)
+            }
+
+            #[inline(always)]
+            fn max(self, other: Self) -> Self {
+                $t::max(self, other)
+            }
+
+            #[inline(always)]
+            fn min(self, other: Self) -> Self {
+                $t::min(self, other)
+            }
+
+            #[inline(always)]
+            fn copysign(self, sign: Self) -> Self {
+                $t::copysign(self, sign)
+            }
+
+            #[inline(always)]
+            fn is_finite(self) -> bool {
+                $t::is_finite(self)
+            }
+
+            #[cfg(target_feature = "fma")]
+            #[inline(always)]
+            fn mul_add(self, a: Self, b: Self) -> Self {
+                $t::mul_add(self, a, b)
+            }
+        }
+    };
+}
+
+/// `libm` names: `f64` functions are bare, `f32` ones carry an `f` suffix.
+macro_rules! paste_libm {
+    (f64) => {
+        forward! {
+            sqrt => sqrt() -> Self;
+            sin => sin() -> Self;
+            cos => cos() -> Self;
+            sin_cos => sincos() -> (Self, Self);
+            tan => tan() -> Self;
+            atan2 => atan2(x) -> Self;
+            exp => exp() -> Self;
+            exp_m1 => expm1() -> Self;
+            ln => log() -> Self;
+            ln_1p => log1p() -> Self;
+            sinh => sinh() -> Self;
+            cosh => cosh() -> Self;
+        }
+    };
+    (f32) => {
+        forward! {
+            sqrt => sqrtf() -> Self;
+            sin => sinf() -> Self;
+            cos => cosf() -> Self;
+            sin_cos => sincosf() -> (Self, Self);
+            tan => tanf() -> Self;
+            atan2 => atan2f(x) -> Self;
+            exp => expf() -> Self;
+            exp_m1 => expm1f() -> Self;
+            ln => logf() -> Self;
+            ln_1p => log1pf() -> Self;
+            sinh => sinhf() -> Self;
+            cosh => coshf() -> Self;
+        }
+    };
+}
+
+impl_scalar!(
+    f32 {
+        low: 1e-2,
+        high: 1e-1,
+        study: 1e-5
+    },
+    f32
+);
+impl_scalar!(
+    f64 {
+        low: 1e-4,
+        high: 1e-2,
+        study: 1e-11
+    },
+    f64
+);

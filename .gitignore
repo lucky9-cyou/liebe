@@ -1,0 +1,5 @@
+/target
+**/*.rs.bk
+/proofs/.lake
+/proofs/lake-packages
+.DS_Store

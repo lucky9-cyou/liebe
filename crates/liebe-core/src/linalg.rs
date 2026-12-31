@@ -1,0 +1,385 @@
+//! Fixed-size vectors and row-major matrices with natural operators.
+//!
+//! Both are `#[repr(transparent)]` over plain arrays and deref to them, so
+//! `v[i]`, `m[row][col]` and `let [x, y, z] = *v;` all work.
+
+use core::ops::{Add, AddAssign, Deref, DerefMut, Mul, MulAssign, Neg, Sub, SubAssign};
+
+use crate::Scalar;
+
+/// Column vector `[S; N]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(transparent)]
+pub struct Vector<S, const N: usize>(pub [S; N]);
+
+/// Row-major `R × C` matrix, indexed `m[row][col]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(transparent)]
+pub struct Matrix<S, const R: usize, const C: usize>(pub [[S; C]; R]);
+
+/// 3-vector.
+pub type Vec3<S> = Vector<S, 3>;
+/// 3 × 3 matrix.
+pub type Mat3<S> = Matrix<S, 3, 3>;
+
+impl<S: Scalar, const N: usize> Vector<S, N> {
+    /// Builds a vector from `f(i)`.
+    #[inline(always)]
+    pub fn from_fn(f: impl FnMut(usize) -> S) -> Self {
+        Self(core::array::from_fn(f))
+    }
+
+    /// The zero vector.
+    #[inline(always)]
+    pub fn zeros() -> Self {
+        Self([S::ZERO; N])
+    }
+
+    /// Applies `f` to every entry.
+    #[inline(always)]
+    pub fn map(self, f: impl Fn(S) -> S) -> Self {
+        Self(self.0.map(f))
+    }
+
+    /// Combines entries pairwise with `f`.
+    #[inline(always)]
+    pub fn zip_map(self, rhs: Self, f: impl Fn(S, S) -> S) -> Self {
+        Self::from_fn(|i| f(self[i], rhs[i]))
+    }
+
+    /// The `i`-th standard basis vector.
+    #[inline(always)]
+    pub fn unit(i: usize) -> Self {
+        Self::from_fn(|k| if k == i { S::ONE } else { S::ZERO })
+    }
+
+    /// `⟨self, rhs⟩`.
+    #[inline(always)]
+    pub fn dot(&self, rhs: &Self) -> S {
+        (0..N).fold(S::ZERO, |acc, i| self[i].mul_add(rhs[i], acc))
+    }
+
+    /// `‖self‖²`.
+    #[inline(always)]
+    pub fn norm_squared(&self) -> S {
+        self.dot(self)
+    }
+
+    /// `‖self‖`.
+    #[inline(always)]
+    pub fn norm(&self) -> S {
+        self.norm_squared().sqrt()
+    }
+
+    /// `self / ‖self‖`.
+    #[inline(always)]
+    pub fn normalized(&self) -> Self {
+        *self * (S::ONE / self.norm())
+    }
+
+    /// `self rhsᵀ`.
+    #[inline(always)]
+    pub fn outer<const C: usize>(&self, rhs: &Vector<S, C>) -> Matrix<S, N, C> {
+        Matrix::from_fn(|i, j| self[i] * rhs[j])
+    }
+
+    /// The sub-vector of length `M` starting at `start`.
+    #[inline(always)]
+    pub fn segment<const M: usize>(&self, start: usize) -> Vector<S, M> {
+        Vector::from_fn(|i| self[start + i])
+    }
+
+    /// Overwrites the sub-vector starting at `start` with `src`.
+    #[inline(always)]
+    pub fn set_segment<const M: usize>(&mut self, start: usize, src: &Vector<S, M>) {
+        self[start..start + M].copy_from_slice(&src.0);
+    }
+}
+
+impl<S: Scalar> Vec3<S> {
+    /// `(x, y, z)`.
+    #[inline(always)]
+    pub const fn new(x: S, y: S, z: S) -> Self {
+        Self([x, y, z])
+    }
+
+    /// `self × rhs`.
+    #[inline(always)]
+    pub fn cross(&self, rhs: &Self) -> Self {
+        let [a, b, c] = self.0;
+        let [x, y, z] = rhs.0;
+        Self([b * z - c * y, c * x - a * z, a * y - b * x])
+    }
+
+    /// The skew-symmetric matrix `[self]×`, with `[a]× b = a × b`.
+    #[inline(always)]
+    pub fn skew(&self) -> Mat3<S> {
+        let [x, y, z] = self.0;
+        let o = S::ZERO;
+        Matrix([[o, -z, y], [z, o, -x], [-y, x, o]])
+    }
+}
+
+impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
+    /// Builds a matrix from `f(row, col)`.
+    #[inline(always)]
+    pub fn from_fn(mut f: impl FnMut(usize, usize) -> S) -> Self {
+        Self(core::array::from_fn(|i| core::array::from_fn(|j| f(i, j))))
+    }
+
+    /// The zero matrix.
+    #[inline(always)]
+    pub fn zeros() -> Self {
+        Self([[S::ZERO; C]; R])
+    }
+
+    /// Applies `f` to every entry.
+    #[inline(always)]
+    pub fn map(self, f: impl Fn(S) -> S) -> Self {
+        Self(self.0.map(|row| row.map(&f)))
+    }
+
+    /// Combines entries pairwise with `f`.
+    #[inline(always)]
+    pub fn zip_map(self, rhs: Self, f: impl Fn(S, S) -> S) -> Self {
+        Self::from_fn(|i, j| f(self[i][j], rhs[i][j]))
+    }
+
+    /// `selfᵀ`.
+    #[inline(always)]
+    pub fn transpose(&self) -> Matrix<S, C, R> {
+        Matrix::from_fn(|i, j| self[j][i])
+    }
+
+    /// Column `j`.
+    #[inline(always)]
+    pub fn column(&self, j: usize) -> Vector<S, R> {
+        Vector::from_fn(|i| self[i][j])
+    }
+
+    /// The `BR × BC` block at `(r0, c0)`.
+    #[inline(always)]
+    pub fn block<const BR: usize, const BC: usize>(
+        &self,
+        r0: usize,
+        c0: usize,
+    ) -> Matrix<S, BR, BC> {
+        Matrix::from_fn(|i, j| self[r0 + i][c0 + j])
+    }
+
+    /// Overwrites the block at `(r0, c0)` with `src`.
+    #[inline(always)]
+    pub fn set_block<const BR: usize, const BC: usize>(
+        &mut self,
+        r0: usize,
+        c0: usize,
+        src: &Matrix<S, BR, BC>,
+    ) {
+        for (row, src_row) in self[r0..r0 + BR].iter_mut().zip(src.iter()) {
+            row[c0..c0 + BC].copy_from_slice(src_row);
+        }
+    }
+
+    /// Largest absolute entry, `max |mᵢⱼ|`.
+    #[inline(always)]
+    pub fn max_abs(&self) -> S {
+        self.iter().flatten().fold(S::ZERO, |m, &x| m.max(x.abs()))
+    }
+}
+
+impl<S: Scalar, const N: usize> Matrix<S, N, N> {
+    /// The identity matrix.
+    #[inline(always)]
+    pub fn identity() -> Self {
+        Self::from_fn(|i, j| if i == j { S::ONE } else { S::ZERO })
+    }
+
+    /// `diag(d)`.
+    #[inline(always)]
+    pub fn diagonal(d: &Vector<S, N>) -> Self {
+        Self::from_fn(|i, j| if i == j { d[i] } else { S::ZERO })
+    }
+
+    /// `tr(self)`.
+    #[inline(always)]
+    pub fn trace(&self) -> S {
+        (0..N).fold(S::ZERO, |acc, i| acc + self[i][i])
+    }
+}
+
+impl<S: Scalar> Mat3<S> {
+    /// Builds a matrix from its columns.
+    #[inline(always)]
+    pub fn from_columns(c0: &Vec3<S>, c1: &Vec3<S>, c2: &Vec3<S>) -> Self {
+        Self::from_fn(|i, j| [c0, c1, c2][j][i])
+    }
+
+    /// `det(self)`.
+    #[inline(always)]
+    pub fn determinant(&self) -> S {
+        Vector(self[0]).dot(&Vector(self[1]).cross(&Vector(self[2])))
+    }
+
+    /// The axial vector of the antisymmetric part, inverse of [`Vec3::skew`].
+    #[inline(always)]
+    pub fn vee(&self) -> Vec3<S> {
+        let m = &self.0;
+        Vector([m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]]) * S::HALF
+    }
+}
+
+// ---- Deref / conversions ------------------------------------------------------------
+
+impl<S, const N: usize> Deref for Vector<S, N> {
+    type Target = [S; N];
+    #[inline(always)]
+    fn deref(&self) -> &[S; N] {
+        &self.0
+    }
+}
+
+impl<S, const N: usize> DerefMut for Vector<S, N> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [S; N] {
+        &mut self.0
+    }
+}
+
+impl<S, const R: usize, const C: usize> Deref for Matrix<S, R, C> {
+    type Target = [[S; C]; R];
+    #[inline(always)]
+    fn deref(&self) -> &[[S; C]; R] {
+        &self.0
+    }
+}
+
+impl<S, const R: usize, const C: usize> DerefMut for Matrix<S, R, C> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [[S; C]; R] {
+        &mut self.0
+    }
+}
+
+impl<S, const N: usize> From<[S; N]> for Vector<S, N> {
+    #[inline(always)]
+    fn from(a: [S; N]) -> Self {
+        Self(a)
+    }
+}
+
+impl<S, const N: usize> From<Vector<S, N>> for [S; N] {
+    #[inline(always)]
+    fn from(v: Vector<S, N>) -> Self {
+        v.0
+    }
+}
+
+impl<S, const R: usize, const C: usize> From<[[S; C]; R]> for Matrix<S, R, C> {
+    #[inline(always)]
+    fn from(a: [[S; C]; R]) -> Self {
+        Self(a)
+    }
+}
+
+// ---- Operators ----------------------------------------------------------------------
+
+macro_rules! elementwise {
+    ($ty:ident<$($n:ident),+>) => {
+        impl<S: Scalar, $(const $n: usize),+> Add for $ty<S, $($n),+> {
+            type Output = Self;
+            #[inline(always)]
+            fn add(self, rhs: Self) -> Self {
+                self.zip_map(rhs, |a, b| a + b)
+            }
+        }
+
+        impl<S: Scalar, $(const $n: usize),+> Sub for $ty<S, $($n),+> {
+            type Output = Self;
+            #[inline(always)]
+            fn sub(self, rhs: Self) -> Self {
+                self.zip_map(rhs, |a, b| a - b)
+            }
+        }
+
+        impl<S: Scalar, $(const $n: usize),+> Neg for $ty<S, $($n),+> {
+            type Output = Self;
+            #[inline(always)]
+            fn neg(self) -> Self {
+                self.map(|a| -a)
+            }
+        }
+
+        impl<S: Scalar, $(const $n: usize),+> Mul<S> for $ty<S, $($n),+> {
+            type Output = Self;
+            #[inline(always)]
+            fn mul(self, k: S) -> Self {
+                self.map(|a| a * k)
+            }
+        }
+
+        impl<S: Scalar, $(const $n: usize),+> AddAssign for $ty<S, $($n),+> {
+            #[inline(always)]
+            fn add_assign(&mut self, rhs: Self) {
+                *self = *self + rhs;
+            }
+        }
+
+        impl<S: Scalar, $(const $n: usize),+> SubAssign for $ty<S, $($n),+> {
+            #[inline(always)]
+            fn sub_assign(&mut self, rhs: Self) {
+                *self = *self - rhs;
+            }
+        }
+
+        impl<S: Scalar, $(const $n: usize),+> MulAssign<S> for $ty<S, $($n),+> {
+            #[inline(always)]
+            fn mul_assign(&mut self, k: S) {
+                *self = *self * k;
+            }
+        }
+    };
+}
+
+elementwise!(Vector<N>);
+elementwise!(Matrix<R, C>);
+
+/// `k * v` and `k * m` with the scalar on the left, as in the formulas.
+macro_rules! scalar_left_mul {
+    ($($t:ty),*) => {$(
+        impl<const N: usize> Mul<Vector<$t, N>> for $t {
+            type Output = Vector<$t, N>;
+            #[inline(always)]
+            fn mul(self, v: Vector<$t, N>) -> Vector<$t, N> {
+                v * self
+            }
+        }
+
+        impl<const R: usize, const C: usize> Mul<Matrix<$t, R, C>> for $t {
+            type Output = Matrix<$t, R, C>;
+            #[inline(always)]
+            fn mul(self, m: Matrix<$t, R, C>) -> Matrix<$t, R, C> {
+                m * self
+            }
+        }
+    )*};
+}
+
+scalar_left_mul!(f32, f64);
+
+impl<S: Scalar, const R: usize, const K: usize, const C: usize> Mul<Matrix<S, K, C>>
+    for Matrix<S, R, K>
+{
+    type Output = Matrix<S, R, C>;
+    #[inline(always)]
+    fn mul(self, rhs: Matrix<S, K, C>) -> Matrix<S, R, C> {
+        Matrix::from_fn(|i, j| (0..K).fold(S::ZERO, |acc, k| self[i][k].mul_add(rhs[k][j], acc)))
+    }
+}
+
+impl<S: Scalar, const R: usize, const C: usize> Mul<Vector<S, C>> for Matrix<S, R, C> {
+    type Output = Vector<S, R>;
+    #[inline(always)]
+    fn mul(self, x: Vector<S, C>) -> Vector<S, R> {
+        Vector::from_fn(|i| Vector(self[i]).dot(&x))
+    }
+}

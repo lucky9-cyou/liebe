@@ -1,0 +1,102 @@
+# liebe 约定与决策记录
+
+本文件是所有数学约定的单一真值源。改动任何一条之前先改这里，再改代码和 `proofs/`。
+
+## 工具链
+- Rust nightly + edition 2024，尽量使用最新语言特性。不稳定 feature 必须用 cargo feature 单独门控，并在下面的表里登记。
+- 性能：热路径无分支、`#[inline]`、固定大小数组；M1 写标量代码，SIMD 用 nightly `core::simd`（feature `simd`）。
+
+| 不稳定 feature | 用途 | 门控 |
+| :--- | :--- | :--- |
+| `portable_simd` | Motor 乘法、三明治积、批处理内核 | cargo feature `simd` |
+
+## 存储与基底
+| 类型 | 存储 | 说明 |
+| :--- | :--- | :--- |
+| `Plane` | `[e0, e1, e2, e3]` | `ax+by+cz+d=0 ↔ d e0 + a e1 + b e2 + c e3` |
+| `Line` | `d=[e23,e31,e12]`, `m=[e01,e02,e03]` | 简单二向量，`d·m=0` |
+| `Point` | `[e032, e013, e021, e123]` = `(x,y,z,w)` | `w=0` 为理想点 |
+| `Motor` | `p1=[s,e23,e31,e12]`, `p2=[e0123,e01,e02,e03]` | 四元数 `(w,x,y,z)=(s,-e23,-e31,-e12)` |
+| `So3` | 四元数 `[w,x,y,z]`（Hamilton，主动） | `R(q)v = q v q*` |
+| `Se3` | 归一化 `Motor` | |
+| `Sim3` | `(So3, t: [S;3], s: S)`，`s>0` | 作用 `p ↦ sRp + t` |
+| 矩阵 | 行主序 `[[S; C]; R]`，`m[row][col]` | |
+| `Rot6D` | `[a1; a2]`，`R` 的前两列 | Gram–Schmidt |
+| `Rot9D` | 行主序 3×3 | SVD 投影到 SO(3) |
+
+## 李群
+- 切向量顺序：平移、旋转、对数尺度。`so3: ω`，`se3: [v; ω]`，`sim3: [v; ω; σ]`。
+- 右扰动：`x ⊞ δ = x·exp(δ)`，`x ⊟ y = log(y⁻¹x)`。
+- 伴随：`g·exp(ξ)·g⁻¹ = exp(Ad_g ξ)`。SE(3)：`Ad = [[R, [t]×R], [0, R]]`。
+- `J_r(ξ) = J_l(−ξ)`，`exp(ξ+δ) ≈ exp(ξ)·exp(J_r(ξ)δ)`。
+- `se3 ↔ PGA`：`ξ=[v;ω] ↔ B = −½(v·e0i + ω·e_jk)`，`M = exp(B)`。
+- `log` 主值：旋转角 `θ ∈ [0, π]`，`θ = 2·atan2(‖u‖, w)`。仅当严格 `w < 0` 时取 `−q`；`w == 0` 时按 `(x, y, z)` 字典序取第一个非零分量为正。
+- `J_l⁻¹` 定义域 `θ < 2π − ε`，禁止对 `ω` 模 2π 折叠。
+
+## 数值阈值（`Scalar`）
+| 常量 | f64 | f32 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `SMALL_EPS_LOW` | 1e-4 | 1e-2 | `θ¹..θ³` 分母的级数切换 |
+| `SMALL_EPS_HIGH` | 1e-2 | 1e-1 | `γ(θ)`、Barfoot `Q` 等 `θ⁴..θ⁵` 分母，级数展开到 `O(θ⁶)` |
+| `STUDY_TOL` | 1e-11 | 1e-5 | Motor Study 残差 |
+
+`1 − cos θ` 一律写成 `2 sin²(θ/2)`。阈值必须由测试里的相对误差曲线验证。
+
+## 反射
+奇 versor `R`：`X' = (−1)^k R X R⁻¹`。平面、点取负号，直线取正号。
+
+## M1 范围（审计 §6.1 裁剪后）
+- 交付：PGA（Plane/Line/Point/Motor、meet/join、三明治积、反射、Study 归一化）；`So3`/`Se3` 全套（含 `J_l`、`J_r` 及其逆）；`Sim3` 群运算、exp/log、`Ad`、⊞/⊟；`Rot6D`/`Rot9D` 及 VJP；`liebe-frames`（静态 frame + `dyn-frame`）；Lean 4 Tier 1；proptest 数值矩阵；criterion 基准。
+- 推迟：`Sim3` 的 7×7 解析雅可比、非均匀样条、jerk 正则、Triggs、QR 回退、Schur 补、Shonan/SE-Sync（Post-1.0 独立 crate）。
+
+## 代码审美
+
+一句话：**代码要读起来像它实现的那条公式，而不是像在给编译器打补丁。**
+
+### 1. 代码即公式
+- 变量名跟随文档符号：`theta`、`omega`、`xi`、`sigma`、`rho`，而不是 `a1`、`tmp`、`val`。
+- 一个函数对应一条公式。doc comment 写出公式本身与出处（`§3.4`），读者不必跳出文件就能核对。
+- 用解构代替下标：`let [w, x, y, z] = q;` 优于 `q[0] * q[1]`。
+
+### 2. 让类型承担不变量
+- 不变量写进类型，不写进注释：`Se3` 一定满足 Study 条件，`Line` 一定 `d·m = 0`，`Sim3` 一定 `s > 0`。
+- 构造即校验，内部只信任已构造的值；不可信输入只从 `try_from_*` 进入。
+- 模块之间不传裸 `[f64; 8]`。
+
+### 3. 一个概念，一个名字
+- 群乘法就是 `*`；作用就是 `g * x`；逆就是 `.inverse()`。不同时提供 `compose`、`mul`、`then` 三个同义词，除非它们读起来真的不同（`t_ab.then(t_bc)` 表达阅读顺序，这是有意的例外）。
+- 运算符只在含义无歧义时重载：`*` 几何积与群乘法，`^` 外积（meet），`&` 回归积（join），`!` 对偶，`-` 取反。反转用 `.reverse()`。
+
+### 4. 分支只出现在数学需要的地方
+- 级数切换集中在少数命名良好的标量函数里（如 `sinc`、`one_minus_cos_over_sq`），调用处读起来是一条连续的公式，看不到 `if theta < eps`。
+- 热路径无分支、无分配、无 panic。
+
+### 5. 克制
+- 宏只用来消除真正机械的重复（`f32`/`f64`），不用宏藏逻辑。
+- 不写防御式噪音：不 `clone` 满天飞、不无理由 `unwrap`、不随手 `as`。
+- 注释说"为什么"，不复述"做了什么"。长推导放 `docs/` 和 `proofs/`，不放进代码。
+- 能删的就删：没有调用方的参数、只用一次的抽象、"以后可能用到"的配置。
+
+### 6. 快和美不冲突
+- 零成本抽象：`#[inline]`、定长数组、`#[repr(transparent)]` newtype，编译后与手写展开一致。
+- 需要 SIMD 的写在独立 kernel 里，对外 API 不变；先写对、写美，基准证明是热点后再优化。
+
+### 7. 测试也要好看
+- proptest 策略命名成名词（`any_rotation()`、`near_pi_rotation()`），断言用 `assert_close!` 这类表达意图的宏。
+- 一个测试只证明一条性质，测试名就是那条性质：`exp_log_roundtrip_near_pi`。
+
+### 反例与正例
+
+```rust
+// 丑：下标、魔数、分支散落、读不出公式
+let t = (w[0]*w[0]+w[1]*w[1]+w[2]*w[2]).sqrt();
+let a = if t < 1e-6 { 1.0 - t*t/6.0 } else { t.sin()/t };
+
+// 美：一眼看出是 Rodrigues 公式 R = I + (sin θ/θ)[ω]× + ((1−cos θ)/θ²)[ω]×²
+let theta = omega.norm();
+let k = omega.skew();
+let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k * k);
+```
+
+## 提交规范
+- 提交信息格式 `type: summary`，例如 `feat: add SO3 exp/log`、`fix: ...`、`docs: ...`、`test: ...`、`build: ...`、`perf: ...`。
