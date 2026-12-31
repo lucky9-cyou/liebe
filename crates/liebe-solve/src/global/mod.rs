@@ -19,16 +19,14 @@
 //!   the global minimum of the original problem — [`Certificate::certified`].
 //! - [`Shonan::certify`]: the same test for rotations from anywhere, e.g. a local solver.
 //!
+//! [`SeSync`] solves a [`PoseGraph`] with relative rotations and translations.
+//! It eliminates positions by sparse triangular solves, runs the same staircase on
+//! the reduced objective and verifies the rounded poses against a dual lower bound.
+//!
 //! Everything here is `f64`: the certificate compares eigenvalues against `−η` with
 //! `η ≈ 1e-6 κ_max`, below what `f32` resolves on graphs of useful size.
 //!
 //! # Deferred
-//! - **SE-Sync for `SE(3)` pose graphs.** Translations enter linearly and can be eliminated
-//!   exactly, leaving a rotation problem with data matrix `L + Q̃`,
-//!   `Q̃ = Vᵀ Ω V − Vᵀ Ω B (Bᵀ Ω B)⁺ Bᵀ Ω V`. Every application of `Q̃` needs a solve with
-//!   the translation Laplacian `Bᵀ Ω B`. After fixing the gauge,
-//!   [`ReusableLinearSolver::factorize`](crate::ReusableLinearSolver::factorize)
-//!   can supply one set of factors for all these solves.
 //! - **Certifiable global inverse kinematics.** Distance-geometric IK (Marić et al. 2021)
 //!   is a low-rank Gram-matrix problem and fits the same staircase, but its useful
 //!   relaxations (Giamou et al. 2022, convex IK) carry inequality constraints — joint limits —
@@ -41,9 +39,11 @@ mod eigen;
 mod graph;
 mod lifted;
 mod preconditioner;
+mod se_sync;
 mod shonan;
 mod trust_region;
 
 pub use eigen::{Eigenpair, smallest_eigenpair, symmetric_eigen};
 pub use graph::{Edge, RotationGraph};
+pub use se_sync::{PoseCertificate, PoseGraph, SeSync, SeSyncError, SeSyncSolution};
 pub use shonan::{Certificate, Level, Shonan, ShonanOptions, ShonanSolution};

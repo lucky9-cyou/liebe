@@ -9,7 +9,7 @@
 use liebe::Mat3;
 
 use super::graph::block_transpose;
-use super::lifted::{Connection, Lifted};
+use super::lifted::{Lifted, Quadratic};
 use super::preconditioner::Preconditioner;
 
 /// When the trust region stops.
@@ -47,7 +47,7 @@ struct Point {
 }
 
 impl Point {
-    fn new(laplacian: &Connection, z: Lifted, weight_scale: f64) -> Self {
+    fn new(laplacian: &impl Quadratic, z: Lifted, weight_scale: f64) -> Self {
         let lz = laplacian.apply(&z);
         let cost = z.dot(&lz) / weight_scale;
         let multipliers = lz.symmetric_products(&z);
@@ -56,7 +56,7 @@ impl Point {
     }
 
     /// `Hess f[ξ] / κ_max = P_Z(2 (L − Λ) ξ / κ_max)`.
-    fn hessian(&self, laplacian: &Connection, xi: &Lifted) -> Lifted {
+    fn hessian(&self, laplacian: &impl Quadratic, xi: &Lifted) -> Lifted {
         let sx = laplacian.certificate_apply(&self.multipliers, xi);
         Self::derivative(sx, &self.z, self.weight_scale)
     }
@@ -73,7 +73,7 @@ impl Point {
 }
 
 /// Minimizes `tr(Zᵀ L Z)` over `St(3, p)ⁿ` from `z`.
-pub(crate) fn minimize(laplacian: &Connection, z: Lifted, stop: &Stopping) -> Minimum {
+pub(crate) fn minimize(laplacian: &impl Quadratic, z: Lifted, stop: &Stopping) -> Minimum {
     let mut point = Point::new(laplacian, z, stop.weight_scale);
     let mut radius = (point.z.blocks() as f64).sqrt();
     let max_radius = 8.0 * radius;
@@ -139,7 +139,7 @@ fn horizontal_gradient(z: &Lifted, g: &mut Lifted) {
 /// Approximately minimizes the model `f + ⟨g, η⟩ + ½⟨η, Hess η⟩` over `‖η‖ ≤ radius`,
 /// returning `η`, `Hess η` and the number of Hessian products.
 fn truncated_cg(
-    laplacian: &Connection,
+    laplacian: &impl Quadratic,
     point: &Point,
     radius: f64,
     stop: &Stopping,
@@ -205,10 +205,7 @@ mod tests {
 
     #[test]
     fn rank_three_gradient_projection_removes_common_rotation_and_normal_components() {
-        let z = Lifted::from_rotations(&[
-            Mat3::identity(),
-            So3::exp(Vec3::new(0.5, 0.2, -0.4)).to_matrix(),
-        ]);
+        let z = Lifted::from_rotations(&[So3::IDENTITY, So3::exp(Vec3::new(0.5, 0.2, -0.4))]);
         let gauge = Vec3::new(0.5, 0.25, 1.0).skew();
         let omega = Vec3::new(0.25, -0.5, 0.5).skew();
         let mut g = Lifted::zeros(2, 3);
@@ -234,7 +231,7 @@ mod tests {
         let mut graph = RotationGraph::new(2);
         graph.add(0, 1, So3::IDENTITY, 1.0);
         let laplacian = graph.laplacian();
-        let z = Lifted::from_rotations(&[Mat3::identity(), rotation.to_matrix()]);
+        let z = Lifted::from_rotations(&[So3::IDENTITY, rotation]);
         let point = Point::new(&laplacian, z, graph.weight_scale());
         let stop = ShonanOptions::default().stopping(&graph);
         let radius = 0.5;

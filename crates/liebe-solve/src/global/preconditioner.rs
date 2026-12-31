@@ -122,7 +122,7 @@ impl Preconditioner {
 
 #[cfg(test)]
 mod tests {
-    use liebe::{Mat3, Matrix, So3, Vec3};
+    use liebe::{Matrix, So3, Vec3};
 
     use super::*;
 
@@ -157,7 +157,7 @@ mod tests {
         // nonconstant eigenvalue 2 + √ε of the normalized two-node graph.
         let mut graph = RotationGraph::new(2);
         graph.add(0, 1, So3::IDENTITY, 2.0);
-        let z = Lifted::from_rotations(&[Mat3::identity(); 2]).widened();
+        let z = Lifted::from_rotations(&[So3::IDENTITY; 2]).widened();
         let omega = Vec3::new(0.5, 1.0, -0.25).skew();
         let v = Vec3::new(0.25, -1.0, 0.5);
         let block = |k: f64| {

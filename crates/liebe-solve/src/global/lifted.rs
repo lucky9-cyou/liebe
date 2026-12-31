@@ -6,7 +6,7 @@
 //! Every product below works block by block, so all costs are `O(n p)` plus
 //! one pass over the edges.
 
-use liebe::{Mat3, Matrix, Vec3, Vector};
+use liebe::{Mat3, Matrix, So3, Vec3, Vector};
 
 /// A `3n × p` matrix, row-major, viewed as `n` blocks of `3 × p`.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,15 +70,10 @@ impl Lifted {
     }
 
     /// Rotations `Rᵢ = Zᵢᵀ` lifted to `p = 3`.
-    pub(crate) fn from_rotations(rotations: &[Mat3<f64>]) -> Self {
+    pub(crate) fn from_rotations(rotations: &[So3<f64>]) -> Self {
         let mut z = Self::zeros(rotations.len(), 3);
         for (i, r) in rotations.iter().enumerate() {
-            let block = z.block_mut(i);
-            for a in 0..3 {
-                for b in 0..3 {
-                    block[3 * a + b] = r[b][a];
-                }
-            }
+            z.block_mut(i).copy_from_slice(r.to_matrix().transpose().as_flattened());
         }
         z
     }
@@ -186,9 +181,24 @@ impl Connection {
     pub(crate) const fn len(&self) -> usize {
         self.degree.len()
     }
+}
 
+/// Symmetric operator `Q` in the lifted objective `tr(Zᵀ Q Z)`.
+pub(super) trait Quadratic {
+    /// `Q X`, including the translation Schur complement for pose graphs.
+    fn apply(&self, x: &Lifted) -> Lifted;
+
+    /// `S = Q − Λ` applied to `x`, the certificate matrix of a critical point.
+    fn certificate_apply(&self, lambda: &[Mat3<f64>], x: &Lifted) -> Lifted {
+        let mut out = self.apply(x);
+        out.add_scaled(-1.0, &x.times_block_diagonal(lambda));
+        out
+    }
+}
+
+impl Quadratic for Connection {
     /// `L X`.
-    pub(crate) fn apply(&self, x: &Lifted) -> Lifted {
+    fn apply(&self, x: &Lifted) -> Lifted {
         let p = x.p;
         let mut out = Lifted::zeros(self.len(), p);
         for (i, row) in self.neighbors.iter().enumerate() {
@@ -200,13 +210,6 @@ impl Connection {
                 add_product(lij, x.block(*j), block, p);
             }
         }
-        out
-    }
-
-    /// `S = L − Λ` applied to `x`, the certificate matrix of a critical point.
-    pub(crate) fn certificate_apply(&self, lambda: &[Mat3<f64>], x: &Lifted) -> Lifted {
-        let mut out = self.apply(x);
-        out.add_scaled(-1.0, &x.times_block_diagonal(lambda));
         out
     }
 }

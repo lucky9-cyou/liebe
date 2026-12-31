@@ -13,13 +13,13 @@
 //!   covers loop closure, projected Jacobians and constrained dynamics. The optional
 //!   `parry` module provides a [distance query](liebe::kinematics::proximity::DistanceQuery).
 //! - [`homotopy`] tracks polynomial systems and underlies [`ik::General6R`].
-//! - [`global`] solves rotation averaging problems and checks Shonan certificates.
+//! - [`global`] solves rotation averaging and pose graphs with Shonan and SE-Sync certificates.
 //!
 //! # Features
 //!
 //! | Feature | Effect |
 //! | --- | --- |
-//! | Base | Dense and sparse LDLᵀ, spline fitting, IK, continuation and rotation averaging |
+//! | Base | Dense and sparse LDLᵀ, spline fitting, IK, continuation, rotation averaging and pose graphs |
 //! | `rayon` (default) | Solve independent IK starts in parallel with deterministic selection |
 //! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
 //! | `parry` | Distance queries for `parry3d-f64` shapes |

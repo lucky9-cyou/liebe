@@ -3,7 +3,7 @@
 use liebe::rot::Rot9D;
 use liebe::{LieGroup, Mat3, So3};
 
-use super::lifted::{Connection, Lifted};
+use super::lifted::{Connection, Lifted, Quadratic};
 use super::shonan::ShonanOptions;
 use super::trust_region::{self, Stopping};
 
@@ -133,10 +133,10 @@ impl RotationGraph {
     pub(super) fn refine_with(
         &self,
         initial: &[So3<f64>],
-        laplacian: &Connection,
+        laplacian: &impl Quadratic,
         stop: &Stopping,
     ) -> Vec<So3<f64>> {
-        let z = Lifted::from_rotations(&initial.iter().map(So3::to_matrix).collect::<Vec<_>>());
+        let z = Lifted::from_rotations(initial);
         let minimum = trust_region::minimize(laplacian, z, stop);
         anchored(
             &(0..self.len)
