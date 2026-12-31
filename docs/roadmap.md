@@ -34,12 +34,13 @@
 | oracle 覆盖检查 | CI 用空目录重新生成数据，并逐精度检查每例数学输出数组的回放记录。 |
 | `Multibody::inverse_dynamics_derivatives` | 解析计算固定基座关节力矩对位置、速度、加速度的雅可比，可复用缓冲区并施加连杆系外力。 |
 | 小伴随与相似变换 | Lean 参考值覆盖三个群的 `ad` 以及 `Sim3::exp`、`log`，每个群有 24 个不同的雅可比输入。 |
+| `General6R` 交叉验证 | 独立 Manocha–Canny 消元和特征值法对照九组构型，覆盖从 0 到 16 个实解的每种偶数分支数。 |
 
 ## 尚待解决
 
 - **批处理与数值性能**。评估 `exp`、`log` 使用向量化超越函数的收益，保留逐位一致性。跟踪 `target-cpu=native` 对双精度雅可比的影响。数据见[旋转基准](benchmarks.md)和[批处理基准](benchmarks-batch.md)。
 - **大规模求解**。`SparseLdlt` 尚无降填充排序，大图可选用带 AMD 排序的 `FaerCholesky`。Shonan 的截断共轭梯度法还缺预条件子。
-- **解析 IK**。基于 SP5 和 SP6 的整臂求解器、以第七关节为参数的 Franka 等偏置腕解析解仍待实现。通用六轴解还可与 Manocha–Canny 方法交叉验证。
+- **解析 IK**。基于 SP5 和 SP6 的整臂求解器、以第七关节为参数的 Franka 等偏置腕解析解仍待实现。
 - **多体动力学**。浮动基座、李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
 
 ## 已确认的规划
