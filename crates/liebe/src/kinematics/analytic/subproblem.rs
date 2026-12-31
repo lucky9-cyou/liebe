@@ -11,22 +11,31 @@ use liebe_core::{Matrix, Scalar, Vec3, Vector};
 use super::polynomial::TrigQuadratic;
 use super::{Fit, Solutions};
 
+/// `pᵢ / L = sᵢ uᵢ`, with `L = maxᵢ ‖pᵢ‖∞` and `‖uᵢ‖∞ = 1` for nonzero points.
+/// Keep the directions separate so a large length ratio cannot erase one of them.
+#[inline]
+fn scaled_pair<S: Scalar>(p1: Vec3<S>, p2: Vec3<S>) -> [(Vec3<S>, S); 2] {
+    let length = Matrix([p1.0, p2.0]).max_abs();
+    [p1, p2].map(|p| {
+        let scale = p.max_abs();
+        if scale == S::ZERO { (p, S::ZERO) } else { (p.map(|x| x / scale), scale / length) }
+    })
+}
+
 /// SP1: the angle `θ` with `R(k, θ) p₁ = p₂`.
 ///
-/// Exact when `p₁` and `p₂` have the same length and the same height `k·p` along the axis;
-/// otherwise the angle that best aligns their projections onto the plane `⟂ k`. If `p₁` lies
-/// on the axis every angle works, and `0` is returned.
+/// Exact when the axial heights and circle radii agree. Otherwise the angle
+/// best aligns the projections onto the plane perpendicular to `k`. If either
+/// point lies on the axis every angle gives the same distance, so `0` is returned.
 #[inline]
 pub fn rotate_onto<S: Scalar>(k: Vec3<S>, p1: Vec3<S>, p2: Vec3<S>) -> (S, Fit) {
-    let (h1, h2) = (k.dot(&p1), k.dot(&p2));
-    // Both transverse components may be tiny near a wrist pole. Subtracting
-    // h₁h₂ from p₁·p₂ would erase their dot product.
+    let [(p1, s1), (p2, s2)] = scaled_pair(p1, p2);
     let (u, v) = (k.cross(&p1), k.cross(&p2));
     let theta = k.dot(&u.cross(&v)).atan2(u.dot(&v));
-    let (n1, n2) = (p1.norm(), p2.norm());
-    let scale = S::ONE + Vector([n1, n2]).max_abs();
-    let same_circle =
-        (h1 - h2).abs() <= tolerance::<S>() * scale && (n1 - n2).abs() <= tolerance::<S>() * scale;
+    // At a pole a radial miss δ changes the total length only by O(δ²).
+    let height = s1 * k.dot(&p1) - s2 * k.dot(&p2);
+    let radius = s1 * u.norm() - s2 * v.norm();
+    let same_circle = height.squared() + radius.squared() <= S::EPSILON;
     (theta, if same_circle { Fit::Exact } else { Fit::LeastSquares })
 }
 
@@ -49,35 +58,36 @@ pub fn rotate_both_onto<S: Scalar>(
     k2: Vec3<S>,
     p2: Vec3<S>,
 ) -> Solutions<(S, S), 2> {
+    let [(p1, s1), (p2, s2)] = scaled_pair(p1, p2);
     let (u1, u2) = (p1.normalized(), p2.normalized());
     let (h1, h2, c) = (k1.dot(&u1), k2.dot(&u2), k1.dot(&k2));
     let across = k1.cross(&k2);
     let sin2 = across.norm_squared();
     debug_assert!(sin2 > S::EPSILON, "SP2 needs non-parallel axes");
 
-    let alpha = (h1 - c * h2) / sin2;
-    let beta = (h2 - c * h1) / sin2;
-    // Project x onto the smaller circle's plane before subtracting squared
-    // lengths. At a pole, 1 − (k·u)² loses the entire transverse component.
-    let (radius, offset) = if h1.abs() >= h2.abs() {
-        (k1.cross(&u1).norm(), beta)
+    // In the smaller circle's plane the two height constraints define a
+    // line at signed distance `offset` from the centre, along k₁ × k₂.
+    let sin = sin2.sqrt();
+    let normal = across * (S::ONE / sin);
+    let (r1, r2) = (k1.cross(&u1).norm(), k2.cross(&u2).norm());
+    let (axis, height, radius, offset) = if r1 <= r2 {
+        (k1, h1, r1, (h2 - c * h1) / sin)
     } else {
-        (k2.cross(&u2).norm(), alpha)
+        (k2, h2, r2, (c * h2 - h1) / sin)
     };
-    let gamma2 = radius.squared() / sin2 - offset.squared();
+    let base = axis * height + normal.cross(&axis) * offset;
+    let angles = |x: Vec3<S>| (rotate_onto(k1, u1, x).0, rotate_onto(k2, u2, x).0);
 
-    let lengths_match = (p1.norm() - p2.norm()).abs() <= tolerance::<S>() * (S::ONE + p1.norm());
-    let circles_cross = gamma2 >= -tolerance::<S>();
+    let lengths_match = (s1 * p1.norm() - s2 * p2.norm()).abs() <= tolerance::<S>();
+    // Compare distances before squaring. A gap δ at a pole has squared gap δ².
+    let circles_cross = offset.abs() <= radius + tolerance::<S>();
     let fit = if lengths_match && circles_cross { Fit::Exact } else { Fit::LeastSquares };
 
-    let base = k1 * alpha + k2 * beta;
-    let angles = |x: Vec3<S>| (rotate_onto(k1, u1, x).0, rotate_onto(k2, u2, x).0);
-    let gamma = if gamma2 < S::ZERO { S::ZERO } else { gamma2.sqrt() };
-    // Close points on a small circle can have very different azimuths.
-    // Resolve them relative to its radius down to the rounding of a unit vector.
-    let half_chord = across * gamma;
+    let chord2 = (radius - offset) * (radius + offset);
+    let length = if chord2 < S::ZERO { S::ZERO } else { chord2.sqrt() };
+    let half_chord = normal * length;
     let mut solutions = Solutions::one(angles(base + half_chord), fit);
-    let length = half_chord.norm();
+    // Distinct azimuths on a small circle can be close in absolute distance.
     if length > roundoff::<S>() && length > tolerance::<S>() * radius {
         solutions.push(angles(base - half_chord));
     }
@@ -119,7 +129,7 @@ pub fn rotate_to_distance<S: Scalar>(
 pub fn rotate_into_plane<S: Scalar>(h: Vec3<S>, k: Vec3<S>, p: Vec3<S>, d: S) -> Solutions<S, 2> {
     // Scale the two factors independently. If their product is outside the
     // normal range, successive divisions keep the offset in the same units.
-    let (sh, sp) = (Matrix([h.0]).max_abs(), Matrix([p.0]).max_abs());
+    let (sh, sp) = (Matrix([h.0]).max_abs(), p.max_abs());
     if sh == S::ZERO || sp == S::ZERO {
         return harmonic(S::ZERO, S::ZERO, d, S::ZERO);
     }

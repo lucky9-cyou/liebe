@@ -411,7 +411,11 @@ def rotate_onto(k: ArrayLike, p1: ArrayLike, p2: ArrayLike) -> Solutions:
 def rotate_both_onto(
     k1: ArrayLike, p1: ArrayLike, k2: ArrayLike, p2: ArrayLike
 ) -> Solutions:
-    """SP2 solves ``R(k₁, θ₁) p₁ = R(k₂, θ₂) p₂`` for nonparallel axes."""
+    """SP2 solves ``R(k₁, θ₁) p₁ = R(k₂, θ₂) p₂`` for nonparallel axes.
+
+    Both points must be finite and nonzero. Scaling both by the same
+    positive factor preserves the angles and fit.
+    """
     roots = _kin.rotate_both_onto(
         _vector(k1, 3, "k1"), _vector(p1, 3, "p1"), _vector(k2, 3, "k2"), _vector(p2, 3, "p2")
     )

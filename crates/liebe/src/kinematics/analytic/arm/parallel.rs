@@ -222,13 +222,16 @@ impl<S: Scalar> ThreeParallel<S> {
         let k = shoulder.k;
         let rotation = So3::from_axis_angle(base.k, -q1) * g.rotation();
         let wrist = So3::from_axis_angle(bend.k, q5);
-        let from = k.cross(&(wrist * tip.k));
-        let to = k.cross(&(rotation * tip.k));
+        // SP1 extracts the transverse directions. Pass the full axes so
+        // the residual near a pole is measured at the unit-vector scale.
+        let from = wrist * tip.k;
+        let to = rotation * tip.k;
         let upper = elbow.o - shoulder.o;
         let lower = forearm.o - elbow.o;
         let centre = base.turn(-q1, g * tip.o);
         let radius = forearm.o - bend.turn(q5, tip.o);
-        let (sum, fit_sum) = if from.norm() <= roundoff::<S>() && to.norm() <= roundoff::<S>() {
+        let at_pole = |axis| k.cross(&axis).norm() <= roundoff::<S>();
+        let (sum, fit_sum) = if at_pole(from) && at_pole(to) {
             // Only σ ± q₆ is fixed. The middle of the elbow's distance interval
             // is the longer link length. SP3 picks that distance or the nearest
             // available one, which is feasible whenever the intervals overlap.

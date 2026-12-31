@@ -62,6 +62,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Recover SP1 and SP2 angles for short radii near an axis.
 - DLS checks convergence inside the joint limits and recovers from singular undamped steps.
 - Retain feasible IK seeds in wide or one-sided joint ranges, including bounds close to the scalar limit.
 - Keep small-circle intersections and reject spurious SP6 roots when the two rotations act at very different scales.

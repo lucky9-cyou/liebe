@@ -436,11 +436,8 @@ fn rotate_both_onto(k1: Row<3>, p1: Row<3>, k2: Row<3>, p2: Row<3>) -> PyResult<
         return Err(PyValueError::new_err("SP2 requires non-parallel axes"));
     }
     let (p1, p2) = (p1.vector()?, p2.vector()?);
-    for point in [p1, p2] {
-        let unit = point.normalized();
-        if unit == Vec3::zeros() || !unit.iter().all(|x| x.is_finite()) {
-            return Err(PyValueError::new_err("SP2 requires two normalizable nonzero vectors"));
-        }
+    if p1 == Vec3::zeros() || p2 == Vec3::zeros() {
+        return Err(PyValueError::new_err("SP2 requires two nonzero vectors"));
     }
     Ok(angles(analytic::rotate_both_onto(k1, p1, k2, p2), |(a, b)| [a, b]))
 }

@@ -329,6 +329,23 @@ def test_sp2_finds_both_circle_intersections():
         np.testing.assert_allclose(rotate(X, a, Z), rotate(Y, b, Z), atol=2 * EPS, rtol=0)
 
 
+def test_sp1_and_sp2_resolve_a_radial_miss_at_the_pole():
+    offset = Z + 1e-4 * X
+    assert kin.rotate_onto(Z, Z, offset).fit is kin.Fit.LEAST_SQUARES
+    assert kin.rotate_both_onto(Z, Z, X, offset).fit is kin.Fit.LEAST_SQUARES
+
+
+@pytest.mark.parametrize("scale", [np.finfo(float).smallest_subnormal, np.finfo(float).max])
+def test_sp1_and_sp2_work_at_extreme_length_scales(scale):
+    angle = kin.rotate_onto(Z, scale * X, scale * Y)
+    assert angle.fit is kin.Fit.EXACT
+    np.testing.assert_array_equal(angle.angles, [[np.pi / 2]])
+    pairs = kin.rotate_both_onto(Z, scale * X, X, scale * Z)
+    assert pairs.fit is kin.Fit.EXACT and pairs.angles.shape == (2, 2)
+    for a, b in pairs:
+        np.testing.assert_allclose(rotate(Z, a, X), rotate(X, b, Z), atol=2 * EPS, rtol=0)
+
+
 def test_sp3_and_sp4_hit_the_circle_at_the_prescribed_distance_and_height():
     roots = kin.rotate_to_distance(Z, X, Y, 0.75)
     assert roots.fit is kin.Fit.EXACT and roots.angles.shape == (2, 1)

@@ -132,6 +132,50 @@ proptest! {
 }
 
 #[test]
+fn sp1_compares_the_radius_at_a_pole() {
+    fn check<S: Scalar>(delta: S) {
+        let (x, z) = (Vec3::<S>::unit(0), Vec3::unit(2));
+        // A radial gap δ perturbs the length by only δ²/2.
+        assert_eq!(rotate_onto(z, z, z + x * delta).1, Fit::LeastSquares);
+        assert_eq!(rotate_onto(z, z + x * delta, z).1, Fit::LeastSquares);
+    }
+    check(1e-4_f64);
+    check(1e-2_f32);
+}
+
+#[test]
+fn sp2_compares_the_circle_offset_with_the_radius_at_a_pole() {
+    fn check<S: Scalar>(delta: S) {
+        let (x, z) = (Vec3::<S>::unit(0), Vec3::unit(2));
+        // The first point is fixed, the second circle lies in the plane x = δ.
+        let p = z + x * delta;
+        assert_eq!(rotate_both_onto(z, z, x, p).fit(), Fit::LeastSquares);
+        assert_eq!(rotate_both_onto(x, p, z, z).fit(), Fit::LeastSquares);
+        assert_eq!(rotate_both_onto(z, z, x, z).fit(), Fit::Exact);
+    }
+    check(1e-4_f64);
+    check(1e-2_f32);
+}
+
+#[test]
+fn sp1_and_sp2_keep_their_angles_when_lengths_are_rescaled() {
+    fn check<S: Scalar>() {
+        let (x, y, z) = (Vec3::<S>::unit(0), Vec3::unit(1), Vec3::unit(2));
+        for scale in [S::ONE, S::MIN_POSITIVE, S::MAX] {
+            let (a, b) = (x * scale, y * scale);
+            assert_eq!(rotate_onto(z, a, b), (S::HALF * S::PI, Fit::Exact));
+            let pairs = rotate_both_onto(z, a, x, z * scale);
+            assert_eq!((pairs.fit(), pairs.len()), (Fit::Exact, 2));
+            for t in [-S::HALF * S::PI, S::HALF * S::PI] {
+                assert!(pairs.iter().any(|pair| pair == (t, -t)));
+            }
+        }
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
 fn sp3_changing_length_units_keeps_the_farthest_point() {
     fn check<S: Scalar>() {
         let (x, z) = (Vec3::<S>::unit(0), Vec3::unit(2));
