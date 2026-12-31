@@ -108,6 +108,8 @@ kernels! {
     fn so3_exp(omega): (VEC3, QUAT) => batch |w| So3Batch::exp(&Vec3Batch::from_aos(w)).to_aos();
     /// `[..., 4]` quaternions → `[..., 3]` rotation vectors, angle in `[0, π]`.
     fn so3_log(q): (QUAT, VEC3) => batch |q| so3_batch(q)?.log().to_aos();
+    /// `q / ‖q‖` for each finite nonzero `[..., 4]` quaternion.
+    fn so3_normalize(q): (QUAT, QUAT) => |q| so3(q)?.quaternion();
     /// Hamilton product `a · b` of `[..., 4]` quaternions.
     fn so3_compose(a, b): (QUAT, QUAT, QUAT) => batch |a, b| {
         let mut rotations = so3_batch(a)?;
@@ -175,6 +177,8 @@ kernels! {
     fn sim3_exp(zeta): (VEC7, SIM3) => |z| from_sim3(Sim3::exp(Vector(z)));
     /// `[..., 8]` similarities → `[..., 7]` tangents `[v; ω; σ]`.
     fn sim3_log(g): (SIM3, VEC7) => |g| sim3(g)?.log().0;
+    /// `(q / ‖q‖, t, s)` for each `[..., 8]` similarity.
+    fn sim3_normalize(g): (SIM3, SIM3) => |g| from_sim3(sim3(g)?);
     /// Composition `a · b` of `[..., 8]` similarities.
     fn sim3_compose(a, b): (SIM3, SIM3, SIM3) => |a, b| from_sim3(sim3(a)? * sim3(b)?);
     /// Inverse of `[..., 8]` similarities.

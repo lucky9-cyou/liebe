@@ -29,6 +29,15 @@ def test_act_is_scaled_rotation_plus_translation(rng):
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_normalization_only_changes_the_quaternion(dtype):
+    g = np.array([[0, -3, 0, 0, 1, 2, 3, 2], [-2, 2, -2, 2, -3, 4, 5, 6]], dtype=dtype)
+    unit = sim3.normalize(g=g[::-1])
+    expected = g[::-1].copy()
+    expected[:, :4] = [[-0.5, 0.5, -0.5, 0.5], [0, -1, 0, 0]]
+    np.testing.assert_array_equal(unit, expected, strict=True)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_to_matrix_scales_only_the_rotation(rng, dtype):
     g = random_sim3(rng, 24).astype(dtype).reshape(4, 6, 8)[:, ::2]
     m = sim3.to_matrix(g)
@@ -64,3 +73,5 @@ def test_nonpositive_scale_is_rejected(scale):
         sim3.log(g)
     with pytest.raises(ValueError, match="scale"):
         sim3.to_matrix(g)
+    with pytest.raises(ValueError, match="scale"):
+        sim3.normalize(g)

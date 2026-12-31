@@ -382,6 +382,11 @@ For real-valued parameters, use NumPy arrays, sequences or scalars with an
 integer or real floating-point dtype. Other dtypes, including complex and
 `object`, raise `ValueError` before conversion can discard an imaginary part.
 
+Use `so3.normalize(q)` or `sim3.normalize(g)` to get a copy with unit
+quaternions. Both preserve quaternion signs. For example,
+`sim3.normalize([0, -2, 0, 0, 1, 2, 3, 4])` returns
+`[0, -1, 0, 0, 1, 2, 3, 4]`, keeping the translation and scale.
+
 Geometry kernels broadcast leading dimensions and compute in `float32` when every input
 is `float32`, otherwise in `float64`. The wrappers copy strided or unaligned arrays
 as needed. Native kernels release the GIL and split batches of 4096 elements or more

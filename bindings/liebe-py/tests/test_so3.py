@@ -52,6 +52,20 @@ def test_unnormalized_quaternions_are_normalized(rng):
     assert np.allclose(so3.to_matrix(3.7 * q), so3.to_matrix(q), atol=1e-12)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_normalization_preserves_signs_at_extreme_magnitudes(dtype):
+    signs = np.array([[-1, 1, -1, 1], [1, -1, 1, -1]], dtype=dtype)
+    limits = np.finfo(dtype)
+    q = signs * np.array([limits.max, limits.smallest_subnormal], dtype=dtype)[:, None]
+    np.testing.assert_array_equal(so3.normalize(q=q), signs / 2, strict=True)
+
+
+@pytest.mark.parametrize("w", [0.0, np.inf, np.nan])
+def test_normalization_rejects_an_invalid_row(w):
+    with pytest.raises(ValueError, match="quaternion"):
+        so3.normalize([[1, 0, 0, 0], [w, 0, 0, 0]])
+
+
 def test_from_matrix_inverts_to_matrix(rng):
     q = unit_quaternions(rng, 128)
     assert same_rotation(so3.from_matrix(so3.to_matrix(q)), q)

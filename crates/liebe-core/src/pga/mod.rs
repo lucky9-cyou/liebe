@@ -333,6 +333,9 @@ impl<S: Scalar> Point<S> {
 }
 
 impl<S: Scalar> Motor<S> {
+    /// The identity motor.
+    pub const IDENTITY: Self = Self { p1: [S::ONE, S::ZERO, S::ZERO, S::ZERO], p2: [S::ZERO; 4] };
+
     /// An even element from `[s, e23, e31, e12, e0123, e01, e02, e03]`, without normalization.
     ///
     /// ```
@@ -352,9 +355,6 @@ impl<S: Scalar> Motor<S> {
         let ([s, b1, b2, b3], [c, m1, m2, m3]) = (self.p1, self.p2);
         [s, b1, b2, b3, c, m1, m2, m3]
     }
-
-    /// The identity motor.
-    pub const IDENTITY: Self = Self { p1: [S::ONE, S::ZERO, S::ZERO, S::ZERO], p2: [S::ZERO; 4] };
 
     /// The motor `s + b·e_jk + c e0123 + m·e0i`.
     #[inline(always)]

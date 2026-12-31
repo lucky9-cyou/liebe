@@ -17,18 +17,23 @@ impl<S: Scalar> Motor<S> {
     /// The rigid motion `p ↦ R p + t`, with rotor `R` followed by translation `t`.
     #[inline]
     pub fn new(rotation: So3<S>, translation: Vec3<S>) -> Self {
-        let [w, x, y, z] = rotation.quaternion();
-        let (s, b) = (w, -Vec3::new(x, y, z));
+        let (s, u) = rotation.parts();
         // The translator `1 − ½ t·e0i` times the rotor `(s, b)`.
-        let m = translation * -S::HALF;
+        let (b, m) = (-u, translation * -S::HALF);
         Self::from_parts(s, b, m.dot(&b), m * s - m.cross(&b))
     }
 
     /// The rotation quaternion `[w, x, y, z] = [s, −e23, −e31, −e12]`.
     #[inline(always)]
     pub fn quaternion(&self) -> [S; 4] {
-        let [s, b1, b2, b3] = self.p1;
-        [s, -b1, -b2, -b3]
+        self.rotor().to_array()
+    }
+
+    /// Hamilton rotor `(s, −b)`, retaining the magnitude of a non-unit motor.
+    #[inline(always)]
+    pub(crate) fn rotor(&self) -> Quaternion<S> {
+        let (s, b, ..) = self.parts();
+        Quaternion::new(s, -b)
     }
 
     /// The translation `t` of a unit motor, `p ↦ R p + t`: `t = −2 ⟨M R̃⟩_{e0i} = −2 (h(m) + c b)`.
@@ -105,7 +110,7 @@ impl<S: Scalar> Motor<S> {
     /// Flip when `w < 0`; at exactly `w = 0`, make the first nonzero of `(x, y, z) = −b` positive.
     #[inline]
     pub fn canonical(&self) -> Self {
-        if Quaternion::from_array(self.quaternion()).needs_flip() { -*self } else { *self }
+        if self.rotor().needs_flip() { -*self } else { *self }
     }
 
     /// `exp(B)` of a bivector `B = d·e_jk + m·e0i`, with `u = ‖d‖` and `w = d·m`:

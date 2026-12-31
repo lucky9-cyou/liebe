@@ -140,8 +140,8 @@ impl<S: Scalar> From<pga::Motor<S>> for Motor<S> {
 impl<S: Scalar> From<Motor<S>> for pga::Motor<S> {
     #[inline]
     fn from(m: Motor<S>) -> Self {
-        let a = m.0.0;
-        Self::from_parts(a[0], Vec3::new(a[1], a[2], a[3]), a[12], Vec3::new(a[4], a[5], a[6]))
+        let [s, b1, b2, b3, m1, m2, m3, _, _, _, _, _, c, ..] = m.versor().to_array();
+        Self::from_parts(s, Vec3::new(b1, b2, b3), c, Vec3::new(m1, m2, m3))
     }
 }
 
@@ -171,7 +171,7 @@ impl<S: Scalar> From<Similarity<S>> for Sim3<S> {
         let origin = g * Point::new(Vec3::zeros());
         let (scale, translation) = (S::ONE / origin.weight(), origin.position());
         let rd = Motor::translator(-translation).0 * g.0;
-        let [w, b1, b2, b3] = [rd.0[0], rd.0[1], rd.0[2], rd.0[3]];
+        let [w, b1, b2, b3, ..] = rd.0;
         Self::new(So3::from_quaternion([w, -b1, -b2, -b3]), translation, scale)
     }
 }

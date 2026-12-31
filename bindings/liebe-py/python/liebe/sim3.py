@@ -23,6 +23,14 @@ def log(g: ArrayLike) -> Floats:
     return call(_liebe.sim3_log, (_checked(g), 1))
 
 
+def normalize(g: ArrayLike) -> Floats:
+    """Return ``(q / ‖q‖, t, s)`` for each ``[..., 8]`` similarity, keeping the sign of ``q``.
+
+    A zero quaternion, nonpositive scale or nonfinite input raises ``ValueError``.
+    """
+    return call(_liebe.sim3_normalize, (_checked(g), 1))
+
+
 def compose(a: ArrayLike, b: ArrayLike) -> Floats:
     """The similarity ``a · b`` (apply ``b`` first)."""
     return call(_liebe.sim3_compose, (_checked(a), 1), (_checked(b), 1))

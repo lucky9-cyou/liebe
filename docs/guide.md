@@ -186,6 +186,11 @@ assert_eq!(a.log(), b.log());
 assert_eq!(b.log(), z * PI);
 ```
 
+After many products, call `So3::normalized()` to remove quaternion norm
+drift while keeping the same sign. On `Se23` and `Sim3`, `normalized()`
+only changes the rotation. On `Se3` it projects the whole motor back onto
+the Study quadric.
+
 ## Sample a trajectory in body coordinates
 
 A uniform cubic spline uses four controls per segment. With `n` controls it

@@ -6,7 +6,7 @@ use core::f64::consts::PI;
 
 use common::{Distance, assert_close, rotation_vector, stress_angle, unit_quaternion};
 use liebe_core::numeric::central_difference;
-use liebe_core::{LieGroup, LieJacobian, Manifold, Mat3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Manifold, Mat3, Scalar, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 /// `min ‖q₁ ∓ q₂‖∞`: zero iff both are the same rotation.
@@ -167,6 +167,20 @@ fn log_at_exactly_pi_picks_positive_leading_component() {
     for q in [[0.0, 0.0, -s, s], [0.0, 0.0, s, -s]] {
         assert_close!(So3::from_quaternion(q).log(), Vec3::new(0.0, PI * s, -PI * s), 1e-15);
     }
+}
+
+#[test]
+fn normalization_removes_drift_without_flipping_a_half_turn() {
+    fn check<S: Scalar>() {
+        // Rounding 1/√2 makes the length of the product slightly less than one.
+        let quarter = So3::from_quaternion([S::ONE, -S::ONE, S::ZERO, S::ZERO]);
+        let half = quarter * quarter;
+        let normalized = half.normalized();
+        assert_ne!(half, normalized);
+        assert_eq!(normalized.quaternion(), [S::ZERO, -S::ONE, S::ZERO, S::ZERO]);
+    }
+    check::<f32>();
+    check::<f64>();
 }
 
 #[test]

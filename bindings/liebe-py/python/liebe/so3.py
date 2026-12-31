@@ -23,6 +23,14 @@ def log(q: ArrayLike) -> Floats:
     return call(_liebe.so3_log, (q, 1))
 
 
+def normalize(q: ArrayLike) -> Floats:
+    """Return ``q / ‖q‖`` for each ``[..., 4]`` quaternion, keeping its sign.
+
+    A zero or nonfinite quaternion raises ``ValueError`` for the batch.
+    """
+    return call(_liebe.so3_normalize, (q, 1))
+
+
 def compose(a: ArrayLike, b: ArrayLike) -> Floats:
     """The rotation ``a · b`` (apply ``b`` first)."""
     return call(_liebe.so3_compose, (a, 1), (b, 1))

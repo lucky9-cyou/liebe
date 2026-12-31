@@ -80,11 +80,10 @@ impl<S: Scalar> Se23<S> {
         Self::new(So3::from_matrix(&m.block(0, 0)), m.column(3).segment(0), m.column(4).segment(0))
     }
 
-    /// Removes quaternion norm drift accumulated over a long chain of products.
+    /// `(q / ‖q‖, v, p)` removes quaternion norm drift, keeping velocity and position.
     #[inline]
     pub fn normalized(&self) -> Self {
-        let q = Vector(self.rotation.quaternion()).normalized();
-        Self::new(So3::from_unit_quaternion(q.0), self.velocity, self.position)
+        Self { rotation: self.rotation.normalized(), ..*self }
     }
 }
 

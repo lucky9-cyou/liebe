@@ -35,7 +35,7 @@
 | PGA `Bivector`、`Line` | `d = [e23, e31, e12]`，`m = [e01, e02, e03]` | 直线满足 `d·m = 0`，经过 `p` 时 `m = p × d` |
 | PGA `Point` | `[e032, e013, e021, e123] = [x, y, z, w]` | `w = 0` 的理想点用 `Point::ideal` 构造 |
 | PGA `Motor` | `[s, e23, e31, e12, e0123, e01, e02, e03]` | 转子四元数为 `(s, −e23, −e31, −e12)` |
-| `So3` | Hamilton 四元数 `[w, x, y, z]` | 主动旋转 `R(q)v = q v q*` |
+| `So3` | 透明封装 Hamilton 四元数 `(w, u)`，内存顺序为 `[w, x, y, z]` | 主动旋转 `R(q)v = q v q*` |
 | `Se3` | 满足 Study 条件的 `Motor` | `p ↦ Rp + t` |
 | `Sim3` | `(So3, t, s)` | `p ↦ sRp + t`，`s > 0` |
 | `Se23` | `(So3, v, p)` | `5 × 5` 齐次矩阵的前 3 行是 `[R, v, p]`，两列共用旋转 |
@@ -108,6 +108,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `So3::from_axis_angle` 直接用 `sin_cos(θ/2)`，由三角函数做参数约化。先按二的幂缩放非零轴再归一化，避免轴长平方上溢或下溢。先将有限大角乘到轴上再求模长会丢失相位，甚至溢出。零轴返回含 NaN 的旋转。
 - `Motor::new(rotation, translation)` 和 `Se3::new(rotation, translation)` 接收 `So3` 和 `Vec3`。`Sim3::new` 的第三个参数是尺度，`Se23::new` 的参数顺序为旋转、速度、位置。`Se3`、`Sim3` 均有 `from_rotation` 和 `from_translation`。`Sim3::rigid_part` 保留 `R,t`。
 - `rotation()` 返回旋转类型，`Motor::quaternion()` 返回 Hamilton 分量。`PartialEq` 比较表示，故 `q` 和 `−q` 不相等。比较旋转时可计算 `(a.inverse() * b).angle()`，比较位姿时分别检查相对平移和相对旋转。
+- 长链复合后，`So3::normalized` 用 `q / ‖q‖` 消除模长漂移并保留四元数符号。`Se23` 与 `Sim3` 的 `normalized` 只修正旋转，保持速度、位置或平移、尺度。`Se3::normalized` 对整个 motor 作 Study 投影。
 - PGA 存储字段私有，用 `to_array` 导出，用 `from_array` 按存储顺序读入。`Plane::from_normal(normal, offset)` 表示 `normal · x + offset = 0`，`Point::from_homogeneous(v, w)` 保留齐次权重。`xyz()` 逐分量除以非零权重，避免次正规权重的倒数溢出。`Plane::normalized` 在二进制缩放后求法向量的长度，并同比例调整偏移量。直线用 `Line::try_from_array` 或 `try_from_plucker` 检查关联条件。`Motor::from_array` 保留原始系数，`Se3::from_motor` 作 Study 投影，`Se3::try_from_motor` 校验后保留原表示。
 - 外部数据用返回 `Option` 或 `Result` 的构造器。`So3::try_from_quaternion` 接受有限非零四元数。平方范数在正规数范围时与 `from_quaternion` 逐位相等，否则先除以最大绝对分量。`Sim3::try_new` 要求所有分量有限且尺度为正。可信构造器的前提见各自 rustdoc。
 - 参数按 `translation_tolerance`、`rotation_damping` 的顺序命名。收敛报告用 `converged()`，残差用 `GoalResidual` 等 `Residual` 后缀，错误类型如 `StructureError` 实现 `Display` 与 `core::error::Error`。
@@ -200,6 +201,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - NumPy 的实数参数在 `np.asarray` 后、转换精度前检查 `dtype.kind`，仅接受有符号整数、无符号整数和实浮点数。复数和 `object` 数组（含零维数组）会抛出 `ValueError`，避免丢弃虚部中的 NaN。PyTorch 输出沿用输入精度，仅接受实浮点张量，防止旋转矩阵被截为整数。
 - Python 包装层把实数标量转成 `float`。私有 PyO3 接口读取标量时只接受 `float` 或内置 `int`，定长坐标从连续、对齐的 `float64` 数组读取，避免逐元素调用 `__float__`。
 - `se3.new`、`sim3.new` 保留所给四元数分量，后者还检查正有限尺度。读取对应变换进行计算时，Rust 内核归一化有限非零四元数并检查平移。任一行无效都会使整批抛出 `ValueError`。原始 PGA motor 保留输入尺度，显式归一化用 `pga.normalize`。
+- `so3.normalize(q)` 和 `sim3.normalize(g)` 显式返回归一化结果，沿用读取时的校验与缩放。两者都保留四元数符号，后者还保留平移与尺度。
 - SO(3) 的指数、对数、复合、逆和向量旋转，以及 `se3.act` 使用 Rust 批处理内核。`se3.act` 的舍入与 PGA 点夹乘的前三个分量一致，可能与标量 `Se3 * Vec3` 有末位差异。
 - Python 用 `compose` 表示群乘法，`act` 表示群作用。NumPy 的 `*` 已用于逐元素乘法。PGA 的点和平面同为四维数组，故用 `act_point`、`act_plane`、`act_line` 指明几何类型。
 - `pga.motor_new` 构造刚体 motor，`pga.quaternion(m)` 按原符号和尺度取 `[s, −e23, −e31, −e12]`。包装层、PyO3 和存根共用关键字。与 `se3.exp` 一致，`pga.exp` 接受 `xi`。PGA 直线参数写作 `plucker`，区别于构造函数 `pga.line`。`ik.Goal.on_line(link, local_point, plucker)` 的点在连杆系，直线在世界系。

@@ -16,7 +16,7 @@ use crate::series::{
 // Qualify Lanes to keep Scalar::sqrt unambiguous.
 use crate::{Scalar, lanes};
 
-/// A rotation, stored as a unit quaternion `[w, x, y, z]`.
+/// A rotation, stored as a unit quaternion with the layout of `[w, x, y, z]`.
 ///
 /// ```
 /// use liebe_core::{So3, Vec3};
@@ -31,12 +31,12 @@ use crate::{Scalar, lanes};
 #[must_use]
 #[repr(transparent)]
 pub struct So3<S: Scalar> {
-    q: [S; 4],
+    q: Quaternion<S>,
 }
 
 impl<S: Scalar> So3<S> {
     /// The identity rotation.
-    pub const IDENTITY: Self = Self { q: [S::ONE, S::ZERO, S::ZERO, S::ZERO] };
+    pub const IDENTITY: Self = Self { q: Quaternion::new(S::ONE, Vec3::zeros()) };
 
     /// The rotation represented by `q = [w, x, y, z]`, normalized to unit length.
     ///
@@ -47,9 +47,8 @@ impl<S: Scalar> So3<S> {
     /// the sum of squares could overflow or underflow.
     #[inline]
     pub fn from_quaternion(q: [S; 4]) -> Self {
-        let q = Vector(q);
-        debug_assert!(q.norm_squared() > S::ZERO, "zero quaternion");
-        Self { q: q.normalized().0 }
+        debug_assert!(Vector(q).norm_squared() > S::ZERO, "zero quaternion");
+        Self { q: Quaternion::from_array(q).normalized() }
     }
 
     /// `q / ‖q‖` for a finite, nonzero quaternion `[w, x, y, z]`, otherwise `None`.
@@ -80,7 +79,7 @@ impl<S: Scalar> So3<S> {
 
     /// Wraps a quaternion the caller knows to be unit, skipping the normalization.
     #[inline(always)]
-    pub(crate) const fn from_unit_quaternion(q: [S; 4]) -> Self {
+    pub(crate) const fn from_unit_quaternion(q: Quaternion<S>) -> Self {
         Self { q }
     }
 
@@ -94,8 +93,8 @@ impl<S: Scalar> So3<S> {
         // whole turns of phase before the trigonometric argument reduction.
         let (sin, w) = (S::HALF * angle).sin_cos();
         let scaled = axis * axis.inverse_binary_scale();
-        let [x, y, z] = (scaled.normalized() * sin).0;
-        Self::from_unit_quaternion([w, x, y, z])
+        let vector = scaled.normalized() * sin;
+        Self::from_unit_quaternion(Quaternion::new(w, vector))
     }
 
     /// The rotation with matrix `r`, by Shepperd's method.
@@ -126,7 +125,19 @@ impl<S: Scalar> So3<S> {
     /// The quaternion `[w, x, y, z]`.
     #[inline(always)]
     pub const fn quaternion(&self) -> [S; 4] {
-        self.q
+        self.q.to_array()
+    }
+
+    /// The scalar and vector parts `(w, u)` in Hamilton convention.
+    #[inline(always)]
+    pub(crate) const fn parts(&self) -> (S, Vec3<S>) {
+        (self.q.w, self.q.u)
+    }
+
+    /// `q / ‖q‖` removes norm drift after repeated products, preserving the quaternion sign.
+    #[inline]
+    pub fn normalized(&self) -> Self {
+        Self { q: self.q.normalized() }
     }
 
     /// The rotation matrix `R = I + 2w[u]× + 2[u]×²`, entry by entry.
@@ -135,7 +146,7 @@ impl<S: Scalar> So3<S> {
     /// its own factor of two.
     #[inline]
     pub fn to_matrix(&self) -> Mat3<S> {
-        let [w, x, y, z] = self.q;
+        let (w, Vector([x, y, z])) = self.parts();
         let [x2, y2, z2] = [x + x, y + y, z + z];
         let (xx, yy, zz) = (x * x2, y * y2, z * z2);
         let (xy, xz, yz) = (x * y2, x * z2, y * z2);
@@ -151,24 +162,17 @@ impl<S: Scalar> So3<S> {
     /// The rotation angle `θ ∈ [0, π]`.
     #[inline]
     pub fn angle(&self) -> S {
-        let [w, ..] = self.q;
-        S::TWO * self.axis_part().norm().atan2(w.abs())
-    }
-
-    /// The vector part `u = [x, y, z]`.
-    #[inline(always)]
-    const fn axis_part(&self) -> Vec3<S> {
-        let [_, x, y, z] = self.q;
-        Vector([x, y, z])
+        let (w, u) = self.parts();
+        S::TWO * u.norm().atan2(w.abs())
     }
 }
 
 #[cfg(feature = "serde")]
 crate::serialization::coefficients! {
-    So3 as Vector<S, 4> => |rotation| Vector(rotation.q), |q| {
+    So3 as Vector<S, 4> => |rotation| Vector(rotation.quaternion()), |q| {
         // Renormalization would round the coefficients again on every round trip.
         let unit = (q.norm_squared() - S::ONE).abs() <= S::STUDY_TOL;
-        unit.then_some(Self { q: q.0 })
+        unit.then_some(Self::from_unit_quaternion(Quaternion::from_array(q.0)))
     };
 }
 
@@ -178,20 +182,20 @@ impl<S: Scalar> LieGroup<3> for So3<S> {
     /// `q* = (w, −u)`.
     #[inline(always)]
     fn inverse(&self) -> Self {
-        let [w, x, y, z] = self.q;
-        Self { q: [w, -x, -y, -z] }
+        let (w, u) = self.parts();
+        Self { q: Quaternion::new(w, -u) }
     }
 
     /// `exp(ω) = (cos(θ/2), sin(θ/2)/θ · ω)` with `sin(θ/2)/θ = ½ sinc(θ/2)`.
     #[inline]
     fn exp(omega: Vec3<S>) -> Self {
-        Self { q: Quaternion::exp(omega).to_array() }
+        Self { q: Quaternion::exp(omega) }
     }
 
     /// `log(q) = 2 atan2(‖u‖, w)/‖u‖ · u` on the canonical hemisphere, so `θ ∈ [0, π]`.
     #[inline]
     fn log(&self) -> Vec3<S> {
-        Quaternion::from_array(self.q).log()
+        self.q.log()
     }
 
     /// `Ad_R = R`.
@@ -255,8 +259,7 @@ impl<S: Scalar> Mul for So3<S> {
 
     #[inline]
     fn mul(self, rhs: Self) -> Self {
-        let product = Quaternion::from_array(self.q) * Quaternion::from_array(rhs.q);
-        Self { q: product.to_array() }
+        Self { q: self.q * rhs.q }
     }
 }
 
@@ -266,21 +269,39 @@ impl<S: Scalar> Mul<Vec3<S>> for So3<S> {
 
     #[inline]
     fn mul(self, v: Vec3<S>) -> Vec3<S> {
-        Quaternion::from_array(self.q) * v
+        self.q * v
     }
 }
 
 /// Hamilton quaternion `(w, u)`, shared by single rotations and lane-wise kernels.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+// Keep w before u in memory. Vec3 is transparent over [V; 3].
+#[repr(C)]
 pub(crate) struct Quaternion<V> {
     w: V,
     u: Vec3<V>,
 }
 
+impl<S: Scalar> Quaternion<S> {
+    /// `(w, u) / ‖q‖`, with the same sum order as the unit check in Serde.
+    #[inline(always)]
+    fn normalized(self) -> Self {
+        let inv = S::ONE / Vector(self.to_array()).norm();
+        Self { w: self.w * inv, u: self.u * inv }
+    }
+}
+
 impl<V: lanes::Lanes> Quaternion<V> {
+    /// `q = (w, u)` with no unit-length requirement.
+    #[inline(always)]
+    pub(crate) const fn new(w: V, u: Vec3<V>) -> Self {
+        Self { w, u }
+    }
+
     #[inline(always)]
     pub(crate) const fn from_array([w, x, y, z]: [V; 4]) -> Self {
-        Self { w, u: Vector([x, y, z]) }
+        Self::new(w, Vector([x, y, z]))
     }
 
     #[inline(always)]
@@ -307,7 +328,7 @@ impl<V: lanes::Lanes> Quaternion<V> {
     /// Whether the first nonzero of `w, x, y, z` is negative, even at an exact half turn.
     #[inline(always)]
     pub(crate) fn needs_flip(self) -> V::Mask {
-        let [w, x, y, z] = self.to_array();
+        let Self { w, u: Vector([x, y, z]) } = self;
         let zero = V::splat(Scalar::ZERO);
         let yz = V::select(y.equals(zero), z, y);
         let xyz = V::select(x.equals(zero), yz, x);
@@ -319,7 +340,8 @@ impl<V: lanes::Lanes> Quaternion<V> {
     #[inline(always)]
     fn canonical(self) -> Self {
         let flip = self.needs_flip();
-        Self::from_array(self.to_array().map(|c| V::select(flip, -c, c)))
+        let select = |c: V| V::select(flip, -c, c);
+        Self { w: select(self.w), u: self.u.map(select) }
     }
 }
 
@@ -341,5 +363,24 @@ impl<V: lanes::Lanes> Mul<Vec3<V>> for Quaternion<V> {
         let Self { w, u } = self;
         let t = u.cross(&v) * V::splat(Scalar::TWO);
         v + t * w + u.cross(&t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::mem::offset_of;
+
+    use super::*;
+
+    #[test]
+    fn rotation_layout_matches_a_hamilton_array() {
+        fn check<S: Scalar>() {
+            assert_eq!(size_of::<So3<S>>(), size_of::<[S; 4]>());
+            assert_eq!(align_of::<So3<S>>(), align_of::<[S; 4]>());
+            assert_eq!(offset_of!(So3<S>, q.w), 0);
+            assert_eq!(offset_of!(So3<S>, q.u), size_of::<S>());
+        }
+        check::<f32>();
+        check::<f64>();
     }
 }

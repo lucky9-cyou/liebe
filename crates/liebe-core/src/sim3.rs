@@ -114,6 +114,12 @@ impl<S: Scalar> Sim3<S> {
     pub fn rigid_part(&self) -> Se3<S> {
         Se3::new(self.rotation, self.translation)
     }
+
+    /// `(q / ‖q‖, t, s)` removes quaternion norm drift, keeping translation and scale.
+    #[inline]
+    pub fn normalized(&self) -> Self {
+        Self { rotation: self.rotation.normalized(), ..*self }
+    }
 }
 
 impl<S: Scalar> LieGroup<7> for Sim3<S> {

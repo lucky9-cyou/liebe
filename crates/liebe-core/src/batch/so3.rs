@@ -47,7 +47,8 @@ impl<S: BatchScalar> So3Batch<S> {
         self.0.row(i)
     }
 
-    /// The `i`-th rotation.
+    /// The `i`-th rotation, normalized again on read. Use [`Self::quaternion`]
+    /// for the exact stored coefficients.
     ///
     /// # Panics
     ///

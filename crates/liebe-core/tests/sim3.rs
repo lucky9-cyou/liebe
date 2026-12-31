@@ -279,6 +279,15 @@ proptest! {
 }
 
 #[test]
+fn normalization_only_changes_the_rotation() {
+    let quarter = So3::from_quaternion([1.0_f64, -1.0, 0.0, 0.0]);
+    let translation = Vec3::new(4.0, -2.0, 1.0);
+    let g = Sim3::new(quarter * quarter, translation, 3.0);
+    let half = So3::from_quaternion([0.0, -1.0, 0.0, 0.0]);
+    assert_eq!(g.normalized(), Sim3::new(half, translation, 3.0));
+}
+
+#[test]
 fn left_jacobian_is_continuous_where_the_halving_count_changes() {
     let (v, axis) = (Vec3::new(0.7, -1.3, 0.4), Vec3::new(0.48, -0.6, 0.64));
     for modulus in [0.5, 1.0, 2.0, 4.0, 8.0] {
