@@ -31,6 +31,7 @@
 
 use core::fmt;
 
+use liebe_core::linalg::scaled_norm;
 use liebe_core::{Matrix, Scalar, Vector};
 use qp::{Halfspace, QpError};
 
@@ -352,11 +353,12 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
                     let gradient = j * (w * k * r);
                     g += gradient;
                     g_error += gradient.map(S::abs) * S::EPSILON + g.map(S::abs) * S::EPSILON;
-                    *norm = Vector([*norm, r]).scaled_norm();
                 }
-                if !norm.is_finite() {
-                    return Err(QpError::NonFinite.into());
-                }
+            }
+            // Restoring the scale after each row would round subnormal partial norms.
+            *norm = scaled_norm(tasks.iter().flat_map(|task| task.residual).copied());
+            if !norm.is_finite() {
+                return Err(QpError::NonFinite.into());
             }
         }
         let constraints = qp::Constraints {

@@ -49,6 +49,30 @@ pub fn max_abs<S: Scalar>(entries: impl IntoIterator<Item = S>) -> S {
     })
 }
 
+/// `s √(Σᵢ (xᵢ / s)²)` with `s = maxᵢ |xᵢ|` for a replayable iterator.
+///
+/// A clone supplies the first pass for [`max_abs`]. Empty or all-zero inputs
+/// return zero. A non-finite scale is returned unchanged.
+///
+/// ```
+/// use liebe_core::linalg::scaled_norm;
+///
+/// let tiny = f64::from_bits(1);
+/// let blocks = [[tiny, -tiny], [tiny, -tiny]];
+/// assert_eq!(scaled_norm(blocks.iter().flatten().copied()), 2.0 * tiny);
+/// ```
+#[inline]
+pub fn scaled_norm<S: Scalar>(entries: impl Iterator<Item = S> + Clone) -> S {
+    let scale = max_abs(entries.clone());
+    if scale == S::ZERO || !scale.is_finite() {
+        return scale;
+    }
+    // A subnormal scale can have an infinite reciprocal.
+    let scaled = entries.map(|x| x / scale);
+    let squared = scaled.fold(S::ZERO, |sum, x| x.mul_add(x, sum));
+    squared.sqrt() * scale
+}
+
 /// `⟨x,y⟩` with compensated products and sums for absolute residual checks.
 ///
 /// Stores up to `2N` terms in double precision and uses `O(N²)` operations.
@@ -209,12 +233,7 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
     /// ```
     #[inline]
     pub fn scaled_norm(&self) -> S {
-        let scale = self.max_abs();
-        if scale == S::ZERO || !scale.is_finite() {
-            return scale;
-        }
-        // A subnormal scale can have an infinite reciprocal.
-        self.map(|x| x / scale).norm() * scale
+        scaled_norm(self.iter().copied())
     }
 
     /// A binary multiplier for rescaling coordinates, bounded even for subnormals.

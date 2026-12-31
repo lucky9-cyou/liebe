@@ -122,6 +122,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `linalg::scaled_norm` handles replayable iterators. Velocity IK now scales an entire residual group once, retaining tiny components across tasks and levels.
 - `valid_joint_limits` now rejects `[+∞,+∞]` and `[−∞,−∞]` consistently. Regression tests cover one-sided bounds, fixed joints and failed updates.
 - `SplitSegment::weighted_position([S; 4])` → `position`, `linear_velocity`, `linear_acceleration` with `&Weights`, or `weighted_position(Vector<S, 4>)` for arbitrary coefficients. Derivative weights expand on demand. Static paths stay still in IMU fitting.
 - CGA joins and meets share the compensated PGA line construction. Regress cancellation in both coordinate conventions.

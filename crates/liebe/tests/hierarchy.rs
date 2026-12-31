@@ -251,6 +251,17 @@ fn report_stacks_unweighted_residuals_within_each_level() {
 }
 
 #[test]
+fn subnormal_residuals_share_one_scale_across_tasks_in_a_level() {
+    let arm = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY);
+    let step = DifferentialIk::new(&arm, &Vector::zeros(), 0.002_f32);
+    let tiny = f32::from_bits(1);
+    let task = TaskLinearization::new(Vector([tiny; 2]), Matrix::zeros());
+    let level = [task.objective(), task.objective().weight(0.0)];
+    let (_, report) = step.solve_hierarchy(&[&level]).unwrap();
+    assert_eq!(report.task_residuals(), Vector([2.0 * tiny]));
+}
+
+#[test]
 fn report_counts_tight_bounds_at_the_final_velocity() {
     let joint = Screw::prismatic(Vec3::unit(0));
     let arm = Chain::new([joint, joint], Se3::IDENTITY);

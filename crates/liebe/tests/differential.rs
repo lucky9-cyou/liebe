@@ -34,6 +34,15 @@ fn a_tiny_task_residual_survives_underflow_of_its_square() {
     assert_eq!(report.task_residuals(), Vector([1e-200]));
 }
 
+#[test]
+fn subnormal_task_components_round_only_after_taking_the_norm() {
+    let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT);
+    let tiny = f64::from_bits(1);
+    let task = TaskLinearization::new(Vector([tiny; 4]), Matrix::zeros());
+    let (_, report) = step.solve(&[task.objective().gain(0.0)]).unwrap();
+    assert_eq!(report.task_residuals(), Vector([2.0 * tiny]));
+}
+
 fn check<const D: usize>(
     q: Vector<f64, 7>,
     task: impl Fn(&DifferentialIk<f64, 7>) -> TaskLinearization<f64, 7, D>,
