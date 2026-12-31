@@ -33,6 +33,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Sim3::project_se3()` → `Sim3::rigid_part()` to drop scale.
+
 - `So3::matrix()` and `Se3::matrix()` → `to_matrix()`. Added `Se3::from_matrix`, `Sim3::to_matrix` and Python `sim3.to_matrix`.
 
 - Public PGA storage fields → `from_array()` / `to_array()` and typed accessors. `Line::try_from_array` checks incidence. `Plane`, `Point` and `Motor` no longer implement `Default`.

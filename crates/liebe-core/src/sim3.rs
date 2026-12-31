@@ -107,7 +107,7 @@ impl<S: Scalar> Sim3<S> {
 
     /// The rigid part `p ↦ Rp + t`, dropping the scale.
     #[inline]
-    pub fn project_se3(&self) -> Se3<S> {
+    pub fn rigid_part(&self) -> Se3<S> {
         Se3::new(self.rotation, self.translation)
     }
 }

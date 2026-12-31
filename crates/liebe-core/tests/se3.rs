@@ -223,7 +223,7 @@ proptest! {
         let similarity = Sim3::from(g);
         assert_close!(similarity.scale(), 1.0, 0.0);
         assert_close!(similarity * p, g * p, 1e-12);
-        prop_assert!(distance(similarity.project_se3(), g) < 1e-13);
+        prop_assert!(distance(similarity.rigid_part(), g) < 1e-13);
     }
 
     #[test]
