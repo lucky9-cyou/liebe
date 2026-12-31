@@ -10,15 +10,18 @@
 /// # Panics
 /// If `a` contains fewer than `n²` entries.
 pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
-    // Scale by a binary exponent before squaring. Even a subnormal matrix
-    // then has a largest nonzero entry of at least 2⁻⁵² in magnitude.
-    let input = &a[..n * n];
-    let exponent = input
-        .iter()
-        .map(|x| x.to_bits() & f64::INFINITY.to_bits())
-        .fold(f64::MIN_POSITIVE.to_bits(), u64::max);
-    let scale = f64::from_bits(exponent);
-    let mut a: Vec<_> = input.iter().map(|x| x / scale).collect();
+    // A binary scale protects squared norms even for subnormal matrices.
+    fn binary_scale(entries: &[f64]) -> f64 {
+        let exponent = entries
+            .iter()
+            .map(|x| x.to_bits() & f64::INFINITY.to_bits())
+            .fold(f64::MIN_POSITIVE.to_bits(), u64::max);
+        f64::from_bits(exponent)
+    }
+    // Dividing all entries by the largest exponent would erase small
+    // eigenvalues that are still representable in the original coordinates.
+    let mut a = a[..n * n].to_vec();
+    let scale = binary_scale(&a);
     let mut v: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n))).collect();
     for _ in 0..64 {
         // Subtracting diagonal energy from the total loses couplings below √ε.
@@ -27,8 +30,8 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
         let mut upper = 0.0;
         for i in 0..n {
             let row = &a[i * n..(i + 1) * n];
-            diagonal += row[i].powi(2);
-            upper += row[i + 1..].iter().map(|x| x * x).sum::<f64>();
+            diagonal += (row[i] / scale).powi(2);
+            upper += row[i + 1..].iter().map(|x| (x / scale).powi(2)).sum::<f64>();
         }
         let off = 2.0 * upper;
         if off <= f64::EPSILON.powi(2) * (diagonal + off) {
@@ -41,7 +44,13 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
                     continue;
                 }
                 // The rotation that zeroes a_pq: t = tan φ, the smaller root of t² + 2τt − 1 = 0.
-                let tau = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
+                let (app, aqq) = (a[p * n + p], a[q * n + q]);
+                let pivot_scale = binary_scale(&[app, aqq, apq]);
+                let tau = if app == aqq {
+                    0.0
+                } else {
+                    (aqq / pivot_scale - app / pivot_scale) / (2.0 * (apq / pivot_scale))
+                };
                 let t = 1.0_f64.copysign(tau) / (tau.abs() + tau.hypot(1.0));
                 let c = 1.0 / t.hypot(1.0);
                 let s = t * c;
@@ -65,7 +74,7 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     }
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]));
-    let values = order.iter().map(|&i| scale * a[i * n + i]).collect();
+    let values = order.iter().map(|&i| a[i * n + i]).collect();
     let vectors = (0..n * n).map(|k| v[(k / n) * n + order[k % n]]).collect();
     (values, vectors)
 }

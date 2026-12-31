@@ -170,6 +170,18 @@ fn jacobi_stopping_rule_is_invariant_to_binary_scale() {
 }
 
 #[test]
+fn jacobi_retains_representable_eigenvalues_across_extreme_scales() {
+    let (values, _) = symmetric_eigen(&[1e300, 0.0, 0.0, 1e-100], 2);
+    assert_eq!(values, [1e-100, 1e300]);
+    // The two diagonals differ by more than f64::MAX, but the eigenvalues fit.
+    let (values, _) = symmetric_eigen(&[1e308, 1e307, 1e307, -1e308], 2);
+    let expected = 1.01_f64.sqrt();
+    for (value, root) in values.into_iter().zip([-expected, expected]) {
+        assert!((value / 1e308 - root).abs() < 4.0 * f64::EPSILON);
+    }
+}
+
+#[test]
 fn jacobi_diagonalizes_symmetric_matrices() {
     let n = 12;
     let a = random_symmetric(n, 60);
