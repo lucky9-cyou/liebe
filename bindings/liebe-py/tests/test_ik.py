@@ -215,8 +215,9 @@ def test_local_point_meets_a_line_and_plane_at_their_intersection():
     local = np.array([1, -1, 2])
     line = pga.line([0, 2, 3], 5 * X)
     plane = pga.plane(2 * X, -8)
-    problem = ik.IkProblem(chain).goal(ik.Goal.on_line(2, local, line))
-    result = problem.goal(ik.Goal.on_plane(2, local, plane)).solve([0, 0, 0])
+    on_line = ik.Goal.on_line(link=2, local_point=local, plucker=line)
+    on_plane = ik.Goal.on_plane(link=2, local_point=local, plane=plane)
+    result = ik.IkProblem(chain).goal(on_line).goal(on_plane).solve([0, 0, 0])
     np.testing.assert_allclose(result.q + local, [4, 2, 3], atol=LM_TOL, rtol=0)
     assert result.worst_residual()[0] < LM_TOL
 
@@ -435,6 +436,16 @@ def test_outer_report_retains_failed_inner_termination(problem):
     assert not result.summary.converged()
     assert result.summary.termination == "inner_failure"
     assert result.summary.inner.termination == "max_iterations"
+
+
+@pytest.mark.parametrize("cls", [ik.Goal, ik.Shape])
+def test_native_goal_and_shape_factories_share_public_keywords(cls):
+    native = getattr(_liebe._ik, cls.__name__)
+    for name in dir(native):
+        if not name.startswith("_"):
+            factory = getattr(cls, name)
+            keywords = inspect.signature(getattr(native, name)).parameters
+            assert list(inspect.signature(factory).parameters) == list(keywords), name
 
 
 def test_ik_wheel_stubs_match_native_classes_and_keywords():

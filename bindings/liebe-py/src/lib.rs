@@ -213,8 +213,8 @@ kernels! {
     fn pga_motor_new(q, t): (QUAT, VEC3, MOTOR) => |q, t| {
         Motor::new(so3(q)?, Vector(t)).to_array()
     };
-    /// The rotation quaternions `[..., 4]` of motors.
-    fn pga_rotation(m): (MOTOR, QUAT) => |m| Motor::from_array(m).quaternion();
+    /// Hamilton coefficients `[s, −e23, −e31, −e12]`, preserving motor sign and scale.
+    fn pga_quaternion(m): (MOTOR, QUAT) => |m| Motor::from_array(m).quaternion();
     /// The translations `[..., 3]` of unit motors.
     fn pga_translation(m): (MOTOR, VEC3) => |m| Motor::from_array(m).translation().0;
     /// The sandwich `M X M̃` on `[..., 4]` points.
@@ -226,24 +226,24 @@ kernels! {
         (Motor::from_array(m) * Plane::from_array(p)).to_array()
     };
     /// The sandwich `M L M̃` on `[..., 6]` lines.
-    fn pga_act_line(m, l): (MOTOR, PGA6, PGA6) => |m, l| {
-        (Motor::from_array(m) * line(l)?).to_array()
+    fn pga_act_line(m, plucker): (MOTOR, PGA6, PGA6) => |m, plucker| {
+        (Motor::from_array(m) * line(plucker)?).to_array()
     };
     /// Meet `P ∧ Q` of `[..., 4]` planes: their `[..., 6]` line of intersection.
     fn pga_meet_planes(p, q): (PGA4, PGA4, PGA6) => |p, q| {
         (Plane::from_array(p) ^ Plane::from_array(q)).to_array()
     };
     /// Meet `P ∧ L` of planes and lines: the `[..., 4]` point of intersection.
-    fn pga_meet_plane_line(p, l): (PGA4, PGA6, PGA4) => |p, l| {
-        (Plane::from_array(p) ^ line(l)?).to_array()
+    fn pga_meet_plane_line(p, plucker): (PGA4, PGA6, PGA4) => |p, plucker| {
+        (Plane::from_array(p) ^ line(plucker)?).to_array()
     };
     /// Join `X ∨ Y` of `[..., 4]` points: the `[..., 6]` line from `X` to `Y`.
     fn pga_join_points(x, y): (PGA4, PGA4, PGA6) => |x, y| {
         (Point::from_array(x) & Point::from_array(y)).to_array()
     };
     /// Join `X ∨ L` of points and lines: the `[..., 4]` plane containing both.
-    fn pga_join_point_line(x, l): (PGA4, PGA6, PGA4) => |x, l| {
-        (Point::from_array(x) & line(l)?).to_array()
+    fn pga_join_point_line(x, plucker): (PGA4, PGA6, PGA4) => |x, plucker| {
+        (Point::from_array(x) & line(plucker)?).to_array()
     };
     /// Reflection of `[..., 4]` points in planes; the weight comes out as `−w`.
     fn pga_reflect_point(p, x): (PGA4, PGA4, PGA4) => |p, x| {
@@ -254,8 +254,8 @@ kernels! {
         Plane::from_array(p).reflect(Plane::from_array(q)).to_array()
     };
     /// Reflection of `[..., 6]` lines in planes.
-    fn pga_reflect_line(p, l): (PGA4, PGA6, PGA6) => |p, l| {
-        Plane::from_array(p).reflect(line(l)?).to_array()
+    fn pga_reflect_line(p, plucker): (PGA4, PGA6, PGA6) => |p, plucker| {
+        Plane::from_array(p).reflect(line(plucker)?).to_array()
     };
 }
 
@@ -279,8 +279,10 @@ fn submodule(
     name: &str,
     register: fn(&Bound<'_, PyModule>) -> PyResult<()>,
 ) -> PyResult<()> {
-    let child = PyModule::new(module.py(), name)?;
+    let child = PyModule::new(module.py(), &format!("{}.{name}", module.name()?))?;
     register(&child)?;
+    // inspect.getmodule resolves __module__ through sys.modules.
+    module.py().import("sys")?.getattr("modules")?.set_item(child.name()?, &child)?;
     module.add_submodule(&child)
 }
 

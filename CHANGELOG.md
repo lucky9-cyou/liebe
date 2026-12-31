@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Python `pga.rotation` → `pga.quaternion`, `pga.exp(twist=…)` → `xi=…` and line argument `line` → `plucker`. Native and public keyword names match.
 - `ClosedChain::forward` and `forward_with` → `assemble` and `assemble_with`. Pass driven joints by array value. `Response` → `ConstrainedAcceleration`.
 - Differential `Linearization` → `TaskLinearization`, `Loads::wrench` → `load` and `Goal.look_at(target_point=…)` → `target=…`.
 - Rust and Python `IkSolution.errors` → `residuals`, `worst_error` → `worst_residual`, differential `task_errors` → `task_residuals` and fit `Pose::error` → `unweighted_residual`.

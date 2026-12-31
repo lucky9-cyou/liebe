@@ -113,6 +113,28 @@ def test_wheel_stubs_match_native_kernels():
         )
 
 
+def test_array_wrappers_accept_the_same_keywords_as_native_kernels():
+    groups = {"so3": so3, "se3": se3, "sim3": sim3, "pga": pga}
+    for name in dir(_liebe):
+        if name.startswith("_"):
+            continue
+        group, _, operation = name.partition("_")
+        wrapper = getattr(rot, name) if name.startswith("rot") else getattr(groups[group], operation)
+        native = getattr(_liebe, name)
+        assert list(inspect.signature(wrapper).parameters) == list(inspect.signature(native).parameters), name
+
+
+@pytest.mark.parametrize("name", ["_fit", "_frames", "_ik", "_kinematics", "_spline"])
+def test_native_classes_and_functions_identify_their_defining_module(name):
+    module = getattr(_liebe, name)
+    assert module.__name__ == f"liebe._liebe.{name}"
+    for symbol in dir(module):
+        if not symbol.startswith("_"):
+            obj = getattr(module, symbol)
+            assert obj.__module__ == module.__name__, symbol
+            assert inspect.getmodule(obj) is module
+
+
 def test_native_keyword_arguments():
     omega = np.array([0.0, 0.0, 0.3])
     q = _liebe.so3_exp(omega=omega)

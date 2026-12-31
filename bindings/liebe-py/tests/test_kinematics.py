@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from liebe import _liebe
+from liebe import _liebe, ik
 from liebe import kinematics as kin
 from liebe import se3
 
@@ -561,6 +561,15 @@ def test_native_screw_motion_rejects_complex_displacement():
     screw = _liebe._kinematics.Screw.prismatic(X)
     with pytest.raises(TypeError, match="real"):
         screw.motion(np.complex128(complex(1, np.nan)))
+
+
+@pytest.mark.parametrize("cls", [
+    kin.ThreeParallel, kin.SphericalWrist, kin.SevenSrs, ik.AnalyticSeeds, ik.General6R, ik.IkProblem,
+])
+def test_solver_constructors_share_public_and_native_keywords(cls):
+    module = _liebe._ik if cls.__module__ == "liebe.ik" else _liebe._kinematics
+    native = getattr(module, cls.__name__)
+    assert list(inspect.signature(cls).parameters) == list(inspect.signature(native).parameters)
 
 
 def test_kinematics_stubs_match_the_installed_native_signatures():

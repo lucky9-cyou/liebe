@@ -71,9 +71,9 @@ def normalize(m: ArrayLike) -> Floats:
     return call(_liebe.pga_normalize, (m, 1))
 
 
-def exp(twist: ArrayLike) -> Floats:
+def exp(xi: ArrayLike) -> Floats:
     """``[..., 6]`` twists ``[v; ω]`` → ``[..., 8]`` unit motors."""
-    return call(_liebe.pga_exp, (twist, 1))
+    return call(_liebe.pga_exp, (xi, 1))
 
 
 def log(m: ArrayLike) -> Floats:
@@ -86,9 +86,9 @@ def motor_new(q: ArrayLike, t: ArrayLike) -> Floats:
     return call(_liebe.pga_motor_new, (q, 1), (t, 1))
 
 
-def rotation(m: ArrayLike) -> Floats:
-    """The rotation quaternions ``[..., 4]`` (``[w, x, y, z]``) of motors."""
-    return call(_liebe.pga_rotation, (m, 1))
+def quaternion(m: ArrayLike) -> Floats:
+    """Hamilton coefficients ``[s, −e23, −e31, −e12]``, preserving motor sign and scale."""
+    return call(_liebe.pga_quaternion, (m, 1))
 
 
 def translation(m: ArrayLike) -> Floats:
@@ -106,9 +106,9 @@ def act_plane(m: ArrayLike, p: ArrayLike) -> Floats:
     return call(_liebe.pga_act_plane, (m, 1), (p, 1))
 
 
-def act_line(m: ArrayLike, line: ArrayLike) -> Floats:
+def act_line(m: ArrayLike, plucker: ArrayLike) -> Floats:
     """Moves lines by motors: ``M L M̃``."""
-    return call(_liebe.pga_act_line, (m, 1), (_simple(line), 1))
+    return call(_liebe.pga_act_line, (m, 1), (_simple(plucker), 1))
 
 
 # ---- Incidence -------------------------------------------------------------------------
@@ -119,9 +119,9 @@ def meet_planes(p: ArrayLike, q: ArrayLike) -> Floats:
     return call(_liebe.pga_meet_planes, (p, 1), (q, 1))
 
 
-def meet_plane_line(p: ArrayLike, line: ArrayLike) -> Floats:
+def meet_plane_line(p: ArrayLike, plucker: ArrayLike) -> Floats:
     """``P ∧ L``: the point where a line pierces a plane (ideal if they are parallel)."""
-    return call(_liebe.pga_meet_plane_line, (p, 1), (_simple(line), 1))
+    return call(_liebe.pga_meet_plane_line, (p, 1), (_simple(plucker), 1))
 
 
 def join_points(x: ArrayLike, y: ArrayLike) -> Floats:
@@ -129,9 +129,9 @@ def join_points(x: ArrayLike, y: ArrayLike) -> Floats:
     return call(_liebe.pga_join_points, (x, 1), (y, 1))
 
 
-def join_point_line(x: ArrayLike, line: ArrayLike) -> Floats:
+def join_point_line(x: ArrayLike, plucker: ArrayLike) -> Floats:
     """``X ∨ L``: the plane through a point and a line (zero if the point is on the line)."""
-    return call(_liebe.pga_join_point_line, (x, 1), (_simple(line), 1))
+    return call(_liebe.pga_join_point_line, (x, 1), (_simple(plucker), 1))
 
 
 # ---- Reflections -----------------------------------------------------------------------
@@ -147,15 +147,15 @@ def reflect_plane(p: ArrayLike, q: ArrayLike) -> Floats:
     return call(_liebe.pga_reflect_plane, (p, 1), (q, 1))
 
 
-def reflect_line(p: ArrayLike, line: ArrayLike) -> Floats:
+def reflect_line(p: ArrayLike, plucker: ArrayLike) -> Floats:
     """Mirrors lines in planes. Meets are preserved, joins come out negated."""
-    return call(_liebe.pga_reflect_line, (p, 1), (_simple(line), 1))
+    return call(_liebe.pga_reflect_line, (p, 1), (_simple(plucker), 1))
 
 
-def _simple(line: ArrayLike) -> Floats:
+def _simple(plucker: ArrayLike) -> Floats:
     """Require finite Plücker coordinates with ``|d · m| ≤ √ε ‖d‖ ‖m‖``."""
-    line = vector(line, 6)
-    if not np.all(np.isfinite(line)):
+    plucker = vector(plucker, 6)
+    if not np.all(np.isfinite(plucker)):
         raise ValueError("Plücker coordinates must be finite")
 
     # Scaling each triple by an exact power of two preserves incidence even
@@ -164,9 +164,9 @@ def _simple(line: ArrayLike) -> Floats:
         _, exponent = np.frexp(np.max(np.abs(v), axis=-1, keepdims=True))
         return np.ldexp(v, -exponent)
 
-    d, m = scaled(line[..., :3]), scaled(line[..., 3:])
-    tol = np.sqrt(np.finfo(line.dtype).eps)
+    d, m = scaled(plucker[..., :3]), scaled(plucker[..., 3:])
+    tol = np.sqrt(np.finfo(plucker.dtype).eps)
     bound = tol * np.linalg.norm(d, axis=-1) * np.linalg.norm(m, axis=-1)
     if not np.all(np.abs(np.sum(d * m, axis=-1)) <= bound):
         raise ValueError("not a line: need direction · moment = 0 (Plücker condition)")
-    return line
+    return plucker

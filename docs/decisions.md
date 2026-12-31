@@ -188,7 +188,9 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - Python 包装层把实数标量转成 `float`。私有 PyO3 接口读取标量时只接受 `float` 或内置 `int`，定长坐标从连续、对齐的 `float64` 数组读取，避免逐元素调用 `__float__`。
 - `se3.new`、`sim3.new` 保留所给四元数分量，后者还检查正有限尺度。读取对应变换进行计算时，Rust 内核归一化有限非零四元数并检查平移。任一行无效都会使整批抛出 `ValueError`。原始 PGA motor 保留输入尺度，显式归一化用 `pga.normalize`。
 - SO(3) 的指数、对数、复合、逆和向量旋转，以及 `se3.act` 使用 Rust 批处理内核。`se3.act` 的舍入与 PGA 点夹乘的前三个分量一致，可能与标量 `Se3 * Vec3` 有末位差异。
-- `pga.motor_new` 构造刚体 motor，`pga.act_point`、`act_line`、`act_plane` 作用于对应对象。`rot.rot6d_from_matrix` 读取矩阵前两列。`liebe.torch.so3_exp_matrix`、`so3_log_matrix` 使用 `3 × 3` 旋转矩阵，`se3_exp`、`se3_log` 使用 `4 × 4` 齐次矩阵。
+- Python 用 `compose` 表示群乘法，`act` 表示群作用。NumPy 的 `*` 已用于逐元素乘法。PGA 的点和平面同为四维数组，故用 `act_point`、`act_plane`、`act_line` 指明几何类型。
+- `pga.motor_new` 构造刚体 motor，`pga.quaternion(m)` 按原符号和尺度取 `[s, −e23, −e31, −e12]`。包装层、PyO3 和存根共用关键字。与 `se3.exp` 一致，`pga.exp` 接受 `xi`。PGA 直线参数写作 `plucker`，区别于构造函数 `pga.line`。`ik.Goal.on_line(link, local_point, plucker)` 的点在连杆系，直线在世界系。
+- `rot.rot6d_from_matrix` 读取旋转矩阵前两列。`liebe.torch.so3_exp_matrix`、`so3_log_matrix` 用后缀强调旋转表示为 `3 × 3` 矩阵，避免误传 NumPy 接口的四元数。`se3_exp`、`se3_log` 沿用现有接口名，在 PyTorch 中刚体变换只用 `4 × 4` 齐次矩阵表示。
 - `frames.FrameTree` 使用树内整数 ID 和 `float64` 位姿，单次设置一条父子边。根无父边。未知 ID（含超出机器字长的整数）、跨树查询和修改根节点都会抛出 `ValueError`。
 - `spline` 由控制点决定精度，时间、样条值、速度、加速度和右扰动雅可比沿用该精度。`spline` 和 `fit` 在计算精度下按 `Knots::try_new` 检查步长，另要求节点时间有限且严格递增。
 - `kinematics` 的链和树使用双精度，前向运动学与雅可比支持动态关节数。阻尼最小二乘按关节数分派至 1 到 40 的静态实现。

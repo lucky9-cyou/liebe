@@ -36,7 +36,7 @@ fn direction(xyz: Row<3>) -> PyResult<Vec3<f64>> {
 }
 
 /// A sphere or capsule in an anchor's coordinates.
-#[pyclass(name = "Shape", frozen)]
+#[pyclass(name = "Shape", module = "liebe._liebe._ik", frozen)]
 #[must_use]
 struct PyShape(Shape<f64>);
 
@@ -94,7 +94,7 @@ impl Target {
 }
 
 /// Validated target geometry, independent of any particular tree.
-#[pyclass(name = "Goal", frozen)]
+#[pyclass(name = "Goal", module = "liebe._liebe._ik", frozen)]
 #[must_use]
 struct PyGoal(Target);
 
@@ -116,8 +116,8 @@ impl PyGoal {
     }
 
     #[staticmethod]
-    fn axis(link: usize, local: Row<3>, position: Row<3>, axis: Row<3>) -> PyResult<Self> {
-        Ok(Self(Target::Axis(link, direction(local)?, position.vector()?, direction(axis)?)))
+    fn axis_with(link: usize, local_axis: Row<3>, point: Row<3>, axis: Row<3>) -> PyResult<Self> {
+        Ok(Self(Target::Axis(link, direction(local_axis)?, point.vector()?, direction(axis)?)))
     }
 
     #[staticmethod]
@@ -126,26 +126,26 @@ impl PyGoal {
     }
 
     #[staticmethod]
-    fn on_line(link: usize, local: Row<3>, coordinates: Row<6>) -> PyResult<Self> {
-        let line = line(coordinates.0).map_err(PyValueError::new_err)?;
+    fn on_line(link: usize, local_point: Row<3>, plucker: Row<6>) -> PyResult<Self> {
+        let line = line(plucker.0).map_err(PyValueError::new_err)?;
         if line.direction() == Vec3::zeros() {
             return Err(PyValueError::new_err("line direction must be nonzero"));
         }
-        Ok(Self(Target::OnLine(link, local.vector()?, line)))
+        Ok(Self(Target::OnLine(link, local_point.vector()?, line)))
     }
 
     #[staticmethod]
-    fn on_plane(link: usize, local: Row<3>, coefficients: Row<4>) -> PyResult<Self> {
-        let plane = Plane::from_array(coefficients.0);
-        if !coefficients.0.into_iter().all(f64::is_finite) || plane.parts().0 == Vec3::zeros() {
+    fn on_plane(link: usize, local_point: Row<3>, plane: Row<4>) -> PyResult<Self> {
+        let target = Plane::from_array(plane.0);
+        if !plane.0.into_iter().all(f64::is_finite) || target.parts().0 == Vec3::zeros() {
             return Err(PyValueError::new_err("expected a finite plane with nonzero normal"));
         }
-        Ok(Self(Target::OnPlane(link, local.vector()?, plane)))
+        Ok(Self(Target::OnPlane(link, local_point.vector()?, target)))
     }
 
     #[staticmethod]
-    fn relative(a: usize, b: usize, a_from_b: Row<7>) -> PyResult<Self> {
-        Ok(Self(Target::Relative(a, b, a_from_b.rigid_motion()?)))
+    fn relative(link_a: usize, link_b: usize, a_from_b: Row<7>) -> PyResult<Self> {
+        Ok(Self(Target::Relative(link_a, link_b, a_from_b.rigid_motion()?)))
     }
 
     #[staticmethod]
@@ -167,7 +167,7 @@ impl PyGoal {
 }
 
 /// The exact model and limits at construction, independent of later edits to the Python tree.
-#[pyclass(name = "IkProblem", frozen)]
+#[pyclass(name = "IkProblem", module = "liebe._liebe._ik", frozen)]
 #[must_use]
 struct PyProblem {
     problem: IkProblem<f64>,
@@ -205,10 +205,10 @@ fn check_weight(weight: f64) -> PyResult<()> {
 #[pymethods]
 impl PyProblem {
     #[new]
-    fn new(tree: &PyTree) -> Self {
+    fn new(model: &PyTree) -> Self {
         Self {
-            problem: IkProblem::from(tree.tree()),
-            joints: tree.tree().joints().collect(),
+            problem: IkProblem::from(model.tree()),
+            joints: model.tree().joints().collect(),
             constrained: false,
         }
     }
@@ -364,15 +364,15 @@ fn report<'py, S, R>(
 }
 
 /// Closed-form starts moved by whole turns into the chain's joint ranges when possible.
-#[pyclass(name = "AnalyticSeeds", frozen)]
+#[pyclass(name = "AnalyticSeeds", module = "liebe._liebe._ik", frozen)]
 #[must_use]
 struct PyAnalyticSeeds(AnalyticSeeds<f64>);
 
 #[pymethods]
 impl PyAnalyticSeeds {
     #[new]
-    fn new(tree: &PyTree) -> PyResult<Self> {
-        AnalyticSeeds::new(&tree.chain()?).map(Self).ok_or_else(|| {
+    fn new(chain: &PyTree) -> PyResult<Self> {
+        AnalyticSeeds::new(&chain.try_to_chain()?).map(Self).ok_or_else(|| {
             PyValueError::new_err("expected a six-axis spherical wrist or three-parallel arm")
         })
     }
@@ -384,15 +384,15 @@ impl PyAnalyticSeeds {
 }
 
 /// Verified solutions of a general six-revolute arm as alternative starting points.
-#[pyclass(name = "General6R", frozen)]
+#[pyclass(name = "General6R", module = "liebe._liebe._ik", frozen)]
 #[must_use]
 struct PyGeneral6R(General6R<f64>);
 
 #[pymethods]
 impl PyGeneral6R {
     #[new]
-    fn new(py: Python<'_>, tree: &PyTree) -> PyResult<Self> {
-        let chain = tree.chain()?;
+    fn new(py: Python<'_>, chain: &PyTree) -> PyResult<Self> {
+        let chain = chain.try_to_chain()?;
         py.detach(|| General6R::new(&chain)).map(Self).ok_or_else(|| {
             PyValueError::new_err("expected six revolute joints with isolated solutions")
         })

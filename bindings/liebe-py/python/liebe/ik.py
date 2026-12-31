@@ -167,7 +167,7 @@ class Goal:
     @staticmethod
     def axis_with(link: int, local_axis: ArrayLike, point: ArrayLike, axis: ArrayLike) -> Goal:
         """Place the origin at ``point`` and align a chosen local axis to a world axis."""
-        return Goal(_ik.Goal.axis(
+        return Goal(_ik.Goal.axis_with(
             _link(link), _vector(local_axis, 3, "local_axis"),
             _vector(point, 3, "point"), _vector(axis, 3, "axis"),
         ))
@@ -184,11 +184,11 @@ class Goal:
         ))
 
     @staticmethod
-    def on_line(link: int, local_point: ArrayLike, line: ArrayLike) -> Goal:
+    def on_line(link: int, local_point: ArrayLike, plucker: ArrayLike) -> Goal:
         """Place a link-local point on a world PGA line ``[direction; moment]``."""
         return Goal(_ik.Goal.on_line(
             _link(link), _vector(local_point, 3, "local_point"),
-            _vector(pga._simple(line), 6, "line"),
+            _vector(pga._simple(plucker), 6, "plucker"),
         ))
 
     @staticmethod

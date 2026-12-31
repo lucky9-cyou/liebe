@@ -44,7 +44,7 @@ fn direction(Row(axis): Row<3>) -> PyResult<Vec3<f64>> {
 }
 
 /// A one-degree-of-freedom screw in the space frame.
-#[pyclass(name = "Screw", frozen)]
+#[pyclass(name = "Screw", module = "liebe._liebe._kinematics", frozen)]
 #[must_use]
 struct PyScrew(Screw<f64>);
 
@@ -89,7 +89,7 @@ impl PyScrew {
 }
 
 /// Tree shared by the Python kinematics and optimization interfaces.
-#[pyclass(name = "Tree")]
+#[pyclass(name = "Tree", module = "liebe._liebe._kinematics")]
 #[must_use]
 pub(crate) struct PyTree(Tree<f64>);
 
@@ -103,7 +103,7 @@ impl PyTree {
     ///
     /// # Errors
     /// Reject trees that have the wrong number of joints or more than one path.
-    pub(crate) fn chain<const N: usize>(&self) -> PyResult<Chain<f64, N>> {
+    pub(crate) fn try_to_chain<const N: usize>(&self) -> PyResult<Chain<f64, N>> {
         let tree = self.tree();
         if tree.len() != N {
             return Err(PyValueError::new_err(format!("expected {N} joints")));
@@ -331,7 +331,7 @@ fn solve_fixed<const N: usize>(
     q: &[f64],
     options: &IkOptions<f64>,
 ) -> PyResult<Report> {
-    let chain = tree.chain::<N>()?;
+    let chain = tree.try_to_chain::<N>()?;
     let mut q = Vector::from_fn(|i| q[i]);
     let report = py.detach(|| chain.solve_ik(&target, &mut q, options));
     Ok((
@@ -356,15 +356,15 @@ fn angles<T: Copy, const N: usize, const D: usize>(
 
 macro_rules! arm_solver {
     ($name:ident, $solver:ident, $python:literal) => {
-        #[pyclass(name = $python, frozen)]
+        #[pyclass(name = $python, module = "liebe._liebe._kinematics", frozen)]
         #[must_use]
         struct $name($solver<f64>);
 
         #[pymethods]
         impl $name {
             #[new]
-            fn new(tree: &PyTree) -> PyResult<Self> {
-                let solver = $solver::new(&tree.chain::<6>()?)
+            fn new(chain: &PyTree) -> PyResult<Self> {
+                let solver = $solver::new(&chain.try_to_chain::<6>()?)
                     .map_err(|e| PyValueError::new_err(e.to_string()))?;
                 Ok(Self(solver))
             }
@@ -381,7 +381,7 @@ arm_solver!(PyThreeParallel, ThreeParallel, "ThreeParallel");
 arm_solver!(PySphericalWrist, SphericalWrist, "SphericalWrist");
 
 /// Spherical shoulder, single elbow, spherical wrist, with limits from the original model.
-#[pyclass(name = "SevenSrs", frozen)]
+#[pyclass(name = "SevenSrs", module = "liebe._liebe._kinematics", frozen)]
 #[must_use]
 struct PySevenSrs {
     solver: SevenSrs<f64>,
@@ -391,8 +391,8 @@ struct PySevenSrs {
 #[pymethods]
 impl PySevenSrs {
     #[new]
-    fn new(tree: &PyTree) -> PyResult<Self> {
-        let chain = tree.chain::<7>()?;
+    fn new(chain: &PyTree) -> PyResult<Self> {
+        let chain = chain.try_to_chain::<7>()?;
         let solver = SevenSrs::new(&chain).map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(Self { solver, limits: chain.limits() })
     }

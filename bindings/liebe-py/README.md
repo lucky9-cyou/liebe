@@ -32,8 +32,19 @@ features = rot.rot6d_from_matrix(so3.to_matrix(q))
 assert np.allclose(rot.rot6d_to_matrix(features), so3.to_matrix(q))
 ```
 
-Use `pga.act_plane` and `pga.act_line` for planes and Plücker lines. PGA motors retain
-their input scale. Use `pga.normalize` for the Study projection.
+Use `pga.act_plane` for planes and `pga.act_line` for Plücker lines.
+`pga.quaternion(m)` reads the Hamilton coefficients `[s, −e23, −e31, −e12]`
+with the original sign and scale. Use `pga.normalize` for the Study projection.
+
+```python
+import numpy as np
+from liebe import pga
+
+m = pga.exp(xi=[0, 2, 0, 0, 0, 0])
+np.testing.assert_array_equal(pga.quaternion(m), [1, 0, 0, 0])
+axis = pga.line(through=[0, 0, 0], direction=[1, 0, 0])
+np.testing.assert_array_equal(pga.act_line(m=m, plucker=axis), [1, 0, 0, 0, 0, -2])
+```
 
 ## Query a frame tree
 
@@ -304,8 +315,11 @@ tries rows in sequence, preferring the earliest among equal minimum costs.
 `AnalyticSeeds.starts` and `General6R.solve` supply starts for six-axis arms.
 
 `Goal` covers poses, positions, orientations, relative transforms, axis
-alignment and local points on PGA lines or planes.
-`Goal.look_at(link, axis, target)` aims a link-local axis at a world point.
+alignment, look-at targets and local points on PGA lines or planes.
+`Goal.look_at(link, axis, target)` aims a local axis at a world point.
+`Goal.on_line(link, local_point, plucker)` and
+`Goal.on_plane(link, local_point, plane)` constrain a point expressed in
+link coordinates. Supply the line or plane in world coordinates.
 `Goal.separation` penalizes insufficient clearance between spheres or
 capsules. Use `None` for the world anchor. A soft goal accepts
 `.weights(translation, rotation)` and `.loss(("huber", scale))` or

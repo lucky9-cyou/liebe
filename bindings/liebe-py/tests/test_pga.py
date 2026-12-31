@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from conftest import rotation_vectors, same_rotation, unit_quaternions
 
-from liebe import pga, so3
+from liebe import _liebe, pga, so3
 
 
 def random_motors(rng: np.random.Generator, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -57,10 +57,29 @@ def test_directions_only_rotate(rng):
     assert np.all(moved[..., 3] == 0)
 
 
+def test_quaternion_preserves_motor_scale_and_hamilton_signs():
+    m = np.array([-2.0, 3, -4, 5, 6, 7, 8, 9])
+    expected = [-2, -3, 4, -5]
+    np.testing.assert_array_equal(pga.quaternion(m=m), expected)
+    np.testing.assert_array_equal(_liebe.pga_quaternion(m=m), expected)
+    assert not hasattr(pga, "rotation")
+    assert not hasattr(_liebe, "pga_rotation")
+
+
+def test_pga_keyword_arguments_translate_a_plucker_line():
+    xi = np.array([0.0, 2, 0, 0, 0, 0])
+    line = pga.line(through=[0, 0, 0], direction=[1, 0, 0])
+    # The shifted x-axis has moment (0, 2, 0) × (1, 0, 0).
+    expected = [1, 0, 0, 0, 0, -2]
+    np.testing.assert_array_equal(pga.act_line(plucker=line, m=pga.exp(xi=xi)), expected)
+    native = _liebe.pga_act_line(plucker=line, m=_liebe.pga_exp(xi=xi))
+    np.testing.assert_array_equal(native, expected)
+
+
 def test_rotation_translation_round_trip(rng):
     q, t = unit_quaternions(rng, 64), rng.normal(size=(64, 3))
     m = pga.motor_new(q, t)
-    assert same_rotation(pga.rotation(m), q)
+    assert same_rotation(pga.quaternion(m), q)
     assert np.allclose(pga.translation(m), t, atol=1e-12)
 
 
@@ -98,7 +117,7 @@ def test_normalize_restores_the_study_condition(rng):
 def test_exp_matches_so3_and_the_left_jacobian(rng):
     omega, v = rotation_vectors(rng, 128), rng.normal(size=(128, 3))
     m = pga.exp(np.concatenate([v, omega], -1))
-    assert same_rotation(pga.rotation(m), so3.exp(omega))
+    assert same_rotation(pga.quaternion(m), so3.exp(omega))
     expected_t = np.einsum("nij,nj->ni", so3.left_jacobian(omega), v)
     assert np.allclose(pga.translation(m), expected_t, atol=1e-12)
 
