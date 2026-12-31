@@ -277,3 +277,137 @@ fn a_contact_rejects_nonunit_normals_and_nonfinite_witnesses() {
         assert!(Contact::try_new(0.0, p, invalid, x).is_none());
     }
 }
+
+#[test]
+fn translating_a_capsule_and_a_ball_preserves_penetration() {
+    let end = Vec3::unit(0) * 0.125_f32;
+    let rod = Capsule::new(Vec3::zeros(), end, 0.01);
+    let ball = Sphere::new(end + Vec3::unit(2) * 0.01, 0.01);
+    let pair = ShapePair::new(rod, ball);
+    for offset in [Vec3::zeros(), Vec3::unit(1) * 512.0, Vec3::unit(2) * 1e8] {
+        let pose = Se3::from_translation(offset);
+        let c = pair.query(&pose, &pose, 0.0).unwrap();
+        assert_eq!(c.distance(), -0.01);
+        assert_eq!(c.normal(), Vec3::unit(2));
+        assert_eq!(c.point_b(), end + offset);
+    }
+}
+
+#[test]
+fn a_capsule_keeps_its_end_when_squaring_its_length_overflows_or_underflows() {
+    for length in [1e200, 1e-200] {
+        let end = v3(length, 0.0, 0.0);
+        let radius = length * 1e-11;
+        let ball = Sphere::new(end + Vec3::unit(1) * radius, radius);
+        let rod = Capsule::new(Vec3::zeros(), end, radius);
+        for pair in [ShapePair::new(rod, ball), ShapePair::new(ball, rod)] {
+            let c = pair.query(&Se3::IDENTITY, &Se3::IDENTITY, 0.0).unwrap();
+            assert_eq!(c.distance(), -radius);
+            assert_eq!(c.normal()[1].abs(), 1.0);
+        }
+    }
+}
+
+#[test]
+fn perpendicular_capsules_keep_their_interior_minimum_at_extreme_scales() {
+    for (width, height) in [(1e200, 1e200), (1e-200, 1e-200), (1e200, 1.0)] {
+        let x = v3(width, 0.0, 0.0);
+        let y = v3(0.0, height, 0.0);
+        let gap = v3(0.0, 0.0, height * 0.125);
+        let a = Capsule::new(-x, x, gap[2]);
+        let b = Capsule::new(gap - y, gap + y, gap[2]);
+        for pair in [ShapePair::new(a, b), ShapePair::new(b, a)] {
+            let c = pair.contact(&Se3::IDENTITY, &Se3::IDENTITY);
+            assert_eq!(c.distance(), -gap[2], "{c:?}");
+            assert_eq!(c.normal()[2].abs(), 1.0);
+        }
+    }
+}
+
+#[test]
+fn nearly_parallel_capsules_can_cross_at_their_midpoints() {
+    let slope = 1e-4_f32;
+    let radius = slope * 0.25;
+    let x = Vec3::unit(0);
+    let y = Vec3::unit(1) * slope;
+    let gap = Vec3::unit(2) * radius;
+    let a = Capsule::new(-x, x, radius);
+    let b = Capsule::new(gap - x - y, gap + x + y, radius);
+    for pair in [ShapePair::new(a, b), ShapePair::new(b, a)] {
+        let c = pair.query(&Se3::IDENTITY, &Se3::IDENTITY, 0.0).unwrap();
+        assert_eq!(c.distance(), -radius);
+        assert_eq!(c.normal()[2].abs(), 1.0);
+    }
+}
+
+#[test]
+fn a_nonzero_gap_keeps_its_direction_down_to_subnormal_lengths() {
+    let origin = Sphere::new(Vec3::zeros(), 0.0);
+    let tiny = f64::from_bits(1);
+    for (gap, normal) in [
+        (v3(0.0, 1e-17, 0.0), Vec3::unit(1)),
+        (v3(tiny, tiny, 0.0), v3(1.0, 1.0, 0.0).normalized()),
+    ] {
+        let ball = Sphere::new(gap, 0.0);
+        let c = ShapePair::new(origin, ball).contact(&Se3::IDENTITY, &Se3::IDENTITY);
+        assert_eq!(c.distance(), gap.scaled_norm());
+        assert_eq!(c.normal(), normal);
+    }
+}
+
+#[test]
+fn endpoint_interpolation_keeps_the_small_end_of_a_long_capsule() {
+    let end = v3(1.0, 0.0, 0.0);
+    let rod = Capsule::new(v3(1e20, 0.0, 0.0), end, 0.125);
+    let ball = Sphere::new(end + Vec3::unit(1) * 0.125, 0.125);
+    let c = ShapePair::new(rod, ball).contact(&Se3::IDENTITY, &Se3::IDENTITY);
+    assert_eq!(c.distance(), -0.125);
+    assert_eq!(c.point_b(), end);
+}
+
+#[test]
+fn a_local_offset_can_cancel_its_pose_translation() {
+    let shift = v3(1e20, 0.0, 0.0);
+    let a = Sphere::new(-shift, 0.25);
+    let b = Sphere::new(Vec3::zeros(), 0.25);
+    let ta = Se3::from_translation(shift);
+    let tb = translation(1.0, 0.0, 0.0);
+    let c = ShapePair::new(a, b).contact(&ta, &tb);
+    assert_eq!(c.distance(), 0.5);
+    assert_eq!(c.point_a(), Vec3::unit(0) * 0.25);
+    assert_eq!(c.point_b(), Vec3::unit(0) * 0.75);
+    assert_eq!(ShapePair::new(b, a).contact(&tb, &ta).distance(), 0.5);
+}
+
+#[test]
+fn diagonal_projection_does_not_overflow_near_the_scalar_limit() {
+    let end = v3(1.6e308, 1.6e308, 0.0);
+    let rod = Capsule::new(Vec3::zeros(), end, 0.125);
+    let ball = Sphere::new(end * 0.75 + Vec3::unit(2) * 0.125, 0.125);
+    let c = ShapePair::new(rod, ball).contact(&Se3::IDENTITY, &Se3::IDENTITY);
+    assert_eq!(c.distance(), -0.125);
+    assert_eq!(c.normal(), Vec3::unit(2));
+}
+
+#[test]
+fn swapping_bodies_preserves_small_gaps_near_the_world_origin() {
+    let t = Vec3::unit(0) * 2.0_f32.powi(23);
+    let a = Sphere::new(-t * 2.0, 0.125);
+    let b = Sphere::new(-t + Vec3::unit(0) * 0.5, 0.125);
+    let ta = Se3::from_translation(t * 2.0);
+    let tb = Se3::from_translation(t);
+    for c in [ShapePair::new(a, b).contact(&ta, &tb), ShapePair::new(b, a).contact(&tb, &ta)] {
+        assert_eq!(c.distance(), 0.25);
+        assert_eq!(c.normal()[0].abs(), 1.0);
+    }
+}
+
+#[test]
+fn diagonal_capsules_keep_their_interior_crossing_near_the_scalar_limit() {
+    let x = 1.6e308;
+    let a = Capsule::new(Vec3::zeros(), v3(x, x, 0.0), 0.125);
+    let b = Capsule::new(v3(x * 0.5, x, 0.125), v3(x, x * 0.5, 0.125), 0.125);
+    let c = ShapePair::new(a, b).contact(&Se3::IDENTITY, &Se3::IDENTITY);
+    assert_eq!(c.distance(), -0.125);
+    assert_eq!(c.normal(), Vec3::unit(2));
+}

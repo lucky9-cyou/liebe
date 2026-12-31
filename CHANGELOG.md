@@ -85,6 +85,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Capsule queries retain short segments under common translations. Regressions cover missed penetration, tiny separation normals and large finite lengths.
 - IK reports preserve unweighted pose and partial-goal distances at extreme scales, including tiny weld gaps.
 - A short rod no longer suppresses an independent constraint on a longer rod. Projection tests include mixed prismatic and rotary joints.
 - Parry contacts remain valid after long rotation products. A repeated-rotation regression checks both the normal and the separation.
