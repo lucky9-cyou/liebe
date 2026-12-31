@@ -10,6 +10,7 @@ use crate::{Scalar, So3};
 
 /// Rotations, stored as columns `w, x, y, z` of unit quaternions.
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct So3Batch<S>(Columns<S, 4>);
 
 impl<S: BatchScalar> So3Batch<S> {

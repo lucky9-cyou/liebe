@@ -30,6 +30,7 @@ use crate::so3::So3;
 /// assert_eq!(m * Vector([1.0, 0.0, 0.0, 0.0]), Vector([2.0, 0.0, 0.0, 0.0]));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Sim3<S: Scalar> {
     rotation: So3<S>,
     translation: Vec3<S>,

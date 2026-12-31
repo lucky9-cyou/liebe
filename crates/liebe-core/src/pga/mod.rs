@@ -26,11 +26,13 @@ use crate::scalar::power_of_two_near;
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
+#[must_use]
 pub struct Plane<S: Scalar>([S; 4]);
 
 /// A general bivector: a screw axis or a line with a pitch. Lines are the simple ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
+#[must_use]
 pub struct Bivector<S: Scalar> {
     /// Euclidean part `[e23, e31, e12]`.
     euclidean: Vec3<S>,
@@ -44,16 +46,19 @@ pub struct Bivector<S: Scalar> {
 /// [`Line::try_from_plucker`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
+#[must_use]
 pub struct Line<S: Scalar>(Bivector<S>);
 
 /// The homogeneous point `x e032 + y e013 + z e021 + w e123`, stored as `[x, y, z, w]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
+#[must_use]
 pub struct Point<S: Scalar>([S; 4]);
 
 /// An element of the even subalgebra; a rigid motion when `M M̃ = 1`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
+#[must_use]
 pub struct Motor<S: Scalar> {
     /// Rotor lane `[s, e23, e31, e12]`.
     p1: [S; 4],

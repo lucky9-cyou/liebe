@@ -34,6 +34,7 @@ use crate::so3::So3;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
+#[must_use]
 pub struct Se3<S: Scalar>(Motor<S>);
 
 impl<S: Scalar> Se3<S> {

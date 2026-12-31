@@ -10,6 +10,7 @@ use crate::pga::{Motor, Point};
 
 /// Motors, stored as columns `s, e23, e31, e12, e0123, e01, e02, e03` (`p1` then `p2`).
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct MotorBatch<S>(Columns<S, 8>);
 
 impl<S: BatchScalar> MotorBatch<S> {

@@ -146,6 +146,7 @@ fn sweep<S: BatchScalar, V: Lanes<Scalar = S>, const K: usize, const I: usize>(
 
 /// Points or tangent vectors, stored as columns `x, y, z`.
 #[derive(Clone, Debug, PartialEq)]
+#[must_use]
 pub struct Vec3Batch<S>(Columns<S, 3>);
 
 impl<S: BatchScalar> Vec3Batch<S> {
