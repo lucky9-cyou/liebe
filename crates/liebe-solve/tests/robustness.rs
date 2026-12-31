@@ -224,6 +224,121 @@ fn loss_validity() {
     }
 }
 
+/// At unit residual the quadratic limit is exact to working precision here.
+#[test]
+fn cauchy_keeps_unit_residuals_when_the_squared_scale_overflows() {
+    assert_eq!(Loss::Cauchy(1e20_f32).rho(1.0), 1.0);
+    assert_eq!(Loss::Cauchy(1e156_f64).rho(1.0), 1.0);
+    assert_eq!(Loss::Cauchy(f32::MAX).rho(1.0), 1.0);
+    assert_eq!(Loss::Cauchy(f64::MAX).rho(1.0), 1.0);
+}
+
+/// A finite residual can be comparable to an unrepresentable k².
+#[test]
+fn cauchy_preserves_the_ratio_when_the_squared_scale_overflows() {
+    fn check<S: Scalar>() {
+        let s = S::ONE / S::MIN_POSITIVE;
+        let loss = Loss::Cauchy(S::TWO * s.sqrt());
+        // s/k² = 1/4 exactly. Allow one ulp each for log and log1p.
+        let expected = S::lit(4.0) * S::lit(1.25).ln();
+        assert!((loss.rho(s) / s - expected).abs() <= S::TWO * S::EPSILON);
+        assert_eq!(loss.weight(s), S::lit(0.8));
+    }
+
+    check::<f32>();
+    check::<f64>();
+}
+
+/// Reference values rounded from the exact binary inputs with 800 decimal digits.
+#[test]
+fn cauchy_retains_subnormal_values_and_weights_at_unit_residual() {
+    let single = Loss::Cauchy(1e-20_f32);
+    let double = Loss::Cauchy(1e-156_f64);
+    assert_eq!(single.weight(1.0), 1e-40);
+    assert_eq!(double.weight(1.0), 1e-312);
+    assert_eq!(single.rho(1.0), 9.21034e-39);
+    assert_eq!(double.rho(1.0), 7.1840654901414e-310);
+}
+
+/// k² itself rounds to zero. Multiplication by ln(1 + 1/k²) rescues several
+/// subnormal units, rounded using the same high-precision reference.
+#[test]
+fn cauchy_retains_a_nonzero_loss_when_the_weight_rounds_to_zero() {
+    assert_eq!(Loss::Cauchy(1e-23_f32).rho(1.0), f32::from_bits(8));
+    assert_eq!(Loss::Cauchy(1e-163_f64).rho(1.0), f64::from_bits(2));
+}
+
+/// k² rounds to zero, yet s/k² = 16 and ρ(s) rounds to one subnormal unit.
+#[test]
+fn cauchy_preserves_the_ratio_when_the_squared_scale_underflows() {
+    let unit = f64::from_bits(1);
+    let loss = Loss::Cauchy(0.5 * unit.sqrt());
+    assert_eq!(loss.rho(4.0 * unit), unit);
+    assert_eq!(loss.weight(4.0 * unit), 1.0 / 17.0);
+    assert_eq!(loss.rho(0.0), 0.0);
+    assert_eq!(loss.weight(0.0), 1.0);
+}
+
+/// 2 k √s overflows even though the actual loss is 15 s / 16.
+#[test]
+fn huber_keeps_large_finite_costs() {
+    fn check<S: Scalar>() {
+        let s = S::MAX;
+        let loss = Loss::Huber(S::lit(0.75) * s.sqrt());
+        // One square root and two products on a unit relative scale.
+        assert!((loss.rho(s) / s - S::lit(0.9375)).abs() <= S::lit(3.0) * S::EPSILON);
+    }
+
+    check::<f32>();
+    check::<f64>();
+}
+
+/// k² = 9 s / 16 rounds to s, but the residual is still in the linear region.
+#[test]
+fn huber_uses_the_linear_weight_for_a_subnormal_squared_residual() {
+    let s = f64::from_bits(1);
+    assert_eq!(Loss::Huber(0.75 * s.sqrt()).weight(s), 0.75);
+}
+
+fn repeated_cost<S: Scalar>(r: S, loss: Loss<S>, count: usize) -> S {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([r]));
+    for _ in 0..count {
+        problem.add_robust_factor(Offset { x, target: S::ZERO, jacobian: S::ONE }, loss);
+    }
+    problem.cost()
+}
+
+/// Here both ρ and ρ/2 round to the least positive subnormal. Halving the
+/// already rounded ρ gives exactly half a subnormal unit and rounds to zero.
+#[test]
+fn cauchy_cost_rounds_only_once_at_the_subnormal_limit() {
+    assert_eq!(repeated_cost(1.0, Loss::Cauchy(4e-24_f32), 1), f32::from_bits(1));
+    assert_eq!(repeated_cost(1.0, Loss::Cauchy(9e-164_f64), 1), f64::from_bits(1));
+}
+
+/// In subnormal units, ρ = ln(5)/4 rounds to zero but 3ρ/2 rounds to one.
+#[test]
+fn tiny_cauchy_terms_can_sum_to_a_representable_cost() {
+    let unit = f64::from_bits(1);
+    let r = unit.sqrt();
+    assert_eq!(repeated_cost(r, Loss::Cauchy(0.5 * r), 3), unit);
+}
+
+/// The two identical terms give ½ (s + s) = s, although s + s overflows.
+#[test]
+fn a_finite_total_cost_survives_overflow_of_the_unhalved_sum() {
+    fn check<S: Scalar>() {
+        let r = S::MAX.sqrt();
+        for loss in [Loss::Squared, Loss::Huber(S::MAX), Loss::Cauchy(S::MAX)] {
+            assert_eq!(repeated_cost(r, loss, 2), r * r);
+        }
+    }
+
+    check::<f32>();
+    check::<f64>();
+}
+
 #[test]
 fn f64_defaults_are_unchanged() {
     let o = liebe_solve::LmOptions::<f64>::default();

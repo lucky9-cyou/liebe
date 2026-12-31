@@ -154,6 +154,28 @@ def test_robust_loss_applies_after_separate_pose_weights(loss):
     np.testing.assert_allclose(result.worst_error(), [2, angle], atol=2e-15, rtol=0)
 
 
+@pytest.mark.parametrize("scale", [1e156, 1e-156])
+def test_cauchy_keeps_a_nonzero_position_gradient_at_extreme_scales(scale):
+    chain = Chain([Screw.prismatic(X)], IDENTITY)
+    goal = ik.Goal.position(0, X).loss(("cauchy", scale))
+    options = ik.LmOptions(max_iterations=0, gradient_tolerance=0)
+    summary = ik.IkProblem(chain).goal(goal).solve([0], options).summary
+    # At these scales ½ k² ln(1 + 1/k²) rounds to ½ or −k² ln k.
+    expected = 0.5 if scale > 1 else -scale * (scale * np.log(scale))
+    assert summary.initial_cost == expected
+    assert summary.termination == "max_iterations"
+
+
+def test_two_large_position_goals_have_a_finite_total_cost():
+    chain = Chain([Screw.prismatic(X)], IDENTITY)
+    distance = np.sqrt(np.finfo(float).max)
+    goal = ik.Goal.position(0, distance * X)
+    problem = ik.IkProblem(chain).goal(goal).goal(goal)
+    summary = problem.solve([0], ik.LmOptions(max_iterations=0)).summary
+    assert summary.initial_cost == distance * distance
+    assert summary.termination == "max_iterations"
+
+
 @pytest.mark.parametrize("kind", ["orientation", "axis", "axis_with", "look_at"])
 def test_quarter_turn_aligns_the_selected_axis(kind):
     chain = Chain([Screw.revolute(Y, ORIGIN)], IDENTITY)

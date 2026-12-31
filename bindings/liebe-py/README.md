@@ -252,6 +252,11 @@ are copied when added. Fitting uses `float32` only when all supplied observation
 arrays, including times and weights, are `float32`. Invalid shapes, nonfinite
 observations or timestamps outside the knot domain raise `ValueError`.
 
+For both fitting and IK, the loss scale must be positive and finite at the
+working precision. The solver evaluates the robust cost and its derivative
+even when squaring the scale would overflow or round to zero. The squared
+norm of each weighted residual must itself fit in the working precision.
+
 ## Solve for two links with a fixed separation
 
 Slider A aims for x = 1 and slider B for x = 0. A rigid bar requires B

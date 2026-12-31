@@ -32,11 +32,31 @@ impl<S: Scalar> Loss<S> {
     /// `ρ(s)`.
     #[inline]
     pub fn rho(self, s: S) -> S {
+        let (a, b) = self.rho_factors(s);
+        a * b
+    }
+
+    /// `ρ(s) = a b`, with room to scale b before rounding a tiny product.
+    #[inline]
+    fn rho_factors(self, s: S) -> (S, S) {
         match self {
-            Self::Squared => s,
-            Self::Huber(k) if s <= k * k => s,
-            Self::Huber(k) => S::TWO * k * s.sqrt() - k * k,
-            Self::Cauchy(k) => k * k * (s / (k * k)).ln_1p(),
+            Self::Squared => (s, S::ONE),
+            Self::Huber(k) => {
+                let norm = s.sqrt();
+                if norm <= k { (s, S::ONE) } else { (k, S::TWO * norm - k) }
+            }
+            Self::Cauchy(k) => {
+                // t = s/k² can be representable even when k² is not.
+                let t = s / k / k;
+                if t == S::ZERO {
+                    (s, S::ONE)
+                } else if t.is_finite() {
+                    (s, t.ln_1p() / t)
+                } else {
+                    // At overflow, ln(1 + 1/t) is below the rounding error in ln t.
+                    (k, k * (s.ln() - S::TWO * k.ln()))
+                }
+            }
         }
     }
 
@@ -45,9 +65,32 @@ impl<S: Scalar> Loss<S> {
     pub fn weight(self, s: S) -> S {
         match self {
             Self::Squared => S::ONE,
-            Self::Huber(k) if s <= k * k => S::ONE,
-            Self::Huber(k) => k / s.sqrt(),
-            Self::Cauchy(k) => S::ONE / (S::ONE + s / (k * k)),
+            Self::Huber(k) => {
+                let norm = s.sqrt();
+                if norm <= k { S::ONE } else { k / norm }
+            }
+            Self::Cauchy(k) => {
+                let t = s / k / k;
+                // At overflow the reciprocal may still be a nonzero subnormal.
+                if t.is_finite() { S::ONE / (S::ONE + t) } else { (k / s.sqrt()).squared() }
+            }
         }
     }
+}
+
+/// `½ Σᵢ ρᵢ(sᵢ)`, halving before summation to keep the sum in range.
+pub(crate) fn total_cost<S: Scalar>(terms: impl Iterator<Item = (Loss<S>, S)>) -> S {
+    let (mut cost, mut scaled) = (S::ZERO, S::ZERO);
+    for (loss, s) in terms {
+        let (a, b) = loss.rho_factors(s);
+        let rho = a * b;
+        if rho < S::TWO * S::MIN_POSITIVE {
+            // ρ/2 would be subnormal. Dividing by ε lifts one subnormal unit
+            // to the smallest normal, so fractions of a unit can add up.
+            scaled += a * (b / S::EPSILON);
+        } else {
+            cost += S::HALF * rho;
+        }
+    }
+    cost + (S::HALF * S::EPSILON) * scaled
 }

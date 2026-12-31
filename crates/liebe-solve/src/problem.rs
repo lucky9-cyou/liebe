@@ -12,7 +12,7 @@ use liebe::{Manifold, Scalar};
 use crate::alm::Constraint;
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::linear::{Block, NormalMatrix};
-use crate::loss::Loss;
+use crate::loss::{Loss, total_cost};
 use crate::pattern::Pattern;
 use crate::values::{Key, Values, VarId};
 
@@ -306,13 +306,11 @@ impl<S: Scalar> Problem<S> {
     }
 
     fn objective(&self, x: &Values<S>, residuals: &mut [S]) -> S {
-        let mut cost = S::ZERO;
-        for e in &self.factors {
+        total_cost(self.factors.iter().map(|e| {
             let r = &mut residuals[e.residual.clone()];
             e.factor.residual(x, r);
-            cost += e.loss.rho(dot(r, r));
-        }
-        S::HALF * cost
+            (e.loss, dot(r, r))
+        }))
     }
 
     /// Assembles the IRLS normal equations `H = Σ w JᵀJ` and `b = −Σ w Jᵀr` at `x`,

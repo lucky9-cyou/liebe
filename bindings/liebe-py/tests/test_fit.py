@@ -139,6 +139,35 @@ def test_robust_cost_uses_whitened_norm_and_preserves_iteration_limit(loss, expe
     assert abs(summary.initial_cost - expected) <= 4 * np.spacing(expected)
 
 
+@pytest.mark.parametrize(
+    ("dtype", "scale", "cost"),
+    [
+        (np.float32, 1e20, 0.5),
+        (np.float32, 1e-20, np.float32(4.60517e-39)),
+        (np.float64, 1e156, 0.5),
+        (np.float64, 1e-156, 3.59203274507073e-310),
+    ],
+)
+def test_cauchy_preserves_unit_gyro_cost_and_nonzero_gradient(dtype, scale, cost):
+    """Costs rounded from ½ k² ln(1 + 1/k²) at 800 decimal digits."""
+    fitter = fit.SplitSe3Fitter(4)
+    fitter.add_gyroscope(dtype(0), np.array([1, 0, 0], dtype=dtype), loss=("cauchy", scale))
+    options = fit.LmOptions(max_iterations=0, gradient_tolerance=0)
+    result = fitter.solve(options)
+    assert result.points.dtype == dtype
+    assert result.summary.initial_cost == cost
+    assert result.summary.termination == "max_iterations"
+
+
+@pytest.mark.parametrize(("dtype", "scale"), [(np.float32, 4e-24), (np.float64, 9e-164)])
+def test_cauchy_cost_reaches_the_least_positive_subnormal(dtype, scale):
+    """At unit residual both ρ and ½ ρ round to one subnormal unit."""
+    fitter = fit.SplitSe3Fitter(4)
+    fitter.add_gyroscope(dtype(0), np.array([1, 0, 0], dtype=dtype), loss=("cauchy", scale))
+    summary = fitter.solve().summary
+    assert summary.initial_cost == np.finfo(dtype).smallest_subnormal
+
+
 def test_add_copies_unaligned_inputs_and_promotes_across_streams():
     t = np.linspace(0, 1, 5, dtype=np.float32)
     x = np.ndarray((5, 4), dtype=np.float32, buffer=bytearray(81), offset=1)
