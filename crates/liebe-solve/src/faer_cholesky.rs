@@ -4,6 +4,13 @@
 //! are computed once in [`allocate`](LinearSolver::allocate); every solve
 //! refactorizes the values only. `LLᵀ` rather than `LDLᵀ` is used on purpose: it
 //! fails on a non-positive pivot, which tells Levenberg–Marquardt to raise λ.
+//!
+//! The pivot test is looser than in [`DenseLdlt`](crate::DenseLdlt) and
+//! [`SparseLdlt`](crate::SparseLdlt), which also reject pivots `≤ nε|aᵢᵢ|`:
+//! faer rejects only `≤ 0`. On a nearly singular `H` faer may therefore return a
+//! huge step where the `LDLᵀ` backends fail; LM rejects that step through its gain
+//! ratio and raises λ either way, and `tests/backends.rs` checks that all three
+//! backends reach the same termination, including on a gauge-singular `H`.
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
