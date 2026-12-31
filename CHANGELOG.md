@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Vec3Batch::rotate(&r)` → `rotate(r)` and `transform(&m)` → `transform(m)`. All coordinate batches use the same collection logic.
 - Multibody kinematics, momentum and acceleration share one placement composition and articulated inertia transform.
 - Split spline linearizations share a single first-control index between their angular and translational parts.
 - Spline samples, weights, segment times and linearizations, `Centroidal` and `Step` fields → same-named accessors. `Knots::midpoints` yields local quadrature coordinates.

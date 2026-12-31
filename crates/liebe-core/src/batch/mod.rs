@@ -14,8 +14,19 @@
 //! - [`So3Batch`]: rotations, columns `w, x, y, z` of unit quaternions.
 //! - [`MotorBatch`]: motors, columns `s, e23, e31, e12, e0123, e01, e02, e03`.
 //!
-//! Interleaved (array-of-structs) data enters and leaves through `from_aos` /
-//! `to_aos`, which take plain `&[S]` slices with no alignment requirement.
+//! Collect typed elements in order, or pass an interleaved slice to `from_aos`.
+//! Use `to_aos` to export interleaved coordinates.
+//!
+//! ```
+//! use liebe_core::batch::Vec3Batch;
+//! use liebe_core::{Motor, So3, Vec3};
+//!
+//! let mut points: Vec3Batch<f64> = [Vec3::unit(0), Vec3::unit(1)].into_iter().collect();
+//! let half_turn = So3::from_quaternion([0.0, 0.0, 0.0, 1.0]);
+//! points.rotate(half_turn);
+//! points.transform(Motor::new(So3::IDENTITY, Vec3::unit(2)));
+//! assert_eq!(points.to_aos(), [-1.0, 0.0, 1.0, 0.0, -1.0, 1.0]);
+//! ```
 //!
 //! [`So3`]: crate::So3
 //! [`Motor`]: crate::Motor
@@ -29,11 +40,25 @@ pub use motor::MotorBatch;
 pub use so3::So3Batch;
 
 pub use crate::lanes::{BatchScalar, Lanes};
-use crate::linalg::{Mat3, Vec3};
+use crate::linalg::{Mat3, Vec3, Vector};
 
 /// `K` equal-length columns.
 #[derive(Clone, Debug, PartialEq)]
 struct Columns<S, const K: usize>([Vec<S>; K]);
+
+impl<S, const K: usize> FromIterator<Vector<S, K>> for Columns<S, K> {
+    fn from_iter<T: IntoIterator<Item = Vector<S, K>>>(iter: T) -> Self {
+        let rows = iter.into_iter();
+        let (capacity, _) = rows.size_hint();
+        let mut columns = core::array::from_fn(|_| Vec::with_capacity(capacity));
+        for Vector(row) in rows {
+            for (column, x) in columns.iter_mut().zip(row) {
+                column.push(x);
+            }
+        }
+        Self(columns)
+    }
+}
 
 impl<S: BatchScalar, const K: usize> Columns<S, K> {
     /// `n` elements, every column filled with `S::ZERO`.
@@ -58,12 +83,6 @@ impl<S: BatchScalar, const K: usize> Columns<S, K> {
 
     fn row(&self, i: usize) -> [S; K] {
         self.0.each_ref().map(|column| column[i])
-    }
-
-    fn push(&mut self, row: [S; K]) {
-        for (column, x) in self.0.iter_mut().zip(row) {
-            column.push(x);
-        }
     }
 
     fn slices(&self) -> [&[S]; K] {
@@ -204,8 +223,6 @@ impl<S: BatchScalar> Vec3Batch<S> {
 
 impl<S: BatchScalar> FromIterator<Vec3<S>> for Vec3Batch<S> {
     fn from_iter<T: IntoIterator<Item = Vec3<S>>>(iter: T) -> Self {
-        let mut columns = Columns([Vec::new(), Vec::new(), Vec::new()]);
-        iter.into_iter().for_each(|v| columns.push(v.0));
-        Self(columns)
+        Self(iter.into_iter().collect())
     }
 }

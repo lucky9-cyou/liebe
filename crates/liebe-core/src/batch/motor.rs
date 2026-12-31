@@ -50,16 +50,14 @@ impl<S: BatchScalar> MotorBatch<S> {
 
 impl<S: BatchScalar> FromIterator<Motor<S>> for MotorBatch<S> {
     fn from_iter<T: IntoIterator<Item = Motor<S>>>(iter: T) -> Self {
-        let mut columns = Columns(core::array::from_fn(|_| Vec::new()));
-        iter.into_iter().for_each(|m| columns.push(m.to_array()));
-        Self(columns)
+        Self(iter.into_iter().map(|m| Vector(m.to_array())).collect())
     }
 }
 
 impl<S: BatchScalar> Vec3Batch<S> {
     /// `pᵢ ← R pᵢ + t` for one unit motor, through its matrix (a few ulp from `m * pᵢ`).
-    pub fn transform(&mut self, m: &Motor<S>) {
-        let motor = MotorParts::from(*m);
+    pub fn transform(&mut self, m: Motor<S>) {
+        let motor = MotorParts::from(m);
         let [e0, e1, e2] = [0, 1, 2].map(|i| motor.point(Vec3::unit(i), S::ZERO).0);
         let linear = Mat3::from_columns(&e0, &e1, &e2);
         let translation = motor.point(Vec3::zeros(), S::ONE).0;

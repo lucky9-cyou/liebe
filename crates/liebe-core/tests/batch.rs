@@ -63,7 +63,7 @@ proptest! {
     #[test]
     fn rotate_matches_scalar_to_a_few_ulp(r in rotation(), ps in batch_of(point())) {
         let mut points: Vec3Batch<f64> = ps.iter().copied().collect();
-        points.rotate(&r);
+        points.rotate(r);
         for (i, &p) in ps.iter().enumerate() {
             assert_ulps(points.get(i), r * p, 8.0, p.max_abs());
         }
@@ -110,7 +110,7 @@ proptest! {
     #[test]
     fn transform_matches_scalar_to_a_few_ulp(m in motor(), ps in batch_of(point())) {
         let mut points: Vec3Batch<f64> = ps.iter().copied().collect();
-        points.transform(&m);
+        points.transform(m);
         for (i, &p) in ps.iter().enumerate() {
             let expected = (m * Point::new(p[0], p[1], p[2])).parts().0;
             assert_ulps(points.get(i), expected, 16.0, p.max_abs() + m.translation().max_abs());
@@ -132,6 +132,29 @@ proptest! {
     fn aos_roundtrips(xs in vec(-10.0..10.0f64, 0..(3 * MAX_LEN)).prop_map(|mut v| { v.truncate(v.len() / 24 * 24); v })) {
         prop_assert_eq!(Vec3Batch::from_aos(&xs).to_aos(), xs.clone());
         prop_assert_eq!(MotorBatch::from_aos(&xs).to_aos(), xs);
+    }
+}
+
+#[test]
+fn collecting_filtered_rows_preserves_order_and_quaternion_signs() {
+    let axes = [Vec3::<f64>::unit(0), Vec3::unit(1), Vec3::unit(2)];
+    let rotations = axes.map(|Vector([x, y, z])| So3::from_quaternion([-0.0, -x, -y, -z]));
+    let motors = [0, 1, 2].map(|i| Motor::new(rotations[i], axes[i]));
+    let selected = || (0..3).rev().filter(|&i| i != 1);
+    let vectors: Vec3Batch<_> = selected().map(|i| axes[i]).collect();
+    let turns: So3Batch<_> = selected().map(|i| rotations[i]).collect();
+    let motions: MotorBatch<_> = selected().map(|i| motors[i]).collect();
+    assert_eq!((vectors.len(), turns.len(), motions.len()), (2, 2, 2));
+    for (row, i) in [2, 0].into_iter().enumerate() {
+        assert_eq!(vectors.get(row), axes[i]);
+        assert_eq!(
+            turns.quaternion(row).map(f64::to_bits),
+            rotations[i].quaternion().map(f64::to_bits)
+        );
+        assert_eq!(
+            motions.get(row).to_array().map(f64::to_bits),
+            motors[i].to_array().map(f64::to_bits)
+        );
     }
 }
 

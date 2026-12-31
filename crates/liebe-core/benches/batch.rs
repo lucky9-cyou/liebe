@@ -63,7 +63,7 @@ fn bench_type<S: BatchScalar>(c: &mut Criterion, name: &str) {
             in_place(b, &points, |ps| ps.iter_mut().for_each(|p| *p = black_box(r) * *p))
         });
         group.bench_function(BenchmarkId::new("rotate_one", "batch"), |b| {
-            in_place(b, &p_batch, |p| p.rotate(black_box(&r)))
+            in_place(b, &p_batch, |p| p.rotate(black_box(r)))
         });
 
         let reversed: Vec<So3<S>> = rs.iter().rev().copied().collect();

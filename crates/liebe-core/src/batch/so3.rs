@@ -74,7 +74,8 @@ impl<S: BatchScalar> So3Batch<S> {
     /// Element-wise inverse `qᵢ* = (wᵢ, −uᵢ)`.
     pub fn inverse(&self) -> Self {
         let mut out = self.clone();
-        for column in &mut out.0.0[1..] {
+        let [_, x, y, z] = out.0.slices_mut();
+        for column in [x, y, z] {
             column.iter_mut().for_each(|x| *x = -*x);
         }
         out
@@ -83,9 +84,7 @@ impl<S: BatchScalar> So3Batch<S> {
 
 impl<S: BatchScalar> FromIterator<So3<S>> for So3Batch<S> {
     fn from_iter<T: IntoIterator<Item = So3<S>>>(iter: T) -> Self {
-        let mut columns = Columns(core::array::from_fn(|_| Vec::new()));
-        iter.into_iter().for_each(|r| columns.push(r.quaternion()));
-        Self(columns)
+        Self(iter.into_iter().map(|r| Vector(r.quaternion())).collect())
     }
 }
 
@@ -118,7 +117,7 @@ impl<S: BatchScalar> MulAssign<&So3Batch<S>> for So3Batch<S> {
 
 impl<S: BatchScalar> Vec3Batch<S> {
     /// `vᵢ ← R vᵢ` for one rotation, through its matrix (a few ulp from `r * vᵢ`).
-    pub fn rotate(&mut self, r: &So3<S>) {
+    pub fn rotate(&mut self, r: So3<S>) {
         let rotation = Affine { linear: r.to_matrix(), translation: Vec3::zeros() };
         run(&rotation, self.0.slices_mut(), []);
     }
