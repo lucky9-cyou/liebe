@@ -13,6 +13,8 @@ use crate::scalar::power_of_two_near;
 // Qualify Lanes to keep Scalar::mul_add unambiguous.
 use crate::{Scalar, lanes};
 
+mod cramer;
+
 /// Column vector `[S; N]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
@@ -477,8 +479,13 @@ impl<S: Scalar> Mat3<S> {
     /// ```
     #[inline]
     pub fn try_inverse(&self) -> Option<Self> {
-        let (adj, inv_det, scale) = self.cramer_inverse()?;
-        let result = Self::from_fn(|i, j| adj[i][j] * inv_det * scale[j]);
+        let (adj, det, scale) = self.cramer_factors()?;
+        let result = if self.has_tiny_entries(scale) {
+            Self::from_fn(|i, j| self.cramer_component(i, Vec3::unit(j), scale, det))
+        } else {
+            let inv_det = S::ONE / det;
+            Self::from_fn(|i, j| adj[i][j] * inv_det * scale[j])
+        };
         result.max_abs().is_finite().then_some(result)
     }
 
@@ -495,45 +502,40 @@ impl<S: Scalar> Mat3<S> {
     /// ```
     #[inline]
     pub fn solve(&self, b: Vec3<S>) -> Option<Vec3<S>> {
-        let (mut adj, inv_det, scale) = self.cramer_inverse()?;
-        let rhs = Vec3::from_fn(|i| {
-            let scaled = b[i] * scale[i];
-            if scaled.is_finite() {
-                return scaled;
-            }
-            // |(D b)ᵢ| ≤ 6 max |x| since |(D A)ᵢⱼ| < 2. Transfer three
-            // exponent bits to this column alone to preserve small equations.
-            let factor = S::lit(8.0);
-            for row in &mut adj.0 {
-                row[i] *= factor;
-            }
-            (b[i] / factor) * scale[i]
-        });
-        // Divide once per solution component. If det(B) x may be subnormal,
-        // divide the cofactors first so the numerators do not vanish.
-        let floor = S::MIN_POSITIVE * inv_det.abs();
-        let x = if rhs.iter().any(|v| *v != S::ZERO && v.abs() < floor) {
-            (adj * inv_det) * rhs
-        } else {
-            (adj * rhs) * inv_det
-        };
-        if x.is_finite() {
-            return Some(x);
+        if !b.is_finite() {
+            return None;
         }
-        // Divide the cofactors before retrying all rows at the same precision.
-        // Reserve extra headroom only for dot products that still overflow.
-        let inverse = adj * inv_det;
-        let direct = inverse * rhs;
-        let reduced = inverse * (rhs * S::EPSILON);
-        let result = direct.zip_map(reduced, |v, r| if v.is_finite() { v } else { r / S::EPSILON });
-        result.is_finite().then_some(result)
+        let (adj, det, scale) = self.cramer_factors()?;
+        let rhs = Vec3::from_fn(|i| b[i] * scale[i]);
+        // A component smaller than one ulp of the largest can disappear
+        // in a partial sum even when the two larger terms cancel exactly.
+        let floor = max_abs([S::MIN_POSITIVE.sqrt(), S::EPSILON * rhs.max_abs()]);
+        if !self.has_tiny_entries(scale) && (0..3).all(|i| b[i] == S::ZERO || rhs[i].abs() >= floor)
+        {
+            let x = (adj * rhs) * (S::ONE / det);
+            if x.is_finite() {
+                return Some(x);
+            }
+        }
+        // Evaluate the original numerators with separate binary exponents.
+        let x = Vec3::from_fn(|i| self.cramer_component(i, b, scale, det));
+        x.is_finite().then_some(x)
     }
 
-    /// `(adj B, 1 / det B, diag D)` for `B = D A`. The adjugate has columns
+    /// Whether a nonzero entry of `A` scales below the fourth root of MIN_POSITIVE.
+    /// Each Cramer term uses two such factors and one scaled right-hand side,
+    /// whose square-root threshold accounts for the remaining half exponent.
+    #[inline]
+    fn has_tiny_entries(&self, scale: Vec3<S>) -> bool {
+        let floor = S::MIN_POSITIVE.sqrt().sqrt();
+        (0..3).any(|i| self[i].iter().any(|&v| v != S::ZERO && (v * scale[i]).abs() < floor))
+    }
+
+    /// `(adj B, det B, diag D)` for `B = D A`. The adjugate has columns
     /// `(b × c, c × a, a × b)` for the rows `a, b, c` of `B`. An unscaled
     /// determinant grows cubically.
     #[inline]
-    fn cramer_inverse(&self) -> Option<(Self, S, Vec3<S>)> {
+    fn cramer_factors(&self) -> Option<(Self, S, Vec3<S>)> {
         let rows = self.0.map(Vector);
         let scale = Vector(rows.map(|row| row.inverse_binary_scale()));
         let [a, b, c] = core::array::from_fn(|i| rows[i] * scale[i]);
@@ -562,7 +564,7 @@ impl<S: Scalar> Mat3<S> {
                 return None;
             }
         }
-        Some((adj, S::ONE / det, scale))
+        Some((adj, det, scale))
     }
 
     /// The axial vector of the antisymmetric part, inverse of [`Vec3::skew`].

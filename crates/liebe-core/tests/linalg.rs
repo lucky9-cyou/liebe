@@ -321,12 +321,81 @@ fn unit_norm_allows_only_roundoff_in_the_squared_length() {
 }
 
 #[test]
+fn a_small_entry_survives_scaling_beside_a_large_pivot() {
+    fn check<S: Scalar>() {
+        let m = S::MIN_POSITIVE;
+        let (o, z) = (S::ONE, S::ZERO);
+        // Scaling the first row by 1/h would erase its second entry.
+        // The larger pivot also makes the scale itself subnormal.
+        for h in [o / m, S::TWO / m] {
+            let a = Matrix([[h, m, z], [z, m, z], [z, z, o]]);
+            let inverse = Matrix([[o / h, -o / h, z], [z, o / m, z], [z, z, o]]);
+            assert_eq!(a.try_inverse(), Some(inverse));
+            assert_eq!(a.solve(Vector::unit(1)), Some(inverse.column(1)));
+            assert_eq!(a * inverse, Mat3::identity());
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn a_tiny_cofactor_can_give_a_normal_inverse_entry() {
+    fn check<S: Scalar>() {
+        let m = S::MIN_POSITIVE;
+        let h = S::ONE / m;
+        let (o, z) = (S::ONE, S::ZERO);
+        // The top right entry of adj(D A) is m². Its column scale 1/m
+        // brings the inverse entry back into the normal range.
+        let a = Matrix([[h, o, z], [z, o, m], [z, z, m]]);
+        let inverse = Matrix([[m, -m, m], [z, o, -o], [z, z, h]]);
+        assert_eq!(a.try_inverse(), Some(inverse));
+        assert_eq!(a.solve(Vector::unit(2)), Some(inverse.column(2)));
+        assert_eq!(a * inverse, Mat3::identity());
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn scaling_the_rhs_preserves_odd_subnormal_multiples() {
+    fn check<S: Scalar>() {
+        let a = matrix::<S>([[2., 1., 0.], [1., 1., 0.], [0., 0., 1.]]);
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        // Multiplying by the row scale 1/2 rounds both odd multiples.
+        for t in [tiny, S::lit(3.) * tiny] {
+            let b = Vector([t, S::ZERO, S::ZERO]);
+            assert_eq!(a.solve(b), Some(Vector([t, -t, S::ZERO])));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
 fn normalization_returns_a_unit_direction_even_if_the_norm_is_unrepresentable() {
     fn check<S: Scalar>() {
         let least = S::MIN_POSITIVE * S::EPSILON;
         let unit = S::ONE / S::TWO.sqrt();
         for s in [least, least.sqrt() * S::lit(1.25), S::MAX] {
             assert_eq!(Vector([s, -s]).normalized(), Vector([unit, -unit]));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn cancelling_large_terms_preserves_a_small_remainder() {
+    fn check<S: Scalar>() {
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let a = matrix::<S>([[1., 1., 0.], [0., 1., 1.], [0., 0., 1.]]);
+        // x₀ = b₀ − b₁ + b₂, with all three terms exactly representable.
+        for t in [tiny, S::ONE] {
+            let b = Vector([S::MAX, S::MAX, t]);
+            assert_eq!(a.solve(b), Some(Vector([t, S::MAX, t])));
+            let b = Vector([t, S::MAX, S::MAX]);
+            assert_eq!(a.solve(b), Some(Vector([t, S::ZERO, S::MAX])));
         }
     }
     check::<f32>();
