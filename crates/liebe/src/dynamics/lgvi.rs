@@ -64,7 +64,23 @@ impl<S: Scalar> Integrator<S> for Lgvi<S> {
         } else {
             S::ONE
         };
-        let g = (state.angular_momentum * scale + now.torque * scale * half_h) * h;
+        // For small steps scale h/2 instead of τ. Either τ / MIN_POSITIVE
+        // or the unscaled half impulse can lie outside the floating-point range.
+        let half_impulse = |torque: Vec3<S>| {
+            if scale > S::ONE && half_h.abs() < S::ONE {
+                torque * ((scale * S::HALF) * h)
+            } else {
+                torque * scale * half_h
+            }
+        };
+        let half_momentum = state.angular_momentum + now.torque * half_h;
+        let scaled_half_momentum = state.angular_momentum * scale + half_impulse(now.torque);
+        let g = if scale > S::ONE && !scaled_half_momentum.is_finite() {
+            // The product h Π may fit even when scaling Π alone overflows.
+            half_momentum * (scale * h)
+        } else {
+            scaled_half_momentum * h
+        };
         let (phi, iterations, converged) = match self.solve_cayley(inertia * scale, g) {
             Ok(solution) => solution,
             Err(iterations) => return Step { state: *state, iterations, converged: false },
@@ -80,8 +96,16 @@ impl<S: Scalar> Integrator<S> for Lgvi<S> {
         let next = loads.load(&attitude, &position);
 
         let f_inverse = f.inverse();
-        let angular_momentum =
-            f_inverse * (state.angular_momentum + now.torque * half_h) + next.torque * half_h;
+        let mut angular_momentum = f_inverse * half_momentum + next.torque * half_h;
+        if scale > S::ONE {
+            // Round subnormal impulses only after adding both halves. The
+            // second torque can be too large to scale even if the first fits.
+            let scaled = f_inverse * scaled_half_momentum + half_impulse(next.torque);
+            // Only the overflowing component needs its unscaled value.
+            angular_momentum = scaled.zip_map(angular_momentum, |p, unscaled| {
+                if p.is_finite() { p * S::MIN_POSITIVE } else { unscaled }
+            });
+        }
         let linear_momentum = state.linear_momentum + (now.force + next.force) * half_h;
 
         let state = State { attitude, position, angular_momentum, linear_momentum };

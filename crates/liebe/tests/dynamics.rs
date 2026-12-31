@@ -141,6 +141,48 @@ fn lgvi_free_spin_is_independent_of_the_inertia_scale() {
 }
 
 #[test]
+fn lgvi_resolves_angular_impulses_on_a_spherical_top_with_subnormal_inertia() {
+    fn check<S: Scalar>() {
+        let axis = Vec3::unit(2);
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let moment = S::MIN_POSITIVE / S::lit(4.);
+        // Each case has sin θ = h(Π + hτ/2)/J = ½. Scaling Π, τ or h first
+        // can overflow, while forming the unscaled half impulse can lose it.
+        let expected = axis * (S::PI / S::lit(6.));
+        for (inertia, h, momentum, torque) in [
+            (moment, S::MIN_POSITIVE.sqrt() / S::lit(8.), S::ZERO, S::lit(16.)),
+            (moment, moment / S::lit(32.), S::lit(16.), S::ZERO),
+            (moment, S::lit(16.), S::ZERO, moment / S::lit(256.)),
+            (tiny, S::ONE, S::ZERO, tiny),
+        ] {
+            let state = State::spinning(So3::IDENTITY, axis * momentum);
+            let body = RigidBody::new(Mat3::identity() * inertia, S::ONE);
+            let loads = |_: &So3<S>, _: &Vec3<S>| ExternalLoad::torque(axis * torque);
+            let step = Lgvi::default().step(&body, &loads, &state, h);
+            assert!(step.converged(), "{step:?}");
+            assert!((step.state.attitude.log() - expected).norm() <= S::lit(32.) * S::EPSILON);
+            assert_eq!(step.state.angular_momentum, axis * (momentum + torque * h));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn lgvi_accepts_a_second_torque_too_large_for_the_cayley_scale() {
+    let axis = Vec3::unit(2);
+    let moment = f64::MIN_POSITIVE / 4.;
+    let body = RigidBody::new(Mat3::identity() * moment, 1.);
+    let state = State::spinning(So3::IDENTITY, Vec3::zeros());
+    let loads = |attitude: &So3<f64>, _: &Vec3<f64>| {
+        ExternalLoad::torque(axis * if *attitude == So3::IDENTITY { moment } else { 16. })
+    };
+    let step = Lgvi::default().step(&body, &loads, &state, 1.);
+    assert!(step.converged());
+    assert_eq!(step.state.angular_momentum, axis * 8.);
+}
+
+#[test]
 fn lgvi_reports_a_singular_newton_matrix_without_applying_an_invalid_step() {
     let body = RigidBody::new(Mat3::identity(), 1.0);
     // With φ₀ = g/2 and |g|² = 2, the Newton matrix kills g.
@@ -324,4 +366,24 @@ fn f32_lgvi_conserves_momentum() {
     assert!(end.converged());
     let drift = (end.state.spatial_angular_momentum() - initial).norm() / initial.norm();
     assert!(drift < 1e-5, "f32 drift {drift:e}");
+}
+
+#[test]
+fn lgvi_retains_tiny_torque_when_another_axis_needs_unscaled_impulses() {
+    fn check<S: Scalar>() {
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let body = RigidBody::new(Mat3::identity() * tiny, S::ONE);
+        let state = State::spinning(So3::IDENTITY, Vec3::zeros());
+        let loads = |r: &So3<S>, _: &Vec3<S>| {
+            let x = if *r == So3::IDENTITY { S::ZERO } else { S::lit(16.0) };
+            ExternalLoad::torque(Vec3::new(x, S::ZERO, tiny))
+        };
+        // The spin about z leaves both half impulses parallel to z. Their
+        // sum is exactly representable even though each rounds to zero.
+        let step = Lgvi::default().step(&body, &loads, &state, S::ONE);
+        assert!(step.converged());
+        assert_eq!(step.state.angular_momentum, Vec3::new(S::lit(8.0), S::ZERO, tiny));
+    }
+    check::<f32>();
+    check::<f64>();
 }
