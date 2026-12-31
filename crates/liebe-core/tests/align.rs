@@ -1,0 +1,323 @@
+//! Registration (Kabsch/Umeyama) and group means.
+
+mod common;
+
+use core::f64::consts::PI;
+
+use common::{any_vector, assert_close, rotation_vector};
+use liebe_core::align::{AlignError, Alignment, MeanOptions, chordal_mean, mean};
+use liebe_core::{LieGroup, Se3, Sim3, So3, Vec3, Vector};
+use proptest::prelude::*;
+
+fn point_cloud() -> impl Strategy<Value = Vec<Vec3<f64>>> {
+    proptest::collection::vec(any_vector::<3>(2.0), 6..20)
+}
+
+fn rotation() -> impl Strategy<Value = So3<f64>> {
+    rotation_vector(0.0..PI).prop_map(So3::exp)
+}
+
+/// Rotations compared through their matrices, so `q` and `−q` agree.
+fn rotation_gap(a: So3<f64>, b: So3<f64>) -> f64 {
+    (a.matrix() - b.matrix()).max_abs()
+}
+
+fn cost(g: impl Fn(Vec3<f64>) -> Vec3<f64>, source: &[Vec3<f64>], target: &[Vec3<f64>]) -> f64 {
+    source.iter().zip(target).map(|(&p, &q)| (g(p) - q).norm_squared()).sum()
+}
+
+/// Deterministic noise in `[−1, 1]³`.
+fn noise(k: usize) -> Vec3<f64> {
+    let phase = k as f64 * 2.399_963;
+    Vec3::new(phase.sin(), (1.7 * phase).cos(), (2.3 * phase + 1.0).sin())
+}
+
+/// Horn's closed form (1987): the rotation is the dominant eigenvector of the symmetric 4 × 4
+/// matrix built from the cross-covariance, found here by shifted power iteration. Shares no
+/// code with `Alignment`, which goes through the SVD.
+fn horn_rotation(source: &[Vec3<f64>], target: &[Vec3<f64>]) -> So3<f64> {
+    let centroid = |points: &[Vec3<f64>]| {
+        points.iter().fold(Vec3::zeros(), |acc, &p| acc + p) * (1.0 / points.len() as f64)
+    };
+    let (ps, qs) = (centroid(source), centroid(target));
+    let mut s = [[0.0; 3]; 3];
+    for (&p, &q) in source.iter().zip(target) {
+        let (p, q) = (p - ps, q - qs);
+        for i in 0..3 {
+            for j in 0..3 {
+                s[i][j] += p[i] * q[j];
+            }
+        }
+    }
+    let [[sxx, sxy, sxz], [syx, syy, syz], [szx, szy, szz]] = s;
+    let n = [
+        [sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
+        [syz - szy, sxx - syy - szz, sxy + syx, szx + sxz],
+        [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
+        [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
+    ];
+    let shift = n.iter().flatten().map(|x| x.abs()).sum::<f64>();
+    let mut q = [1.0, 0.3, -0.2, 0.1];
+    for _ in 0..20_000 {
+        let next: Vec<f64> =
+            (0..4).map(|i| (0..4).map(|j| n[i][j] * q[j]).sum::<f64>() + shift * q[i]).collect();
+        let norm = next.iter().map(|x| x * x).sum::<f64>().sqrt();
+        q = [next[0] / norm, next[1] / norm, next[2] / norm, next[3] / norm];
+    }
+    So3::from_quaternion(q)
+}
+
+proptest! {
+    #[test]
+    fn rigid_recovers_an_exact_motion(
+        source in point_cloud(),
+        r in rotation(),
+        t in any_vector::<3>(10.0),
+    ) {
+        let truth = Se3::from_rotation_translation(r, t);
+        let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
+        let Ok(alignment) = Alignment::new(&source, &target, None) else { unreachable!() };
+        let estimate = alignment.rigid();
+        prop_assume!(estimate.is_ok()); // nearly collinear random clouds
+        let estimate = estimate.unwrap();
+        prop_assert!(rotation_gap(estimate.rotation(), r) < 1e-9);
+        prop_assert!((estimate.translation() - t).norm() < 1e-9);
+    }
+
+    #[test]
+    fn similarity_recovers_scales_across_twelve_decades(
+        source in point_cloud(),
+        r in rotation(),
+        t in any_vector::<3>(10.0),
+        log_scale in -6.0..6.0f64,
+    ) {
+        let scale = 10f64.powf(log_scale);
+        let truth = Sim3::new(r, t, scale);
+        let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
+        let estimate = Alignment::new(&source, &target, None).unwrap().similarity();
+        prop_assume!(estimate.is_ok());
+        let estimate = estimate.unwrap();
+        // Targets carry rounding ε·‖t‖ on a signal of size s·‖p‖, so the attainable relative
+        // accuracy is about ε(1 + ‖t‖ / (s·‖p‖)), amplified by the cloud's conditioning.
+        let extent = source.iter().map(|p| p.norm()).fold(0.0, f64::max);
+        let conditioning = 1.0 + t.norm() / (scale * extent);
+        prop_assert!((estimate.scale() / scale - 1.0).abs() < 1e-9 * conditioning);
+        prop_assert!(rotation_gap(estimate.rotation(), r) < 1e-9 * conditioning);
+        prop_assert!((estimate.translation() - t).norm() < 1e-9 * (1.0 + t.norm()));
+    }
+
+    #[test]
+    fn kabsch_recovers_a_rotation_about_the_origin(source in point_cloud(), r in rotation()) {
+        let target: Vec<_> = source.iter().map(|&p| r * p).collect();
+        let estimate = Alignment::new(&source, &target, None).unwrap().rotation();
+        prop_assume!(estimate.is_ok());
+        prop_assert!(rotation_gap(estimate.unwrap(), r) < 1e-9);
+    }
+
+    #[test]
+    fn noisy_rigid_fit_matches_horns_quaternion_method(r in rotation(), t in any_vector::<3>(5.0)) {
+        let source: Vec<_> = (0..30).map(|k| noise(k + 7) * 3.0).collect();
+        let truth = Se3::from_rotation_translation(r, t);
+        let target: Vec<_> = source.iter().enumerate().map(|(k, &p)| truth * p + noise(k) * 0.05).collect();
+        let estimate = Alignment::new(&source, &target, None).unwrap().rigid().unwrap();
+        prop_assert!(rotation_gap(estimate.rotation(), horn_rotation(&source, &target)) < 1e-9);
+    }
+
+    #[test]
+    fn mean_is_left_equivariant_on_every_group(
+        g in (rotation(), any_vector::<3>(5.0), -2.0..2.0f64),
+        spread in proptest::collection::vec((any_vector::<3>(0.4), any_vector::<3>(0.4), -0.3..0.3f64), 3..8),
+    ) {
+        let options = MeanOptions::default();
+        let rotations: Vec<So3<f64>> = spread.iter().map(|(_, w, _)| So3::exp(*w)).collect();
+        let r = mean(&rotations, None, rotations[0], &options).unwrap();
+        let moved: Vec<_> = rotations.iter().map(|&x| g.0 * x).collect();
+        let r_moved = mean(&moved, None, moved[0], &options).unwrap();
+        prop_assert!(r.converged() && r_moved.converged());
+        prop_assert!(rotation_gap(r_moved.mean, g.0 * r.mean) < 1e-12);
+
+        let motions: Vec<Se3<f64>> = spread.iter().map(|(v, w, _)| Se3::exp(Vector([v[0], v[1], v[2], w[0], w[1], w[2]]))).collect();
+        let h = Se3::from_rotation_translation(g.0, g.1);
+        let m = mean(&motions, None, motions[0], &options).unwrap();
+        let m_moved = mean(&motions.iter().map(|&x| h * x).collect::<Vec<_>>(), None, h * motions[0], &options).unwrap();
+        prop_assert!(m.converged() && m_moved.converged());
+        prop_assert!(m_moved.mean.boxminus(&(h * m.mean)).norm() < 1e-11);
+
+        let similarities: Vec<Sim3<f64>> = spread.iter().map(|(v, w, s)| Sim3::exp(Vector([v[0], v[1], v[2], w[0], w[1], w[2], *s]))).collect();
+        let k = Sim3::new(g.0, g.1, g.2.exp());
+        let s = mean(&similarities, None, similarities[0], &options).unwrap();
+        let s_moved = mean(&similarities.iter().map(|&x| k * x).collect::<Vec<_>>(), None, k * similarities[0], &options).unwrap();
+        prop_assert!(s.converged() && s_moved.converged());
+        prop_assert!(s_moved.mean.boxminus(&(k * s.mean)).norm() < 1e-11);
+    }
+
+    #[test]
+    fn weighted_mean_of_two_points_lies_on_the_geodesic(a in rotation(), xi in rotation_vector(0.0..2.5), t in 0.0..1.0f64) {
+        let b = a * So3::exp(xi);
+        let result = mean(&[a, b], Some(&[1.0 - t, t]), a, &MeanOptions::default()).unwrap();
+        prop_assert!(result.converged());
+        prop_assert!(rotation_gap(result.mean, a * So3::exp(xi * t)) < 1e-12);
+    }
+}
+
+#[test]
+fn half_turns_are_recovered_for_spatial_and_planar_clouds() {
+    let spatial = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 2.0, 0.0),
+        Vec3::new(0.0, 0.0, 3.0),
+        Vec3::new(1.0, 1.0, -1.0),
+    ];
+    let planar = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0), Vec3::new(-1.0, 1.0, 0.0)];
+    for axis in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, -2.0, 0.5)] {
+        let half_turn = So3::from_axis_angle(axis, PI);
+        for source in [&spatial[..], &planar[..]] {
+            let target: Vec<_> = source.iter().map(|&p| half_turn * p).collect();
+            let estimate = Alignment::new(source, &target, None).unwrap().rotation().unwrap();
+            assert!(rotation_gap(estimate, half_turn) < 1e-12, "axis {axis:?}");
+        }
+    }
+}
+
+#[test]
+fn mirrored_data_gets_the_best_proper_rotation_not_a_reflection() {
+    let source: Vec<_> = (0..12).map(|k| noise(k) * 2.0).collect();
+    let mirror = |p: Vec3<f64>| Vec3::new(p[0], p[1], -p[2]);
+    let target: Vec<_> = source.iter().map(|&p| mirror(p)).collect();
+    let estimate = Alignment::new(&source, &target, None).unwrap().rotation().unwrap();
+    assert_close!(estimate.matrix().determinant(), 1.0, 1e-12);
+    let best = cost(|p| estimate * p, &source, &target);
+    for k in 0..500 {
+        let other = So3::exp(noise(k + 100) * 3.0);
+        assert!(best <= cost(|p| other * p, &source, &target) + 1e-9);
+    }
+}
+
+#[test]
+fn zero_weights_remove_outliers_exactly() {
+    let truth = Se3::from_rotation_translation(
+        So3::exp(Vec3::new(0.3, -1.1, 0.4)),
+        Vec3::new(2.0, 0.0, -1.0),
+    );
+    let source: Vec<_> = (0..10).map(|k| noise(k) * 2.0).collect();
+    let mut target: Vec<_> = source.iter().map(|&p| truth * p).collect();
+    let mut weights = vec![1.0; 10];
+    for k in [2, 7] {
+        target[k] += Vec3::new(50.0, -30.0, 10.0);
+        weights[k] = 0.0;
+    }
+    let estimate = Alignment::new(&source, &target, Some(&weights)).unwrap().rigid().unwrap();
+    assert!(rotation_gap(estimate.rotation(), truth.rotation()) < 1e-12);
+    assert!((estimate.translation() - truth.translation()).norm() < 1e-12);
+}
+
+#[test]
+fn far_from_the_origin_the_centred_moments_keep_full_precision() {
+    let offset = Vec3::new(1e6, -2e6, 5e5);
+    let truth = Se3::from_rotation_translation(
+        So3::exp(Vec3::new(0.2, 0.5, -0.3)),
+        Vec3::new(1.0, 2.0, 3.0),
+    );
+    let source: Vec<_> = (0..10).map(|k| offset + noise(k)).collect();
+    let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
+    let estimate = Alignment::new(&source, &target, None).unwrap().rigid().unwrap();
+    assert!(rotation_gap(estimate.rotation(), truth.rotation()) < 1e-9);
+}
+
+#[test]
+fn degenerate_inputs_are_reported() {
+    let p = Vec3::new(1.0, 2.0, 3.0);
+    let line: Vec<_> = (0..5).map(|k| p * k as f64).collect();
+    let alignment = Alignment::new(&line, &line, None).unwrap();
+    assert_eq!(alignment.rigid(), Err(AlignError::Degenerate));
+    assert_eq!(alignment.rotation(), Err(AlignError::Degenerate));
+
+    let same = [p; 4];
+    assert_eq!(
+        Alignment::new(&same, &same, None).unwrap().similarity(),
+        Err(AlignError::Degenerate)
+    );
+
+    assert_eq!(Alignment::new(&line, &line[..3], None), Err(AlignError::LengthMismatch));
+    assert_eq!(Alignment::new(&line, &line, Some(&[1.0; 3])), Err(AlignError::LengthMismatch));
+    assert_eq!(
+        Alignment::new(&line, &line, Some(&[1.0, -1.0, 1.0, 1.0, 1.0])),
+        Err(AlignError::InvalidWeight)
+    );
+    assert_eq!(
+        Alignment::new(&line, &line, Some(&[1.0, f64::NAN, 1.0, 1.0, 1.0])),
+        Err(AlignError::InvalidWeight)
+    );
+    assert_eq!(Alignment::new(&line, &line, Some(&[0.0; 5])), Err(AlignError::NoWeight));
+    assert_eq!(Alignment::<f64>::new(&[], &[], None), Err(AlignError::NoWeight));
+    assert_eq!(
+        mean::<So3<f64>, 3>(&[], None, So3::IDENTITY, &MeanOptions::default()).map(|_| ()),
+        Err(AlignError::NoWeight)
+    );
+
+    let half_turn = So3::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), PI);
+    assert_eq!(chordal_mean(&[So3::IDENTITY, half_turn], None), Err(AlignError::Degenerate));
+}
+
+#[test]
+fn mean_converges_from_a_start_near_the_cut_locus() {
+    let center = So3::exp(Vec3::new(0.4, -0.2, 0.9));
+    let cluster: Vec<_> = (0..20).map(|k| center * So3::exp(noise(k) * 0.3)).collect();
+    let options = MeanOptions::default();
+    let reference = mean(&cluster, None, chordal_mean(&cluster, None).unwrap(), &options).unwrap();
+
+    let axis = Vec3::new(0.3, 1.0, -0.4).normalized();
+    let far_start = center * So3::from_axis_angle(axis, 2.9);
+    let result = mean(&cluster, None, far_start, &options).unwrap();
+    assert!(result.converged(), "{result:?}");
+    assert!(rotation_gap(result.mean, reference.mean) < 1e-12);
+    assert!(reference.iterations < result.iterations, "the chordal start should help");
+}
+
+#[test]
+fn chordal_mean_starts_close_to_the_karcher_mean() {
+    let center = So3::exp(Vec3::new(-1.0, 0.5, 2.0));
+    let cluster: Vec<_> = (0..15).map(|k| center * So3::exp(noise(k) * 0.1)).collect();
+    let chordal = chordal_mean(&cluster, None).unwrap();
+    let karcher = mean(&cluster, None, chordal, &MeanOptions::default()).unwrap();
+    let from_a_sample = mean(&cluster, None, cluster[0], &MeanOptions::default()).unwrap();
+    assert!(karcher.converged() && from_a_sample.converged());
+    assert!(karcher.iterations < from_a_sample.iterations, "{karcher:?} vs {from_a_sample:?}");
+    // The chordal mean is within O(spread³) of the Karcher mean: spread 0.1 gives about 1e-3.
+    assert!(chordal.boxminus(&karcher.mean).norm() < 1e-3);
+}
+
+#[test]
+fn symmetric_spread_averages_back_to_its_center() {
+    let center = Se3::from_rotation_translation(
+        So3::exp(Vec3::new(0.0, 2.0, 0.3)),
+        Vec3::new(3.0, -1.0, 2.0),
+    );
+    let offsets =
+        [Vector([0.2, 0.0, -0.1, 0.3, 0.0, 0.1]), Vector([0.0, 0.4, 0.2, -0.1, 0.2, 0.0])];
+    let points: Vec<_> =
+        offsets.iter().flat_map(|&d| [center * Se3::exp(d), center * Se3::exp(-d)]).collect();
+    let result = mean(&points, None, points[0], &MeanOptions::default()).unwrap();
+    assert!(result.converged());
+    // Symmetric in the tangent at the center, so the barycenter equation holds there.
+    assert!(result.mean.boxminus(&center).norm() < 1e-12);
+}
+
+#[test]
+fn f32_alignment_and_mean_track_f64() {
+    let r = So3::<f32>::exp(Vec3::new(0.3, -0.8, 1.2));
+    let truth = Sim3::new(r, Vec3::new(1.0, 2.0, -0.5), 3.0);
+    let source: Vec<Vec3<f32>> =
+        (0..12).map(|k| Vector(noise(k).0.map(|x| x as f32)) * 2.0).collect();
+    let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
+    let estimate = Alignment::new(&source, &target, None).unwrap().similarity().unwrap();
+    assert!((estimate.scale() - 3.0).abs() < 1e-5);
+    assert!((estimate.rotation().matrix() - r.matrix()).max_abs() < 1e-5);
+
+    let cluster: Vec<So3<f32>> =
+        (0..10).map(|k| r * So3::exp(Vector(noise(k).0.map(|x| x as f32)) * 0.2)).collect();
+    let result =
+        mean(&cluster, None, chordal_mean(&cluster, None).unwrap(), &MeanOptions::default())
+            .unwrap();
+    assert!(result.converged(), "{result:?}");
+}

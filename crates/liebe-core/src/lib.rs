@@ -3,6 +3,7 @@
 //! - [`pga`]: plane-based 3D PGA `R(3,0,1)` — planes, lines, points, motors.
 //! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
 //! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
+//! - [`align`]: Kabsch/Umeyama registration of paired points and means of group elements.
 //! - [`frames`]: zero-cost compile-time coordinate frames; `FrameTree` with feature `alloc`.
 //! - `batch` (feature `alloc`): structure-of-arrays kernels, SIMD with feature `simd`.
 //!
@@ -19,6 +20,7 @@ extern crate std;
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod align;
 #[cfg(feature = "alloc")]
 pub mod batch;
 pub mod frames;

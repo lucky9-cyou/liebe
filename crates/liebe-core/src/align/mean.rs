@@ -1,0 +1,116 @@
+//! Weighted means of group elements.
+
+use super::registration::best_rotation;
+use super::{AlignError, total_weight, weight};
+use crate::{LieGroup, Mat3, Scalar, So3, Vector};
+
+/// Iteration controls for [`mean`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeanOptions<S: Scalar> {
+    /// Upper bound on fixed-point iterations.
+    pub max_iterations: usize,
+    /// Stop once the update `‖δ‖ ≤ tolerance · (1 + max ‖xᵢ ⊟ x‖)`.
+    pub tolerance: S,
+}
+
+impl<S: Scalar> Default for MeanOptions<S> {
+    /// 100 iterations, tolerance `64ε` (about `1.4e-14` for `f64`, `7.6e-6` for `f32`).
+    fn default() -> Self {
+        Self { max_iterations: 100, tolerance: S::lit(64.0) * S::EPSILON }
+    }
+}
+
+/// The result of [`mean`].
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeanReport<G: LieGroup<DOF>, const DOF: usize> {
+    /// The mean.
+    pub mean: G,
+    /// Iterations taken.
+    pub iterations: usize,
+    /// Norm of the last update `δ`.
+    pub step: G::Scalar,
+    converged: bool,
+}
+
+impl<G: LieGroup<DOF>, const DOF: usize> MeanReport<G, DOF> {
+    /// Whether the update fell below the tolerance (or the round-off floor) before
+    /// `max_iterations`.
+    #[must_use]
+    pub const fn converged(&self) -> bool {
+        self.converged
+    }
+}
+
+/// The weighted exponential barycenter of `points`: the `x` with `Σ wᵢ log(x⁻¹ xᵢ) = 0`,
+/// reached by the fixed-point iteration `x ← x ⊞ Σ wᵢ (xᵢ ⊟ x) / W` from `initial`.
+///
+/// On `SO(3)` this is the Karcher (Fréchet) mean of the bi-invariant metric. On `SE(3)` and
+/// `Sim(3)`, which have no bi-invariant metric, it is the group barycenter of Pennec and
+/// Arsigny. Both satisfy `mean(g · xᵢ) = g · mean(xᵢ)` exactly.
+///
+/// The iteration is Gauss–Newton with the Jacobian `J_l⁻¹(xᵢ ⊟ x)` replaced by `I`; it converges
+/// linearly at a rate set by the spread of the data, so start close: [`chordal_mean`] for
+/// rotations, or any one element otherwise. Every `xᵢ` must lie within the injectivity radius
+/// of `x` (rotation angle below `π`), or its logarithm wraps.
+///
+/// # Errors
+///
+/// [`LengthMismatch`](AlignError::LengthMismatch), [`InvalidWeight`](AlignError::InvalidWeight)
+/// or [`NoWeight`](AlignError::NoWeight) for bad weights. Non-convergence is not an error: check
+/// [`MeanReport::converged`].
+pub fn mean<G: LieGroup<DOF>, const DOF: usize>(
+    points: &[G],
+    weights: Option<&[G::Scalar]>,
+    initial: G,
+    options: &MeanOptions<G::Scalar>,
+) -> Result<MeanReport<G, DOF>, AlignError> {
+    let inverse_total = G::Scalar::ONE / total_weight(points.len(), weights)?;
+    let mut x = initial;
+    let mut previous = G::Scalar::MAX;
+    for iteration in 1..=options.max_iterations {
+        let (sum, spread) = points.iter().enumerate().fold(
+            (Vector::zeros(), G::Scalar::ZERO),
+            |(sum, spread), (i, xi)| {
+                let r = xi.boxminus(&x);
+                (sum + r * weight(weights, i), spread.max(r.norm()))
+            },
+        );
+        let delta = sum * inverse_total;
+        let step = delta.norm();
+        x = x.boxplus(delta);
+
+        let scale = G::Scalar::ONE + spread;
+        // Below √ε a step that no longer shrinks is round-off, not progress.
+        let stalled = step >= previous && step <= G::Scalar::EPSILON.sqrt() * scale;
+        if step <= options.tolerance * scale || stalled {
+            return Ok(MeanReport { mean: x, iterations: iteration, step, converged: true });
+        }
+        if !step.is_finite() {
+            return Ok(MeanReport { mean: x, iterations: iteration, step, converged: false });
+        }
+        previous = step;
+    }
+    Ok(MeanReport { mean: x, iterations: options.max_iterations, step: previous, converged: false })
+}
+
+/// The chordal mean of rotations: the projection of `Σ wᵢ Rᵢ` onto `SO(3)`.
+///
+/// It minimizes `Σ wᵢ ‖R − Rᵢ‖²_F` in closed form and lies within `O(spread³)` of the Karcher
+/// mean, which makes it the natural starting point for [`mean`].
+///
+/// # Errors
+///
+/// [`Degenerate`](AlignError::Degenerate) if `Σ wᵢ Rᵢ` has rank below 2 (for example two
+/// antipodal half-turns), plus the weight errors of [`mean`].
+pub fn chordal_mean<S: Scalar>(
+    rotations: &[So3<S>],
+    weights: Option<&[S]>,
+) -> Result<So3<S>, AlignError> {
+    total_weight(rotations.len(), weights)?;
+    let sum = rotations
+        .iter()
+        .enumerate()
+        .fold(Mat3::zeros(), |acc, (i, r)| acc + r.matrix() * weight(weights, i));
+    best_rotation(&sum).map(|(rotation, _)| rotation)
+}
