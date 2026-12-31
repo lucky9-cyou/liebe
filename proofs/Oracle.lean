@@ -6,7 +6,7 @@ Every output below is computed by evaluating, at `Rat`, the very definitions the
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`, `Basis.cumulative`,
 `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`, `Exp.wCoeffs`/`Exp.kpow`,
-`Exp.expSeries`). Arithmetic is exact; inputs are
+`Exp.expSeries`, and for CGA `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact; inputs are
 deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
 representable in `f64`. `crates/liebe-core/tests/oracle.rs` replays every case.
 
@@ -610,6 +610,124 @@ def motorExp : Gen (List Case) := (List.range 24).mapM fun i => do
       ("bound is far below f64", bound < 1 / 10 ^ 40),
       ("exp is a rigid motion", absQ (unit.s - 1) < 1 / 10 ^ 40 && absQ unit.e0123 < 1 / 10 ^ 40)] }
 
+/-! ## CGA `R(4,1)` (`Cga.MV`, storage order of `docs/decisions.md`) -/
+
+def cgaList (a : Cga.MV Rat) : List Rat :=
+  [a.s, a.e1, a.e2, a.e3, a.e0, a.ei, a.e23, a.e31, a.e12, a.e1i, a.e2i, a.e3i, a.e01, a.e02,
+   a.e03, a.e0i, a.e123, a.e23i, a.e31i, a.e12i, a.e023, a.e031, a.e012, a.e10i, a.e20i, a.e30i,
+   a.e0123, a.e123i, a.e230i, a.e310i, a.e120i, a.e1230i]
+
+def cgaOf (l : List Rat) : Cga.MV Rat :=
+  ⟨l[0]!, l[1]!, l[2]!, l[3]!, l[4]!, l[5]!, l[6]!, l[7]!, l[8]!, l[9]!, l[10]!, l[11]!, l[12]!,
+   l[13]!, l[14]!, l[15]!, l[16]!, l[17]!, l[18]!, l[19]!, l[20]!, l[21]!, l[22]!, l[23]!, l[24]!,
+   l[25]!, l[26]!, l[27]!, l[28]!, l[29]!, l[30]!, l[31]!⟩
+
+/-- Storage indices of each grade, and of the even layout `[s; grade 2; grade 4]`. -/
+def cgaGrade : Nat → List Nat
+  | 0 => [0]
+  | 1 => [1, 2, 3, 4, 5]
+  | 2 => [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  | 3 => [16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+  | 4 => [26, 27, 28, 29, 30]
+  | _ => [31]
+
+def cgaEvenIdx : List Nat := cgaGrade 0 ++ cgaGrade 2 ++ cgaGrade 4
+
+def cgaPart (idx : List Nat) (a : Cga.MV Rat) : List Rat := idx.map fun k => (cgaList a)[k]!
+
+def cgaFrom (idx : List Nat) (xs : List Rat) : Cga.MV Rat :=
+  cgaOf ((List.range 32).map fun k => match idx.findIdx? (· == k) with
+    | some i => xs[i]!
+    | none => 0)
+
+def cgaOnlyIn (idx : List Nat) (a : Cga.MV Rat) : Bool :=
+  (List.range 32).all fun k => idx.contains k || (cgaList a)[k]! == 0
+
+/-- A grade-1 element with nonzero `e0`: a sphere in IPNS form. -/
+def randomSphere : Gen (List Rat) := do
+  let v ← dyadics 3
+  let o ← nonzeroDyadic
+  let i ← dyadic
+  return v ++ [o, i]
+
+/-- The conformal point of a dyadic `x`, `x + ½‖x‖² ei + e0` (exact). -/
+def cgaPoint (x : List Rat) : Cga.MV Rat :=
+  Cga.MV.point x[0]! x[1]! x[2]! ((x[0]! * x[0]! + x[1]! * x[1]! + x[2]! * x[2]!) / 2)
+
+/-- Even products, reversion, outer products and the joins/duals of the public API. -/
+def cgaProducts : Gen (List Case) := (List.range 24).mapM fun i => do
+  let v ← dyadics 16
+  let w ← dyadics 16
+  let a ← randomSphere
+  let b ← randomSphere
+  let c ← dyadics 10
+  let x ← dyadics 3
+  let y ← dyadics 3
+  let (V, W) := (cgaFrom cgaEvenIdx v, cgaFrom cgaEvenIdx w)
+  let (A, B, C) := (cgaFrom (cgaGrade 1) a, cgaFrom (cgaGrade 1) b, cgaFrom (cgaGrade 2) c)
+  let (P, Q) := (cgaPoint x, cgaPoint y)
+  let vw := V * W
+  let ab := Cga.MV.wedge A B
+  let ca := Cga.MV.wedge C A
+  let pq := Cga.MV.dual (Cga.MV.wedge P Q)
+  let dualA := Cga.MV.undual A
+  return {
+    name := s!"cga_products/{i}"
+    inputs := [("v", v), ("w", w), ("sphere_a", a), ("sphere_b", b), ("circle", c), ("x", x),
+      ("y", y)]
+    outputs := [("v_times_w", cgaPart cgaEvenIdx vw), ("reverse_v", cgaPart cgaEvenIdx (Cga.MV.reverse V)),
+      ("a_meet_b", cgaPart (cgaGrade 2) ab), ("circle_meet_a", cgaPart (cgaGrade 3) ca),
+      ("point_x", cgaPart (cgaGrade 1) P), ("x_join_y", cgaPart (cgaGrade 3) pq),
+      ("dual_a", cgaPart (cgaGrade 4) dualA)]
+    checks := [("v w is even", cgaOnlyIn cgaEvenIdx vw), ("a ∧ b is a bivector", cgaOnlyIn (cgaGrade 2) ab),
+      ("c ∧ a is a trivector", cgaOnlyIn (cgaGrade 3) ca), ("(p ∧ q) I⁻¹ is a trivector", cgaOnlyIn (cgaGrade 3) pq),
+      ("σ I is a quadvector", cgaOnlyIn (cgaGrade 4) dualA),
+      ("points are null", cgaList (P * P) == cgaList (0 : Cga.MV Rat))] }
+
+/-- Sandwiches `V X Ṽ` of general even elements, projected to the grade of `X`. -/
+def cgaSandwich : Gen (List Case) := (List.range 24).mapM fun i => do
+  let v ← dyadics 16
+  let s ← randomSphere
+  let c ← dyadics 10
+  let t ← dyadics 10
+  let V := cgaFrom cgaEvenIdx v
+  return {
+    name := s!"cga_sandwich/{i}"
+    inputs := [("v", v), ("sphere", s), ("circle", c), ("pair", t)]
+    outputs := [("sphere", cgaPart (cgaGrade 1) (Cga.MV.sandwich V (cgaFrom (cgaGrade 1) s))),
+      ("circle", cgaPart (cgaGrade 2) (Cga.MV.sandwich V (cgaFrom (cgaGrade 2) c))),
+      ("pair", cgaPart (cgaGrade 3) (Cga.MV.sandwich V (cgaFrom (cgaGrade 3) t)))] }
+
+/-- Dilators `c + s e0i` with `c² − s² = 1` and rational `√k = c + s`: `(c, s, k)`. -/
+def rationalDilators : List (Rat × Rat × Rat) :=
+  [(5 / 4, 3 / 4, 4), (13 / 12, 5 / 12, 9 / 4), (17 / 15, 8 / 15, 25 / 9), (25 / 24, 7 / 24, 16 / 9)]
+
+/-- Translators, rotors and dilators on conformal points (`translator_point`, `dilator_point`). -/
+def cgaGeometry : Gen (List Case) := (List.range 24).mapM fun i => do
+  let x ← dyadics 3
+  let y ← dyadics 3
+  let t ← dyadics 3
+  let (q, n) ← integerQuaternion
+  let (c, s, k) ← choose rationalDilators
+  let P := cgaPoint x
+  let T := Cga.MV.translator (-t[0]! / 2) (-t[1]! / 2) (-t[2]! / 2)
+  let R : Cga.MV Rat := { Cga.MV.scalar (q[0]! / n) with
+    e23 := -q[1]! / n, e31 := -q[2]! / n, e12 := -q[3]! / n }
+  let D := Cga.MV.dilator c s
+  let similarity := T * R * D
+  let xy := (P * cgaPoint y + cgaPoint y * P).s / 2
+  return {
+    name := s!"cga_geometry/{i}"
+    inputs := [("x", x), ("y", y), ("translation", t), ("quaternion", q.map (· / n)), ("scale", [k])]
+    outputs := [("translated", cgaPart (cgaGrade 1) (Cga.MV.sandwich T P)),
+      ("rotated", cgaPart (cgaGrade 1) (Cga.MV.sandwich R P)),
+      ("dilated", cgaPart (cgaGrade 1) (Cga.MV.sandwich D P)),
+      ("similarity", cgaPart (cgaGrade 1) (Cga.MV.sandwich similarity P)),
+      ("inner_xy", [xy])]
+    checks := [("dilator is unit", cgaList (D * Cga.MV.reverse D) == cgaList (Cga.MV.scalar (1 : Rat))),
+      ("rotor is unit", cgaList (R * Cga.MV.reverse R) == cgaList (Cga.MV.scalar (1 : Rat))),
+      ("√k = c + s", (c + s) * (c + s) == k)] }
+
 /-! ## Driver -/
 
 def run (gen : Gen (List Case)) (seed : Nat) : List Case := (gen.run seed).1
@@ -634,7 +752,13 @@ def categories : List (String × String × List Case) :=
       seriesFull),
    ("sim3_w", "Sim(3) translation factor W(σ, θ) = A I + B K + C K², both branches", sim3W),
    ("motor_exp", "Motor exponential of twists [v; ω] as the geometric-product series",
-      run motorExp 11)]
+      run motorExp 11),
+   ("cga_products", "CGA R(4,1): even products, reversion, outer products, joins and duals (Cga.MV order)",
+      run cgaProducts 12),
+   ("cga_sandwich", "CGA sandwiches V X Ṽ of general even elements, projected to the grade of X",
+      run cgaSandwich 13),
+   ("cga_geometry", "CGA translators, rotors, dilators and similarities on conformal points",
+      run cgaGeometry 14)]
 
 end Oracle
 

@@ -61,7 +61,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: generated algebra is up to date
-        run: python3 gen/pga.py | diff - LiebeProofs/Pga/Algebra.lean
+        run: |
+          python3 gen/pga.py | diff - LiebeProofs/Pga/Algebra.lean
+          python3 gen/cga.py lean | diff - LiebeProofs/Cga/Algebra.lean
+          python3 gen/cga.py assoc | diff - LiebeProofs/Cga/Assoc.lean
+          python3 gen/cga.py rust | diff - ../crates/liebe-core/src/cga/kernel.rs
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: proofs
