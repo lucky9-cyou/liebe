@@ -6,8 +6,8 @@
 mod common;
 
 use common::{any_vector, rotation_vector, stress_angle, unit_quaternion};
-use liebe_core::batch::{MotorBatch, So3Batch, Vec3Batch};
-use liebe_core::{LieGroup, Motor, Point, So3, Vec3, Vector};
+use liebe_core::batch::{BatchScalar, MotorBatch, So3Batch, Vec3Batch};
+use liebe_core::{LieGroup, Motor, Point, Scalar, So3, Vec3, Vector};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
@@ -205,5 +205,81 @@ fn f32_transform_each_matches_scalar_bits_including_the_tail() {
     for (i, Vector([x, y, z])) in points.into_iter().enumerate() {
         let Vector(expected) = (motors.get(i) * Point::new(x, y, z)).parts().0;
         assert_eq!(batch.get(i).0.map(f32::to_bits), expected.map(f32::to_bits));
+    }
+}
+
+#[test]
+fn exp_preserves_signed_zeros_and_scalar_bits_across_the_sinc_switch() {
+    fn check<S: BatchScalar, Bits: Eq + core::fmt::Debug>(
+        switch: [S; 3],
+        bits: impl Copy + Fn(S) -> Bits,
+    ) {
+        let [below, at, above] = switch;
+        let half_angles = [S::ZERO, below, at, above, S::PI * S::HALF, S::PI, S::ONE, -at, -below];
+        let omegas = half_angles.map(|half| Vec3::new(half * S::TWO, -S::ZERO, S::ZERO));
+        let rotations = So3Batch::exp(&omegas.into_iter().collect());
+        for (i, omega) in omegas.into_iter().enumerate() {
+            let expected = So3::exp(omega).quaternion();
+            assert_eq!(rotations.quaternion(i).map(bits), expected.map(bits), "{omega:?}");
+        }
+    }
+
+    let low = f32::SMALL_EPS_LOW;
+    check([low.next_down(), low, low.next_up()], f32::to_bits);
+    let low = f64::SMALL_EPS_LOW;
+    check([low.next_down(), low, low.next_up()], f64::to_bits);
+}
+
+#[test]
+fn log_preserves_scalar_bits_across_hemispheres_and_the_atan2_switch() {
+    fn check<S: BatchScalar, Bits: Eq + core::fmt::Debug>(
+        switch: [S; 3],
+        bits: impl Copy + Fn(S) -> Bits,
+    ) {
+        let [below, at, above] = switch;
+        let zero = S::ZERO;
+        let one = S::ONE;
+        let rotations = [
+            [one, zero, -zero, zero],
+            [one, below, zero, -zero],
+            [one, at, -zero, zero],
+            [-one, -above, -zero, zero],
+            [zero, -one, zero, -zero],
+            [-zero, zero, -one, zero],
+            [-zero, -zero, zero, -one],
+            [-one, one, one, -one],
+            [-one, -zero, zero, -zero],
+        ]
+        .map(So3::from_quaternion);
+        let logs = rotations.into_iter().collect::<So3Batch<_>>().log();
+        for (i, rotation) in rotations.into_iter().enumerate() {
+            assert_eq!(logs.get(i).0.map(bits), rotation.log().0.map(bits), "{rotation:?}");
+        }
+    }
+
+    let low = f32::SMALL_EPS_LOW;
+    check([low.next_down(), low, low.next_up()], f32::to_bits);
+    let low = f64::SMALL_EPS_LOW;
+    check([low.next_down(), low, low.next_up()], f64::to_bits);
+}
+
+#[test]
+fn exp_and_log_keep_nonfinite_inputs_in_their_own_lanes() {
+    let angles = [0.0_f32, f32::NAN, -2.0, 1e10, f32::INFINITY, 4.0, -0.0, 3.0, f32::NEG_INFINITY];
+    let omegas = angles.map(|theta| Vec3::new(theta, -0.0, 0.25));
+    let rotations = So3Batch::exp(&omegas.into_iter().collect());
+    let logs = rotations.log();
+    for (i, omega) in omegas.into_iter().enumerate() {
+        if angles[i].is_finite() {
+            let rotation = So3::exp(omega);
+            assert_eq!(
+                rotations.quaternion(i).map(f32::to_bits),
+                rotation.quaternion().map(f32::to_bits)
+            );
+            assert_eq!(logs.get(i).0.map(f32::to_bits), rotation.log().0.map(f32::to_bits));
+        } else {
+            assert!(rotations.quaternion(i).into_iter().all(f32::is_nan));
+            assert!(logs.get(i).0.into_iter().all(f32::is_nan));
+        }
     }
 }

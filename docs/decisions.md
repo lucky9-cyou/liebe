@@ -113,7 +113,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 `liebe_core::batch` 用结构数组（SoA）保存数据，每个坐标一列。`from_aos`、`to_aos` 负责交错布局转换，输入只需满足普通 `&[S]` 的对齐要求。内核先检查列长，再用 `as_chunks` 切块，让编译器消除循环内的边界检查。
 
-- `Lanes` 让标量与向量共享 `series` 系数和四元数公式。标量 `select_with` 只求所选分支，SIMD 对每个 lane 选择。开启 `simd` 后，只有 `So3Batch::log` 用显式向量处理完整块，有 AVX 时宽 256 位，否则 128 位，尾部按标量处理。其余内核包括 `Vec3Batch::transform_each` 都由 LLVM 选择向量宽度和展开方式。性能数据见[批处理基准](benchmarks-batch.md)。
+- `Lanes` 让标量与向量共享 `series` 系数和四元数公式。标量 `select_with` 只求所选分支，SIMD 对每个 lane 选择。开启 `simd` 后，`So3Batch::exp` 和 `So3Batch::log` 用显式向量处理完整块，有 AVX 时宽 256 位，否则 128 位，尾部按标量处理。其余内核包括 `Vec3Batch::transform_each` 都由 LLVM 选择向量宽度和展开方式。性能数据见[批处理基准](benchmarks-batch.md)。
 - 同一构建中，逐元素 `rotate_each`、旋转复合、`exp`、`log`、`transform_each` 与标量路径保持逐位一致。超越函数逐 lane 调用 `Scalar`。`Scalar::sin_cos` 保留 `#[inline(never)]`，避免不同调用点的三角函数融合造成 1 ulp 差异。只有 `std` 和目标指令集 `fma` 同时启用时才使用融合乘加。
 - 用单个旋转或 motor 变换整批点时先转矩阵，按输入量级检查数个 ulp 的舍入误差。标量实现与外部库的对比见[旋转基准](benchmarks.md)。
 

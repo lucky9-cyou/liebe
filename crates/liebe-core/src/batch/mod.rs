@@ -2,8 +2,9 @@
 //!
 //! A batch stores each coordinate in its own column. Every kernel is generic
 //! over [`Lanes`]. Most use the scalar loop so LLVM can choose the vector width.
-//! With `simd`, [`So3Batch::log`] processes full chunks on [`BatchScalar::Wide`]
-//! (256 bits with AVX, 128 bits otherwise) and the remaining elements one by one.
+//! With `simd`, [`So3Batch::exp`] and [`So3Batch::log`] process full chunks on
+//! [`BatchScalar::Wide`] (256 bits with AVX, 128 bits otherwise) and the remaining
+//! elements one by one. Both keep the scalar trigonometric calls for bitwise agreement.
 //!
 //! Results agree bit for bit with the scalar types ([`So3`], [`Motor`]) for the
 //! element-wise kernels; transforming by a single rotation or motor goes through
@@ -85,7 +86,7 @@ fn rows<S, const K: usize>(aos: &[S]) -> &[[S; K]] {
 trait Kernel<S: BatchScalar, const K: usize, const I: usize> {
     /// Run on explicit [`BatchScalar::Wide`] lanes rather than leaving the scalar loop to
     /// LLVM. Its autovectorizer chooses the width and unrolling for arithmetic kernels,
-    /// but struggles with lane-wise selects around transcendental calls in `log`.
+    /// but struggles with lane-wise selects around transcendental calls in `exp` and `log`.
     const EXPLICIT_LANES: bool = false;
 
     /// The new state of one register's worth of elements.

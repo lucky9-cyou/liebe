@@ -172,6 +172,8 @@ impl<S: BatchScalar> Kernel<S, 4, 4> for Compose {
 struct Exp;
 
 impl<S: BatchScalar> Kernel<S, 4, 3> for Exp {
+    const EXPLICIT_LANES: bool = true;
+
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, _: [V; 4], omega: [V; 3]) -> [V; 4] {
         Quaternion::exp(Vector(omega)).to_array()
