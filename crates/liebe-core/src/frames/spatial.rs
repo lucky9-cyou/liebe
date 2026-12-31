@@ -4,7 +4,7 @@ use core::fmt;
 use core::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
 use super::{Frame, In, Transform};
-use crate::{LieGroup, Matrix, Scalar, Se3, Vec3, Vector};
+use crate::{Matrix, Scalar, Se3, Vec3, Vector};
 
 /// A spatial velocity `[v; ω]` expressed in frame `F`.
 ///
@@ -191,7 +191,10 @@ impl<Dst: Frame, Src: Frame, S: Scalar> Mul<Twist<Src, S>> for Transform<Dst, Sr
 
     #[inline]
     fn mul(self, twist: Twist<Src, S>) -> Self::Output {
-        Twist(self.transport(twist.0))
+        let pose = self.into_inner();
+        let (r, t) = (pose.rotation().to_matrix(), pose.translation());
+        let omega = r * twist.angular();
+        Twist::new(Vector::concat(r * twist.linear() + t.cross(&omega), omega))
     }
 }
 
@@ -201,7 +204,10 @@ impl<Dst: Frame, Src: Frame, S: Scalar> Mul<Wrench<Src, S>> for Transform<Dst, S
 
     #[inline]
     fn mul(self, wrench: Wrench<Src, S>) -> Self::Output {
-        Wrench::new(self.get().inverse().adjoint().transpose() * wrench.into_inner())
+        let pose = self.into_inner();
+        let (r, t) = (pose.rotation().to_matrix(), pose.translation());
+        let f = r * wrench.force();
+        Wrench::from_load(f, r * wrench.torque() + t.cross(&f))
     }
 }
 

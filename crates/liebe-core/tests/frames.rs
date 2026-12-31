@@ -121,7 +121,7 @@ mod spatial {
     use core::mem::size_of;
 
     use liebe_core::frames::{In, Transform, Twist, Wrench, power};
-    use liebe_core::{LieGroup, Matrix, Se3, Vector};
+    use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
     use proptest::prelude::*;
 
     use super::{Hand, World};
@@ -130,6 +130,30 @@ mod spatial {
     fn spatial_types_are_transparent() {
         assert_eq!(size_of::<Twist<Hand>>(), size_of::<Vector<f64, 6>>());
         assert_eq!(size_of::<Wrench<Hand, f32>>(), size_of::<Vector<f32, 6>>());
+    }
+
+    #[test]
+    fn axial_motion_and_pure_torque_ignore_a_remote_origin() {
+        let r = So3::from_quaternion([2.0, 0.0, 0.0, 1.0]);
+        let d = 0.75 * f64::MAX;
+        let world_from_hand = Transform::<World, Hand>::new(Se3::new(r, Vector([d, d, 0.0])));
+        // The y column of [t]×R contains 7d/5. Neither vector uses it.
+        let (zero, z) = (Vec3::zeros(), Vec3::unit(2));
+        let load = Wrench::from_load(zero, z);
+        let motion = Twist::from_velocity(z, zero);
+        assert_eq!(
+            (world_from_hand * load, world_from_hand * motion),
+            (Wrench::from_load(zero, z), Twist::from_velocity(z, zero))
+        );
+    }
+
+    #[test]
+    fn a_half_turn_preserves_the_largest_finite_force_and_velocity() {
+        let r = So3::from_quaternion([0.0, 0.0, 0.0, 1.0]);
+        let world_from_hand = Transform::<World, Hand>::new(Se3::from_rotation(r));
+        let (zero, x) = (Vec3::zeros(), Vec3::unit(0) * f64::MAX);
+        assert_eq!(world_from_hand * Wrench::from_load(x, zero), Wrench::from_load(-x, zero));
+        assert_eq!(world_from_hand * Twist::from_velocity(x, zero), Twist::from_velocity(-x, zero));
     }
 
     fn six_vector() -> impl Strategy<Value = Vector<f64, 6>> {
@@ -157,6 +181,22 @@ mod spatial {
             // An adjoint product combines six terms and two rotations of bounded vectors.
             prop_assert!(((world_from_hand * v - velocity_world).into_inner()).norm() < 32.0 * f64::EPSILON);
             prop_assert!(((world_from_hand * f - load_world).into_inner()).norm() < 32.0 * f64::EPSILON);
+        }
+
+        #[test]
+        fn spatial_transforms_match_the_adjoint_and_its_dual(
+            xi in six_vector(), velocity in six_vector(), load in six_vector(),
+        ) {
+            let pose = Se3::exp(xi);
+            let world_from_hand = Transform::<World, Hand>::new(pose);
+            let motion = world_from_hand * Twist::new(velocity);
+            let wrench = world_from_hand * Wrench::new(load);
+            let expected_motion = pose.adjoint() * velocity;
+            let expected_wrench = pose.inverse().adjoint().transpose() * load;
+            // Two rotations, a moment arm and six-term products, all at unit scale.
+            let tolerance = 32.0 * f64::EPSILON;
+            prop_assert!((motion.into_inner() - expected_motion).norm() < tolerance);
+            prop_assert!((wrench.into_inner() - expected_wrench).norm() < tolerance);
         }
 
         #[test]

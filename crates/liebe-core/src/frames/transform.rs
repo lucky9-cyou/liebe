@@ -101,6 +101,8 @@ impl<Dst: Frame, Src: Frame, G: Manifold> Manifold for Transform<Dst, Src, G> {
     }
 }
 
+// LieGroup<D> alone leaves D unconstrained (E0207). The associated type
+// equalities let Rust infer both S and D from G.
 impl<F: Frame, S: Scalar, G, const D: usize> Transform<F, F, G>
 where
     G: Manifold<Scalar = S, Tangent = Vector<S, D>> + LieGroup<D>,

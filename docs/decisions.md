@@ -162,6 +162,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `Framed` 和 `DynTransform` 的标识与值一同封装。`frame()`、`dst()`、`src()` 读取标识，`get()` 借用值，`into_inner()` 取走值。运行时数据用 `FrameTree::tag(frame, value)` 检查下标并标注。标识仅在一棵树内有效，调用 `into_dyn` 和 `try_into_static` 时由调用方指定静态类型对应的树内标识。
 - `In<F, X>` 标注量的坐标系。`Transform<Dst, Src, G>` 实现 `Manifold`，切向量是 `In<Src, G::Tangent>`。`transport` 将源系向量按 `Ad` 变到目标系，带坐标系的变换可以直接作优化变量。
 - `Twist<F, S>` 存储 `[v; ω]`，`Wrench<F, S>` 存储 `[f; τ]`，标量默认为 `f64`。刚体变换对前者作用 `Ad`，对后者作用 `Ad⁻ᵀ`，保证 `power(twist, wrench) = v·f + ω·τ` 与坐标系无关。带坐标系的雅可比满足 `J q̇ = twist`、`Jᵀ wrench = τ_joint`。单刚体积分器通过 `Loads::load` 取得 `ExternalLoad`，其中力矩在机体系，力在世界系，换到同一坐标系后才能组成 `Wrench`。
+- 对 `T = (R, t)`，速度旋量和力旋量换系时先用三维旋转矩阵算出 `Rω` 和 `Rf`，再算 `t × Rω` 和 `t × Rf`。这样可避免大平移让伴随矩阵中未参与计算的列溢出，也可避免半圈旋转时四元数公式将极大向量的分量倍增。
 - `Chain::in_frames::<Base, Tip>()` 生成 `FramedChain`。正运动学和 `IkProblem::for_pose` 都使用 `Transform<Base, Tip, Se3<S>>`。体雅可比在 `Tip` 系，空间雅可比在 `Base` 系。动态树通过 `Tree::kinematics(link, q)` 共享位姿和雅可比。
 
 ### 机器人模型
