@@ -71,9 +71,12 @@ impl<S: Scalar> IkProblem<S> {
     }
 
     /// Limits `lower ≤ q ≤ upper` on one joint; an infinite bound means none.
+    ///
+    /// # Panics
+    /// If `lower > upper` or a bound is NaN, like [`Chain::with_limits`].
     #[must_use]
     pub fn limit(mut self, joint: JointId, lower: S, upper: S) -> Self {
-        assert!(lower <= upper, "empty joint range");
+        assert!(lower <= upper, "empty or NaN joint range");
         self.lower[joint.0] = lower;
         self.upper[joint.0] = upper;
         self
@@ -185,7 +188,11 @@ impl<S: Scalar> IkProblem<S> {
         starts
             .into_iter()
             .map(|q0| self.solve(q0.as_ref(), options))
-            .reduce(|best, s| if s.summary.final_cost < best.summary.final_cost { s } else { best })
+            .reduce(
+                |best, s| {
+                    if improves(s.summary.final_cost, best.summary.final_cost) { s } else { best }
+                },
+            )
             .expect("at least one start")
     }
 }
@@ -228,10 +235,21 @@ impl<S: Scalar> IkSolution<S> {
         Vector::from_fn(|i| self.q[i])
     }
 
-    /// The largest translation and rotation errors over all goals.
+    /// The largest translation and rotation errors over all goals; NaN if any error is NaN.
     pub fn worst_error(&self) -> (S, S) {
         self.errors.iter().fold((S::ZERO, S::ZERO), |(t, r), e| {
-            (t.max(e.translation.unwrap_or(S::ZERO)), r.max(e.rotation.unwrap_or(S::ZERO)))
+            (worse(t, e.translation.unwrap_or(S::ZERO)), worse(r, e.rotation.unwrap_or(S::ZERO)))
         })
     }
+}
+
+/// Whether `cost` beats `best`. A NaN never beats a number and always loses to one, so a
+/// diverged start cannot hide a good one.
+fn improves<S: Scalar>(cost: S, best: S) -> bool {
+    cost < best || (best.is_nan() && !cost.is_nan())
+}
+
+/// The larger error, propagating NaN instead of ignoring it like `max` does.
+fn worse<S: Scalar>(a: S, b: S) -> S {
+    if a.is_nan() || b.is_nan() { S::lit(f64::NAN) } else { a.max(b) }
 }

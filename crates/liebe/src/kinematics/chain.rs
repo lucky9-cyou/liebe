@@ -35,9 +35,14 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         Self { screws, home, lower: Vector([-infinity; N]), upper: Vector([infinity; N]) }
     }
 
-    /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK.
+    /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK. An infinite bound
+    /// means no limit on that side.
+    ///
+    /// # Panics
+    /// If some `lower[i] > upper[i]` or a bound is NaN: limits are validated where they enter
+    /// the library, so every solver downstream can rely on them.
     pub fn with_limits(self, lower: Vector<S, N>, upper: Vector<S, N>) -> Self {
-        debug_assert!((0..N).all(|i| lower[i] <= upper[i]), "empty joint range");
+        assert!((0..N).all(|i| lower[i] <= upper[i]), "empty or NaN joint range");
         Self { lower, upper, ..self }
     }
 
