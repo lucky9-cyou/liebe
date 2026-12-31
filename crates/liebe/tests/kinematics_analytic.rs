@@ -4,8 +4,8 @@
 use core::f64::consts::PI;
 
 use liebe::kinematics::analytic::{
-    Fit, SphericalWrist, Structure, ThreeParallel, rotate_both_onto, rotate_into_plane,
-    rotate_onto, rotate_to_distance,
+    Fit, SphericalWrist, Structure, ThreeParallel, real_roots, rotate_both_onto, rotate_into_plane,
+    rotate_onto, rotate_pairs_into_planes, rotate_three_onto, rotate_to_distance,
 };
 use liebe::kinematics::{Chain, IkOptions, Screw};
 use liebe_core::{Matrix, Se3, So3, Vec3, Vector};
@@ -365,4 +365,177 @@ fn analytic_ik_report() {
     let wrist = SphericalWrist::new(&arm).unwrap();
     report("spherical wrist", &arm, |t| wrist.solve(t).len());
     accuracy("spherical wrist", &arm, |t| wrist.solve(t).iter().collect());
+}
+
+// ---- Quartic roots --------------------------------------------------------------------------
+
+/// The ascending coefficients of `lead · Π (t − rᵢ)`.
+fn polynomial(lead: f64, roots: &[f64]) -> [f64; 5] {
+    let mut c = [0.0; 5];
+    c[0] = lead;
+    for (n, &r) in roots.iter().enumerate() {
+        for i in (1..=n + 1).rev() {
+            c[i] = c[i - 1] - r * c[i];
+        }
+        c[0] *= -r;
+    }
+    c
+}
+
+fn assert_roots(found: &[f64], expected: &[f64], tol: f64) {
+    assert_eq!(found.len(), expected.len(), "found {found:?}, expected {expected:?}");
+    for (f, e) in found.iter().zip(expected) {
+        assert!((f - e).abs() <= tol * e.abs().max(1.0), "found {found:?}, expected {expected:?}");
+    }
+}
+
+#[test]
+fn quartic_roots_match_known_factorizations() {
+    let cases: [(&[f64], f64); 6] = [
+        (&[-2.0, -0.5, 1.0, 3.0], 1e-13),
+        (&[-1e-3, 1e-3, 2.0, 1e3], 1e-12),
+        (&[0.0, 0.25, 0.5], 1e-14),
+        (&[-7.0], 1e-15),
+        (&[1e-8, 2e-8, 3.0, 4.0], 1e-9),
+        (&[-1.5, -0.1, 0.0, 1.5], 1e-14),
+    ];
+    for (roots, tol) in cases {
+        for lead in [1.0, -3.5, 1e-4] {
+            let found: Vec<f64> = real_roots(polynomial(lead, roots)).iter().collect();
+            assert_roots(&found, roots, tol);
+        }
+    }
+}
+
+#[test]
+fn repeated_roots_are_reported_once_and_accurately() {
+    // A double root is ill-conditioned: rounding ε in the coefficients moves it by ~√ε.
+    let found: Vec<f64> = real_roots(polynomial(1.0, &[1.0, 1.0, -2.0, 3.0])).iter().collect();
+    assert_roots(&found, &[-2.0, 1.0, 3.0], 1e-7);
+    let found: Vec<f64> = real_roots(polynomial(2.0, &[0.5, 0.5, 0.5, -1.0])).iter().collect();
+    assert_roots(&found, &[-1.0, 0.5], 1e-5);
+    let found: Vec<f64> = real_roots(polynomial(1.0, &[0.3, 0.3, 0.3, 0.3])).iter().collect();
+    assert_roots(&found, &[0.3], 1e-3);
+}
+
+#[test]
+fn near_repeated_roots_stay_apart_when_rounding_allows() {
+    let found: Vec<f64> =
+        real_roots(polynomial(1.0, &[1.0, 1.0 + 1e-4, -2.0, 3.0])).iter().collect();
+    assert_roots(&found, &[-2.0, 1.0, 1.0 + 1e-4, 3.0], 1e-9);
+}
+
+#[test]
+fn polynomials_without_real_roots_have_none() {
+    // (t² + 1)(t² + 4) and (t² + 1)².
+    assert!(real_roots([4.0, 0.0, 5.0, 0.0, 1.0]).is_empty());
+    assert!(real_roots([1.0, 0.0, 2.0, 0.0, 1.0]).is_empty());
+    assert!(real_roots([0.0; 5]).is_empty());
+}
+
+proptest! {
+    #[test]
+    fn quartic_roots_are_roots(c in proptest::array::uniform5(-10.0..10.0f64)) {
+        prop_assume!(c[4].abs() > 1e-3);
+        let size = |t: f64| c.iter().rev().fold(0.0, |acc, ci: &f64| acc * t.abs() + ci.abs());
+        let value = |t: f64| c.iter().rev().fold(0.0, |acc, ci| acc * t + ci);
+        let found: Vec<f64> = real_roots(c).iter().collect();
+        for w in found.windows(2) {
+            prop_assert!(w[0] < w[1], "not ascending: {found:?}");
+        }
+        for t in found {
+            prop_assert!(value(t).abs() <= 1e-10 * size(t), "c({t}) = {}", value(t));
+        }
+    }
+}
+
+// ---- SP5, SP6 -------------------------------------------------------------------------------
+
+proptest! {
+    #[test]
+    fn sp5_closes_the_three_rotations(
+        k in [unit(), unit(), unit()],
+        p in [point(1.5), point(1.5), point(1.5)],
+        theta in [angle(), angle(), angle()],
+    ) {
+        let [k1, k2, k3] = k;
+        let [p1, p2, p3] = p;
+        prop_assume!(k2.cross(&k1).norm() > 0.1 && k2.cross(&k3).norm() > 0.1);
+        prop_assume!((p1 - k1 * k1.dot(&p1)).norm() > 0.1 && (p3 - k3 * k3.dot(&p3)).norm() > 0.1);
+        let right = |t: [f64; 3]| rotate(k2, t[1], p2 + rotate(k3, t[2], p3));
+        let p0 = right(theta) - rotate(k1, theta[0], p1);
+        let solutions = rotate_three_onto(p0, k1, p1, k2, p2, k3, p3);
+        prop_assert_eq!(solutions.fit(), Fit::Exact);
+        prop_assert!(solutions.len() <= 4);
+        for t in solutions.iter() {
+            let miss = (p0 + rotate(k1, t[0], p1) - right(t)).norm();
+            prop_assert!(miss < 1e-7, "miss {miss:e} at {t:?}");
+        }
+        prop_assert!(
+            solutions.iter().any(|t| (0..3).all(|i| angle_gap(t[i], theta[i]) < 1e-5)),
+            "{solutions:?} misses {theta:?}"
+        );
+    }
+
+    #[test]
+    fn sp6_meets_both_planes(
+        h in [unit(), unit(), unit(), unit()],
+        k in [unit(), unit()],
+        p in [point(1.5), point(1.5), point(1.5), point(1.5)],
+        theta in [angle(), angle()],
+    ) {
+        let k = [k[0], k[1], k[0], k[1]];
+        prop_assume!((0..4).all(|i| (p[i] - k[i] * k[i].dot(&p[i])).norm() > 0.1));
+        let lhs = |t: (f64, f64)| {
+            let term = |i: usize, a: f64| h[i].dot(&rotate(k[i], a, p[i]));
+            [term(0, t.0) + term(1, t.1), term(2, t.0) + term(3, t.1)]
+        };
+        let d = lhs((theta[0], theta[1]));
+        let solutions = rotate_pairs_into_planes(h, k, p, d);
+        prop_assume!(!solutions.is_empty());
+        prop_assert_eq!(solutions.fit(), Fit::Exact);
+        for t in solutions.iter() {
+            let [e0, e1] = lhs(t);
+            prop_assert!((e0 - d[0]).abs() < 1e-7 && (e1 - d[1]).abs() < 1e-7, "{t:?}");
+        }
+        prop_assert!(
+            solutions.iter().any(|t| angle_gap(t.0, theta[0]) < 1e-5 && angle_gap(t.1, theta[1]) < 1e-5),
+            "{solutions:?} misses {theta:?}"
+        );
+    }
+}
+
+#[test]
+fn sp5_out_of_reach_returns_the_closest_configuration() {
+    let (x, y, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
+    // |x₁| ≤ 0.5 + 1 but |x₃| ≥ 10 − 1: the circles can never be turned onto each other.
+    let solutions = rotate_three_onto(x * 0.5, z, x, y, x * 10.0, x, y);
+    assert_eq!(solutions.fit(), Fit::LeastSquares);
+    assert_eq!(solutions.len(), 1);
+    assert!(solutions.iter().all(|t| t.iter().all(|a| a.is_finite())));
+}
+
+#[test]
+fn sp6_degenerate_when_neither_angle_is_pinned() {
+    // Rotating about h itself never changes hᵀR p: no equation depends on either angle.
+    let z = v3(0.0, 0.0, 1.0);
+    let p = v3(1.0, 0.0, 0.0);
+    let solutions = rotate_pairs_into_planes([z; 4], [z; 4], [p; 4], [0.0, 0.0]);
+    assert!(solutions.is_empty());
+    assert_eq!(solutions.fit(), Fit::LeastSquares);
+}
+
+#[test]
+fn sp5_and_sp6_work_in_f32() {
+    let (x, y, z) =
+        (Vec3::new(1.0f32, 0.0, 0.0), Vec3::new(0.0f32, 1.0, 0.0), Vec3::new(0.0f32, 0.0, 1.0));
+    let r = |k: Vec3<f32>, t: f32, p: Vec3<f32>| So3::from_axis_angle(k, t) * p;
+    let (p1, p2, p3) = (x + y * 0.3, z * 0.4 + x * 0.2, y + z * 0.5);
+    let theta = [0.7f32, -1.1, 2.3];
+    let p0 = r(y, theta[1], p2 + r(x, theta[2], p3)) - r(z, theta[0], p1);
+    let solutions = rotate_three_onto(p0, z, p1, y, p2, x, p3);
+    assert!(
+        solutions.iter().any(|t| (0..3).all(|i| (t[i] - theta[i]).abs() < 2e-3)),
+        "{solutions:?}"
+    );
 }
