@@ -131,6 +131,11 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   agrees with the projected cross-product formula and annihilates radial
   changes. At the antipode the tests check the chosen meridian and slope.
   There is no unique differential there.
+- `Proximity.lean` uses a supporting plane at each witness to bound
+  the squared gap for every pair of rational segment parameters. It
+  checks the signed separation after adding radii and proves that the
+  normal velocity equals the work of the body wrench. Moving the
+  witness along the normal leaves that wrench unchanged.
 - `Series.lean`: the small-angle Taylor coefficients in `series.rs` and §3.4, recomputed from
   exact rational power series (`γ` through its defining relation). For the integrated
   rotation coefficients, `se3_radial_term` proves the coefficient rule for `cⱼ′(θ)/θ`
@@ -195,7 +200,7 @@ definitions the theorems above are stated about (`MV.gp`, `MV.wedge`, `MV.join`,
 cargo test --workspace --all-features
 ```
 
-Both precisions replay all 23 categories, including the feature-gated CGA tests.
+Both precisions replay all 24 categories, including the feature-gated CGA tests.
 The general PGA products are checked twice, against a bitmask implementation and
 against the typed Rust operators on the even and odd parts. The spline tests
 differentiate the basis at two knot spacings. These are numerical checks at
@@ -245,6 +250,11 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   separately to keep the large transverse slope from masking small terms.
   The sphere tests in `liebe-solve` independently use the half-angle formula
   on both polar charts and check the exact antipode on an oblique chart.
+- `proximity` constructs 17 sphere and capsule pairs from known core
+  witnesses. It checks endpoint support, segment membership and the
+  signed gap before replay. Two exact body rotations exercise both
+  translation and rotation gradients. Parallel and coincident examples
+  pin down the selected witnesses and normals at nonunique contacts.
 - `jacobians` uses 24 distinct inputs per group, including both sides of
   the rotation coefficient switches. The Rust tests compare `ad` directly
   and replay the Sim(3) exponential from `Exp.sim3`. The oracle checks

@@ -6,7 +6,8 @@ Every output below is computed by evaluating, at `Rat`, the very definitions the
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `MV.motorInverse`, `MV.twistBivector`, `Pga.Quaternion.product`,
 `Pga.Quaternion.rotationMatrix`, `Pga.halfTurnLog`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`,
-`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Direction.angular`/`differential`, `Series.*Coeffs` and `Series.*Term`,
+`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Direction.angular`/`differential`,
+`Proximity.contact`/`gradient`, `Series.*Coeffs` and `Series.*Term`,
 `Exp.wCoeffs`/`Exp.kpow`, `Exp.expSeries`, `Exp.sim3`, `Exp.se23`, `Jacobian.jlApply`,
 `Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA
 `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact. Inputs are deterministic
@@ -1241,6 +1242,90 @@ def cgaGeometry : Gen (List Case) := (List.range 24).mapM fun i => do
       ("rotor is unit", cgaList (R * Cga.MV.reverse R) == cgaList (Cga.MV.scalar (1 : Rat))),
       ("√k = c + s", (c + s) * (c + s) == k)] }
 
+/-! ## Signed distance and normal velocity
+
+Choose the closest core points first. The supporting planes certify the minimizing
+parameters independently of the Rust closest-segment algorithm. -/
+
+private structure ClosestPair where
+  name : String
+  normal : Lie.V3 Rat
+  gap : Rat
+  axisA : Lie.V3 Rat
+  axisB : Lie.V3 Rat
+  s : Rat
+  t : Rat
+
+/-- Construct a segment of the given displacement with witness w at fraction t. -/
+private def coreSegment (w axis : Lie.V3 Rat) (t : Rat) : Proximity.Segment Rat :=
+  ⟨w.sub (axis.smul t), w.add (axis.smul (1 - t))⟩
+
+private def proximityCase (pair : ClosestPair) : Case :=
+  let ⟨name, n, d, u, v, s, t⟩ := pair
+  let ca : Lie.V3 Rat := ⟨1/2, -1/2, 1/4⟩
+  let cb := ca.add (n.smul d)
+  let a := coreSegment ca u s
+  let b := coreSegment cb v t
+  -- Opposite cyclic permutations give exact nontrivial body frames in both precisions.
+  let qa : List Rat := [1/2, 1/2, 1/2, 1/2]
+  let qb : List Rat := [1/2, -1/2, -1/2, -1/2]
+  let ta : Lie.V3 Rat := ⟨-1, 1/4, 1/2⟩
+  let tb : Lie.V3 Rat := ⟨1, -1/2, 3/4⟩
+  let ra : Rat := 1/4
+  let rb : Rat := 1/2
+  let R := rotationMatrix qa
+  let S := rotationMatrix qb
+  let bodyA (p : Lie.V3 Rat) := R.transpose.app (p.sub ta)
+  let bodyB (p : Lie.V3 Rat) := S.transpose.app (p.sub tb)
+  let c := Proximity.contact ca cb n d ra rb
+  let wrench (g : Lie.V3 Rat × Lie.V3 Rat) := v3List g.1 ++ v3List g.2
+  let ga := Proximity.gradient R (bodyA ca) n.neg
+  let gb := Proximity.gradient S (bodyB cb) n
+  { name := s!"proximity/{name}"
+    inputs := [("quaternion_a", qa), ("translation_a", v3List ta), ("radius_a", [ra]),
+      ("start_a", v3List (bodyA a.p)), ("end_a", v3List (bodyA a.q)),
+      ("quaternion_b", qb), ("translation_b", v3List tb), ("radius_b", [rb]),
+      ("start_b", v3List (bodyB b.p)), ("end_b", v3List (bodyB b.q))]
+    outputs := [("distance", [c.distance]), ("normal", v3List n),
+      ("point_a", v3List c.pointA), ("point_b", v3List c.pointB),
+      ("gradient_a", wrench ga), ("gradient_b", wrench gb)]
+    checks := [("body rotations", isOrthogonal R && isOrthogonal S),
+      ("witness A", 0 ≤ s && s ≤ 1 && v3List (a.point s) == v3List ca),
+      ("witness B", 0 ≤ t && t ≤ 1 && v3List (b.point t) == v3List cb),
+      ("supporting planes", a.supports ca n.neg && b.supports cb n),
+      ("normal gap", 0 ≤ d && Rot.dot n n == 1 &&
+        v3List ((b.point t).sub (a.point s)) == v3List (n.smul d)),
+      ("surface gap", v3List (c.pointB.sub c.pointA) == v3List (n.smul c.distance)),
+      ("same wrench at surface",
+        wrench ga == wrench (Proximity.gradient R (bodyA c.pointA) n.neg) &&
+        wrench gb == wrench (Proximity.gradient S (bodyB c.pointB) n))] }
+
+def proximity : List Case :=
+  let p := Lie.V3.zero
+  let x : Lie.V3 Rat := ⟨1, 0, 0⟩
+  let y : Lie.V3 Rat := ⟨0, 1, 0⟩
+  let z : Lie.V3 Rat := ⟨0, 0, 1⟩
+  let n : Lie.V3 Rat := ⟨3/5, 4/5, 0⟩
+  let pairs : List ClosestPair := [
+    ⟨"spheres", n, 5/4, p, p, 0, 0⟩,
+    ⟨"coincident_spheres", x, 0, p, p, 0, 0⟩,
+    ⟨"sphere_interior", n, 5/8, p, z, 0, 1/2⟩,
+    ⟨"sphere_end", z, 2, p, ⟨0, 1, -1⟩, 0, 1⟩,
+    ⟨"start_sphere", z, 2, ⟨2, 1, -1⟩, p, 0, 0⟩,
+    ⟨"interior_sphere", z, 1/8, x, p, 3/4, 0⟩,
+    ⟨"touch", z, 3/4, x, y, 1/4, 3/4⟩,
+    ⟨"skew", n, 5/4, z, ⟨-4, 3, 1⟩, 1/2, 1/4⟩,
+    ⟨"crossing", z, 0, x, y, 1/2, 1/2⟩,
+    ⟨"interior_start", z, 2, x, ⟨1, 1, 2⟩, 1/4, 0⟩,
+    ⟨"interior_end", z, 1/4, x, ⟨1, 1, -2⟩, 1/2, 1⟩,
+    ⟨"end_interior", z, 1/2, ⟨1, 0, 1⟩, y, 1, 3/4⟩,
+    ⟨"collinear", z, 1/8, z, z, 1, 0⟩,
+    ⟨"parallel", z, 1/2, x, x.smul 2, 0, 1/2⟩,
+    ⟨"antiparallel", z, 2, x, x.smul (-2), 0, 1/4⟩,
+    ⟨"nearly_parallel", z, 1/4, x, ⟨1, 1/2^10, 0⟩, 1/4, 3/4⟩,
+    ⟨"nearly_parallel_start", z, 1/4, x, ⟨1, 1/2^12, 0⟩, 0, 1/2⟩]
+  pairs.map proximityCase
+
 /-! ## Driver -/
 
 def run (gen : Gen (List Case)) (seed : Nat) : List Case := (gen.run seed).1
@@ -1262,6 +1347,7 @@ def categories : List (String × String × List Case) :=
       run rot6d 9 ++ rot6dNear),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
    ("rot9d_cut", "Rot9D projection and scaled VJP on either side of the cut", rot9dCut),
+   ("proximity", "Certified sphere and capsule contacts with body gradients", proximity),
    ("direction", "Sphere angles and body derivatives of the axis and look-at tasks", directions),
    ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series),
    ("series_full", "Rotation and Jacobian coefficients in both series.rs branches",

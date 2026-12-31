@@ -7,3 +7,4 @@ import LiebeProofs.Diff.Rot
 import LiebeProofs.Diff.Series
 import LiebeProofs.Diff.GammaLimit
 import LiebeProofs.Diff.Direction
+import LiebeProofs.Diff.Proximity

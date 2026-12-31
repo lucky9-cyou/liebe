@@ -1,8 +1,9 @@
 //! Sphere angles and signed distances from the exact Lean geometry oracle.
 
 use common::oracle::{self, Case};
+use liebe::kinematics::proximity::{Capsule, Shape, ShapePair, Sphere};
 use liebe::kinematics::task;
-use liebe::{Scalar, Se3, Vec3, Vector};
+use liebe::{Scalar, Se3, So3, Vec3, Vector};
 
 #[path = "../../liebe-core/tests/common/mod.rs"]
 mod common;
@@ -83,4 +84,49 @@ fn look_at_keeps_the_axial_slope_next_to_the_antipode() {
     }
     check::<f32>();
     check::<f64>();
+}
+
+fn posed_shape<S: Replay>(case: &Case, side: &str) -> (Se3<S>, Shape<S>) {
+    let rotation = So3::from_quaternion(S::input(case, &format!("quaternion_{side}")));
+    let translation = Vector(S::input(case, &format!("translation_{side}")));
+    let start = Vector(S::input(case, &format!("start_{side}")));
+    let end = Vector(S::input(case, &format!("end_{side}")));
+    let [radius] = S::input(case, &format!("radius_{side}"));
+    let shape = if start == end {
+        Sphere::new(start, radius).into()
+    } else {
+        Capsule::new(start, end, radius).into()
+    };
+    (Se3::new(rotation, translation), shape)
+}
+
+fn replay_contacts<S: Replay>() {
+    const DIVIDED: f64 = 8.0;
+    for case in &oracle::load("proximity").cases {
+        let (pose_a, a) = posed_shape::<S>(case, "a");
+        let (pose_b, b) = posed_shape::<S>(case, "b");
+        let contact = ShapePair::new(a, b).contact(&pose_a, &pose_b);
+        // Signed permutations, core witnesses and lengths are small dyadics.
+        // The oblique unit normal adds a division, then a short product and sum.
+        S::check(case, "distance", [contact.distance()], 0.0);
+        S::check(case, "normal", contact.normal().0, DIVIDED);
+        S::check(case, "point_a", contact.point_a().0, DIVIDED);
+        S::check(case, "point_b", contact.point_b().0, DIVIDED);
+
+        // Lean evaluates the body wrench at the core. Rust transforms the surface
+        // witness back to the body and projects its velocity onto the normal.
+        let [ga, gb] = contact.gradient(&pose_a, &pose_b);
+        S::check(case, "gradient_a", ga.0, NORMALIZED);
+        S::check(case, "gradient_b", gb.0, NORMALIZED);
+    }
+}
+
+#[test]
+fn contacts_and_body_gradients_match_the_supporting_planes() {
+    replay_contacts::<f64>();
+}
+
+#[test]
+fn contacts_and_body_gradients_match_the_supporting_planes_in_f32() {
+    replay_contacts::<f32>();
 }
