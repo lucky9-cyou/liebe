@@ -50,9 +50,56 @@ impl<S: Scalar> Basis<S> {
     }
 }
 
+impl<S: Scalar> Basis<S> {
+    /// The ordinary weights of the four control points, for vector-valued
+    /// splines `p = Σₖ wₖ pₖ` and their time derivatives.
+    ///
+    /// With `B̃₀ ≡ 1`, `wₖ = B̃ₖ − B̃ₖ₊₁`: `w = (1 − B̃₁, B̃₁ − B̃₂, B̃₂ − B̃₃, B̃₃)`.
+    #[inline(always)]
+    pub fn weights(&self) -> Weights<S> {
+        let differences = |b: [S; 3], first: S| [first - b[0], b[0] - b[1], b[1] - b[2], b[2]];
+        Weights {
+            position: differences(self.value, S::ONE),
+            velocity: differences(self.rate, S::ZERO),
+            acceleration: differences(self.curvature, S::ZERO),
+        }
+    }
+}
+
+/// Weights of the four control points of a vector-valued cubic B-spline.
+///
+/// A Euclidean spline is the cumulative spline on the translation group, where
+/// `exp` is the identity, so it is linear in its control points:
+/// `p(t) = Σₖ wₖ(t) pₖ`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weights<S> {
+    /// `p(t) = Σₖ position[k] pₖ`.
+    pub position: [S; 4],
+    /// `ṗ(t) = Σₖ velocity[k] pₖ`.
+    pub velocity: [S; 4],
+    /// `p̈(t) = Σₖ acceleration[k] pₖ`.
+    pub acceleration: [S; 4],
+}
+
+impl<S: Scalar> Weights<S> {
+    /// The weights at `u ∈ [0, 1]` for knot spacing `step`.
+    #[inline(always)]
+    pub fn at(u: S, step: S) -> Self {
+        Basis::at(u, step).weights()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weights_sum_to_one_and_their_derivatives_to_zero() {
+        let w = Basis::<f64>::at(0.37, 0.5).weights();
+        assert!((w.position.iter().sum::<f64>() - 1.0).abs() < 1e-15);
+        assert!(w.velocity.iter().sum::<f64>().abs() < 1e-15);
+        assert!(w.acceleration.iter().sum::<f64>().abs() < 1e-14);
+    }
 
     #[test]
     fn segments_meet_with_two_continuous_derivatives() {
