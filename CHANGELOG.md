@@ -86,6 +86,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 
+- The default solver `Pattern` now describes the empty graph. Its dimension and first offset are both zero.
+
 - Lean oracle generation now includes the Jacobian, half-turn and CGA cases together. The merged case list previously failed to compile.
 
 - `Scalar::sin_cos` is compiled once and never inlined, so every caller (scalar, batch, Python, rayon or serial) gets bit-identical results; LLVM fused `sin`/`cos` into `sincos` at some call sites but not others, and the two differ by up to 1 ulp.

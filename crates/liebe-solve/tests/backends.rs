@@ -66,3 +66,13 @@ fn backends_agree_when_the_gauge_makes_h_singular() {
 fn backends_agree_on_a_singular_h_without_initial_damping() {
     assert_same_outcome(&summaries(false, 0.0));
 }
+
+#[test]
+fn default_pattern_is_the_empty_graph() {
+    use liebe_solve::Pattern;
+
+    let pattern = Pattern::default();
+    assert_eq!(pattern.dim(), 0);
+    assert_eq!(pattern.start(0), 0);
+    assert_eq!(pattern, Pattern::new([], []));
+}

@@ -10,11 +10,17 @@
 /// always coupled to itself. Off-diagonal couplings are kept above the
 /// diagonal: [`above(c)`](Self::above) lists, sorted, every block `r < c` that
 /// shares a factor with block `c`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
     /// Scalar start of each block, then the total dimension.
     starts: Vec<usize>,
     above: Vec<Vec<usize>>,
+}
+
+impl Default for Pattern {
+    fn default() -> Self {
+        Self::new([], [])
+    }
 }
 
 impl Pattern {
