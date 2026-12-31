@@ -1,0 +1,149 @@
+//! Batched kernels over the trailing dims of C-contiguous NumPy arrays.
+//!
+//! An array of shape `[..., *tail]` is read as a flat `&[S]` and split into
+//! `[S; N]` blocks with `as_chunks`, which keeps the alignment of `S`: external
+//! buffers are never reinterpreted as over-aligned liebe structs. Results are
+//! written to a fresh array of shape `[..., *out_tail]`.
+
+use numpy::{
+    Element, IntoPyArray, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyUntypedArrayMethods,
+};
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use rayon::prelude::*;
+
+/// Batches with at least this many elements are split across threads.
+const PARALLEL_THRESHOLD: usize = 4096;
+
+/// The trailing shape of one element.
+pub type Tail = &'static [usize];
+
+/// `[..., 3]`: rotation vectors, points.
+pub const VEC3: Tail = &[3];
+/// `[..., 4]`: unit quaternions `[w, x, y, z]`.
+pub const QUAT: Tail = &[4];
+/// `[..., 6]`: 6D rotations `[a₁; a₂]`.
+pub const VEC6: Tail = &[6];
+/// `[..., 7]`: `sim3` tangents `[v; ω; σ]`.
+pub const VEC7: Tail = &[7];
+/// `[..., 8]`: similarities `[w, x, y, z, tx, ty, tz, s]`.
+pub const SIM3: Tail = &[8];
+/// `[..., 3, 3]`: row-major matrices.
+pub const MAT3: Tail = &[3, 3];
+
+/// A float array of either supported precision.
+#[derive(FromPyObject)]
+pub enum Floats<'py> {
+    /// `float64`.
+    F64(PyReadonlyArrayDyn<'py, f64>),
+    /// `float32`.
+    F32(PyReadonlyArrayDyn<'py, f32>),
+}
+
+/// Runs `$body` once per precision, with `$x` (and `$y`) rebound to the typed array.
+macro_rules! dispatch {
+    ($x:ident => $body:expr) => {
+        match $x {
+            $crate::batch::Floats::F64($x) => $body.map(::pyo3::Bound::into_any),
+            $crate::batch::Floats::F32($x) => $body.map(::pyo3::Bound::into_any),
+        }
+    };
+    ($x:ident, $y:ident => $body:expr) => {
+        match ($x, $y) {
+            ($crate::batch::Floats::F64($x), $crate::batch::Floats::F64($y)) => {
+                $body.map(::pyo3::Bound::into_any)
+            }
+            ($crate::batch::Floats::F32($x), $crate::batch::Floats::F32($y)) => {
+                $body.map(::pyo3::Bound::into_any)
+            }
+            _ => Err(::pyo3::exceptions::PyTypeError::new_err(
+                "both arrays must share one dtype, float32 or float64",
+            )),
+        }
+    };
+}
+pub(crate) use dispatch;
+
+/// Maps `f` over every `[S; N]` element of `x`, which has shape `[..., *tail]`.
+pub fn unary<'py, S, const N: usize, const M: usize>(
+    x: &PyReadonlyArrayDyn<'py, S>,
+    (tail, out_tail): (Tail, Tail),
+    f: impl Fn([S; N]) -> [S; M] + Send + Sync,
+) -> PyResult<Bound<'py, PyArrayDyn<S>>>
+where
+    S: Element + Copy + Send + Sync,
+{
+    let batch = batch_shape(x, tail)?;
+    let xs = blocks::<S, N>(x)?;
+    let out = x.py().detach(|| tabulate(xs.len(), |i| f(xs[i])));
+    into_array(x.py(), out, &batch, out_tail)
+}
+
+/// Maps `f` over paired elements of `x` (`[..., *tails.0]`) and `y` (`[..., *tails.1]`).
+pub fn binary<'py, S, const N: usize, const K: usize, const M: usize>(
+    x: &PyReadonlyArrayDyn<'py, S>,
+    y: &PyReadonlyArrayDyn<'py, S>,
+    (x_tail, y_tail, out_tail): (Tail, Tail, Tail),
+    f: impl Fn([S; N], [S; K]) -> [S; M] + Send + Sync,
+) -> PyResult<Bound<'py, PyArrayDyn<S>>>
+where
+    S: Element + Copy + Send + Sync,
+{
+    let batch = batch_shape(x, x_tail)?;
+    if batch_shape(y, y_tail)? != batch {
+        return Err(PyValueError::new_err(format!(
+            "batch shapes differ: {:?} and {:?} (broadcast them first)",
+            x.shape(),
+            y.shape(),
+        )));
+    }
+    let (xs, ys) = (blocks::<S, N>(x)?, blocks::<S, K>(y)?);
+    let out = x.py().detach(|| tabulate(xs.len(), |i| f(xs[i], ys[i])));
+    into_array(x.py(), out, &batch, out_tail)
+}
+
+/// `[f(0), f(1), …, f(len − 1)]` flattened, in parallel once the batch pays for it.
+fn tabulate<S: Send, const M: usize>(
+    len: usize,
+    f: impl Fn(usize) -> [S; M] + Send + Sync,
+) -> Vec<S> {
+    let out: Vec<[S; M]> = if len >= PARALLEL_THRESHOLD {
+        (0..len).into_par_iter().map(f).collect()
+    } else {
+        (0..len).map(f).collect()
+    };
+    out.into_flattened()
+}
+
+/// The leading dims of `x` once `tail` is stripped.
+fn batch_shape<S: Element>(x: &PyReadonlyArrayDyn<'_, S>, tail: Tail) -> PyResult<Vec<usize>> {
+    let shape = x.shape();
+    match shape.split_at_checked(shape.len().wrapping_sub(tail.len())) {
+        Some((batch, rest)) if rest == tail => Ok(batch.to_vec()),
+        _ => Err(PyValueError::new_err(format!(
+            "expected an array of shape (..., {}), got {shape:?}",
+            tail.iter().map(usize::to_string).collect::<Vec<_>>().join(", "),
+        ))),
+    }
+}
+
+/// The elements of a C-contiguous `x`, as `[S; N]` blocks.
+fn blocks<'a, S: Element, const N: usize>(
+    x: &'a PyReadonlyArrayDyn<'_, S>,
+) -> PyResult<&'a [[S; N]]> {
+    let flat = x.as_slice().map_err(|_| PyTypeError::new_err("expected a C-contiguous array"))?;
+    let (blocks, rest) = flat.as_chunks::<N>();
+    debug_assert!(rest.is_empty(), "the shape check guarantees whole elements");
+    Ok(blocks)
+}
+
+/// Wraps `data` as an array of shape `[*batch, *tail]`.
+fn into_array<'py, S: Element>(
+    py: Python<'py>,
+    data: Vec<S>,
+    batch: &[usize],
+    tail: Tail,
+) -> PyResult<Bound<'py, PyArrayDyn<S>>> {
+    let shape: Vec<usize> = batch.iter().chain(tail).copied().collect();
+    data.into_pyarray(py).reshape(shape)
+}

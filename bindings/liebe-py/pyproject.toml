@@ -1,0 +1,26 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "liebe"
+description = "Singularity-free 3D spatial computing: SO(3), Sim(3) and continuous rotation representations"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+dynamic = ["version"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.0"]
+test = ["pytest>=7", "scipy>=1.10"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "liebe._liebe"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
