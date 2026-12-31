@@ -6,7 +6,7 @@
 //!
 //! `R(k, θ) p = (k·p) k + cos θ (p − (k·p) k) + sin θ (k × p)`.
 
-use liebe_core::{Scalar, Vec3};
+use liebe_core::{Matrix, Scalar, Vec3, Vector};
 
 use super::polynomial::TrigQuadratic;
 use super::{Fit, Solutions};
@@ -19,10 +19,14 @@ use super::{Fit, Solutions};
 #[inline]
 pub fn rotate_onto<S: Scalar>(k: Vec3<S>, p1: Vec3<S>, p2: Vec3<S>) -> (S, Fit) {
     let (h1, h2) = (k.dot(&p1), k.dot(&p2));
-    let theta = k.dot(&p1.cross(&p2)).atan2(p1.dot(&p2) - h1 * h2);
-    let scale = S::ONE + p1.norm().max(p2.norm());
-    let same_circle = (h1 - h2).abs() <= tolerance::<S>() * scale
-        && (p1.norm() - p2.norm()).abs() <= tolerance::<S>() * scale;
+    // Both transverse components may be tiny near a wrist pole. Subtracting
+    // h₁h₂ from p₁·p₂ would erase their dot product.
+    let (u, v) = (k.cross(&p1), k.cross(&p2));
+    let theta = k.dot(&u.cross(&v)).atan2(u.dot(&v));
+    let (n1, n2) = (p1.norm(), p2.norm());
+    let scale = S::ONE + if n1 > n2 { n1 } else { n2 };
+    let same_circle =
+        (h1 - h2).abs() <= tolerance::<S>() * scale && (n1 - n2).abs() <= tolerance::<S>() * scale;
     (theta, if same_circle { Fit::Exact } else { Fit::LeastSquares })
 }
 
@@ -46,14 +50,21 @@ pub fn rotate_both_onto<S: Scalar>(
     p2: Vec3<S>,
 ) -> Solutions<(S, S), 2> {
     let (u1, u2) = (p1.normalized(), p2.normalized());
-    let (a1, a2, c) = (k1.dot(&u1), k2.dot(&u2), k1.dot(&k2));
+    let (h1, h2, c) = (k1.dot(&u1), k2.dot(&u2), k1.dot(&k2));
     let across = k1.cross(&k2);
     let sin2 = across.norm_squared();
     debug_assert!(sin2 > S::EPSILON, "SP2 needs non-parallel axes");
 
-    let alpha = (a1 - c * a2) / sin2;
-    let beta = (a2 - c * a1) / sin2;
-    let gamma2 = (S::ONE - alpha.squared() - beta.squared() - S::TWO * alpha * beta * c) / sin2;
+    let alpha = (h1 - c * h2) / sin2;
+    let beta = (h2 - c * h1) / sin2;
+    // Project x onto the smaller circle's plane before subtracting squared
+    // lengths. At a pole, 1 − (k·u)² loses the entire transverse component.
+    let (radius, offset) = if h1.abs() >= h2.abs() {
+        (k1.cross(&u1).norm(), beta)
+    } else {
+        (k2.cross(&u2).norm(), alpha)
+    };
+    let gamma2 = radius.squared() / sin2 - offset.squared();
 
     let lengths_match = (p1.norm() - p2.norm()).abs() <= tolerance::<S>() * (S::ONE + p1.norm());
     let circles_cross = gamma2 >= -tolerance::<S>();
@@ -61,14 +72,15 @@ pub fn rotate_both_onto<S: Scalar>(
 
     let base = k1 * alpha + k2 * beta;
     let angles = |x: Vec3<S>| (rotate_onto(k1, u1, x).0, rotate_onto(k2, u2, x).0);
-    let gamma = gamma2.max(S::ZERO).sqrt();
-    // Tangent circles: `±γ` give the same point up to rounding, so report it once.
-    if gamma <= tolerance::<S>() {
-        return Solutions::one(angles(base), fit);
+    let gamma = if gamma2 < S::ZERO { S::ZERO } else { gamma2.sqrt() };
+    // Close points on a small circle can have very different azimuths.
+    // Resolve them relative to its radius down to the rounding of a unit vector.
+    let half_chord = across * gamma;
+    let mut solutions = Solutions::one(angles(base + half_chord), fit);
+    let length = half_chord.norm();
+    if length > roundoff::<S>() && length > tolerance::<S>() * radius {
+        solutions.push(angles(base - half_chord));
     }
-    let mut solutions = Solutions::new(fit);
-    solutions.push(angles(base + across * gamma));
-    solutions.push(angles(base - across * gamma));
     solutions
 }
 
@@ -120,14 +132,29 @@ pub fn rotate_three_onto<S: Scalar>(
 ) -> Solutions<[S; 3], 4> {
     let (x1, x3) = (Circle::new(p0, k1, p1), Circle::new(p2, k3, p3));
     let pairs = circle_pair([x1.height(k2), x1.norm_squared()], [x3.height(k2), x3.norm_squared()]);
-    let turns = pairs.into_iter().map(|(theta1, theta3)| {
-        let (theta2, fit) = rotate_onto(k2, x3.at(theta3), x1.at(theta1));
-        ([theta1, theta2, theta3], fit)
-    });
-    let fit = turns.clone().fold(pairs.fit(), |fit, (_, turn)| fit.and(turn));
-    let mut solutions = Solutions::new(fit);
-    turns.for_each(|(angles, _)| solutions.push(angles));
-    solutions
+    let equations = |t, p| position_gap(k2, x1.at(t), x3.at(p));
+    let mut exact = Solutions::new(Fit::Exact);
+    let mut closest = Solutions::new(Fit::LeastSquares);
+    for (theta1, theta3) in pairs.iter() {
+        let (theta1, theta3) = if pairs.fit() == Fit::Exact {
+            polish_pair(theta1, theta3, equations)
+        } else {
+            (theta1, theta3)
+        };
+        let ((x, _), (y, _)) = (x1.at(theta1), x3.at(theta3));
+        let theta2 = rotate_onto(k2, y, x).0;
+        let angles = [theta1, theta2, theta3];
+        // Tangency can round a double quartic root just outside the real
+        // line. Classify its stationary point in the original equation.
+        let miss = x - rotate(k2, theta2, y);
+        let budget = if pairs.fit() == Fit::Exact { tolerance::<S>() } else { roundoff::<S>() };
+        if miss.norm() <= budget * (S::ONE + x.norm()) {
+            exact.push(angles);
+        } else {
+            closest.push(angles);
+        }
+    }
+    if exact.is_empty() { closest } else { exact }
 }
 
 /// SP6: the angle pairs `(θ₁, θ₂)` with
@@ -163,9 +190,10 @@ impl<S: Scalar> Circle<S> {
         Self { centre: c + along, u: p - along, v: k.cross(&p) }
     }
 
-    fn at(&self, theta: S) -> Vec3<S> {
+    /// `(x(θ), x′(θ))` on the circle.
+    fn at(&self, theta: S) -> (Vec3<S>, Vec3<S>) {
         let (sin, cos) = theta.sin_cos();
-        self.centre + self.u * cos + self.v * sin
+        (self.centre + self.u * cos + self.v * sin, self.v * cos - self.u * sin)
     }
 
     /// `hᵀx(θ)` as coefficients of `(1, cos θ, sin θ)`.
@@ -180,26 +208,74 @@ impl<S: Scalar> Circle<S> {
     }
 }
 
-/// The angle pairs `(θ, φ)` with `L (1, cos θ, sin θ) = R (1, cos φ, sin φ)`, for two-row
-/// `L` and `R`: the core of SP5 and SP6.
-///
-/// Solving the `2 × 2` part of one side for its `(cos, sin)` and asking for a unit vector
-/// leaves a trigonometric quadratic in the other angle. The side with the better-conditioned
-/// block is eliminated. Without real roots the angle that comes closest to a unit vector is
-/// returned as least squares; if neither block is invertible the problem is degenerate (its
-/// two equations do not pin both angles) and no answer is returned.
-fn circle_pair<S: Scalar>(l: [[S; 3]; 2], r: [[S; 3]; 2]) -> Solutions<(S, S), 4> {
-    let conditioning = |m: [[S; 3]; 2]| {
-        let det = m[0][1] * m[1][2] - m[0][2] * m[1][1];
-        let scale = (m[0][1].squared() + m[0][2].squared()).sqrt()
-            * (m[1][1].squared() + m[1][2].squared()).sqrt();
-        if scale > S::ZERO { det.abs() / scale } else { S::ZERO }
-    };
-    let (cl, cr) = (conditioning(l), conditioning(r));
-    if cl.max(cr) <= tolerance::<S>() {
-        return Solutions::new(Fit::LeastSquares);
+/// `[k·(x − y), ‖k × x‖ − ‖k × y‖]` and its Jacobian on the two SP5 circles.
+/// Squared lengths lose the radius when the points lie close to the middle axis.
+fn position_gap<S: Scalar>(
+    k: Vec3<S>,
+    (x, dx): (Vec3<S>, Vec3<S>),
+    (y, dy): (Vec3<S>, Vec3<S>),
+) -> (Vector<S, 2>, Matrix<S, 2, 2>) {
+    let (u, v) = (k.cross(&x), k.cross(&y));
+    let (a, b) = (u.norm(), v.norm());
+    let residual = Vector([k.dot(&(x - y)), a - b]);
+    if a == S::ZERO || b == S::ZERO {
+        return (residual, Matrix::zeros());
     }
-    if cr >= cl {
+    let height = [k.dot(&dx), -k.dot(&dy)];
+    let radii = [u.dot(&k.cross(&dx)) / a, -v.dot(&k.cross(&dy)) / b];
+    (residual, Matrix([height, radii]))
+}
+
+/// Apply at most three Newton corrections to an isolated quartic root.
+/// A step that increases their residual can cross a nearby fold, so retain the
+/// best point. A rank-deficient pair already at a pole needs no correction.
+pub(super) fn polish_pair<S: Scalar>(
+    mut theta: S,
+    mut phi: S,
+    equations: impl Fn(S, S) -> (Vector<S, 2>, Matrix<S, 2, 2>),
+) -> (S, S) {
+    let (mut residual, mut jacobian) = equations(theta, phi);
+    for _ in 0..3 {
+        let [x, y] = residual.0;
+        let [[a, b], [c, d]] = jacobian.0;
+        let det = a * d - b * c;
+        if det == S::ZERO || !det.is_finite() {
+            break;
+        }
+        let t = principal(theta + (y * b - x * d) / det);
+        let p = principal(phi + (x * c - y * a) / det);
+        let (next, slope) = equations(t, p);
+        if next.norm_squared() < residual.norm_squared() {
+            (theta, phi, residual, jacobian) = (t, p, next, slope);
+        } else {
+            break;
+        }
+    }
+    (theta, phi)
+}
+
+/// The angle pairs `(θ, φ)` with `L (1, cos θ, sin θ) = R (1, cos φ, sin φ)`.
+///
+/// Eliminate the larger area ellipse. The two determinants must use the same
+/// scale for each equation. Normalizing each side independently can turn a
+/// roundoff-sized row into an apparently well-conditioned elimination pivot.
+fn circle_pair<S: Scalar>(mut l: [[S; 3]; 2], mut r: [[S; 3]; 2]) -> Solutions<(S, S), 4> {
+    for (left, right) in l.iter_mut().zip(&mut r) {
+        let [_, a, b] = *left;
+        let [_, c, d] = *right;
+        let scale = a.abs() + b.abs() + c.abs() + d.abs();
+        if scale == S::ZERO || !scale.is_finite() {
+            return Solutions::new(Fit::LeastSquares);
+        }
+        *left = left.map(|x| x / scale);
+        *right = right.map(|x| x / scale);
+    }
+    let det = |[[_, a, b], [_, c, d]]: [[S; 3]; 2]| (a * d - b * c).abs();
+    let (dl, dr) = (det(l), det(r));
+    if dl <= tolerance::<S>() && dr <= tolerance::<S>() {
+        return segments(Matrix(l), Matrix(r));
+    }
+    if dr >= dl {
         eliminate(l, r)
     } else {
         let swapped = eliminate(r, l);
@@ -207,6 +283,32 @@ fn circle_pair<S: Scalar>(l: [[S; 3]; 2], r: [[S; 3]; 2]) -> Solutions<(S, S), 4
         swapped.iter().for_each(|(phi, theta)| solutions.push((theta, phi)));
         solutions
     }
+}
+
+/// Two rank-one ellipses trace line segments. Projecting perpendicular to
+/// either segment eliminates that angle, leaving an SP4 for the other.
+fn segments<S: Scalar>(l: Matrix<S, 2, 3>, r: Matrix<S, 2, 3>) -> Solutions<(S, S), 4> {
+    let normal = |m: Matrix<S, 2, 3>| {
+        let (u, v) = (m.column(1), m.column(2));
+        let [x, y] = if u.norm_squared() > v.norm_squared() { u.0 } else { v.0 };
+        Vector([-y, x])
+    };
+    let (n, m) = (normal(l), normal(r));
+    let ([nx, ny], [mx, my]) = (n.0, m.0);
+    let area = nx * my - ny * mx;
+    if area.abs() <= tolerance::<S>() * n.norm() * m.norm() {
+        return Solutions::new(Fit::LeastSquares);
+    }
+    let offset = r.column(0) - l.column(0);
+    let theta = harmonic(m.dot(&l.column(1)), m.dot(&l.column(2)), m.dot(&offset));
+    let phi = harmonic(n.dot(&r.column(1)), n.dot(&r.column(2)), -n.dot(&offset));
+    let mut pairs = Solutions::new(theta.fit().and(phi.fit()));
+    for t in theta {
+        for p in phi {
+            pairs.push((t, p));
+        }
+    }
+    pairs
 }
 
 /// [`circle_pair`] with `R`'s block invertible: `(cos φ, sin φ) = w(θ) = W (1, cos θ, sin θ)`,
@@ -285,6 +387,12 @@ pub(crate) fn rotate<S: Scalar>(k: Vec3<S>, theta: S, p: Vec3<S>) -> Vec3<S> {
     along + (p - along) * cos + k.cross(&p) * sin
 }
 
+/// Reduce an arbitrary number of turns before combining angles of different magnitudes.
+pub(super) fn principal<S: Scalar>(angle: S) -> S {
+    let (sin, cos) = angle.sin_cos();
+    sin.atan2(cos)
+}
+
 /// `θ` folded into `(−π, π]`, for `θ ∈ (−3π, 3π]`.
 #[inline(always)]
 pub(crate) fn wrap<S: Scalar>(theta: S) -> S {
@@ -298,6 +406,11 @@ pub(crate) fn wrap<S: Scalar>(theta: S) -> S {
     }
 }
 
+/// Product and decomposition of several rotations cost a few dozen ulps.
+pub(super) fn roundoff<S: Scalar>() -> S {
+    S::lit(64.0) * S::EPSILON
+}
+
 /// Relative tolerance for deciding exactness and coincident roots: `√ε`.
 ///
 /// The subproblem inputs come out of forward kinematics with `O(ε)` rounding, so an exact
@@ -308,4 +421,23 @@ pub(crate) fn wrap<S: Scalar>(theta: S) -> S {
 #[inline(always)]
 pub(crate) fn tolerance<S: Scalar>() -> S {
     S::EPSILON.sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use liebe_core::numeric::central_difference;
+
+    use super::*;
+
+    #[test]
+    fn sp5_height_and_radius_jacobian_matches_central_differences() {
+        let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+        let left = Circle::new(x * 0.6, z, x + y * 0.2);
+        let right = Circle::new(z * 0.4, x, y - z * 0.3);
+        let gap = |Vector([a, b])| position_gap(y, left.at(a), right.at(b));
+        let q = Vector([0.7_f64, -0.3]);
+        // The centred stencil has O(h² + ε/h) error on these unit circles.
+        let numeric = central_difference(|delta| gap(q + delta).0, 1e-5);
+        assert!((numeric - gap(q).1).max_abs() < 1e-9);
+    }
 }

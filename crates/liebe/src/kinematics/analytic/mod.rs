@@ -14,21 +14,21 @@
 //! | [`rotate_three_onto`] (SP5) | `θ₁, θ₂, θ₃` | `p₀ + R(k₁, θ₁) p₁ = R(k₂, θ₂)(p₂ + R(k₃, θ₃) p₃)` | 4 |
 //! | [`rotate_pairs_into_planes`] (SP6) | `θ₁, θ₂` | `Σ hᵢᵀ R(kᵢ, θ) pᵢ = dⱼ`, two equations | 4 |
 //!
-//! SP5 and SP6 are what arms *without* a spherical wrist or three parallel axes need: SP5
-//! solves 6R arms with one pair of intersecting axes (e.g. axes 1, 2 or 5, 6) and SP6 those
-//! with two intersecting pairs, as in IK-Geo. Those arm solvers are not built yet; such arms
-//! use DLS or `liebe_solve::ik` today.
+//! [`SphericalWrist`] uses SP5 for the position of the common centre of axes 4–6.
+//! [`ThreeParallel`] uses SP6 when axes 2–4 are parallel and the wrist is offset.
+//! Both return up to eight configurations. Extra geometric constraints reduce
+//! these equations to SP1–SP4 on PUMA and UR arms, respectively. See
+//! [Elias & Wen, *IK-Geo*, §IV](https://arxiv.org/pdf/2211.05737).
 //!
-//! When a subproblem has no exact answer, it returns the least-squares one and says so through
-//! [`Fit`], so an unreachable target still yields the closest configuration instead of NaN.
+//! The six-joint solvers return exact branches first. When no branch reaches
+//! the target, [`Fit::LeastSquares`] identifies approximate configurations from
+//! the individual subproblems. A degenerate system can have no isolated roots.
 //!
-//! The arm solvers [`SphericalWrist`] (two parallel axes and a spherical wrist: PUMA, KUKA,
-//! ABB) and [`ThreeParallel`] (the UR family) return up to eight configurations.
-//! [`SevenSrs`] does the same for a seven-joint arm at a specified swivel angle and finds
+//! [`SevenSrs`] solves a seven-joint arm at a specified swivel angle and finds
 //! the intervals of admissible swivel analytically.
 //!
-//! Everything is `no_std`, allocation-free and branch-light: solution sets live in
-//! fixed-capacity [`Solutions`].
+//! All solvers work in `no_std` without heap allocation and store their answers
+//! in fixed-capacity [`Solutions`].
 //!
 //! ```
 //! use liebe::{Se3, So3, Vec3, Vector};

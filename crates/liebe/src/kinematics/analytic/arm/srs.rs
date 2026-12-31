@@ -2,9 +2,10 @@
 
 use liebe_core::{LieGroup, Mat3, Scalar, Se3, So3, Vec3, Vector};
 
+use super::super::subproblem::principal;
 use super::{
     Axis, Chain, Fit, Solutions, StructureError, perpendicular, require, rotate, rotate_into_plane,
-    rotate_onto, tolerance, wrap,
+    rotate_onto, roundoff, tolerance, wrap,
 };
 
 /// Closed-form inverse kinematics for seven revolute joints with spherical shoulder and
@@ -63,15 +64,7 @@ impl<S: Scalar> SevenSrs<S> {
     /// triple, missing common centres or a degenerate elbow.
     pub fn new(chain: &Chain<S, 7>) -> Result<Self, StructureError> {
         let screws = chain.screws();
-        let axis = |i: usize| {
-            let joint = Axis::of(&screws[i], i)?;
-            require(
-                (screws[i].omega().norm() - S::ONE).abs() <= tolerance::<S>()
-                    && joint.o.iter().all(|v| v.is_finite()),
-                StructureError::NotRevolute(i),
-            )?;
-            Ok(joint)
-        };
+        let axis = |i: usize| Axis::of(&screws[i], i);
         let shoulder = Ball::new([axis(0)?, axis(1)?, axis(2)?], 0)?;
         let elbow = axis(3)?;
         let wrist = Ball::new([axis(4)?, axis(5)?, axis(6)?], 4)?;
@@ -378,12 +371,6 @@ struct Limit<S> {
     hi: S,
 }
 
-/// Reduce an arbitrary number of turns before combining angles of different magnitudes.
-fn principal<S: Scalar>(angle: S) -> S {
-    let (sin, cos) = angle.sin_cos();
-    sin.atan2(cos)
-}
-
 impl<S: Scalar> Limit<S> {
     /// One representative of `angle + 2πℤ` in this interval, allowing rounding at the ends.
     fn lift(self, angle: S) -> Option<S> {
@@ -619,11 +606,6 @@ impl<S: Scalar> Cuts<S> {
         angles[count - 1] = S::PI;
         &angles[..count]
     }
-}
-
-/// Product and decomposition of several rotations cost a few dozen ulps.
-fn roundoff<S: Scalar>() -> S {
-    S::lit(64.0) * S::EPSILON
 }
 
 /// An analytic crossing can round to the wrong side of a joint bound, especially

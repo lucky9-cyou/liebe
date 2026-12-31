@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- The 6R analytic solvers now handle skew elbows with a spherical wrist through SP5 and offset wrists after three parallel axes through SP6. The PUMA and UR shortcuts remain available.
 - Lean now proves the nondegenerate `Rot6D` directional derivative and pullback. The original proof covered the forward frame. Rust checks six gradient components per case in both precisions.
 - Lean verifies the weighted sum for every finite Jacobian truncation, both extended-pose projections and block inverse identities given the diagonal inverses.
 - `ReusableLinearSolver::factorize` lets the dense, sparse and faer backends solve multiple right-hand sides from one factorization. Sparse solvers reject mismatched patterns, and faer rejects non-finite shifted diagonals.
