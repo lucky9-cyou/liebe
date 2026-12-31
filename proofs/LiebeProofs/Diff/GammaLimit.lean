@@ -63,11 +63,6 @@ private theorem numerator_term (z : Rat) (i : Nat) :
     exact Rat.mul_le_mul_of_nonneg_right h (Rat.mul_nonneg Rat.abs_nonneg Rat.abs_nonneg)
   · simp [numerator, denominator, terms, evenSeries_odd]
 
-private theorem square_nonneg (z : Rat) : 0 ≤ z ^ 2 := by
-  have := Rat.mul_nonneg (Rat.abs_nonneg (x := z)) (Rat.abs_nonneg (x := z))
-  unfold Rat.abs at this
-  split at this <;> grind
-
 private theorem denominator_step {z : Rat} (hz : z ^ 2 ≤ 3) (i : Nat) (hi : 1 ≤ i) :
     4 * (denominator z (i + 2)).abs ≤ (denominator z i).abs := by
   obtain ⟨n, rfl | rfl⟩ : ∃ n, i = 2 * n ∨ i = 2 * n + 1 := ⟨i / 2, by omega⟩

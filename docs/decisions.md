@@ -540,6 +540,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 - PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
 - `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
 - 对满足 `θ² ≤ 12` 的有理角度，[`gamma_series_limit`](../proofs/LiebeProofs/Diff/GammaLimit.lean) 证明 γ 级数绝对收敛到 oracle 的两个级数极限之商。证明使用 `sinc(θ/2)` 非常数项的绝对值之和不超过 `2/3` 以及绝对收敛级数的柯西乘积定理。这一区间包含零和两种精度的展开切换点。
+- 对满足 `θ² = ω·ω ≤ 12` 的有理角度和有理向量，[`jlApply_rotation_inverse`](../proofs/LiebeProofs/RotationInverse.lean) 证明 `jlApply` 角速度块的前 `n+2` 项和用 γ 前 `n` 项构成的逆块，无论按哪个顺序作用于输入向量，结果都逐坐标收敛到输入。项数差来自系数恒等式中的 `θ²`。
 
 ### 求解器公式
 

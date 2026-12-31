@@ -110,6 +110,12 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   by `gammaEnclosure`. It holds for rational θ with θ² ≤ 12, including zero
   and both Taylor switches. The bound comes from the absolute sum of the
   nonconstant terms of sinc(θ/2), which is at most 2/3 on this interval.
+- [`RotationInverse.lean`](LiebeProofs/RotationInverse.lean) connects this
+  limit to the angular block of `jlApply` when θ is rational and
+  θ² = ω·ω ≤ 12. In `jlApply_rotation_inverse`, composing n + 2 terms
+  of the Jacobian with the inverse block using n terms of γ converges
+  coordinatewise to the input in both orders. The two-term offset accounts
+  for the θ² factor in the coefficient identities.
 
 ## Solver formulas (`LiebeProofs/Solver.lean`)
 

@@ -335,14 +335,15 @@ theorem se3_c4_numerator :
   | 0 | 1 | 2 | 3 | 4 => decide +kernel
   | _ + 5 => omega
 
+theorem even_power (θ : Rat) (i : Nat) : (θ ^ 2) ^ i = θ ^ (2 * i) := by
+  induction i with
+  | zero => simp
+  | succ i ih =>
+    rw [Rat.pow_succ, ih, show 2 * (i + 1) = 2 * i + 2 by omega, Rat.pow_succ, Rat.pow_succ]
+    grind
+
 theorem even_partial_sq (t : PS) (θ : Rat) (n : Nat) :
     partialSum t n (θ ^ 2) = evenPartialSum t n θ := by
-  have powers (i : Nat) : (θ ^ 2) ^ i = θ ^ (2 * i) := by
-    induction i with
-    | zero => simp
-    | succ i ih =>
-      rw [Rat.pow_succ, ih, show 2 * (i + 1) = 2 * i + 2 by omega, Rat.pow_succ, Rat.pow_succ]
-      grind
-  simp only [partialSum, evenPartialSum, powers]
+  simp only [partialSum, evenPartialSum, even_power]
 
 end Liebe.Series

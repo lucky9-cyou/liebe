@@ -128,14 +128,14 @@ private theorem fact_pos (n : Nat) : 0 < (factorial n : Rat) := by
   | zero => decide
   | succ n ih => exact Nat.mul_pos (Nat.succ_pos n) ih
 
-private theorem weight_pos (a d : Nat) : 0 ≤ (a : Rat) / factorial d := by
+theorem weight_pos (a d : Nat) : 0 ≤ (a : Rat) / factorial d := by
   apply Rat.le_of_mul_le_mul_right _ (fact_pos d)
   rw [Rat.zero_mul, Rat.div_mul_cancel (Rat.ne_of_gt (fact_pos d))]
   exact Rat.natCast_nonneg
 
 /-- For a fixed r ≥ 0 the ratio is eventually at most 1/2. The factor
 (2n+s+2)(2n+s+1) exceeds 4r as soon as n ≥ max(1,r). -/
-private theorem factorial_ratio (s : Nat) (w : Nat → Nat)
+theorem factorial_ratio (s : Nat) (w : Nat → Nat)
     (growth : ∀ n, w (n + 1) ≤ 2 * w n) (r : Rat) (hr : 0 ≤ r) (n : Nat)
     (hn : 1 ≤ n) (h : r ≤ n) :
     2 * ((w (n + 1) : Rat) / factorial (2 * (n + 1) + s) * r ^ (n + 1)) ≤
@@ -179,16 +179,16 @@ theorem factorial_cauchy (s : Nat) (w : Nat → Nat) (growth : ∀ n, w (n + 1) 
     exact factorial_ratio s w growth r hr n (by omega)
       (Rat.le_trans (Rat.le_of_lt hN) (Rat.natCast_le_natCast.mpr (by omega)))
 
+theorem square_nonneg (z : Rat) : 0 ≤ z ^ 2 := by
+  have := Rat.mul_nonneg (Rat.abs_nonneg (x := z)) (Rat.abs_nonneg (x := z))
+  unfold Rat.abs at this
+  split at this <;> grind
+
 theorem factorial_limit (s : Nat) (w : Nat → Nat) (growth : ∀ n, w (n + 1) ≤ 2 * w n)
     (x : Rat) :
     let u := fun n => evenPartialSum (factorialTerm s w) n x
     TendsTo u (limit u) := by
-  have pos : 0 ≤ x ^ 2 := by
-    rcases Rat.le_total (a := 0) (b := x) with h | h
-    · exact Rat.pow_nonneg h
-    · have := Rat.mul_nonneg (Rat.neg_le_neg h) (Rat.neg_le_neg h)
-      grind
-  simpa only [even_partial_sq] using (factorial_cauchy s w growth _ pos).tendsTo
+  simpa only [even_partial_sq] using (factorial_cauchy s w growth _ (square_nonneg x)).tendsTo
 
 /-- Every alternating enclosure with even truncation index contains the
 limiting cut. The supplied convergence proof ensures it is a real cut. -/

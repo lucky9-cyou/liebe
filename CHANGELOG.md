@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Lean connects both angular Jacobian inverse compositions to the identity in the rational series limit when θ² = ω·ω ≤ 12.
 - Lean proves convergence of the inverse-Jacobian coefficient γ for rational θ with θ² ≤ 12, using a Cauchy product and nonvanishing denominator.
 - Lean verifies coefficient identities at every order, constructs limits of rational sequences and relates the angular Jacobian series to its trigonometric coefficients.
 - Lean identities for LM model reduction, Nielsen updates, augmented gradients, robust losses and the exact-measurement Shonan certificate, with independent Rust checks.
