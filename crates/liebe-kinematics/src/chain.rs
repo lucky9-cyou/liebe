@@ -1,0 +1,115 @@
+//! Serial chains in the space-frame product of exponentials (design §6.2).
+
+use liebe_core::{LieGroup, Matrix, Scalar, Se3, Vector};
+
+use crate::dense::determinant;
+use crate::screw::{Screw, transport};
+
+/// A serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M` with space-frame screws and home pose `M`.
+///
+/// The joint count is a const generic, so every query lives on the stack.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chain<S: Scalar, const N: usize> {
+    screws: [Screw<S>; N],
+    home: Se3<S>,
+    lower: Vector<S, N>,
+    upper: Vector<S, N>,
+}
+
+/// Pose and both geometric Jacobians at one configuration, from a single forward sweep.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kinematics<S: Scalar, const N: usize> {
+    /// End-effector pose `T(q)`.
+    pub pose: Se3<S>,
+    /// Space Jacobian, columns `J_s,i = Ad_{T_{i−1}} S_i`: `Ṫ T⁻¹ = J_s q̇`.
+    pub space_jacobian: Matrix<S, 6, N>,
+    /// Body Jacobian `J_b = Ad_{T⁻¹} J_s`: `T⁻¹ Ṫ = J_b q̇`, so `T(q + δ) ≈ T(q) exp(J_b δ)`.
+    pub body_jacobian: Matrix<S, 6, N>,
+}
+
+impl<S: Scalar, const N: usize> Chain<S, N> {
+    /// A chain with the given joint screws (base to tip) and home pose, without joint limits.
+    pub fn new(screws: [Screw<S>; N], home: Se3<S>) -> Self {
+        let infinity = S::lit(f64::INFINITY);
+        Self { screws, home, lower: Vector([-infinity; N]), upper: Vector([infinity; N]) }
+    }
+
+    /// The same chain with joint limits `lower ≤ q ≤ upper`, enforced by IK.
+    pub fn with_limits(self, lower: Vector<S, N>, upper: Vector<S, N>) -> Self {
+        debug_assert!((0..N).all(|i| lower[i] <= upper[i]), "empty joint range");
+        Self { lower, upper, ..self }
+    }
+
+    /// The joint screws, base to tip.
+    pub const fn screws(&self) -> &[Screw<S>; N] {
+        &self.screws
+    }
+
+    /// The home pose `M = T(0)`.
+    pub const fn home(&self) -> Se3<S> {
+        self.home
+    }
+
+    /// `q` clamped into the joint limits.
+    #[inline]
+    pub fn clamp(&self, q: Vector<S, N>) -> Vector<S, N> {
+        Vector::from_fn(|i| q[i].max(self.lower[i]).min(self.upper[i]))
+    }
+
+    /// The end-effector pose `T(q)`.
+    #[inline]
+    pub fn forward(&self, q: &Vector<S, N>) -> Se3<S> {
+        self.screws.iter().zip(q.iter()).rev().fold(self.home, |t, (s, &qi)| s.motion(qi) * t)
+    }
+
+    /// The space Jacobian `J_s(q)`.
+    #[inline]
+    pub fn space_jacobian(&self, q: &Vector<S, N>) -> Matrix<S, 6, N> {
+        self.kinematics(q).space_jacobian
+    }
+
+    /// The body Jacobian `J_b(q)`.
+    #[inline]
+    pub fn body_jacobian(&self, q: &Vector<S, N>) -> Matrix<S, 6, N> {
+        self.kinematics(q).body_jacobian
+    }
+
+    /// Pose and both Jacobians in one sweep: the prefix products `T_{i−1}` transport each
+    /// screw into `J_s`, and the final pose pulls `J_s` back into the body frame.
+    #[inline]
+    pub fn kinematics(&self, q: &Vector<S, N>) -> Kinematics<S, N> {
+        let mut space_jacobian = Matrix::zeros();
+        let mut prefix = Se3::IDENTITY;
+        for (i, (screw, &qi)) in self.screws.iter().zip(q.iter()).enumerate() {
+            set_column(&mut space_jacobian, i, transport(&prefix, screw.0));
+            prefix = prefix * screw.motion(qi);
+        }
+        let pose = prefix * self.home;
+        let to_body = pose.inverse();
+        let mut body_jacobian = Matrix::zeros();
+        for i in 0..N {
+            set_column(&mut body_jacobian, i, transport(&to_body, space_jacobian.column(i)));
+        }
+        Kinematics { pose, space_jacobian, body_jacobian }
+    }
+}
+
+impl<S: Scalar, const N: usize> Kinematics<S, N> {
+    /// Yoshikawa manipulability, the product of the Jacobian's singular values:
+    /// `√det(JᵀJ)` for `N ≤ 6` and `√det(J Jᵀ)` otherwise, so it is meaningful for every `N`.
+    ///
+    /// It mixes metres and radians; compare it only between configurations of one chain.
+    pub fn manipulability(&self) -> S {
+        let j = &self.body_jacobian;
+        let gram =
+            if N <= 6 { determinant(j.transpose() * *j) } else { determinant(*j * j.transpose()) };
+        gram.max(S::ZERO).sqrt()
+    }
+}
+
+#[inline(always)]
+fn set_column<S: Scalar, const N: usize>(m: &mut Matrix<S, 6, N>, j: usize, c: Vector<S, 6>) {
+    for i in 0..6 {
+        m[i][j] = c[i];
+    }
+}

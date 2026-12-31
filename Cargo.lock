@@ -232,6 +232,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "liebe-kinematics"
+version = "0.0.1"
+dependencies = [
+ "liebe-core",
+ "proptest",
+]
+
+[[package]]
 name = "liebe-optim"
 version = "0.0.1"
 dependencies = [
