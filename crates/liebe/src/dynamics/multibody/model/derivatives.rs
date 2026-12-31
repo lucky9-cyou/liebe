@@ -140,7 +140,7 @@ impl<S: Scalar> Multibody<S> {
             let axis = body.axis;
             let (dv, db) = (ws.velocity[i], ws.acceleration[i]);
             let inertia = &ws.composite[i];
-            let response = &ws.articulated[i];
+            let response = &ws.operators[i];
             let mut force_q = inertia.momentum(&db) + Wrench::new(*response * dv.into_inner());
             let mut force_qd =
                 inertia.momentum(&dv) * S::TWO + Wrench::new(*response * axis.into_inner());
@@ -179,7 +179,7 @@ impl<S: Scalar> Multibody<S> {
     fn subtree_derivatives(&self, ws: &mut Workspace<S>) {
         // ABA's 6×6 storage is free after RNEA. The two motion buffers can be
         // overwritten once every child has read its parent's unperturbed state.
-        let response = &mut ws.articulated;
+        let response = &mut ws.operators;
         for (i, body) in self.bodies.iter().enumerate() {
             response[i] = velocity_response(&body.inertia, ws.velocity[i]);
         }
@@ -187,8 +187,7 @@ impl<S: Scalar> Multibody<S> {
         for (i, body) in self.bodies.iter().enumerate().rev() {
             let placement = &ws.placements[i];
             if let Some(p) = body.parent {
-                let x = placement.twist_to_child_matrix();
-                let moved = x.transpose() * response[i] * x;
+                let moved = placement.operator_to_parent(response[i]);
                 response[p] += moved;
             }
             // Express the parent motion in this link to cancel the joint's own

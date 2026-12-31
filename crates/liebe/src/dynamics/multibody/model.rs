@@ -6,6 +6,7 @@ mod floating;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+use core::ops::Mul;
 
 pub use derivatives::InverseDynamicsDerivatives;
 pub use floating::FloatingBase;
@@ -86,13 +87,14 @@ pub struct Multibody<S: Scalar> {
 #[must_use]
 #[derive(Clone, Debug)]
 pub struct Workspace<S: Scalar> {
-    placements: Vec<Placement<S>>,
-    base_from_link: Vec<Placement<S, Base, Link>>,
+    placements: Vec<Placement<Link, Link, S>>,
+    base_from_link: Vec<Placement<Base, Link, S>>,
     velocity: Vec<Twist<Link, S>>,
     acceleration: Vec<Twist<Link, S>>,
     force: Vec<Wrench<Link, S>>,
     bias: Vec<Wrench<Link, S>>,
-    articulated: Vec<Matrix<S, 6, 6>>,
+    /// ABA inertias, link compliances and RNEA velocity responses have disjoint lifetimes.
+    operators: Vec<Matrix<S, 6, 6>>,
     projected: Vec<Wrench<Link, S>>,
     pivot: Vec<S>,
     residual: Vec<S>,
@@ -205,7 +207,7 @@ impl<S: Scalar> Multibody<S> {
             acceleration: vec![Twist::ZERO; n],
             force: vec![Wrench::ZERO; n],
             bias: vec![Wrench::ZERO; n],
-            articulated: vec![Matrix::zeros(); n],
+            operators: vec![Matrix::zeros(); n],
             projected: vec![Wrench::ZERO; n],
             pivot: vec![S::ZERO; n],
             residual: vec![S::ZERO; n],
@@ -453,16 +455,16 @@ impl<S: Scalar> Multibody<S> {
             // last pass overwrites it.
             ws.acceleration[i] = bracket(&v, &joint_velocity);
             ws.bias[i] = bias;
-            ws.articulated[i] = body.inertia.to_matrix();
+            ws.operators[i] = body.inertia.to_matrix();
         }
         for (i, body) in self.bodies.iter().enumerate().rev() {
-            let projected = Wrench::new(ws.articulated[i] * body.axis.into_inner());
+            let projected = ws.articulated(i) * body.axis;
             let pivot = power(body.axis, projected);
             let residual = tau[i] - power(body.axis, ws.bias[i]);
             (ws.projected[i], ws.pivot[i], ws.residual[i]) = (projected, pivot, residual);
             if let Some(p) = body.parent {
                 let (inertia, bias) = ws.transmitted(i);
-                ws.articulated[p] += inertia;
+                ws.operators[p] += inertia;
                 ws.bias[p] += bias;
             }
         }
@@ -488,7 +490,7 @@ impl<S: Scalar> Multibody<S> {
             let diagonal = ws.composite[i].to_matrix();
             let scale = (0..6).fold(S::ZERO, |sum, k| sum + axis[k].squared() * diagonal[k][k]);
 
-            let parent = body.parent.map_or(base_compliance, |p| ws.articulated[p]);
+            let parent = body.parent.map_or(base_compliance, |p| ws.operators[p]);
             let x = ws.placements[i].twist_to_child_matrix();
             let p = x * parent * x.transpose();
             let u = ws.projected[i].get().map(|entry| entry / d);
@@ -498,7 +500,7 @@ impl<S: Scalar> Multibody<S> {
             }
             // A link inherits its parent's compliance through I − A uᵀ and adds its own.
             let projection = Matrix::identity() - axis.outer(&u);
-            ws.articulated[i] =
+            ws.operators[i] =
                 projection * p * projection.transpose() + axis.outer(&axis) * (S::ONE / d);
         }
         true
@@ -561,9 +563,7 @@ impl<S: Scalar> Multibody<S> {
         mut total: SpatialInertia<S>,
     ) -> SpatialInertia<S> {
         for (i, body) in self.bodies.iter().enumerate() {
-            let placement = self.place(i, q[i]);
-            let base_from_link =
-                Placement::base_from_link(body.parent.map(|p| &ws.base_from_link[p]), &placement);
+            let base_from_link = self.base_from_link(i, q[i], &ws.base_from_link);
             ws.base_from_link[i] = base_from_link;
             ws.composite[i] = base_from_link.inertia_to_parent(&body.inertia);
         }
@@ -583,7 +583,7 @@ impl<S: Scalar> Multibody<S> {
     fn joint_momentum(
         &self,
         ws: &Workspace<S>,
-        com_from_base: &Placement<S, CenterOfMass, Base>,
+        com_from_base: &Placement<CenterOfMass, Base, S>,
         qd: &[S],
         matrix: &mut [Wrench<CenterOfMass, S>],
     ) -> Wrench<CenterOfMass, S> {
@@ -670,9 +670,7 @@ impl<S: Scalar> Multibody<S> {
         let mut energy = potential(Vec3::zeros(), base.mass(), base.first_moment());
         let mut base_from_link = vec![Placement::IDENTITY; self.len()];
         for (i, body) in self.bodies.iter().enumerate() {
-            let placement = self.place(i, q[i]);
-            let pose =
-                Placement::base_from_link(body.parent.map(|p| &base_from_link[p]), &placement);
+            let pose = self.base_from_link(i, q[i], &base_from_link);
             base_from_link[i] = pose;
             energy += potential(
                 pose.translation,
@@ -691,8 +689,23 @@ impl<S: Scalar> Multibody<S> {
     }
 
     #[inline]
-    fn place(&self, i: usize, q: S) -> Placement<S> {
+    fn place(&self, i: usize, q: S) -> Placement<Link, Link, S> {
         Placement::from(self.parent_from_link(i, q))
+    }
+
+    /// `T_{B,i} = T_{B,λ} T_{λ,i}`. A root joint already has the base as its parent.
+    #[inline]
+    fn base_from_link(
+        &self,
+        i: usize,
+        q: S,
+        poses: &[Placement<Base, Link, S>],
+    ) -> Placement<Base, Link, S> {
+        let relative = self.parent_from_link(i, q);
+        match self.bodies[i].parent {
+            Some(p) => poses[p] * Placement::from(relative),
+            None => Placement::from(relative),
+        }
     }
 
     fn roots(&self) -> impl Iterator<Item = usize> {
@@ -713,29 +726,57 @@ impl<S: Scalar> Multibody<S> {
 }
 
 impl<S: Scalar> Workspace<S> {
+    /// The articulated inertia `Iᴬ_i` during the inward pass of ABA.
+    #[inline]
+    fn articulated(&self, i: usize) -> ArticulatedInertia<S> {
+        ArticulatedInertia { matrix: self.operators[i] }
+    }
+
     /// `Iᵃ = Iᴬ − U Uᵀ/D` and `pᵃ = pᴬ + Iᵃ c + U u/D`, both moved to the parent.
     fn transmitted(&self, i: usize) -> (Matrix<S, 6, 6>, Wrench<Link, S>) {
-        let projected = self.projected[i];
-        let condensed =
-            self.articulated[i] - projected_inertia(projected.into_inner(), self.pivot[i]);
+        let (projected, pivot) = (self.projected[i], self.pivot[i]);
+        let condensed = self.articulated(i).condensed(projected, pivot);
         let bias = self.bias[i]
-            + Wrench::new(condensed * self.acceleration[i].into_inner())
-            + projected * (self.residual[i] / self.pivot[i]);
-        let x = self.placements[i].twist_to_child_matrix();
-        (x.transpose() * condensed * x, self.placements[i].wrench_to_parent(&bias))
+            + condensed * self.acceleration[i]
+            + projected * (self.residual[i] / pivot);
+        let placement = &self.placements[i];
+        (placement.operator_to_parent(condensed.matrix), placement.wrench_to_parent(&bias))
     }
 }
 
-/// `U Uᵀ/D` without squaring the inertia scale or rounding `D/D` away from one.
-fn projected_inertia<S: Scalar>(mut u: Vector<S, 6>, mut d: S) -> Matrix<S, 6, 6> {
-    if d < S::MIN_POSITIVE {
-        // A subnormal pivot can overflow U/D. Both rescalings are exact powers of two.
-        u *= S::ONE / S::MIN_POSITIVE.sqrt();
-        d /= S::MIN_POSITIVE;
+/// A subtree's inertia at its root link after eliminating the descendant joints.
+#[must_use]
+#[derive(Clone, Copy)]
+struct ArticulatedInertia<S: Scalar> {
+    matrix: Matrix<S, 6, 6>,
+}
+
+impl<S: Scalar> ArticulatedInertia<S> {
+    /// `Iᵃ = Iᴬ − U Uᵀ/D` without squaring the inertia scale or rounding `D/D` away from one.
+    fn condensed(self, projected: Wrench<Link, S>, mut d: S) -> Self {
+        let mut u = projected.into_inner();
+        if d < S::MIN_POSITIVE {
+            // A subnormal pivot can overflow U/D. Both rescalings are exact powers of two.
+            u *= S::ONE / S::MIN_POSITIVE.sqrt();
+            d /= S::MIN_POSITIVE;
+        }
+        let ratio = u.map(|entry| entry / d);
+        // Divide the larger entry to keep symmetry and avoid underflow in the smaller ratio.
+        let update = Matrix::from_fn(|i, j| {
+            if u[i].abs() >= u[j].abs() { ratio[i] * u[j] } else { ratio[j] * u[i] }
+        });
+        Self { matrix: self.matrix - update }
     }
-    let ratio = u.map(|entry| entry / d);
-    // Divide the larger entry to keep symmetry and avoid underflow in the smaller ratio.
-    Matrix::from_fn(|i, j| if u[i].abs() >= u[j].abs() { ratio[i] * u[j] } else { ratio[j] * u[i] })
+}
+
+/// `F = Iᴬ a` is the inertial part of the subtree wrench.
+impl<S: Scalar> Mul<Twist<Link, S>> for ArticulatedInertia<S> {
+    type Output = Wrench<Link, S>;
+
+    #[inline]
+    fn mul(self, a: Twist<Link, S>) -> Self::Output {
+        Wrench::new(self.matrix * a.into_inner())
+    }
 }
 
 /// `m (g·p)` avoids forming moments perpendicular to gravity.
@@ -775,36 +816,35 @@ pub fn bracket_dual<F: Frame, S: Scalar>(v: &Twist<F, S>, f: &Wrench<F, S>) -> W
 
 /// A rigid placement `T_{p,c} = (R, p)` of a child frame in its parent, with the rotation as a
 /// matrix so the spatial transforms below cost a few matrix–vector products.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Placement<S: Scalar, Dst: Frame = Link, Src: Frame = Link> {
+struct Placement<Dst: Frame, Src: Frame, S: Scalar> {
     rotation: Mat3<S>,
     translation: Vec3<S>,
     frames: PhantomData<fn(Src) -> Dst>,
 }
 
-impl<S: Scalar> From<Se3<S>> for Placement<S> {
+impl<Dst: Frame, Src: Frame, S: Scalar> From<Se3<S>> for Placement<Dst, Src, S> {
     #[inline]
     fn from(pose: Se3<S>) -> Self {
         Self::new(pose.rotation().to_matrix(), pose.translation())
     }
 }
 
-impl<S: Scalar> Placement<S, Base, Link> {
-    /// Each root link has the common base as its parent.
+/// `(R₂, t₂) (R₁, t₁) = (R₂ R₁, R₂ t₁ + t₂)`.
+impl<A: Frame, B: Frame, C: Frame, S: Scalar> Mul<Placement<B, A, S>> for Placement<C, B, S> {
+    type Output = Placement<C, A, S>;
+
     #[inline]
-    fn base_from_link(base_from_parent: Option<&Self>, parent_from_link: &Placement<S>) -> Self {
-        let r = parent_from_link.rotation;
-        let t = parent_from_link.translation;
-        match base_from_parent {
-            Some(parent) => {
-                Self::new(parent.rotation * r, parent.rotation * t + parent.translation)
-            }
-            None => Self::new(r, t),
-        }
+    fn mul(self, rhs: Placement<B, A, S>) -> Self::Output {
+        Placement::new(
+            self.rotation * rhs.rotation,
+            self.rotation * rhs.translation + self.translation,
+        )
     }
 }
 
-impl<S: Scalar, Dst: Frame, Src: Frame> Placement<S, Dst, Src> {
+impl<Dst: Frame, Src: Frame, S: Scalar> Placement<Dst, Src, S> {
     const IDENTITY: Self = Self {
         rotation: Matrix([
             [S::ONE, S::ZERO, S::ZERO],
@@ -850,6 +890,13 @@ impl<S: Scalar, Dst: Frame, Src: Frame> Placement<S, Dst, Src> {
         inertia.transported_by(&self.rotation, &self.translation)
     }
 
+    /// `Xᵀ B X` for a linear map from child twists to child wrenches.
+    #[inline]
+    fn operator_to_parent(&self, operator: Matrix<S, 6, 6>) -> Matrix<S, 6, 6> {
+        let x = self.twist_to_child_matrix();
+        x.transpose() * operator * x
+    }
+
     /// `X = Ad_{T_{c,p}} = [[Rᵀ, −Rᵀ[p]×], [0, Rᵀ]]` as a matrix, for articulated inertias.
     #[inline]
     fn twist_to_child_matrix(&self) -> Matrix<S, 6, 6> {
@@ -859,5 +906,38 @@ impl<S: Scalar, Dst: Frame, Src: Frame> Placement<S, Dst, Src> {
         x.set_block(0, 3, &-(rt * self.translation.skew()));
         x.set_block(3, 3, &rt);
         x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::So3;
+
+    #[test]
+    fn placement_product_matches_motor_composition() {
+        // Signed axis permutations and dyadic offsets keep both products exact.
+        let outer = Se3::new(So3::from_quaternion([0.5; 4]), Vector([2.0, 3.0, -1.0]));
+        let inner = Se3::new(So3::from_quaternion([0.0, 0.0, 1.0, 0.0]), Vector([1.0, -0.5, 4.0]));
+        let world_from_base = Placement::<World, Base, _>::from(outer);
+        let base_from_link = Placement::<Base, Link, _>::from(inner);
+        let world_from_link: Placement<World, Link, f64> = world_from_base * base_from_link;
+        assert_eq!(world_from_link, Placement::from(outer * inner));
+    }
+
+    #[test]
+    fn eliminating_an_offset_slider_removes_its_axial_force_and_moment() {
+        // At y, a spin about z moves the mass along the free x axis.
+        // The uncancelled transverse response is exact although m² would overflow.
+        let mass = 2.0_f32.powi(100);
+        let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+        let inertia = ArticulatedInertia { matrix: SpatialInertia::point(mass, y).to_matrix() };
+        let axis = Twist::from_velocity(x, Vec3::zeros());
+        let projected = inertia * axis;
+        let condensed = inertia.condensed(projected, power(axis, projected));
+        assert_eq!(condensed * axis, Wrench::ZERO);
+        assert_eq!(condensed * Twist::from_velocity(Vec3::zeros(), z), Wrench::ZERO);
+        let transverse = condensed * Twist::from_velocity(y, Vec3::zeros());
+        assert_eq!(transverse, Wrench::from_load(y * mass, Vec3::zeros()));
     }
 }
