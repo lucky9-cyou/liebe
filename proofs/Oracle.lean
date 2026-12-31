@@ -8,7 +8,7 @@ Every output below is computed by evaluating, at `Rat`, the very definitions the
 `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`, `Exp.wCoeffs`/`Exp.kpow`,
 `Exp.expSeries`, `Jacobian.jlApply`, `Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact; inputs are
 deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
-representable in `f64`. `crates/liebe-core/tests/oracle.rs` replays every case.
+representable in `f64`. Both precisions replay the fixtures in the core and spline tests.
 
 Output: `fixtures/<category>.json`. Each number is `["p/q", "d.ddd…e±x"]`: the exact rational
 and its value rounded half-up to 40 significant digits, which `str::parse::<f64>` rounds

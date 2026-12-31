@@ -2,9 +2,13 @@
 //! plus incidence, outermorphism, Study and exp/log properties.
 
 mod common;
+#[path = "pga/products.rs"]
+mod products;
 
 use std::f64::consts::FRAC_PI_2;
+use std::ops::{Add, Mul};
 
+use common::oracle::{Case, blades_from_lean, blades_to_lean, load};
 use common::{Distance, any_vector, assert_close, unit_axis};
 use liebe_core::series::sin_minus_cos_over_cube;
 use liebe_core::{Bivector, Line, Motor, Plane, Point, Reflect, Scalar, So3, Vec3, Vector};
@@ -14,21 +18,21 @@ use proptest::prelude::*;
 
 /// A multivector indexed by blade bitmask (`bit i` = `e_i`), canonical ascending order.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Mv([f64; 16]);
+struct Mv<S = f64>([S; 16]);
 
 /// Reordering sign of `e_A e_B`: one swap per pair (`i ∈ A`, `j ∈ B`, `i > j`).
-fn reorder_sign(a: usize, b: usize) -> f64 {
+fn reorder_sign<S: Scalar>(a: usize, b: usize) -> S {
     let swaps: u32 = (0..4).filter(|j| b >> j & 1 == 1).map(|j| (a >> (j + 1)).count_ones()).sum();
-    if swaps % 2 == 0 { 1.0 } else { -1.0 }
+    if swaps % 2 == 0 { S::ONE } else { -S::ONE }
 }
 
 const fn grade(blade: usize) -> u32 {
     blade.count_ones()
 }
 
-impl Mv {
+impl<S: Scalar> Mv<S> {
     const fn zero() -> Self {
-        Self([0.0; 16])
+        Self([S::ZERO; 16])
     }
 
     fn product(self, rhs: Self, keep: impl Fn(usize, usize) -> bool) -> Self {
@@ -37,7 +41,7 @@ impl Mv {
             for b in 0..16 {
                 // e0² = 0 kills any shared e0; e1..e3 square to +1.
                 if keep(a, b) && a & b & 1 == 0 {
-                    out.0[a ^ b] += reorder_sign(a, b) * self.0[a] * rhs.0[b];
+                    out.0[a ^ b] += reorder_sign::<S>(a, b) * self.0[a] * rhs.0[b];
                 }
             }
         }
@@ -52,23 +56,23 @@ impl Mv {
         self.product(rhs, |a, b| a & b == 0)
     }
 
-    fn map_grades(self, sign: impl Fn(u32) -> f64) -> Self {
+    fn map_grades(self, sign: impl Fn(u32) -> S) -> Self {
         Self(core::array::from_fn(|blade| sign(grade(blade)) * self.0[blade]))
     }
 
     fn reverse(self) -> Self {
-        self.map_grades(|k| if (k * k.saturating_sub(1) / 2) % 2 == 0 { 1.0 } else { -1.0 })
+        self.map_grades(|k| if (k * k.saturating_sub(1) / 2) % 2 == 0 { S::ONE } else { -S::ONE })
     }
 
     fn involute(self) -> Self {
-        self.map_grades(|k| if k % 2 == 0 { 1.0 } else { -1.0 })
+        self.map_grades(|k| if k % 2 == 0 { S::ONE } else { -S::ONE })
     }
 
     /// Right complement: `e_A ↦ σ e_{Aᶜ}` with `e_A ∧ σ e_{Aᶜ} = e0123`.
     fn complement(self) -> Self {
         let mut out = Self::zero();
         for a in 0..16 {
-            out.0[15 ^ a] += reorder_sign(a, 15 ^ a) * self.0[a];
+            out.0[15 ^ a] += reorder_sign::<S>(a, 15 ^ a) * self.0[a];
         }
         out
     }
@@ -82,24 +86,32 @@ impl Mv {
         self.inverse_complement().outer(rhs.inverse_complement()).complement()
     }
 
-    fn scale(self, k: f64) -> Self {
-        Self(self.0.map(|x| k * x))
-    }
-
-    fn plus(self, rhs: Self) -> Self {
-        Self(core::array::from_fn(|i| self.0[i] + rhs.0[i]))
-    }
-
-    const fn scalar(k: f64) -> Self {
+    const fn scalar(k: S) -> Self {
         let mut out = Self::zero();
         out.0[0] = k;
         out
     }
 
-    const fn pseudoscalar(k: f64) -> Self {
+    const fn pseudoscalar(k: S) -> Self {
         let mut out = Self::zero();
         out.0[15] = k;
         out
+    }
+}
+
+impl<S: Scalar> Add for Mv<S> {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self(core::array::from_fn(|i| self.0[i] + rhs.0[i]))
+    }
+}
+
+impl<S: Scalar> Mul<S> for Mv<S> {
+    type Output = Self;
+
+    fn mul(self, k: S) -> Self {
+        Self(self.0.map(|x| k * x))
     }
 }
 
@@ -119,26 +131,26 @@ const ROTOR_BASIS: [(usize, f64); 4] =
     [(0b0000, 1.0), (0b1100, 1.0), (0b1010, -1.0), (0b0110, 1.0)];
 const DUAL_BASIS: [(usize, f64); 4] = [(0b1111, 1.0), (0b0011, 1.0), (0b0101, 1.0), (0b1001, 1.0)];
 
-fn embed(out: &mut Mv, values: &[f64], basis: &[(usize, f64)]) {
+fn embed<S: Scalar>(out: &mut Mv<S>, values: &[S], basis: &[(usize, f64)]) {
     for (&x, &(blade, sign)) in values.iter().zip(basis) {
-        out.0[blade] += sign * x;
+        out.0[blade] += S::lit(sign) * x;
     }
 }
 
-trait Embed {
-    fn mv(&self) -> Mv;
+trait Embed<S: Scalar> {
+    fn mv(&self) -> Mv<S>;
 }
 
-impl Embed for Plane<f64> {
-    fn mv(&self) -> Mv {
+impl<S: Scalar> Embed<S> for Plane<S> {
+    fn mv(&self) -> Mv<S> {
         let mut out = Mv::zero();
         embed(&mut out, &self.to_array(), &PLANE_BASIS);
         out
     }
 }
 
-impl Embed for Bivector<f64> {
-    fn mv(&self) -> Mv {
+impl<S: Scalar> Embed<S> for Bivector<S> {
+    fn mv(&self) -> Mv<S> {
         let mut out = Mv::zero();
         embed(&mut out, &self.euclidean().0, &EUCLIDEAN_BASIS);
         embed(&mut out, &self.ideal().0, &IDEAL_BASIS);
@@ -146,22 +158,22 @@ impl Embed for Bivector<f64> {
     }
 }
 
-impl Embed for Line<f64> {
-    fn mv(&self) -> Mv {
+impl<S: Scalar> Embed<S> for Line<S> {
+    fn mv(&self) -> Mv<S> {
         self.bivector().mv()
     }
 }
 
-impl Embed for Point<f64> {
-    fn mv(&self) -> Mv {
+impl<S: Scalar> Embed<S> for Point<S> {
+    fn mv(&self) -> Mv<S> {
         let mut out = Mv::zero();
         embed(&mut out, &self.to_array(), &POINT_BASIS);
         out
     }
 }
 
-impl Embed for Motor<f64> {
-    fn mv(&self) -> Mv {
+impl<S: Scalar> Embed<S> for Motor<S> {
+    fn mv(&self) -> Mv<S> {
         let mut out = Mv::zero();
         let coefficients = self.to_array();
         embed(&mut out, &coefficients[..4], &ROTOR_BASIS);
@@ -178,7 +190,7 @@ fn sandwich(motor: &Motor<f64>, x: Mv) -> Mv {
 /// The reference reflection `P X̂ P⁻¹`.
 fn reflection(plane: &Plane<f64>, x: Mv) -> Mv {
     let p = plane.mv();
-    let inv = p.scale(1.0 / p.gp(p).0[0]);
+    let inv = p * (1.0 / p.gp(p).0[0]);
     p.gp(x.involute()).gp(inv)
 }
 
@@ -454,7 +466,7 @@ proptest! {
     #[test]
     fn motor_times_reverse_is_n_squared_plus_two_beta_e0123(m in any_even()) {
         let [defect, beta] = m.study_residuals();
-        let expected = Mv::scalar(defect + 1.0).plus(Mv::pseudoscalar(2.0 * beta));
+        let expected = Mv::scalar(defect + 1.0) + Mv::pseudoscalar(2.0 * beta);
         assert_close!(m.mv().gp(m.reverse().mv()), expected, 1e-12);
     }
 
@@ -619,23 +631,56 @@ fn se3_exp(v: Vec3<f64>, omega: Vec3<f64>) -> (impl Fn(Vec3<f64>) -> Vec3<f64>, 
 
 // ---- The reference algebra against the Lean oracle ------------------------------------------
 
-/// Every expanded formula above is checked against the 16-component reference algebra, so the
-/// reference itself is replayed against the Lean-proven product table (`pga_products`, from
-/// `lake exe oracle`). Inputs are small dyadics, so every product must be bit-exact.
+type Products<S> = [(&'static str, Mv<S>); 6];
+
+/// The Lean fixtures use multiples of 1/4 up to 3. Each product sums at most 16
+/// multiples of 1/16 bounded by 9, so even single precision is exact.
+fn product_cases() -> Vec<Case> {
+    let fixture = load("pga_products");
+    assert_eq!(fixture.category, "pga_products");
+    assert_eq!(fixture.cases.len(), 24);
+    fixture.cases
+}
+
+fn reference_products<S: Scalar>(a: Mv<S>, b: Mv<S>) -> Products<S> {
+    [
+        ("gp", a.gp(b)),
+        ("wedge", a.outer(b)),
+        ("join", a.regressive(b)),
+        ("reverse", a.reverse()),
+        ("involute", a.involute()),
+        ("rcomp", a.complement()),
+    ]
+}
+
+fn replay_products(products: impl Fn(Mv, Mv) -> Products<f64>) {
+    for c in product_cases() {
+        let a = Mv(blades_from_lean(c.input("a")));
+        let b = Mv(blades_from_lean(c.input("b")));
+        for (key, product) in products(a, b) {
+            c.check(key, blades_to_lean(product.0), 0.0);
+        }
+    }
+}
+
+fn replay_products_f32(products: impl Fn(Mv<f32>, Mv<f32>) -> Products<f32>) {
+    for c in product_cases() {
+        let a = Mv(blades_from_lean(c.input_f32("a")));
+        let b = Mv(blades_from_lean(c.input_f32("b")));
+        for (key, product) in products(a, b) {
+            c.check_f32(key, blades_to_lean(product.0), 0.0);
+        }
+    }
+}
+
 #[test]
 fn reference_algebra_matches_the_lean_oracle() {
-    use common::oracle::{blades_from_lean, blades_to_lean, load};
+    replay_products(reference_products);
+}
 
-    let lean = |m: Mv| blades_to_lean(m.0);
-    for c in &load("pga_products").cases {
-        let (a, b) = (Mv(blades_from_lean(c.input("a"))), Mv(blades_from_lean(c.input("b"))));
-        c.check("gp", lean(a.gp(b)), 0.0);
-        c.check("wedge", lean(a.outer(b)), 0.0);
-        c.check("join", lean(a.regressive(b)), 0.0);
-        c.check("reverse", lean(a.reverse()), 0.0);
-        c.check("involute", lean(a.involute()), 0.0);
-        c.check("rcomp", lean(a.complement()), 0.0);
-    }
+#[test]
+fn reference_algebra_matches_the_lean_oracle_in_f32() {
+    replay_products_f32(reference_products);
 }
 
 #[test]

@@ -74,9 +74,15 @@ definitions the theorems above are stated about (`MV.gp`, `MV.wedge`, `MV.join`,
 `Jacobian.jlApply`), and writes the results to `fixtures/*.json`.
 
 ```bash
-cd proofs && lake exe oracle      # regenerates fixtures/; output is deterministic
-cargo test --workspace            # replays them in f64 (tests/oracle.rs, tests/pga.rs, tests/cga_oracle.rs, spline basis) and f32 (tests/oracle_f32.rs)
+(cd proofs && lake exe oracle)
+cargo test --workspace --all-features
 ```
+
+Both precisions replay all 21 categories, including the feature-gated CGA tests.
+The general PGA products are checked twice, against a bitmask implementation and
+against the typed Rust operators on the even and odd parts. The spline tests
+differentiate the basis at two knot spacings. These are numerical checks at
+sampled inputs. They do not prove the Rust implementation correct for all inputs.
 
 - Inputs come from a fixed-seed LCG and are small dyadics (`k/4`), so they are exact in
   `f64`. Where a theorem needs a rational square root (unit quaternions, normalization,
@@ -114,6 +120,6 @@ cargo test --workspace            # replays them in f64 (tests/oracle.rs, tests/
 - `motor_exp` reaches rotation angles just below `π`, and `half_turn` covers `w = 0`: the
   canonical axis sign of `log`, with `π` from Machin's formula (rounded to `2⁻¹⁶⁰`) and the
   twist checked against the proven exponential series up to `±` the motor.
-- `tests/oracle_f32.rs` replays the fixtures in `f32` (each exact value rounded once to
+- `tests/oracle_f32.rs` replays the core fixtures in `f32` (each decimal rounded directly to
   `f32`), so the `f32` switches and the 12-term unit-disc sums are covered too. Cutting those
   sums to 6 terms fails it while the `f64` replay stays green.

@@ -15,6 +15,7 @@
 
 // Spelled out so the module also compiles inside `no_std` crates' unit tests.
 use std::borrow::ToOwned;
+use std::ops::Mul;
 use std::path::Path;
 use std::string::String;
 use std::vec::Vec;
@@ -206,7 +207,7 @@ pub fn assert_ulps_f32(actual: &[f32], exact: &[f32], ulps: f64, what: &str) {
 
 /// `Pga.MV` field order as `(bitmask, sign)` blades, `bit i = eᵢ` in ascending order:
 /// e.g. `e31 = −e1e3` and `e032 = −e0e2e3`.
-pub const LEAN_MV_BLADES: [(usize, f64); 16] = [
+pub const LEAN_MV_BLADES: [(usize, f32); 16] = [
     (0b0000, 1.0),  // s
     (0b0001, 1.0),  // e0
     (0b0010, 1.0),  // e1
@@ -226,17 +227,17 @@ pub const LEAN_MV_BLADES: [(usize, f64); 16] = [
 ];
 
 /// A `Pga.MV`-ordered multivector as blade coefficients indexed by bitmask.
-pub fn blades_from_lean(lean: [f64; 16]) -> [f64; 16] {
-    let mut blades = [0.0; 16];
+pub fn blades_from_lean<S: Copy + From<f32> + Mul<Output = S>>(lean: [S; 16]) -> [S; 16] {
+    let mut blades = [S::from(0.0); 16];
     for (&x, &(blade, sign)) in lean.iter().zip(&LEAN_MV_BLADES) {
-        blades[blade] = sign * x;
+        blades[blade] = S::from(sign) * x;
     }
     blades
 }
 
 /// Blade coefficients back in `Pga.MV` field order.
-pub fn blades_to_lean(blades: [f64; 16]) -> [f64; 16] {
-    LEAN_MV_BLADES.map(|(blade, sign)| sign * blades[blade])
+pub fn blades_to_lean<S: Copy + From<f32> + Mul<Output = S>>(blades: [S; 16]) -> [S; 16] {
+    LEAN_MV_BLADES.map(|(blade, sign)| S::from(sign) * blades[blade])
 }
 
 /// `max(m, x)` that keeps NaN, so a NaN replay error fails instead of being skipped. Local

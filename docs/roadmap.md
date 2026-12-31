@@ -30,6 +30,7 @@
 | 批处理与回归测试 | `Vec3Batch::transform_each` 由编译器选择向量宽度。SE(3) 指数雅可比测试直接覆盖半圈附近的样本，不再因筛掉这类输入而耗尽拒绝次数 |
 | `Multibody::mass_matrix_into` | 复用质量阵缓冲区时清零不同分支之间的耦合项。 |
 | `global::symmetric_eigen` | 直接累计非对角元素的平方，分辨近重根。 |
+| [Lean oracle](../proofs/README.md) | `f32` 和 `f64` 均回放 21 类参考数据，PGA 全多向量乘积同时用独立实现和库中算子核对。 |
 
 ## 尚待解决
 

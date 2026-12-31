@@ -49,7 +49,9 @@ fn rotation(q: [f32; 4]) -> So3<f32> {
 }
 
 fn for_each_case(category: &str, check: impl Fn(&Case)) {
-    for case in &load(category).cases {
+    let fixture = load(category);
+    assert_eq!(fixture.category, category);
+    for case in &fixture.cases {
         check(case);
     }
 }
@@ -71,11 +73,15 @@ fn incidence_matches_the_oracle_in_f32() {
             (Point::from_array(c.input_f32("point_x")), Point::from_array(c.input_f32("point_y")));
         c.check_f32("p_meet_q", (p ^ q).to_array(), EXACT);
         c.check_f32("p_meet_l", (p ^ l).to_array(), EXACT);
+        c.check_f32("l_meet_p", (l ^ p).to_array(), EXACT);
         c.check_f32("p_meet_x", [p ^ x], EXACT);
+        c.check_f32("x_meet_p", [x ^ p], EXACT);
         c.check_f32("l_meet_k", [l ^ k], EXACT);
         c.check_f32("x_join_y", (x & y).to_array(), EXACT);
         c.check_f32("x_join_l", (x & l).to_array(), EXACT);
+        c.check_f32("l_join_x", (l & x).to_array(), EXACT);
         c.check_f32("dual_p", (!p).to_array(), EXACT);
+        c.check_f32("dual_x", (!x).to_array(), EXACT);
         c.check_f32("dual_l", (!l).to_array(), EXACT);
     });
 }
@@ -85,18 +91,27 @@ fn motors_and_sandwiches_match_the_oracle_in_f32() {
     for_each_case("pga_motor", |c| {
         let (m, n) = (Motor::from_array(c.input_f32("m")), Motor::from_array(c.input_f32("n")));
         c.check_f32("m_times_n", (m * n).to_array(), EXACT);
+        c.check_f32("reverse_m", m.reverse().to_array(), EXACT);
         c.check_f32("study_m", m.study_residuals(), EXACT);
         c.check_f32("inverse_m", m.inverse().to_array(), DIVIDED);
+        let (p, q) =
+            (Plane::from_array(c.input_f32("plane_p")), Plane::from_array(c.input_f32("plane_q")));
+        c.check_f32("p_times_q", (p * q).to_array(), EXACT);
         c.check_f32(
             "normalized_raw",
             Motor::from_array(c.input_f32("raw")).normalized().to_array(),
             DIVIDED,
         );
-        let rigid = Motor::new(
-            So3::from_quaternion(c.input_f32("quaternion")),
-            vec3(c.input_f32("translation")),
-        );
+        let t = vec3(c.input_f32("translation"));
+        let rigid = Motor::new(rotation(c.input_f32("quaternion")), t);
         c.check_f32("rigid", rigid.to_array(), DIVIDED);
+        let exact = Motor::from_array(c.output_f32("rigid"));
+        assert_ulps_f32(
+            &exact.translation().0,
+            &t.0,
+            DIVIDED,
+            &format!("{} translation (f32)", c.name),
+        );
     });
     for_each_case("pga_sandwich", |c| {
         let m = Motor::from_array(c.input_f32("m"));
@@ -117,6 +132,8 @@ fn reflections_match_the_oracle_in_f32() {
         let mirror = Plane::from_array(c.input_f32("mirror"));
         let (x, y) =
             (Point::from_array(c.input_f32("point_x")), Point::from_array(c.input_f32("point_y")));
+        let plane = Plane::from_array(c.input_f32("plane"));
+        c.check_f32("plane", mirror.reflect(plane).to_array(), DIVIDED);
         c.check_f32("point_x", mirror.reflect(x).to_array(), DIVIDED);
         c.check_f32("line", mirror.reflect(line(c.input_f32("line"))).to_array(), DIVIDED);
         c.check_f32("reflected_join", mirror.reflect(x & y).to_array(), DIVIDED);
@@ -134,8 +151,11 @@ fn reflections_match_the_oracle_in_f32() {
 fn groups_match_the_oracle_in_f32() {
     for_each_case("so3", |c| {
         let (a, b) = (rotation(c.input_f32("a")), rotation(c.input_f32("b")));
+        let ab = a * b;
+        c.check_f32("a_unit", a.quaternion(), NORMALIZED);
         c.check_f32::<9>("a_matrix", flatten(&a.to_matrix()), NORMALIZED);
-        c.check_f32("a_times_b", (a * b).quaternion(), NORMALIZED);
+        c.check_f32("a_times_b", ab.quaternion(), NORMALIZED);
+        c.check_f32::<9>("a_times_b_matrix", flatten(&ab.to_matrix()), NORMALIZED);
         c.check_f32("a_times_vector", (a * vec3(c.input_f32("vector"))).0, NORMALIZED);
     });
     for_each_case("sim3", |c| {
@@ -147,9 +167,20 @@ fn groups_match_the_oracle_in_f32() {
             )
         };
         let (a, b) = (g("a"), g("b"));
-        c.check_f32("ab_translation", (a * b).translation().0, NORMALIZED);
+        let ab = a * b;
+        c.check_f32::<9>("ab_rotation", flatten(&ab.rotation().to_matrix()), NORMALIZED);
+        c.check_f32("ab_translation", ab.translation().0, NORMALIZED);
+        c.check_f32("ab_scale", [ab.scale()], EXACT);
         c.check_f32("a_point", (a * vec3(c.input_f32("point"))).0, NORMALIZED);
-        c.check_f32("a_inverse_translation", a.inverse().translation().0, NORMALIZED);
+        let inverse = a.inverse();
+        c.check_f32::<9>(
+            "a_inverse_rotation",
+            flatten(&inverse.rotation().to_matrix()),
+            NORMALIZED,
+        );
+        c.check_f32("a_inverse_translation", inverse.translation().0, NORMALIZED);
+        // The scales are small dyadics, so only the reciprocal rounds.
+        c.check_f32("a_inverse_scale", [inverse.scale()], 1.0);
     });
     for_each_case("adjoint", |c| {
         let (q, t) = (rotation(c.input_f32("quaternion")), vec3(c.input_f32("translation")));
@@ -207,17 +238,25 @@ fn extended_poses_match_the_oracle_f32() {
 #[test]
 fn exponentials_and_half_turns_match_the_oracle_in_f32() {
     for_each_case("motor_exp", |c| {
-        let xi = c.input_f32::<6>("twist");
-        c.check_f32("motor", Motor::exp(Bivector::from_twist(Vector(xi))).to_array(), DIVIDED);
+        let xi = Vector(c.input_f32("twist"));
+        c.check_f32("motor", Motor::exp(Bivector::from_twist(xi)).to_array(), DIVIDED);
+        c.check_f32("motor", Se3::exp(xi).motor().to_array(), DIVIDED);
         let exact = Motor::from_array(c.output_f32("motor"));
-        assert_ulps_f32(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log (f32)", c.name));
+        assert_ulps_f32(&exact.log().twist().0, &xi.0, DIVIDED, &format!("{} log (f32)", c.name));
+        let se3 = Se3::from_motor(exact).log();
+        assert_ulps_f32(&se3.0, &xi.0, DIVIDED, &format!("{} Se3::log (f32)", c.name));
     });
     for_each_case("half_turn", |c| {
         let q = c.input_f32::<4>("quaternion");
+        let [w, ..] = q;
+        assert_eq!(w, 0.0, "{}: a half turn has w = 0", c.name);
         let rotation = So3::from_quaternion(q);
         c.check_f32("so3_log", rotation.log().0, DIVIDED);
-        let m = Motor::new(rotation, vec3(c.input_f32("translation")));
+        let t = vec3(c.input_f32("translation"));
+        let m = Motor::new(rotation, t);
+        c.check_f32("motor", m.to_array(), DIVIDED);
         c.check_f32("twist", m.log().twist().0, DIVIDED);
+        c.check_f32("twist", Se3::new(rotation, t).log().0, DIVIDED);
     });
 }
 
