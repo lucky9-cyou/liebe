@@ -36,6 +36,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- A non-finite real or imaginary part can no longer appear as a small complex residual during homotopy tracking.
+
 - Python type stubs now accept the same keyword arguments as all 55 native NumPy functions.
 
 - Levenberg–Marquardt no longer reports convergence on its first rejected step when a large constant cost hides an incorrect Jacobian.

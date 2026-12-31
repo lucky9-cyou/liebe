@@ -57,6 +57,11 @@ impl<S: Scalar> Complex<S> {
     #[inline(always)]
     pub fn abs(self) -> S {
         let (a, b) = (self.re.abs(), self.im.abs());
+        // min/max discard a single NaN. Adding the magnitudes propagates it
+        // and also gives infinity when both components are infinite.
+        if !a.is_finite() || !b.is_finite() {
+            return a + b;
+        }
         let (big, small) = (a.max(b), a.min(b));
         if big == S::ZERO { S::ZERO } else { big * (S::ONE + (small / big).squared()).sqrt() }
     }
@@ -157,6 +162,17 @@ pub(crate) fn max_abs<S: Scalar>(z: &[Complex<S>]) -> S {
 #[cfg(test)]
 mod tests {
     use super::Complex;
+
+    #[test]
+    fn a_nonfinite_component_cannot_hide_in_a_path_norm() {
+        for other in [0.0, 1.0, f64::INFINITY] {
+            for z in [Complex::new(f64::NAN, other), Complex::new(other, f64::NAN)] {
+                assert!(z.abs().is_nan());
+                assert!(super::max_abs(&[Complex::ONE, z, Complex::ZERO]).is_nan());
+            }
+        }
+        assert_eq!(Complex::new(f64::INFINITY, f64::INFINITY).abs(), f64::INFINITY);
+    }
 
     #[test]
     fn field_operations() {
