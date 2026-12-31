@@ -21,7 +21,9 @@ use crate::problem::Problem;
 ///
 /// If the model gradient `‖Hδ − b‖∞` exceeds the gradient tolerance, the
 /// step and relative cost tests must also hold for the undamped model.
-/// This check can add a numerical factorization without taking a step.
+/// If that factorization fails, LM retries with a shift at the numerical
+/// rank threshold and checks the model gradient again. These extra
+/// factorizations leave the accepted point unchanged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct LmOptions<S> {
@@ -281,25 +283,10 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 None
             };
 
-            if let Some(reason) = stop {
-                // A stiff constraint inflates D even along a shallow tangent direction.
-                // If the model gradient Hδ − b = −λDδ remains large, check the
-                // undamped model before trusting a tiny step or cost decrease.
-                let shift = max_abs(delta.iter().zip(&damping).map(|(&x, &d)| d * x));
-                if shift <= o.gradient_tolerance {
-                    break reason;
-                }
-                damping.fill(S::ZERO);
-                if self.solver.solve(&h, &damping, &b, &mut delta).is_ok() {
-                    let small = if reason == LmTermination::StepTolerance {
-                        norm(&delta) <= o.step_tolerance
-                    } else {
-                        predicted_decrease(&delta, &b, &damping).abs() <= cost_limit
-                    };
-                    if small {
-                        break reason;
-                    }
-                }
+            if let Some(reason) = stop
+                && self.confirm_stop(reason, cost_limit, &h, &b, &mut damping, &mut delta)
+            {
+                break reason;
             }
             if accepted {
                 problem.linearize(
@@ -317,6 +304,42 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         };
 
         LmSummary { initial_cost, final_cost: cost, iterations, successful_steps, termination }
+    }
+
+    /// A stiff constraint can suppress motion even along its tangent. When
+    /// `Hδ − b = −λDδ` remains large, check the same tolerance without damping.
+    fn confirm_stop(
+        &mut self,
+        reason: LmTermination,
+        cost_limit: S,
+        h: &L::Matrix,
+        b: &[S],
+        damping: &mut [S],
+        delta: &mut [S],
+    ) -> bool {
+        let stationary = |step: &[S], shift: &[S]| {
+            max_abs(step.iter().zip(shift).map(|(&x, &d)| d * x)) <= self.options.gradient_tolerance
+        };
+        if stationary(delta, damping) {
+            return true;
+        }
+        damping.fill(S::ZERO);
+        if self.solver.solve(h, damping, b, delta).is_err() {
+            // A gauge freedom makes H singular even at a minimum. Use twice
+            // the LDLᵀ pivot threshold and verify the model gradient again.
+            let shift = S::TWO * S::lit(b.len() as f64) * S::EPSILON;
+            for (i, d) in damping.iter_mut().enumerate() {
+                *d = shift * h.diagonal(i) + S::MIN_POSITIVE;
+            }
+            if self.solver.solve(h, damping, b, delta).is_err() || !stationary(delta, damping) {
+                return false;
+            }
+        }
+        if reason == LmTermination::StepTolerance {
+            norm(delta) <= self.options.step_tolerance
+        } else {
+            predicted_decrease(delta, b, damping).abs() <= cost_limit
+        }
     }
 }
 

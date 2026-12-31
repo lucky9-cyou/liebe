@@ -108,7 +108,8 @@ pub trait LinearSolver<S: Scalar> {
     /// # Errors
     /// [`NotPositiveDefinite`] if a shifted diagonal is non-finite or the
     /// backend rejects a pivot. LM raises the damping after a failed trial
-    /// solve. Failure in the undamped convergence check rules out that stop.
+    /// solve. A failed undamped convergence check can trigger a retry with
+    /// a diagonal shift at the numerical rank threshold.
     fn solve(
         &mut self,
         h: &Self::Matrix,

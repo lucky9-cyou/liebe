@@ -22,7 +22,8 @@ class LmOptions(NamedTuple):
     precision. Gradient and step tolerances are absolute. Cost tolerance
     measures the relative decrease after an accepted step. If the model
     gradient still exceeds its tolerance, the solver checks the step or
-    cost criterion again with damping removed.
+    cost criterion again with damping removed. If the undamped factorization
+    fails, it retries with a diagonal shift at the numerical rank threshold.
     """
 
     max_iterations: int = 100

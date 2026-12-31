@@ -403,20 +403,20 @@ fn an_unrepresentable_starting_penalty_keeps_the_finite_floor() {
     assert_eq!(starting_penalty(1, 2.0_f64.powi(510), 0.5, 10.0), 10.0);
 }
 
-/// The normal curvature can be large while the curvature along (1,1) stays one.
-struct Difference(Point, f64);
+/// `a(y − z) − b` leaves the common translation of `y` and `z` free.
+struct Difference<S>(VarId<Vector<S, 2>>, S, S);
 
-impl Constraint<f64, 1> for Difference {
+impl<S: Scalar> Constraint<S, 1> for Difference<S> {
     fn keys(&self) -> impl Keys {
         self.0
     }
 
-    fn residual(&self, x: &Values<f64>) -> Vector<f64, 1> {
+    fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
         let [y, z] = x[self.0].0;
-        Vector([self.1 * (y - z)])
+        Vector([self.1 * (y - z) - self.2])
     }
 
-    fn jacobians(&self, _: &Values<f64>, j: &mut Jacobians<'_, f64, 1>) {
+    fn jacobians(&self, _: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
         j.set(self.0, Matrix([[self.1, -self.1]]));
     }
 }
@@ -430,9 +430,9 @@ fn a_stiff_penalty_preserves_progress_along_the_constraint() {
         let yz = problem.add_variable(Vector([offset, -offset]));
         let target = Vector([1.0, 1.0]);
         problem.add_factor(Pin(yz, target).into_factor());
-        problem.add_constraint(Difference(yz, 1.0));
+        problem.add_constraint(Difference(yz, 1.0, 0.0));
         if coupled {
-            problem.add_factor(Difference(yz, 5e6).into_factor());
+            problem.add_factor(Difference(yz, 5e6, 0.0).into_factor());
         } else {
             let x = problem.add_variable(Vector([offset]));
             problem.add_factor(Affine(x, 1e7, 0.0).into_factor());
@@ -454,11 +454,30 @@ fn a_rejected_step_after_progress_cannot_hide_an_unresolved_tangent() {
     let yz = problem.add_variable(Vector([1e-16, -1e-16]));
     let target = Vector([1.0, 1.0]);
     problem.add_factor(Pin(yz, target).into_factor());
-    problem.add_factor(Difference(yz, 2.0_f64.powi(33)).into_factor());
-    problem.add_constraint(Difference(yz, 1.0));
+    problem.add_factor(Difference(yz, 2.0_f64.powi(33), 0.0).into_factor());
+    problem.add_constraint(Difference(yz, 1.0, 0.0));
     let mut solver = AugmentedLagrangian::default();
     solver.inner.options.step_tolerance = 0.0;
     let summary = solver.solve(&mut problem);
     assert_eq!(summary.termination, AlmTermination::InnerFailure, "{summary:?}");
     assert!(summary.inner.successful_steps > 0);
+}
+
+#[test]
+fn nonzero_residuals_can_be_optimal_with_a_free_translation() {
+    fn check<S: Scalar>(a: S) {
+        let mut problem = Problem::new();
+        let yz = problem.add_variable(Vector([S::ZERO, S::ZERO]));
+        for target in [S::ZERO, S::TWO] {
+            problem.add_factor(Difference(yz, a, target).into_factor());
+        }
+        let summary = LevenbergMarquardt::default().solve(&mut problem);
+        assert!(summary.converged(), "{summary:?}");
+        // At a(y − z) = 1, the two unit residuals contribute ½ each.
+        // Allow rounding the difference, both squares and their sum.
+        assert!((summary.final_cost - S::ONE).abs() <= S::lit(4.0) * S::EPSILON);
+    }
+
+    check(8192.0_f32);
+    check(2.0_f64.powi(33));
 }
