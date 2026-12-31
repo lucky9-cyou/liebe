@@ -29,7 +29,7 @@ use liebe_core::Scalar;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Chart<S> {
     Free,
-    Interval { lower: S, width: S },
+    Interval { lower: S, upper: S },
     Above(S),
     Below(S),
     Fixed(S),
@@ -41,7 +41,7 @@ impl<S: Scalar> Chart<S> {
         debug_assert!(lower <= upper, "empty joint range");
         match (lower.is_finite(), upper.is_finite()) {
             (true, true) if lower == upper => Self::Fixed(lower),
-            (true, true) => Self::Interval { lower, width: upper - lower },
+            (true, true) => Self::Interval { lower, upper },
             (true, false) => Self::Above(lower),
             (false, true) => Self::Below(upper),
             (false, false) => Self::Free,
@@ -58,9 +58,12 @@ impl<S: Scalar> Chart<S> {
     pub(crate) fn joint(self, phi: S) -> S {
         match self {
             Self::Free => phi,
-            Self::Interval { lower, width } => {
-                lower + width * (S::ONE - (phase(phi, lower, width) - S::ONE).abs())
-            }
+            // `lower + width·1` can round past `upper`, so the fold is clamped back.
+            Self::Interval { lower, upper } => clamp(
+                lower + (upper - lower) * (S::ONE - (phase(phi, lower, upper) - S::ONE).abs()),
+                lower,
+                upper,
+            ),
             Self::Above(lower) => lower + (phi - lower).abs(),
             Self::Below(upper) => upper - (upper - phi).abs(),
             Self::Fixed(q) => q,
@@ -72,8 +75,8 @@ impl<S: Scalar> Chart<S> {
     pub(crate) fn slope(self, phi: S) -> S {
         match self {
             Self::Free => S::ONE,
-            Self::Interval { lower, width } => {
-                if phase(phi, lower, width) < S::ONE {
+            Self::Interval { lower, upper } => {
+                if phase(phi, lower, upper) < S::ONE {
                     S::ONE
                 } else {
                     -S::ONE
@@ -89,19 +92,32 @@ impl<S: Scalar> Chart<S> {
     pub(crate) fn coordinate(self, q: S) -> S {
         match self {
             Self::Free => q,
-            Self::Interval { lower, width } => q.max(lower).min(lower + width),
-            Self::Above(lower) => q.max(lower),
-            Self::Below(upper) => q.min(upper),
+            Self::Interval { lower, upper } => clamp(q, lower, upper),
+            Self::Above(lower) => clamp(q, lower, S::lit(f64::INFINITY)),
+            Self::Below(upper) => clamp(q, S::lit(f64::NEG_INFINITY), upper),
             Self::Fixed(value) => value,
         }
     }
 }
 
-/// Where `φ` falls in the fold period, `((φ − a)/w) mod 2 ∈ [0, 2)`: below 1 on the way
-/// up from `a` to `a + w`, above 1 on the way back down.
+/// Where `φ` falls in the fold period, `((φ − a)/(b − a)) mod 2 ∈ [0, 2)`: below 1 on the
+/// way up from `a` to `b`, above 1 on the way back down.
 #[inline(always)]
-fn phase<S: Scalar>(phi: S, lower: S, width: S) -> S {
-    S::lit(((phi - lower) / width).to_f64().rem_euclid(2.0))
+fn phase<S: Scalar>(phi: S, lower: S, upper: S) -> S {
+    S::lit(((phi - lower) / (upper - lower)).to_f64().rem_euclid(2.0))
+}
+
+/// `q` moved into `[lower, upper]`. Unlike `max`/`min`, a NaN stays NaN instead of silently
+/// becoming a bound.
+#[inline(always)]
+fn clamp<S: Scalar>(q: S, lower: S, upper: S) -> S {
+    if q < lower {
+        lower
+    } else if q > upper {
+        upper
+    } else {
+        q
+    }
 }
 
 #[cfg(test)]
@@ -110,7 +126,7 @@ mod tests {
 
     const CHARTS: [Chart<f64>; 4] = [
         Chart::Free,
-        Chart::Interval { lower: -1.0, width: 2.5 },
+        Chart::Interval { lower: -1.0, upper: 1.5 },
         Chart::Above(-1.0),
         Chart::Below(2.0),
     ];
@@ -153,6 +169,39 @@ mod tests {
         assert!((chart.joint(1.25) - 0.75).abs() < 1e-15);
         assert!((chart.joint(-0.25) - 0.25).abs() < 1e-15);
         assert_eq!(chart.slope(1.25), -1.0);
+    }
+
+    /// `lower + (upper − lower)` rounds past `upper` for about 1% of random intervals.
+    #[test]
+    fn folds_never_round_past_the_limits() {
+        let (lower, upper) = (-2.9935806, -0.9643805999999999);
+        assert!(lower + (upper - lower) > upper, "the recorded case still rounds over");
+        let chart = Chart::new(lower, upper);
+        for phi in [upper, upper + 1e-12, upper + 0.3, lower - 0.7, 3.0 * upper - 2.0 * lower] {
+            assert!((lower..=upper).contains(&chart.joint(phi)), "φ = {phi}");
+        }
+
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut uniform = move || {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..100_000 {
+            let a = 6.0 * uniform() - 3.0;
+            let b = a + 3.0 * uniform() + 1e-3;
+            let chart = Chart::new(a, b);
+            for phi in [b, a + 3.0 * (b - a), a - (b - a)] {
+                assert!((a..=b).contains(&chart.joint(phi)), "[{a}, {b}] at φ = {phi}");
+            }
+        }
+    }
+
+    #[test]
+    fn nan_stays_nan_instead_of_becoming_a_limit() {
+        for chart in [Chart::new(-1.0, 2.0), Chart::new(-1.0, f64::INFINITY), Chart::Free] {
+            assert!(chart.coordinate(f64::NAN).is_nan(), "{chart:?}");
+            assert!(chart.joint(f64::NAN).is_nan(), "{chart:?}");
+        }
     }
 
     #[test]
