@@ -238,7 +238,8 @@ impl<S: Scalar> Rot9D<S> {
 
     /// Projects onto `SO(3)`, keeping what the backward pass needs.
     pub fn project(&self) -> Projection<S> {
-        let (Svd3 { u, sigma, v }, scale) = self.0.scaled_svd();
+        let (svd, scale) = self.0.scaled_svd();
+        let (u, sigma, v) = (svd.u(), svd.sigma(), svd.v());
         // Retain the scale for large inputs so even sums of singular values fit.
         // For small inputs restore the original units of the absolute VJP floor.
         let (sigma, input_scale) =

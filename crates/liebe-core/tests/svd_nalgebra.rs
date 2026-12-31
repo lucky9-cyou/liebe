@@ -42,7 +42,7 @@ proptest! {
     /// Singular values agree with nalgebra's, relative to `σ₁`.
     #[test]
     fn singular_values_match_nalgebra_relative_to_the_largest(m in matrix()) {
-        let ours = m.svd().sigma;
+        let ours = m.svd().sigma();
         let mut reference: [f64; 3] = na_mat(&m).singular_values().into();
         reference.sort_by(|a, b| b.total_cmp(a));
         let sigma1 = Vector([reference[0], f64::MIN_POSITIVE]).max_abs();
@@ -53,8 +53,8 @@ proptest! {
     #[test]
     fn decomposition_reconstructs_the_input_matrix(m in matrix()) {
         let svd = m.svd();
-        let rebuilt = svd.u * Matrix::diagonal(&svd.sigma) * svd.v.transpose();
-        let sigma1 = Vector([svd.sigma[0], f64::MIN_POSITIVE]).max_abs();
+        let rebuilt = svd.u() * Matrix::diagonal(&svd.sigma()) * svd.v().transpose();
+        let sigma1 = Vector([svd.sigma()[0], f64::MIN_POSITIVE]).max_abs();
         assert_close!((rebuilt - m) * (1.0 / sigma1), Mat3::zeros(), ulps(32.0));
     }
 
@@ -62,7 +62,7 @@ proptest! {
     #[test]
     fn factors_are_orthogonal(m in matrix()) {
         let svd = m.svd();
-        for f in [svd.u, svd.v] {
+        for f in [svd.u(), svd.v()] {
             assert_close!(f.transpose() * f, Mat3::identity(), ulps(32.0));
         }
     }
@@ -70,7 +70,7 @@ proptest! {
     /// Singular values are sorted and non-negative.
     #[test]
     fn singular_values_are_nonnegative_and_descending(m in matrix()) {
-        let [a, b, c] = m.svd().sigma.0;
+        let [a, b, c] = m.svd().sigma().0;
         prop_assert!(a >= b && b >= c && c >= 0.0, "σ = {:?}", [a, b, c]);
     }
 }
@@ -82,11 +82,11 @@ fn jacobi_ratio_overflow_keeps_the_resolved_singular_values() {
         let matrix =
             Matrix([[S::ONE, S::ZERO, S::ZERO], [S::ZERO, second, small], [S::ZERO, small, small]]);
         let svd = matrix.svd();
-        let recovered = svd.u * Matrix::diagonal(&svd.sigma) * svd.v.transpose();
+        let recovered = svd.u() * Matrix::diagonal(&svd.sigma()) * svd.v().transpose();
         assert!((recovered - matrix).max_abs() <= S::EPSILON);
-        assert_eq!(svd.sigma[0], S::ONE);
-        assert!((svd.sigma[1] - second).abs() <= S::EPSILON);
-        assert!(svd.sigma[2] <= S::EPSILON);
+        assert_eq!(svd.sigma()[0], S::ONE);
+        assert!((svd.sigma()[1] - second).abs() <= S::EPSILON);
+        assert!(svd.sigma()[2] <= S::EPSILON);
     }
     check(1e-311_f64);
     check(1e-42_f32);

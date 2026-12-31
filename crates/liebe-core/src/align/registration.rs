@@ -1,7 +1,6 @@
 //! Closed-form registration of paired points: Kabsch and Umeyama.
 
 use super::{AlignError, normalized_weights};
-use crate::rot::Svd3;
 use crate::{Mat3, Scalar, Se3, Sim3, So3, Vec3, Vector};
 
 /// The weighted second moments of point pairs `pₖ ↦ qₖ`, from which the best rotation, rigid
@@ -114,7 +113,8 @@ impl<S: Scalar> Alignment<S> {
 /// With `σ₂ ≤ √ε σ₁` the rotation about the dominant direction is determined to worse than
 /// `√ε`, so it is reported as [`Degenerate`](AlignError::Degenerate) rather than guessed.
 pub(super) fn best_rotation<S: Scalar>(h: &Mat3<S>) -> Result<(So3<S>, S), AlignError> {
-    let Svd3 { u, sigma, v } = h.svd();
+    let svd = h.svd();
+    let (u, sigma, v) = (svd.u(), svd.sigma(), svd.v());
     // Written as a positive test so NaN singular values also count as degenerate.
     let determined = sigma[1] > S::EPSILON.sqrt() * sigma[0];
     if !determined {

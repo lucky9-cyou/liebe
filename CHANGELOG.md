@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `MeanReport` and `Svd3` fields → same-named accessors to preserve iteration and factorization consistency.
 - Closure projection now distinguishes redundant directions from a singular choice of actuators. Weld validation reads the pose directly.
 - `Equation` and `ConstrainedAcceleration` fields → `residual()`, `jacobian()`, `acceleration()` and `reaction()`.
 - `Kinematics`, `IkReport` and `Contact` fields → same-named accessors. Build contacts through `Contact::try_new`, which checks finite witnesses and a unit normal.

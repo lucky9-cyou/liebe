@@ -20,22 +20,52 @@ impl<S: Scalar> Default for MeanOptions<S> {
     }
 }
 
-/// The result of [`mean`].
+/// The estimate and convergence status from a single call to [`mean`].
+///
+/// ```
+/// use liebe_core::{Se3, Vec3, align::{mean, MeanOptions}};
+///
+/// let target = Se3::from_translation(Vec3::new(2.0, 0.0, 0.0));
+/// let report = mean(&[Se3::IDENTITY, target], None, Se3::IDENTITY, &MeanOptions::default())?;
+/// assert!(report.converged());
+/// assert_eq!(report.mean().translation(), Vec3::new(1.0, 0.0, 0.0));
+/// assert_eq!(report.iterations(), 2);
+/// assert_eq!(report.step(), 0.0);
+/// # Ok::<(), liebe_core::align::AlignError>(())
+/// ```
+///
+/// ```compile_fail,E0616
+/// # use liebe_core::{So3, align::MeanReport};
+/// # fn replace_estimate(mut report: MeanReport<So3<f64>, 3>) {
+/// report.mean = So3::IDENTITY;
+/// # }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeanReport<G: LieGroup<DOF>, const DOF: usize> {
-    /// The mean.
-    pub mean: G,
-    /// Iterations taken.
-    pub iterations: usize,
-    /// Norm of the last attempted update `δ`, or positive infinity if no iteration ran.
-    pub step: G::Scalar,
+    mean: G,
+    iterations: usize,
+    step: G::Scalar,
     converged: bool,
 }
 
 impl<G: LieGroup<DOF>, const DOF: usize> MeanReport<G, DOF> {
-    /// Whether the update fell below the tolerance (or the round-off floor) before
-    /// `max_iterations`.
+    /// The final estimate, or the initial value if no update was applied.
+    pub const fn mean(&self) -> G {
+        self.mean
+    }
+
+    /// Number of iterations attempted.
+    pub const fn iterations(&self) -> usize {
+        self.iterations
+    }
+
+    /// Norm of the last attempted update `δ`, or positive infinity if no iteration ran.
+    pub const fn step(&self) -> G::Scalar {
+        self.step
+    }
+
+    /// Whether the update reached the tolerance or the round-off floor.
     #[must_use]
     pub const fn converged(&self) -> bool {
         self.converged

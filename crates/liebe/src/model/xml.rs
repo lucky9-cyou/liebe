@@ -131,7 +131,7 @@ pub(super) fn inertia<S: Scalar>(
     }
     // A zero determinant can round upward. Require the smallest moment to
     // exceed the same Jacobi roundoff budget used at the planar-body equality.
-    let moments = scaled.svd().sigma;
+    let moments = scaled.svd().sigma();
     let [largest, middle, smallest] = moments.0;
     let roundoff = S::lit(16.0) * S::EPSILON * largest;
     if !moments.is_finite() || smallest <= roundoff {

@@ -243,9 +243,10 @@ fn rotations<S: Scalar>(
 /// `UVᵀ` from a nonsingular, positively oriented `UΣVᵀ`.
 fn project<S: Scalar>(matrix: Mat3<f64>) -> Result<Mat3<f64>, HandEyeError> {
     let svd = matrix.svd();
-    let rotation = svd.u * svd.v.transpose();
+    let rotation = svd.u() * svd.v().transpose();
+    let sigma = svd.sigma();
     // A vanishing singular direction makes the sign of the relaxed solution unreliable.
-    if svd.sigma[2] <= S::EPSILON.to_f64().sqrt() * svd.sigma[0] || rotation.determinant() < 0.0 {
+    if sigma[2] <= S::EPSILON.to_f64().sqrt() * sigma[0] || rotation.determinant() < 0.0 {
         return Err(HandEyeError::Degenerate);
     }
     Ok(rotation)
@@ -311,14 +312,15 @@ fn translations<S: Scalar>(
         rhs += design.transpose() * (d - offset);
     }
     let svd = normal.svd();
-    if svd.sigma[2] <= rank_threshold::<S>(pairs.len(), svd.sigma[0]) {
+    let sigma = svd.sigma();
+    if sigma[2] <= rank_threshold::<S>(pairs.len(), sigma[0]) {
         return Err(HandEyeError::Degenerate);
     }
-    let tx = svd.v * (svd.u.transpose() * rhs).zip_map(svd.sigma, |c, s| c / s);
+    let tx = svd.v() * (svd.u().transpose() * rhs).zip_map(sigma, |c, s| c / s);
     // Rotation and translation each amplify roundoff by about 1/α.
     // Below α² = ε even a unit-scale reading can mask the entire lever arm.
     let n = pairs.len() as f64;
-    let alpha_sq = svd.sigma[2] / n;
+    let alpha_sq = sigma[2] / n;
     let epsilon = S::EPSILON.to_f64();
     if alpha_sq <= epsilon
         && alpha_sq * tx.norm() < ROTATION_ROUNDOFF_ULPS * epsilon * (energy_b / n).sqrt()

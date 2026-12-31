@@ -6,7 +6,7 @@
 //! Every product below works block by block, so all costs are `O(n p)` plus
 //! one pass over the edges.
 
-use liebe::{Mat3, Matrix, So3, Vec3, Vector};
+use liebe::{Mat3, Matrix, So3};
 
 /// A `3n × p` matrix, row-major, viewed as `n` blocks of `3 × p`.
 #[derive(Clone, Debug, PartialEq)]
@@ -146,8 +146,8 @@ fn subtract_product(m: &Mat3<f64>, x: &[f64], out: &mut [f64], p: usize) {
 /// `G^{−½}` of a symmetric positive definite `3 × 3` matrix, through its SVD `G = V Σ Vᵀ`.
 fn inverse_square_root(g: &Mat3<f64>) -> Mat3<f64> {
     let svd = g.svd();
-    let scale: Vec3<f64> = Vector(svd.sigma.0.map(|s| 1.0 / s.sqrt()));
-    svd.v * Mat3::diagonal(&scale) * svd.v.transpose()
+    let scale = svd.sigma().map(|s| 1.0 / s.sqrt());
+    svd.v() * Mat3::diagonal(&scale) * svd.v().transpose()
 }
 
 /// The connection Laplacian `L` of a rotation graph.

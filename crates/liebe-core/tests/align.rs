@@ -15,7 +15,7 @@ fn a_mean_without_iterations_has_no_finite_step() {
     let options = MeanOptions { max_iterations: 0, ..Default::default() };
     let report = mean(&[initial], None, initial, &options).unwrap();
     assert!(!report.converged());
-    assert_eq!(report.step, f64::INFINITY);
+    assert_eq!(report.step(), f64::INFINITY);
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn equal_extreme_weights_preserve_a_common_rotation() {
             assert!(report.converged(), "{report:?}");
             // A log/exp round trip and two quaternion products at unit scale.
             assert_close!(
-                report.mean.to_matrix(),
+                report.mean().to_matrix(),
                 rotation.to_matrix(),
                 16.0 * S::EPSILON.to_f64()
             );
@@ -64,14 +64,14 @@ fn large_translation_steps_are_finite_and_require_a_second_iteration() {
     for distance in [1e200, f64::MAX] {
         let pose = Se3::from_translation(Vec3::new(distance, 0.0, 0.0));
         let first = mean(&[pose], None, Se3::IDENTITY, &one_step).unwrap();
-        assert_eq!(first.step, distance);
+        assert_eq!(first.step(), distance);
         assert!(!first.converged());
 
         let report = mean(&[pose; 2], None, Se3::IDENTITY, &MeanOptions::default()).unwrap();
         assert!(report.converged(), "{report:?}");
-        assert_eq!(report.mean, pose);
-        assert_eq!(report.iterations, 2);
-        assert_eq!(report.step, 0.0);
+        assert_eq!(report.mean(), pose);
+        assert_eq!(report.iterations(), 2);
+        assert_eq!(report.step(), 0.0);
     }
 }
 
@@ -83,8 +83,8 @@ fn an_unrepresentable_residual_norm_precludes_convergence() {
     for points in [[pose, pose], [pose, Se3::IDENTITY]] {
         let report = mean(&points, None, Se3::IDENTITY, &MeanOptions::default()).unwrap();
         assert!(!report.converged(), "{report:?}");
-        assert_eq!(report.mean, Se3::IDENTITY);
-        assert_eq!(report.step.is_finite(), points[1] == Se3::IDENTITY);
+        assert_eq!(report.mean(), Se3::IDENTITY);
+        assert_eq!(report.step().is_finite(), points[1] == Se3::IDENTITY);
     }
 }
 
@@ -222,14 +222,14 @@ proptest! {
         let moved: Vec<_> = rotations.iter().map(|&x| g.0 * x).collect();
         let r_moved = mean(&moved, None, moved[0], &options).unwrap();
         prop_assert!(r.converged() && r_moved.converged());
-        prop_assert!(rotation_gap(r_moved.mean, g.0 * r.mean) < 1e-12);
+        prop_assert!(rotation_gap(r_moved.mean(), g.0 * r.mean()) < 1e-12);
 
         let motions: Vec<_> = spread.iter().map(|&(v, w, _)| Se3::exp(Vector::concat(v, w))).collect();
         let h = Se3::new(g.0, g.1);
         let m = mean(&motions, None, motions[0], &options).unwrap();
         let m_moved = mean(&motions.iter().map(|&x| h * x).collect::<Vec<_>>(), None, h * motions[0], &options).unwrap();
         prop_assert!(m.converged() && m_moved.converged());
-        prop_assert!(m_moved.mean.boxminus(&(h * m.mean)).norm() < 1e-11);
+        prop_assert!(m_moved.mean().boxminus(&(h * m.mean())).norm() < 1e-11);
 
         let similarities: Vec<_> = spread.iter()
             .map(|&(v, w, s)| Sim3::exp(common::sim3_tangent(v, w, s)))
@@ -238,7 +238,7 @@ proptest! {
         let s = mean(&similarities, None, similarities[0], &options).unwrap();
         let s_moved = mean(&similarities.iter().map(|&x| k * x).collect::<Vec<_>>(), None, k * similarities[0], &options).unwrap();
         prop_assert!(s.converged() && s_moved.converged());
-        prop_assert!(s_moved.mean.boxminus(&(k * s.mean)).norm() < 1e-11);
+        prop_assert!(s_moved.mean().boxminus(&(k * s.mean())).norm() < 1e-11);
     }
 
     #[test]
@@ -246,7 +246,7 @@ proptest! {
         let b = a * So3::exp(xi);
         let result = mean(&[a, b], Some(&[1.0 - t, t]), a, &MeanOptions::default()).unwrap();
         prop_assert!(result.converged());
-        prop_assert!(rotation_gap(result.mean, a * So3::exp(xi * t)) < 1e-12);
+        prop_assert!(rotation_gap(result.mean(), a * So3::exp(xi * t)) < 1e-12);
     }
 }
 
@@ -354,8 +354,8 @@ fn mean_converges_from_a_start_near_the_cut_locus() {
     let far_start = center * So3::from_axis_angle(axis, 2.9);
     let result = mean(&cluster, None, far_start, &options).unwrap();
     assert!(result.converged(), "{result:?}");
-    assert!(rotation_gap(result.mean, reference.mean) < 1e-12);
-    assert!(reference.iterations < result.iterations, "the chordal start should help");
+    assert!(rotation_gap(result.mean(), reference.mean()) < 1e-12);
+    assert!(reference.iterations() < result.iterations(), "the chordal start should help");
 }
 
 #[test]
@@ -366,9 +366,9 @@ fn chordal_mean_starts_close_to_the_karcher_mean() {
     let karcher = mean(&cluster, None, chordal, &MeanOptions::default()).unwrap();
     let from_a_sample = mean(&cluster, None, cluster[0], &MeanOptions::default()).unwrap();
     assert!(karcher.converged() && from_a_sample.converged());
-    assert!(karcher.iterations < from_a_sample.iterations, "{karcher:?} vs {from_a_sample:?}");
+    assert!(karcher.iterations() < from_a_sample.iterations(), "{karcher:?} vs {from_a_sample:?}");
     // The chordal mean is within O(spread³) of the Karcher mean: spread 0.1 gives about 1e-3.
-    assert!(chordal.boxminus(&karcher.mean).norm() < 1e-3);
+    assert!(chordal.boxminus(&karcher.mean()).norm() < 1e-3);
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn symmetric_spread_averages_back_to_its_center() {
     let result = mean(&points, None, points[0], &MeanOptions::default()).unwrap();
     assert!(result.converged());
     // Symmetric in the tangent at the center, so the barycenter equation holds there.
-    assert!(result.mean.boxminus(&center).norm() < 1e-12);
+    assert!(result.mean().boxminus(&center).norm() < 1e-12);
 }
 
 #[test]

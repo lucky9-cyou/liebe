@@ -32,7 +32,7 @@ fn assert_special_orthogonal(r: &Mat3<f64>, tol: f64) {
 }
 
 fn assert_valid_svd(m: &Mat3<f64>, svd: &Svd3<f64>, tol: f64) {
-    let Svd3 { u, sigma, v } = *svd;
+    let (u, sigma, v) = (svd.u(), svd.sigma(), svd.v());
     assert_close!(u.transpose() * u, Mat3::identity(), tol);
     assert_close!(v.transpose() * v, Mat3::identity(), tol);
     assert!(sigma[0] >= sigma[1] && sigma[1] >= sigma[2] && sigma[2] >= 0.0, "{sigma:?}");
@@ -278,7 +278,7 @@ proptest! {
     ) {
         let sigma = [1.0, 1e-5, 1e-10];
         let svd = compose_svd(u, sigma, v).svd();
-        for (computed, exact) in svd.sigma.iter().zip(sigma) {
+        for (computed, exact) in svd.sigma().iter().zip(sigma) {
             prop_assert!((computed - exact).abs() <= 1e-6 * exact + 1e-15, "{computed} vs {exact}");
         }
     }
@@ -296,7 +296,7 @@ fn svd_completes_a_null_direction_right_handed() {
     for m in [recorded, signed_zero, Mat3::zeros()] {
         let svd = m.svd();
         assert_valid_svd(&m, &svd, 1e-14);
-        assert_close!(svd.u.determinant(), 1.0, 1e-14);
+        assert_close!(svd.u().determinant(), 1.0, 1e-14);
     }
 }
 
@@ -309,10 +309,10 @@ proptest! {
         // `A Bᵀ` with `B` spanning two directions has an exactly null third singular value.
         let (b1, b2) = (b.segment::<3>(0), b.segment::<3>(3));
         let m = a * Mat3::from_columns(&b1, &b2, &Vec3::zeros()).transpose();
-        prop_assume!(m.svd().sigma[2] <= f64::EPSILON * m.svd().sigma[0]);
         let svd = m.svd();
+        prop_assume!(svd.sigma()[2] <= f64::EPSILON * svd.sigma()[0]);
         assert_valid_svd(&m, &svd, 1e-12);
-        assert_close!(svd.u.determinant(), 1.0, 1e-12);
+        assert_close!(svd.u().determinant(), 1.0, 1e-12);
     }
 }
 
@@ -359,7 +359,7 @@ proptest! {
     fn rot9d_vjp_matches_central_differences(
         m in any_matrix(3.0).prop_filter("away from the cut locus", |m| {
             let p = Rot9D::from_matrix(m).project();
-            let sigma = m.svd().sigma;
+            let sigma = m.svd().sigma();
             let d = p.rotation().determinant() * m.determinant().signum();
             sigma[1] + d * sigma[2] > 0.3 && sigma[2] > 0.05
         }),
@@ -448,7 +448,8 @@ fn f32_representations_are_special_orthogonal() {
         assert!(err < 1e-6, "‖RᵀR − I‖ = {err:e}");
         assert!((r.determinant() - 1.0).abs() < 1e-6);
     }
-    let Svd3 { u, sigma, v } = m.svd();
+    let svd = m.svd();
+    let (u, sigma, v) = (svd.u(), svd.sigma(), svd.v());
     assert!((u * Mat3::diagonal(&sigma) * v.transpose() - m).max_abs() < 1e-6);
 }
 
@@ -461,19 +462,19 @@ fn svd_is_scale_invariant_across_the_float_range() {
     let core = u * Mat3::diagonal(&Vector([3.0, 2.0, 1.0])) * v.transpose();
     for scale in [1e-300, 1e-30, 1.0, 1e10, 1e30, 1e150, 1e300] {
         let svd = (core * scale).svd();
-        let sigma = svd.sigma * (1.0 / scale);
+        let sigma = svd.sigma() * (1.0 / scale);
         assert_close!(sigma, Vector([3.0, 2.0, 1.0]), 1e-13);
-        assert_close!(svd.u.transpose() * svd.u, Mat3::identity(), 1e-14);
-        assert_close!(svd.v.transpose() * svd.v, Mat3::identity(), 1e-14);
+        assert_close!(svd.u().transpose() * svd.u(), Mat3::identity(), 1e-14);
+        assert_close!(svd.v().transpose() * svd.v(), Mat3::identity(), 1e-14);
     }
     let core32: Mat3<f32> = Matrix::from_fn(|i, j| core[i][j] as f32);
     for scale in [1e-30f32, 1e-10, 1.0, 1e10, 1e19, 1e30] {
         let svd = (core32 * scale).svd();
-        let sigma = svd.sigma * (1.0 / scale);
+        let sigma = svd.sigma() * (1.0 / scale);
         for (k, expected) in [3.0f32, 2.0, 1.0].into_iter().enumerate() {
-            assert!((sigma[k] - expected).abs() < 1e-5, "scale {scale}: σ = {:?}", svd.sigma);
+            assert!((sigma[k] - expected).abs() < 1e-5, "scale {scale}: σ = {:?}", svd.sigma());
         }
-        let gram = svd.u.transpose() * svd.u - Mat3::identity();
+        let gram = svd.u().transpose() * svd.u() - Mat3::identity();
         assert!(gram.max_abs() < 1e-6, "scale {scale}: UᵀU − I = {gram:?}");
     }
 }
@@ -483,7 +484,7 @@ fn svd_is_scale_invariant_across_the_float_range() {
 fn svd_prescaling_leaves_ordinary_inputs_bit_identical() {
     let m = Matrix([[0.9, -0.3, 0.2], [0.1, 1.7, -0.4], [0.5, 0.25, 0.8]]);
     let (a, b) = (m.svd(), (m * 8.0).svd());
-    assert_eq!(a.u, b.u);
-    assert_eq!(a.v, b.v);
-    assert_eq!(a.sigma * 8.0, b.sigma);
+    assert_eq!(a.u(), b.u());
+    assert_eq!(a.v(), b.v());
+    assert_eq!(a.sigma() * 8.0, b.sigma());
 }

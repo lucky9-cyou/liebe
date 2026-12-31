@@ -8,15 +8,47 @@ use crate::linalg::{Mat3, Vec3, Vector};
 use crate::scalar::power_of_two_near;
 
 /// `M = U diag(σ) Vᵀ` with `σ₁ ≥ σ₂ ≥ σ₃ ≥ 0` and orthogonal `U`, `V`.
+///
+/// ```
+/// use liebe_core::{Mat3, Vec3};
+///
+/// let m = Mat3::diagonal(&Vec3::new(2.0, -1.0, 4.0));
+/// let svd = m.svd();
+/// assert_eq!(svd.sigma(), Vec3::new(4.0, 2.0, 1.0));
+/// assert_eq!(svd.u() * Mat3::diagonal(&svd.sigma()) * svd.v().transpose(), m);
+/// ```
+///
+/// ```compile_fail,E0616
+/// # use liebe_core::Mat3;
+/// let mut svd = Mat3::<f64>::identity().svd();
+/// svd.sigma[0] = -1.0;
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Svd3<S: Scalar> {
-    /// Left singular vectors (columns).
-    pub u: Mat3<S>,
-    /// Singular values, descending.
-    pub sigma: Vec3<S>,
-    /// Right singular vectors (columns).
-    pub v: Mat3<S>,
+    u: Mat3<S>,
+    sigma: Vec3<S>,
+    v: Mat3<S>,
+}
+
+impl<S: Scalar> Svd3<S> {
+    /// `U` with the left singular vectors as columns.
+    #[inline]
+    pub const fn u(&self) -> Mat3<S> {
+        self.u
+    }
+
+    /// Singular values `σ₁ ≥ σ₂ ≥ σ₃ ≥ 0`.
+    #[inline]
+    pub const fn sigma(&self) -> Vec3<S> {
+        self.sigma
+    }
+
+    /// `V` with the right singular vectors as columns.
+    #[inline]
+    pub const fn v(&self) -> Mat3<S> {
+        self.v
+    }
 }
 
 /// One-sided Jacobi converges quadratically; 3 × 3 needs about five sweeps in `f64`.
