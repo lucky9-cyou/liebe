@@ -16,6 +16,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
+- `liebe::dynamics`: rigid-body integrators on `SO(3) × ℝ³` behind one `Integrator` trait — `Lgvi` (Lee–Leok–McClamroch Lie-group variational integrator, second order; spatial angular momentum and symmetry momentum maps conserved to round-off, energy error bounded), `RkMk4` (fourth-order Runge–Kutta–Munthe-Kaas) and `CrouchGrossman3`; configuration-dependent `Loads` (torque in the body frame, force in the world frame). About 70 ns per LGVI step.
 
 ### Changed
 

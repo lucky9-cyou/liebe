@@ -10,6 +10,7 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | `liebe::spline` | 累积三次李群 B 样条、`SplitSe3Spline` |
 | `liebe::kinematics` | PoE 链和树、雅可比、DLS IK、Paden–Kahan 解析 IK（UR 系、球形腕） |
 | `liebe-solve` | 流形 LM、鲁棒核、块稀疏组装、`faer` 后端；`fit`（SplineFitter、IMU）；`ik`（优化 IK：限位、多末端、先验） |
+| `liebe::dynamics` | 刚体积分器：LGVI（变分、动量映射严格守恒）、RK-MK4、Crouch–Grossman 3；多体（PoE 上的 Lie-group generalized-α）推迟 |
 | `bindings/liebe-py` | NumPy 批处理、PyTorch autograd、PGA |
 | `proofs` | Lean 4 Tier 1 与 Tier 2；`lake exe oracle` 生成 Rust 对拍的 golden fixture |
 
@@ -18,7 +19,6 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | 模块 | 层 | 依赖 | 内容 | 关键注意点 |
 | :--- | :--- | :--- | :--- | :--- |
 | `liebe_core::cga` | 1（与 PGA 平级） | — | 3D CGA `R(4,1)`：点、球、圆、点对、平直对象；versor 包括平移、旋转、缩放和反演；PGA 与 CGA 互转 | 共形嵌入会放大模长平方，远离原点时要局部化；按 grade 写专门类型并展开公式，不用 32 维通用乘积 |
-| `liebe::dynamics` | 4c | `kinematics` | 李群变分积分器：单刚体 LGVI / Moser–Veselov，多体 PoE，Lie-group generalized-α | 守恒的是修正哈密顿量（能量有界、无漂移）；动量映射严格守恒；隐式步用 `J_r` 做 Newton 迭代；不做碰撞和接触 |
 | `liebe_solve::homotopy` | 4 | — | 多项式同伦延拓：总次数和参数同伦，预测–校正，gamma trick，端点处理 | 6R 求解器作为 `liebe_solve::homotopy` 的应用（最多 16 组解），用 Manocha–Canny 24×24 广义特征值方法对拍 |
 | `liebe_solve::global` | 4 | LM、可选 `cga` | Shonan 旋转平均、SE-Sync、距离几何 / 凸松弛全局 IK，最优性证书 | 共用 Stiefel 流形、Riemannian staircase、最小特征值证书；SDP 可选 Clarabel.rs |
 | `liebe::dynamics`（多刚体） | 4c | `kinematics` | Featherstone 算法：RNEA 逆动力学、CRBA 求质量矩阵 M(q)、ABA 正动力学，以及质心动量矩阵（CMM）和复合刚体惯量，基于现有的 `Ad`/`ad`；`Tree` 增加每个连杆的空间惯量；之后补 RNEA 的解析导数 | 变分积分器合并之后再做；和 Pinocchio 对拍 |
@@ -29,4 +29,4 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | `liebe::kinematics::proximity` | 4b | core | 胶囊和球之间的距离及解析梯度，用于优化 IK 的自碰撞约束 | 不做 GJK/EPA 和通用凸体碰撞（non-goal，需要时用 parry） |
 | `liebe_core::align` | 1 | core（SVD） | Umeyama/Kabsch 配准（SE3、Sim3），对任意 `LieGroup` 泛型的加权 Karcher 均值 | 接口吃切片，不需要分配器；把 `examples/similarity.rs` 里手写的 Umeyama 换成库调用 |
 
-依赖顺序：`align` 和 `proximity` 现在就能开始。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学等变分积分器合并后开始，`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 和 `dynamics` 现在就能开始。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。`global` 等特征值求解稳定后再开。
+依赖顺序：`align` 和 `proximity` 现在就能开始。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，变分积分器已合并，多刚体动力学现在就能开始；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。`global` 等特征值求解稳定后再开。
