@@ -146,7 +146,7 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
                 (Vector::zeros(), q0)
             } else {
                 let jt = j.transpose();
-                let error_damping = Matrix::identity() * (S::HALF * current.cost());
+                let error_damping = Matrix::identity() * (S::HALF * current.error.norm_squared());
                 let Some(gram) =
                     task_factor::<S, N>(j * jt + damping * mu + error_damping, options)
                 else {
@@ -157,23 +157,25 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
             let step = task + null;
 
             // A NaN limit must not turn a clipped step into an unrestricted one.
-            let length = step.norm();
+            let length = step.scaled_norm();
             if !length.is_finite() || options.max_step.is_nan() {
                 return current.report(false, iterations);
             }
 
-            let settled = length <= options.step_tolerance * Vector([q.norm(), S::ONE]).max_abs();
+            let settled =
+                length <= options.step_tolerance * Vector([q.scaled_norm(), S::ONE]).max_abs();
             if (current.reached && settled) || iterations == options.max_iterations {
                 return current.report(current.reached && settled, iterations);
             }
             iterations += 1;
 
-            // The damped null-space step may disturb the task by `J · null`; allow for it.
             let shrink = if length > options.max_step { options.max_step / length } else { S::ONE };
-            let leak = (j * null).norm_squared() * shrink.squared();
             let candidate_q = self.clamp(*q + step * shrink);
             let candidate = Probe::new(self, &candidate_q, target, options);
-            if candidate.reached || candidate.cost() < current.cost() + leak {
+            // Allow for the task motion from the damped secondary step.
+            // Compare lengths because both squared errors can round to zero.
+            let reference = Vector::<S, 12>::concat(current.error, (j * null) * shrink);
+            if candidate.reached || candidate.error.scaled_norm() < reference.scaled_norm() {
                 *q = candidate_q;
                 current = candidate;
                 mu = (mu / ten).max(S::ONE);
@@ -198,17 +200,13 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
         let kinematics = chain.kinematics(q);
         let pose = kinematics.pose();
         let error = (pose.inverse() * *target).log();
-        let translation_error = (pose.translation() - target.translation()).norm();
+        let translation = target.translation();
+        let translation_error = (pose.translation() - translation).scaled_norm();
         let rotation_error = (pose.rotation().inverse() * target.rotation()).angle();
-        let scale = Vector([target.translation().norm(), S::ONE]).max_abs();
+        let scale = Vector([translation.scaled_norm(), S::ONE]).max_abs();
         let reached = translation_error <= options.translation_tolerance * scale
             && rotation_error <= options.rotation_tolerance;
         Self { kinematics, error, translation_error, rotation_error, reached }
-    }
-
-    /// `‖e‖²`, the merit function for accepting a step.
-    fn cost(&self) -> S {
-        self.error.norm_squared()
     }
 
     fn report(&self, converged: bool, iterations: usize) -> IkReport<S> {

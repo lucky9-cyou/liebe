@@ -195,6 +195,15 @@ def test_damped_solve_recovers_configuration_and_preserves_seed():
     np.testing.assert_allclose(report.manipulability, singular.prod(), rtol=32 * EPS, atol=0)
 
 
+@pytest.mark.parametrize("y", [1e-200, 1e200])
+def test_damped_solve_reports_a_finite_unreachable_offset(y):
+    slider = kin.Chain([kin.Screw.prismatic(X)], IDENTITY)
+    options = kin.IkOptions(translation_tolerance=0.0)
+    report = slider.solve_ik([1, 0, 0, 0, 0, y, 0], [0.0], options)
+    assert report.translation_error == y
+    assert not report.converged()
+
+
 @pytest.mark.parametrize("v, w", [(0.0, 0.0), (0.0, 1e-3), (1e-3, 0.0)])
 def test_zero_damping_recognizes_an_exact_slider_pose(v, w):
     slider = kin.Chain([kin.Screw.prismatic(X)], IDENTITY)

@@ -163,7 +163,7 @@ impl<S: Scalar> So3<S> {
     #[inline]
     pub fn angle(&self) -> S {
         let (w, u) = self.parts();
-        S::TWO * u.norm().atan2(w.abs())
+        S::TWO * u.scaled_norm().atan2(w.abs())
     }
 }
 

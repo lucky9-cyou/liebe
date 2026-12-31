@@ -199,6 +199,21 @@ fn a_zero_axis_produces_nan_even_at_zero_angle() {
 }
 
 #[test]
+fn angle_preserves_tiny_turns_on_both_hemispheres() {
+    fn check<S: Scalar>(half: S) {
+        // For these angles atan(half) rounds to half.
+        for w in [S::ONE, -S::ONE] {
+            let rotation = So3::from_quaternion([w, S::ZERO, half, S::ZERO]);
+            assert_eq!(rotation.angle(), S::TWO * half);
+        }
+    }
+    check(1e-200_f64);
+    check(1e-30_f32);
+    check(f64::from_bits(1));
+    check(f32::from_bits(1));
+}
+
+#[test]
 fn from_axis_angle_rotates_x_into_y() {
     let r = So3::from_axis_angle(Vec3::new(0.0, 0.0, 2.0), PI / 2.0);
     assert_close!(r * Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 1e-15);

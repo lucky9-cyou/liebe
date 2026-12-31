@@ -259,6 +259,84 @@ fn ik_stays_finite_at_the_elbow_singularity() {
 }
 
 #[test]
+fn ik_reports_unreachable_offsets_even_when_their_squares_overflow_or_underflow() {
+    fn check<S: liebe::Scalar>(y: S) {
+        let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY);
+        let target = Se3::from_translation(Vec3::unit(1) * y);
+        let options =
+            IkOptions { translation_tolerance: S::ZERO, max_iterations: 1, ..IkOptions::default() };
+        let report = slider.solve_ik(&target, &mut Vector::zeros(), &options);
+        assert_eq!(report.translation_error(), y.abs());
+        assert!(!report.converged());
+    }
+    check(1e200_f64);
+    check(1e-200_f64);
+    check(1e30_f32);
+    check(1e-30_f32);
+}
+
+#[test]
+fn ik_does_not_mistake_a_tiny_rotation_for_alignment() {
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY);
+    let target = Se3::from_rotation(So3::from_quaternion([1.0, 0.0, 1e-200, 0.0]));
+    let options = IkOptions { rotation_tolerance: 0.0, max_iterations: 1, ..IkOptions::default() };
+    let report = slider.solve_ik(&target, &mut Vector::zeros(), &options);
+    assert_eq!(report.rotation_error(), 2e-200);
+    assert!(!report.converged());
+}
+
+#[test]
+fn ik_accepts_progress_when_both_squared_errors_underflow() {
+    fn check<S: liebe::Scalar>(distance: S) {
+        let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY);
+        let target = Se3::from_translation(Vec3::unit(0) * distance);
+        let options = IkOptions { translation_tolerance: S::ZERO, ..IkOptions::default() };
+        let mut q = Vector::zeros();
+        let report = slider.solve_ik(&target, &mut q, &options);
+        assert!(report.converged(), "{report:?}");
+        assert_eq!(q, Vector([distance]));
+    }
+    check(1e-200_f64);
+    check(1e-30_f32);
+}
+
+#[test]
+fn ik_scales_the_translation_tolerance_by_a_large_finite_target() {
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY);
+    let target = translation(1e200, 1.0, 0.0);
+    let mut q = Vector([1e200]);
+    for (tolerance, reached) in [(1e-201, false), (1e-199, true)] {
+        let options = IkOptions {
+            translation_tolerance: tolerance,
+            max_iterations: 0,
+            ..IkOptions::default()
+        };
+        let report = slider.solve_ik(&target, &mut q, &options);
+        assert_eq!(report.translation_error(), 1.0);
+        assert_eq!(report.converged(), reached);
+    }
+}
+
+#[test]
+fn ik_resolves_null_space_steps_across_joint_scales() {
+    let slide = Screw::prismatic(Vec3::unit(0));
+    let chain = Chain::new([slide; 2], Se3::IDENTITY);
+    let options = IkOptions {
+        step_tolerance: 0.0,
+        max_step: f64::MAX,
+        max_iterations: 1,
+        ..IkOptions::default()
+    };
+    for distance in [1e-200, 1e200] {
+        let mut q = Vector::zeros();
+        let rest = Vector([distance, -distance]);
+        let report = chain.solve_ik_with(&Se3::IDENTITY, &mut q, &options, |q| rest - *q);
+        assert_eq!(q, rest);
+        assert!(report.converged(), "{report:?}");
+    }
+}
+
+#[test]
 fn zero_damping_recognizes_a_stationary_solution_on_a_slider() {
     let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::<f64>::IDENTITY);
     let target = slider.forward(&Vector([0.2]));
