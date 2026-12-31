@@ -238,7 +238,7 @@ impl<S: Scalar> Point<S> {
     /// The Euclidean position `x = (X₁, X₂, X₃) / w`.
     #[inline]
     pub fn position(&self) -> Vec3<S> {
-        euclidean(&self.0) * (S::ONE / self.weight())
+        euclidean(&self.0).map(|x| x / self.weight())
     }
 
     /// The same point with weight 1.
@@ -250,7 +250,8 @@ impl<S: Scalar> Point<S> {
     /// `‖x − y‖² = −2 X · Y / (w_X w_Y)`.
     #[inline]
     pub fn distance_squared(&self, other: &Self) -> S {
-        -S::TWO * inner(&self.0, &other.0) / (self.weight() * other.weight())
+        // Subtract positions first so tiny weights and nearby points retain their distance.
+        (self.position() - other.position()).norm_squared()
     }
 }
 
@@ -288,20 +289,22 @@ impl<S: Scalar> Sphere<S> {
     /// The center `(σ₁, σ₂, σ₃) / w`.
     #[inline]
     pub fn center(&self) -> Vec3<S> {
-        euclidean(&self.0) * (S::ONE / self.weight())
+        euclidean(&self.0).map(|x| x / self.weight())
     }
 
     /// `r² = σ · σ / w²`; negative for an imaginary sphere.
     #[inline]
     pub fn radius_squared(&self) -> S {
-        inner(&self.0, &self.0) / self.weight().squared()
+        let unit = self.0.map(|x| x / self.weight());
+        inner(&unit, &unit)
     }
 
     /// The power of `point` with respect to the sphere, `‖x − c‖² − r² = −2 X · σ / (w_X w_σ)`:
     /// negative inside, zero on the sphere, positive outside.
     #[inline]
     pub fn power(&self, point: &Point<S>) -> S {
-        -S::TWO * inner(&point.0, &self.0) / (point.weight() * self.weight())
+        let unit = self.0.map(|x| x / self.weight());
+        -S::TWO * inner(&point.normalized().0, &unit)
     }
 
     /// The sphere through four points, `!(p₁ ∧ p₂ ∧ p₃ ∧ p₄)`, or `None` if they are coplanar

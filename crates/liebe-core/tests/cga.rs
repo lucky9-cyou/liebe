@@ -587,3 +587,24 @@ fn degenerate_flats_convert_without_nan() {
     assert!(line.to_array().iter().all(|x| x.is_finite()));
     assert!(cga::Point::try_from(pga::Point::new(1.0, 2.0, 3.0)).is_ok());
 }
+
+#[test]
+fn subnormal_homogeneous_weights_recover_finite_geometry() {
+    fn check<S: liebe_core::Scalar>(w: S) {
+        let x = w * S::TWO;
+        let point = cga::Point::try_from_array([x, S::ZERO, S::ZERO, w, x]).expect("null");
+        let sphere =
+            cga::Sphere::try_from_array([x, S::ZERO, S::ZERO, w, S::ZERO]).expect("sphere");
+        let origin = cga::Point::new(Vec3::zeros());
+        let center = Vec3::unit(0) * S::TWO;
+        assert_eq!(point.position(), center);
+        assert_eq!(sphere.center(), center);
+        assert_eq!(point.distance_squared(&origin), S::lit(4.0));
+        assert_eq!(sphere.radius_squared(), S::lit(4.0));
+        assert_eq!(sphere.power(&point), S::lit(-4.0));
+    }
+    for sign in [-1_i8, 1] {
+        check(f64::from(sign) * f64::from_bits(1));
+        check(f32::from(sign) * f32::from_bits(1));
+    }
+}
