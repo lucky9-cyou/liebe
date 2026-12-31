@@ -50,6 +50,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Analytic IK regression tests now match periodic joint solutions one to one.
 - The optional `clarabel` feature now uses a private SOCP kernel adapted from Clarabel.rs 0.11.1. It uses structured QR for nearly parallel joints and needs no external solver crate. The independent bound verifier is unchanged.
 - Imported models index joint names for binary search. Duplicate-name diagnostics now run after import and joint IDs keep their original order.
 - Shonan and `RotationGraph::refine` reuse a graph preconditioner and normalize trust-region arithmetic by edge weight. Complete `ShonanOptions` literals need `precondition` (true by default). `Level.inner_iterations` reports the work per rank.

@@ -1,15 +1,17 @@
 //! Compare the analytic seed sets with independent parameter continuation.
 
+#[path = "common/branches.rs"]
+mod branches;
 #[path = "../../robots.rs"]
 pub mod robots;
 
+use branches::{ANGLE_TOLERANCE, angle_gap, assert_same_branches};
 use liebe::kinematics::{Chain, Screw};
 use liebe::{LieGroup, Vec3, Vector};
 use liebe_solve::ik::{AnalyticSeeds, General6R};
 
 fn same(q: Vector<f64, 6>, other: Vector<f64, 6>) -> bool {
-    // Match the branch tolerance used in the General6R continuation tests.
-    (q - other).iter().all(|d| d.sin().atan2(d.cos()).abs() < 1e-7)
+    angle_gap(q, other).iter().all(|d| d.abs() < ANGLE_TOLERANCE)
 }
 
 fn compare(chain: Chain<f64, 6>) {
@@ -19,17 +21,17 @@ fn compare(chain: Chain<f64, 6>) {
         Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6]),
         Vector([-1.4, 0.5, -0.8, 1.7, 0.35, -1.2]),
         Vector([0.1, 0.6, -1.7, 0.8, 0.2, 2.4]),
+        Vector([core::f64::consts::PI, -0.7, 1.1, 0.4, -0.9, 0.6]),
     ] {
         let target = chain.forward(&q);
         let seeds: Vec<_> = analytic.starts(&target).map(Vector).collect();
         let roots = general.solve(&target);
         assert!(seeds.iter().any(|joint| same(*joint, q)));
-        for &joint in &seeds {
+        assert_same_branches(&seeds, roots, same);
+        // Match the quartic solver tests’ 1e−12 budget (about 4500 ε on
+        // metre-scale arms) for root recovery and the forward product.
+        for joint in seeds {
             assert!((chain.forward(&joint).inverse() * target).log().norm() < 1e-12);
-            assert!(roots.iter().any(|root| same(joint, root)), "missing {joint:?} in {roots:?}");
-        }
-        for root in roots {
-            assert!(seeds.iter().any(|joint| same(*joint, root)), "missing {root:?} in {seeds:?}");
         }
     }
 }
