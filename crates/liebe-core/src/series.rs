@@ -66,6 +66,77 @@ pub fn atan2_over_y<S: Scalar>(y: S, x: S) -> S {
     }
 }
 
+/// `(eˣ − 1) / x`. `exp_m1` does not cancel, so the series only avoids `0/0`.
+#[inline(always)]
+pub fn exp_m1_over_x<S: Scalar>(x: S) -> S {
+    if x.abs() < S::SMALL_EPS_LOW {
+        horner(x, [1.0, 1.0 / 2.0, 1.0 / 6.0, 1.0 / 24.0])
+    } else {
+        x.exp_m1() / x
+    }
+}
+
+/// Coefficients `(A, B, C)` of the `Sim(3)` translation factor
+/// `W(σ, ω) = ∫₀¹ e^{στ} exp(τ[ω]×) dτ = A I + B [ω]× + C [ω]×²`, with `θ = ‖ω‖`.
+///
+/// With `z = σ + iθ` and `φ(z) = (eᶻ − 1)/z`: `A = φ(σ)`, `B = Im φ(z)/θ` and
+/// `C = (φ(σ) − Re φ(z))/θ²`. In closed form, with `s = eᶠ`,
+/// `B = (σ(s sinc θ − A) + sθ² (1 − cos θ)/θ²)/|z|²` and `C = (sσ (1 − cos θ)/θ² + A − s sinc θ)/|z|²`.
+///
+/// The closed forms cancel as `|z| → 0` (`B → ½`, `C → ⅙`, relative error `~ε/|z|²` in `C`),
+/// so inside the unit disc the power series of `φ` is summed instead: it converges to machine
+/// precision in a fixed number of terms and never divides by `σ` or `θ`. Outside the disc
+/// `σ → 0` and `θ → 0` are separately safe because `A`, `sinc` and `(1 − cos θ)/θ²` guard their
+/// own removable singularities.
+#[inline]
+pub fn sim3_w<S: Scalar>(sigma: S, theta: S) -> (S, S, S) {
+    let a = exp_m1_over_x(sigma);
+    let (sigma_sq, theta_sq) = (sigma.squared(), theta.squared());
+    let modulus_sq = sigma_sq + theta_sq;
+    let (b, c) = if modulus_sq < S::ONE {
+        sim3_w_series(sigma, theta_sq)
+    } else {
+        let s = sigma.exp();
+        let (sinc, cosc) = (sinc(theta), one_minus_cos_over_sq(theta));
+        let b = (sigma * (s * sinc - a) + s * theta_sq * cosc) / modulus_sq;
+        let c = (s * sigma * cosc + a - s * sinc) / modulus_sq;
+        (b, c)
+    };
+    (a, b, c)
+}
+
+/// `B = Σ bₙ/(n+1)!` and `C = Σ cₙ/(n+1)!` for `n ≥ 1`, where `zⁿ = aₙ + iθ bₙ` and
+/// `cₙ = (σⁿ − aₙ)/θ²`. Multiplying by `z = σ + iθ` gives a recurrence free of divisions:
+/// `aₙ₊₁ = σaₙ − θ²bₙ`, `bₙ₊₁ = aₙ + σbₙ`, `cₙ₊₁ = σcₙ + bₙ`.
+#[inline(always)]
+fn sim3_w_series<S: Scalar>(sigma: S, theta_sq: S) -> (S, S) {
+    let (mut a, mut b, mut c) = (sigma, S::ONE, S::ZERO);
+    let (mut sum_b, mut sum_c) = (S::ZERO, S::ZERO);
+    for &weight in &INV_FACTORIAL[2..unit_disc_terms::<S>() + 2] {
+        let weight = S::lit(weight);
+        sum_b = b.mul_add(weight, sum_b);
+        sum_c = c.mul_add(weight, sum_c);
+        (a, b, c) = (sigma * a - theta_sq * b, a + sigma * b, sigma * c + b);
+    }
+    (sum_b, sum_c)
+}
+
+/// Terms after which the `φ` series is below `ε` on the unit disc: `n²/(n + 2)! < ε`.
+const fn unit_disc_terms<S>() -> usize {
+    if size_of::<S>() == size_of::<f32>() { 12 } else { 20 }
+}
+
+/// `1/n!` for `n = 0..=22`.
+const INV_FACTORIAL: [f64; 23] = {
+    let mut table = [1.0; 23];
+    let mut n = 1;
+    while n < table.len() {
+        table[n] = table[n - 1] / n as f64;
+        n += 1;
+    }
+    table
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +185,62 @@ mod tests {
         assert!((below - above).abs() / above < 1e-12);
         assert!((atan2_over_y(0.0, 2.0) - 0.5).abs() < 1e-16);
         assert!((atan2_over_y(1.0, 0.0) - core::f64::consts::FRAC_PI_2).abs() < 1e-16);
+    }
+
+    #[test]
+    fn exp_m1_over_x_is_continuous() {
+        let x = f64::SMALL_EPS_LOW;
+        for x in [x, -x] {
+            let below = exp_m1_over_x(x * (1.0 - f64::EPSILON));
+            let above = exp_m1_over_x(x * (1.0 + f64::EPSILON));
+            assert!((below - above).abs() < 1e-15);
+        }
+        assert_eq!(exp_m1_over_x(0.0), 1.0);
+    }
+
+    #[test]
+    fn sim3_w_is_continuous_across_the_unit_circle() {
+        for angle in [0.0, 0.3, 0.8, 1.2, 2.0, 2.6, 3.1, 3.6, 4.4, 5.5] {
+            let (cos, sin) = (f64::cos(angle), f64::sin(angle));
+            let at = |r: f64| sim3_w(r * cos, (r * sin).abs());
+            let ((_, b0, c0), (_, b1, c1)) = (at(1.0 - f64::EPSILON), at(1.0 + f64::EPSILON));
+            assert!((b0 - b1).abs() < 1e-14, "B jumps by {:e} at angle {angle}", b0 - b1);
+            assert!((c0 - c1).abs() < 1e-14, "C jumps by {:e} at angle {angle}", c0 - c1);
+        }
+    }
+
+    #[test]
+    fn sim3_w_reduces_to_so3_at_zero_scale() {
+        for theta in [0.0, 1e-9, 1e-4, 0.5, 0.999, 1.0, 2.0, core::f64::consts::PI] {
+            let (a, b, c) = sim3_w(0.0, theta);
+            assert!((a - 1.0).abs() < 1e-16);
+            assert!((b - one_minus_cos_over_sq(theta)).abs() < 1e-15);
+            assert!((c - theta_minus_sin_over_cube(theta)).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn sim3_w_matches_pure_scaling_closed_forms() {
+        for sigma in [-3.0, -0.9, -0.5, 0.5, 0.9, 3.0] {
+            let s = f64::exp(sigma);
+            let b_ref = ((sigma - 1.0) * s + 1.0) / (sigma * sigma);
+            let c_ref = (s * (0.5 * sigma * sigma - sigma + 1.0) - 1.0) / (sigma * sigma * sigma);
+            let (_, b, c) = sim3_w(sigma, 0.0);
+            assert!((b - b_ref).abs() / b_ref < 1e-13, "B at σ = {sigma}");
+            assert!((c - c_ref).abs() / c_ref < 1e-12, "C at σ = {sigma}");
+        }
+        let (a, b, c) = sim3_w(0.0, 0.0);
+        assert_eq!((a, b, c), (1.0, 0.5, 1.0 / 6.0));
+    }
+
+    #[test]
+    fn f32_sim3_w_is_continuous() {
+        for angle in [0.0f32, 0.8, 2.0, 3.1, 4.4] {
+            let (cos, sin) = (angle.cos(), angle.sin());
+            let at = |r: f32| sim3_w(r * cos, (r * sin).abs());
+            let ((_, b0, c0), (_, b1, c1)) = (at(1.0 - f32::EPSILON), at(1.0 + f32::EPSILON));
+            assert!((b0 - b1).abs() < 1e-6, "B jumps by {:e} at angle {angle}", b0 - b1);
+            assert!((c0 - c1).abs() < 1e-6, "C jumps by {:e} at angle {angle}", c0 - c1);
+        }
     }
 }
