@@ -27,8 +27,8 @@ impl<S: Scalar, const N: usize> Task<S, N, 6> for Se3<S> {
         _: &Vector<S, N>,
         tip: &Kinematics<S, N>,
     ) -> (Vector<S, 6>, Matrix<S, 6, N>) {
-        let (r, j) = task::pose(&tip.pose, self);
-        (r, j * tip.body_jacobian)
+        let (r, j) = task::pose(&tip.pose(), self);
+        (r, j * tip.body_jacobian())
     }
 }
 
@@ -40,8 +40,8 @@ impl<S: Scalar, const N: usize> Task<S, N, 3> for So3<S> {
         _: &Vector<S, N>,
         tip: &Kinematics<S, N>,
     ) -> (Vector<S, 3>, Matrix<S, 3, N>) {
-        let (r, j) = task::orientation(&tip.pose, self);
-        (r, j * tip.body_jacobian)
+        let (r, j) = task::orientation(&tip.pose(), self);
+        (r, j * tip.body_jacobian())
     }
 }
 
@@ -128,7 +128,7 @@ impl<S: Scalar, const N: usize> DifferentialIk<'_, S, N> {
         &self,
         task: impl FnOnce(&Se3<S>) -> (Vector<S, D>, Matrix<S, D, 6>),
     ) -> TaskLinearization<S, N, D> {
-        let (r, j) = task(&self.tip.pose);
-        TaskLinearization::new(r, j * self.tip.body_jacobian)
+        let (r, j) = task(&self.tip.pose());
+        TaskLinearization::new(r, j * self.tip.body_jacobian())
     }
 }

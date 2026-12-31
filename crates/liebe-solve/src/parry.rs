@@ -76,20 +76,20 @@ impl DistanceQuery<f64> for ParryPair {
         max_distance: f64,
     ) -> Option<Contact<f64>> {
         let [a, b] = [*pose_a * self.offsets[0], *pose_b * self.offsets[1]].map(|g| parry_pose(&g));
-        if !a.is_finite() || !b.is_finite() {
+        if !a.is_finite() || !b.is_finite() || max_distance.is_nan() {
             // Don't hand NaN to parry, and don't let it pass for "far apart" either.
-            let nan = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
-            return Some(Contact { distance: f64::NAN, point_a: nan, point_b: nan, normal: nan });
+            return Some(Contact::nan());
         }
         let [shape_a, shape_b] = &self.shapes;
         let contact = query::contact(&a, &**shape_a, &b, &**shape_b, max_distance)
             .expect("the shape pair was checked when the ParryPair was built")?;
-        Some(Contact {
-            distance: contact.dist,
-            point_a: vec3_from_parry(contact.point1),
-            point_b: vec3_from_parry(contact.point2),
-            normal: vec3_from_parry(contact.normal1),
-        })
+        let result = Contact::try_new(
+            contact.dist,
+            vec3_from_parry(contact.point1),
+            vec3_from_parry(contact.point2),
+            vec3_from_parry(contact.normal1),
+        );
+        Some(result.unwrap_or_else(Contact::nan))
     }
 }
 

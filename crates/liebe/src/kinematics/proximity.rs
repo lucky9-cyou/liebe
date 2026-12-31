@@ -44,8 +44,8 @@
 //! let there = Se3::new(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.2));
 //! let contact = pair.query(&here, &there, 1.0).unwrap();
 //!
-//! assert!((contact.distance - 0.35).abs() < 1e-12); // 0.5 − 0.05 − 0.1
-//! assert!((contact.normal - Vec3::new(1.0, 0.0, 0.0)).norm() < 1e-12);
+//! assert!((contact.distance() - 0.35).abs() < 1e-12); // 0.5 − 0.05 − 0.1
+//! assert!((contact.normal() - Vec3::new(1.0, 0.0, 0.0)).norm() < 1e-12);
 //! assert!(pair.query(&here, &there, 0.3).is_none()); // farther than max_distance
 //!
 //! // Moving the ball along +x increases the distance at unit rate.
@@ -60,17 +60,23 @@ use liebe_core::{LieGroup, Scalar, Se3, Vec3, Vector};
 use super::task;
 
 /// A signed distance between two posed shapes, in the world frame.
+///
+/// The gradient requires a unit normal.
+///
+/// ```compile_fail,E0616
+/// use liebe::{Vec3, kinematics::proximity::Contact};
+///
+/// fn scale_normal(contact: &mut Contact<f64>) {
+///     contact.normal = Vec3::unit(0) * 2.0;
+/// }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contact<S: Scalar> {
-    /// Signed distance: positive when apart, negative when penetrating.
-    pub distance: S,
-    /// The witness point on the first shape.
-    pub point_a: Vec3<S>,
-    /// The witness point on the second shape.
-    pub point_b: Vec3<S>,
-    /// Unit normal pointing from the first shape towards the second.
-    pub normal: Vec3<S>,
+    distance: S,
+    point_a: Vec3<S>,
+    point_b: Vec3<S>,
+    normal: Vec3<S>,
 }
 
 /// The signed distance between two shapes attached to two bodies.
@@ -81,10 +87,55 @@ pub struct Contact<S: Scalar> {
 pub trait DistanceQuery<S: Scalar> {
     /// The contact between the first shape at `pose_a` and the second at `pose_b`, or `None`
     /// if they are farther apart than `max_distance`.
+    ///
+    /// Use [`Contact::try_new`] for external witnesses. Return `Some(Contact::nan())` for
+    /// an invalid measurement or NaN limit so that the solver detects the failure.
     fn query(&self, pose_a: &Se3<S>, pose_b: &Se3<S>, max_distance: S) -> Option<Contact<S>>;
 }
 
 impl<S: Scalar> Contact<S> {
+    /// A finite signed distance and two world-frame witnesses with a unit normal.
+    ///
+    /// The caller supplies the orientation from shape `a` to shape `b` and the
+    /// corresponding witnesses `p_b − p_a = d n`. Returns `None` for non-finite
+    /// inputs or a normal that fails [`Vec3::is_unit`].
+    pub fn try_new(
+        distance: S,
+        point_a: Vec3<S>,
+        point_b: Vec3<S>,
+        normal: Vec3<S>,
+    ) -> Option<Self> {
+        (distance.is_finite() && point_a.is_finite() && point_b.is_finite() && normal.is_unit())
+            .then_some(Self { distance, point_a, point_b, normal })
+    }
+
+    /// A failed distance query with NaN in every component, including the gradient.
+    pub fn nan() -> Self {
+        let distance = S::lit(f64::NAN);
+        let nan = Vec3::new(distance, distance, distance);
+        Self { distance, point_a: nan, point_b: nan, normal: nan }
+    }
+
+    /// Signed distance, positive when apart and negative when penetrating.
+    pub const fn distance(&self) -> S {
+        self.distance
+    }
+
+    /// World-frame witness point on the first shape.
+    pub const fn point_a(&self) -> Vec3<S> {
+        self.point_a
+    }
+
+    /// World-frame witness point on the second shape.
+    pub const fn point_b(&self) -> Vec3<S> {
+        self.point_b
+    }
+
+    /// Unit normal from the first shape towards the second, or NaNs for a failed query.
+    pub const fn normal(&self) -> Vec3<S> {
+        self.normal
+    }
+
     /// `[∂d/∂ξ_a, ∂d/∂ξ_b]` for right-perturbation twists `[v; ω]` of the two poses:
     /// `−v_a(p_a)ᵀ n` and `v_b(p_b)ᵀ n` (see the [module docs](self)).
     pub fn gradient(&self, pose_a: &Se3<S>, pose_b: &Se3<S>) -> [Vector<S, 6>; 2] {
@@ -221,7 +272,7 @@ impl<S: Scalar> ShapePair<S> {
         let [s, t] = closest_parameters(world_a, world_b);
         let (closest_a, closest_b) = (lerp(world_a, s), lerp(world_b, t));
         let gap = closest_b - closest_a;
-        let length = gap.norm();
+        let length = gap.scaled_norm();
         let normal = if length <= S::EPSILON * scale(world_a, world_b) {
             // The cores touch and every direction is a closest one; pick one off the first
             // core so the result stays deterministic.
@@ -230,19 +281,23 @@ impl<S: Scalar> ShapePair<S> {
             gap * (S::ONE / length)
         };
 
-        Contact {
-            distance: length - radius_a - radius_b,
-            point_a: closest_a + normal * radius_a,
-            point_b: closest_b - normal * radius_b,
+        Contact::try_new(
+            length - radius_a - radius_b,
+            closest_a + normal * radius_a,
+            closest_b - normal * radius_b,
             normal,
-        }
+        )
+        .unwrap_or_else(Contact::nan)
     }
 }
 
 impl<S: Scalar> DistanceQuery<S> for ShapePair<S> {
     fn query(&self, pose_a: &Se3<S>, pose_b: &Se3<S>, max_distance: S) -> Option<Contact<S>> {
+        if max_distance.is_nan() {
+            return Some(Contact::nan());
+        }
         let contact = self.contact(pose_a, pose_b);
-        (contact.distance <= max_distance || contact.distance.is_nan()).then_some(contact)
+        (contact.distance() <= max_distance || contact.distance().is_nan()).then_some(contact)
     }
 }
 
@@ -331,7 +386,7 @@ fn lerp<S: Scalar>([p, q]: [Vec3<S>; 2], s: S) -> Vec3<S> {
 
 /// A length bounding the configuration (at least 1), for scale-relative thresholds.
 fn scale<S: Scalar>(a: [Vec3<S>; 2], b: [Vec3<S>; 2]) -> S {
-    liebe_core::linalg::max_abs(a.iter().chain(&b).map(Vec3::norm).chain([S::ONE]))
+    liebe_core::linalg::max_abs(a.iter().chain(&b).map(Vec3::scaled_norm).chain([S::ONE]))
 }
 
 fn valid_radius<S: Scalar>(radius: S) -> bool {

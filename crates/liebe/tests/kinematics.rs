@@ -5,7 +5,7 @@ pub mod robots;
 
 use core::f64::consts::FRAC_PI_2;
 
-use liebe::kinematics::{Chain, IkOptions, Kinematics, Screw, Tree, TreeError};
+use liebe::kinematics::{Chain, IkOptions, Screw, Tree, TreeError};
 use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
@@ -45,10 +45,10 @@ fn check_jacobians<const N: usize>(chain: &Chain<f64, N>, q: &Vector<f64, N>) {
     let inverse = chain.forward(q).inverse();
     let body = central_difference(|delta| (inverse * moved(delta)).log(), h);
     let space = central_difference(|delta| (moved(delta) * inverse).log(), h);
-    assert!(max_abs(k.body_jacobian - body) < 1e-8);
-    assert!(max_abs(k.space_jacobian - space) < 1e-8);
-    assert!(max_abs(k.pose.adjoint() * k.body_jacobian - k.space_jacobian) < 1e-12);
-    assert!(max_abs(k.pose.to_matrix() - chain.forward(q).to_matrix()) < 1e-14);
+    assert!(max_abs(k.body_jacobian() - body) < 1e-8);
+    assert!(max_abs(k.space_jacobian() - space) < 1e-8);
+    assert!(max_abs(k.pose().adjoint() * k.body_jacobian() - k.space_jacobian()) < 1e-12);
+    assert!(max_abs(k.pose().to_matrix() - chain.forward(q).to_matrix()) < 1e-14);
 }
 
 proptest! {
@@ -95,7 +95,7 @@ proptest! {
         prop_assume!(chain.kinematics(&q).manipulability() > 1e-3);
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
         prop_assert!(report.converged(), "{report:?}");
-        prop_assert!(report.iterations < 50);
+        prop_assert!(report.iterations() < 50);
     }
 
     #[test]
@@ -210,8 +210,11 @@ fn an_unrepresentable_axis_point_is_rejected() {
 fn manipulability_is_frame_invariant_and_vanishes_at_singularities() {
     // Ad_T has unit determinant, so body and space Jacobians give the same measure.
     let chain = ur5();
-    let k = chain.kinematics(&Vector([0.3, -1.1, 0.8, 0.4, 1.3, -0.6]));
-    let space = Kinematics { body_jacobian: k.space_jacobian, ..k };
+    let q = Vector([0.3, -1.1, 0.8, 0.4, 1.3, -0.6]);
+    let k = chain.kinematics(&q);
+    // Choose a fixed tool offset that brings the tip to the space origin at this q.
+    let space = Chain::new(*chain.screws(), chain.home() * k.pose().inverse()).kinematics(&q);
+    assert!(max_abs(space.body_jacobian() - k.space_jacobian()) < 1e-12);
     assert!(k.manipulability() > 1e-3);
     assert!((k.manipulability() - space.manipulability()).abs() < 1e-12);
 
@@ -234,7 +237,7 @@ fn ik_stays_finite_at_the_elbow_singularity() {
     let mut q = Vector([0.4, -0.3, 0.3, 0.2, 0.9, 0.1]);
     let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
     assert!(q.iter().all(|x| x.is_finite()));
-    assert!(report.translation_error < 1e-6 && report.rotation_error < 1e-6, "{report:?}");
+    assert!(report.translation_error() < 1e-6 && report.rotation_error() < 1e-6, "{report:?}");
 }
 
 #[test]
@@ -246,7 +249,7 @@ fn zero_damping_recognizes_a_stationary_solution_on_a_slider() {
             IkOptions { translation_damping: v, rotation_damping: w, ..IkOptions::default() };
         let mut seed = Vector([0.2]);
         let report = slider.solve_ik(&target, &mut seed, &settings);
-        assert!(report.converged() && report.iterations == 0, "{report:?}");
+        assert!(report.converged() && report.iterations() == 0, "{report:?}");
         assert_eq!(seed, Vector([0.2]));
         let mut q = Vector([0.0]);
         let reached = slider.solve_ik(&target, &mut q, &settings);
@@ -272,7 +275,7 @@ fn zero_damping_preserves_an_exact_null_space_step() {
     let mut q = Vector::zeros();
     let rest = Vector([0.25, -0.25]);
     let report = chain.solve_ik_with(&Se3::IDENTITY, &mut q, &settings, |q| rest - *q);
-    assert!(report.converged() && report.iterations == 1, "{report:?}");
+    assert!(report.converged() && report.iterations() == 1, "{report:?}");
     assert_eq!(q, rest);
 
     let invalid =
@@ -290,7 +293,7 @@ fn ik_projects_an_infeasible_seed_before_testing_the_pose() {
     let settings = IkOptions { max_iterations: 0, ..IkOptions::default() };
     let report = slider.solve_ik(&target, &mut q, &settings);
     assert!(!report.converged());
-    assert_eq!(report.translation_error, 1.0);
+    assert_eq!(report.translation_error(), 1.0);
     assert_eq!(q, Vector([1.0]));
 }
 
@@ -308,7 +311,7 @@ fn null_space_objective_keeps_the_task() {
         v
     };
     let report = chain.solve_ik_with(&target, &mut q, &options, pull);
-    assert!(report.translation_error < 1e-6 && report.rotation_error < 1e-6, "{report:?}");
+    assert!(report.translation_error() < 1e-6 && report.rotation_error() < 1e-6, "{report:?}");
     assert!(q[2] > q_task[2] + 0.1, "the secondary objective moved nothing: {q:?}");
 }
 
@@ -321,7 +324,7 @@ fn ik_does_not_wander_from_a_poorly_conditioned_start() {
     let target = chain.forward(&q_target);
     let mut q = q_target + Vector([0.345_548_819, 0.245_141_079, 0.0, 0.0, 0.0, 0.0]);
     let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
-    assert!(report.converged() && report.iterations < 15, "{report:?}");
+    assert!(report.converged() && report.iterations() < 15, "{report:?}");
     assert!((q - q_target).norm() < 1e-6, "converged to another branch: {q:?}");
 }
 
@@ -357,7 +360,7 @@ fn f32_ik_converges_with_default_options() {
             let target = arm.forward(&goal);
             let mut q = goal + Vector([0.1, -0.1]);
             let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
-            assert!(report.converged() && report.iterations < 20, "{goal:?}: {report:?}");
+            assert!(report.converged() && report.iterations() < 20, "{goal:?}: {report:?}");
         }
     }
 }
@@ -390,7 +393,7 @@ fn ik_stops_on_a_non_finite_step() {
     let mut q = Vector([0.2, 0.8]);
     let report =
         arm.solve_ik_with(&target, &mut q, &IkOptions::default(), |_| Vector([f64::NAN, 0.0]));
-    assert!(!report.converged() && report.iterations == 0, "{report:?}");
+    assert!(!report.converged() && report.iterations() == 0, "{report:?}");
     assert_eq!(q, Vector([0.2, 0.8]), "q must be left untouched");
 }
 
@@ -441,7 +444,7 @@ fn ur5_far_start_stall_is_covered_by_the_analytic_solver() {
 
     let mut guess = q + noise;
     let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
-    assert!(report.translation_error.is_finite() && report.rotation_error.is_finite());
+    assert!(report.translation_error().is_finite() && report.rotation_error().is_finite());
 
     let solutions = ThreeParallel::new(&chain).unwrap().solve(&target);
     assert!(solutions.iter().any(|s| max_abs_angle(&(Vector(*s) - q)) < 1e-9), "{solutions:?}");
@@ -516,27 +519,12 @@ proptest! {
         prop_assert_eq!(branch.path(), tree.path(tip));
         prop_assert_eq!(branch.path().len(), 4);
         // Reverse and forward products incur different rounding in the adjoints.
-        prop_assert!(max_abs(branch.pose().to_matrix() - reference.pose.to_matrix()) < 1e-13);
+        prop_assert!(max_abs(branch.pose().to_matrix() - reference.pose().to_matrix()) < 1e-13);
         for i in 0..4 {
-            prop_assert!((branch.body_jacobian()[i] - reference.body_jacobian.column(i)).norm() < 1e-13);
-            prop_assert!((branch.space_jacobian()[i] - reference.space_jacobian.column(i)).norm() < 1e-13);
+            prop_assert!((branch.body_jacobian()[i] - reference.body_jacobian().column(i)).norm() < 1e-13);
+            prop_assert!((branch.space_jacobian()[i] - reference.space_jacobian().column(i)).norm() < 1e-13);
         }
     }
-}
-
-#[test]
-fn non_finite_manipulability_is_not_a_singularity() {
-    let mut k = mixed().kinematics(&Vector::zeros());
-    k.body_jacobian[0][0] = f64::NAN;
-    assert!(k.manipulability().is_nan());
-}
-
-#[test]
-fn a_zero_pivot_cannot_hide_a_non_finite_joint() {
-    let mut k = mixed().kinematics(&Vector::zeros());
-    k.body_jacobian = Matrix::zeros();
-    k.body_jacobian[0][1] = f64::NAN;
-    assert!(k.manipulability().is_nan());
 }
 
 #[test]
@@ -567,4 +555,20 @@ fn a_nan_step_limit_never_allows_an_unrestricted_ik_step() {
     let report = arm.solve_ik(&target, &mut q, &options);
     assert!(!report.converged());
     assert_eq!(q, Vector([0.2, 0.8]));
+}
+
+#[test]
+fn an_unconverged_ik_report_describes_the_last_joint_vector() {
+    let slider = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::<f64>::IDENTITY);
+    let half_turn = So3::from_quaternion([0.0, 1.0, 0.0, 0.0]);
+    let target = Se3::new(half_turn, Vec3::unit(0) * 3.0);
+    let options = IkOptions { max_iterations: 1, ..IkOptions::default() };
+    let mut q = Vector::zeros();
+    let report = slider.solve_ik(&target, &mut q, &options);
+    assert!(!report.converged());
+    assert_eq!(report.iterations(), 1);
+    assert!(q[0] > 0.0);
+    assert_eq!(report.translation_error(), 3.0 - q[0]);
+    assert_eq!(report.rotation_error(), core::f64::consts::PI);
+    assert_eq!(report.manipulability(), 1.0);
 }

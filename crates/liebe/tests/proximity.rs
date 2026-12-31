@@ -57,7 +57,7 @@ fn differences(
 ) -> [(f64, f64); 6] {
     let d = |xi: Vector<f64, 6>| {
         let (a, b) = if perturb_b { (*ta, tb.boxplus(xi)) } else { (ta.boxplus(xi), *tb) };
-        pair.contact(&a, &b).distance
+        pair.contact(&a, &b).distance()
     };
     let d0 = d(Vector::zeros());
     core::array::from_fn(|k| {
@@ -78,8 +78,8 @@ proptest! {
         let resolution = (wa[1] - wa[0]).norm() / steps as f64;
         // The exact minimum never exceeds a sampled one, and the grid misses it by at most
         // one step along segment a.
-        prop_assert!(contact.distance <= sampled + 1e-12, "{contact:?} vs {sampled}");
-        prop_assert!(contact.distance >= sampled - resolution - 1e-12, "{contact:?} vs {sampled}");
+        prop_assert!(contact.distance() <= sampled + 1e-12, "{contact:?} vs {sampled}");
+        prop_assert!(contact.distance() >= sampled - resolution - 1e-12, "{contact:?} vs {sampled}");
     }
 
     #[test]
@@ -87,9 +87,9 @@ proptest! {
         (a, ta, b, tb) in (capsule(), pose(), capsule(), pose()),
     ) {
         let c = ShapePair::new(a, b).contact(&ta, &tb);
-        prop_assert!((c.normal.norm() - 1.0).abs() < 1e-12);
+        prop_assert!((c.normal().norm() - 1.0).abs() < 1e-12);
         // p_b − p_a = d n, so the witnesses certify the distance.
-        prop_assert!((c.point_b - c.point_a - c.normal * c.distance).norm() < 1e-12);
+        prop_assert!((c.point_b() - c.point_a() - c.normal() * c.distance()).norm() < 1e-12);
     }
 
     #[test]
@@ -99,7 +99,7 @@ proptest! {
         let pair = ShapePair::new(a, b);
         let c = pair.contact(&ta, &tb);
         // Near a touching core the distance has a cone singularity; skip it.
-        prop_assume!(c.distance + a.radius() + b.radius() > 1e-3);
+        prop_assume!(c.distance() + a.radius() + b.radius() > 1e-3);
         let gradient = c.gradient(&ta, &tb);
         for (side, perturb_b) in [(0, false), (1, true)] {
             let h = 1e-6;
@@ -126,7 +126,7 @@ fn spheres_are_a_closed_form() {
     let c = pair.contact(&translation(1.0, 2.0, 0.0), &translation(1.0, 4.0, 0.0));
     // Centers (1, 2, 0) and (1.1, 4, 0).
     let expected = (0.1f64.powi(2) + 4.0).sqrt() - 0.75;
-    assert!((c.distance - expected).abs() < 1e-15);
+    assert!((c.distance() - expected).abs() < 1e-15);
 }
 
 #[test]
@@ -134,8 +134,8 @@ fn parallel_capsules_measure_their_offset() {
     let rod = Capsule::new(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.1);
     let pair = ShapePair::new(rod, rod);
     let c = pair.contact(&Se3::IDENTITY, &translation(0.3, 0.5, 0.0));
-    assert!((c.distance - 0.3).abs() < 1e-15, "{c:?}");
-    assert!((c.normal - v3(0.0, 1.0, 0.0)).norm() < 1e-15);
+    assert!((c.distance() - 0.3).abs() < 1e-15, "{c:?}");
+    assert!((c.normal() - v3(0.0, 1.0, 0.0)).norm() < 1e-15);
     // Exactly parallel: sliding along the rods changes nothing, the offset changes d at unit rate.
     let [_, d_b] = c.gradient(&Se3::IDENTITY, &translation(0.3, 0.5, 0.0));
     assert!(d_b[0].abs() < 1e-15 && (d_b[1] - 1.0).abs() < 1e-15);
@@ -145,8 +145,8 @@ fn parallel_capsules_measure_their_offset() {
 fn collinear_capsules_meet_end_to_end() {
     let rod = Capsule::new(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.1);
     let c = ShapePair::new(rod, rod).contact(&Se3::IDENTITY, &translation(1.5, 0.0, 0.0));
-    assert!((c.distance - 0.3).abs() < 1e-15, "{c:?}");
-    assert!((c.point_a - v3(1.1, 0.0, 0.0)).norm() < 1e-15);
+    assert!((c.distance() - 0.3).abs() < 1e-15, "{c:?}");
+    assert!((c.point_a() - v3(1.1, 0.0, 0.0)).norm() < 1e-15);
 }
 
 #[test]
@@ -165,8 +165,8 @@ fn crossing_cores_report_minus_the_radii_without_nan() {
     let x = Capsule::new(v3(-1.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.1);
     let y = Capsule::new(v3(0.0, -1.0, 0.0), v3(0.0, 1.0, 0.0), 0.2);
     let c = ShapePair::new(x, y).contact(&Se3::IDENTITY, &Se3::IDENTITY);
-    assert!((c.distance + 0.3).abs() < 1e-15);
-    assert!((c.normal.norm() - 1.0).abs() < 1e-15);
+    assert!((c.distance() + 0.3).abs() < 1e-15);
+    assert!((c.normal().norm() - 1.0).abs() < 1e-15);
     let [ga, gb] = c.gradient(&Se3::IDENTITY, &Se3::IDENTITY);
     assert!(ga.iter().chain(gb.iter()).all(|g| g.is_finite()));
 }
@@ -176,11 +176,11 @@ fn query_respects_max_distance_and_keeps_nan() {
     let pair = ShapePair::new(Sphere::new(Vec3::zeros(), 0.1), Sphere::new(Vec3::zeros(), 0.1));
     let tb = translation(1.0, 0.0, 0.0);
     assert!(pair.query(&Se3::IDENTITY, &tb, 0.7).is_none());
-    assert!((pair.query(&Se3::IDENTITY, &tb, 0.9).unwrap().distance - 0.8).abs() < 1e-15);
+    assert!((pair.query(&Se3::IDENTITY, &tb, 0.9).unwrap().distance() - 0.8).abs() < 1e-15);
     // A NaN pose must not look like "far away".
     let nan = translation(f64::NAN, 0.0, 0.0);
     assert!(
-        pair.query(&Se3::IDENTITY, &nan, 0.5).is_some_and(|c: Contact<f64>| c.distance.is_nan())
+        pair.query(&Se3::IDENTITY, &nan, 0.5).is_some_and(|c: Contact<f64>| c.distance().is_nan())
     );
 }
 
@@ -204,5 +204,76 @@ fn f32_capsules_agree_with_f64() {
     let b = Capsule::new(v3(0.3, 1.0, -0.5), v3(0.4, 1.0, 0.5), 0.05);
     let pose = Se3::exp(Vector([0.1, -0.2, 0.3, 0.4, 0.1, -0.3]));
     let c = ShapePair::new(a, b).contact(&Se3::IDENTITY, &pose);
-    assert!((f64::from(c32.distance) - c.distance).abs() < 1e-6, "{c32:?} vs {c:?}");
+    assert!((f64::from(c32.distance()) - c.distance()).abs() < 1e-6, "{c32:?} vs {c:?}");
+}
+
+#[test]
+fn touching_cores_keep_a_unit_normal_at_extreme_scales() {
+    fn check<S: liebe::Scalar>(length: S) {
+        let origin = Vec3::zeros();
+        let point = Sphere::new(origin, S::ZERO);
+        let rod = Capsule::new(origin, Vec3::unit(0) * length, S::ZERO);
+        let contact = ShapePair::new(rod, point).contact(&Se3::IDENTITY, &Se3::IDENTITY);
+        assert_eq!(contact.normal(), Vec3::unit(2), "{contact:?}");
+    }
+    // Squaring the length produces zero, a rounded subnormal, or infinity.
+    for length in [f64::from_bits(1), 2e-162, 1e200] {
+        check(length);
+    }
+    for length in [f32::from_bits(1), 4e-23, 1e30] {
+        check(length);
+    }
+}
+
+#[test]
+fn coincident_spheres_choose_a_deterministic_unit_normal() {
+    let ball = Sphere::new(Vec3::zeros(), 0.5_f64);
+    let contact = ShapePair::new(ball, ball).contact(&Se3::IDENTITY, &Se3::IDENTITY);
+    assert_eq!(contact.normal(), Vec3::unit(0));
+    assert_eq!(contact.distance(), -1.0);
+}
+
+#[test]
+fn a_large_finite_gap_keeps_its_direction_and_length() {
+    let point = Sphere::new(Vec3::zeros(), 0.0);
+    let gap = Vec3::unit(1) * 1e200_f64;
+    let contact = ShapePair::new(point, point).contact(&Se3::IDENTITY, &Se3::from_translation(gap));
+    assert_eq!(contact.normal(), Vec3::unit(1));
+    assert_eq!(contact.distance(), gap[1]);
+}
+
+#[test]
+fn a_nan_query_limit_cannot_mean_clearance() {
+    let point = Sphere::new(Vec3::zeros(), 0.0);
+    let contact = ShapePair::new(point, point).query(&Se3::IDENTITY, &Se3::IDENTITY, f64::NAN);
+    assert!(contact.is_some_and(|c| c.distance().is_nan()));
+}
+
+#[test]
+fn external_contacts_preserve_the_signed_gap_and_witnesses() {
+    let normal = v3(0.0, 3.0, 4.0).normalized();
+    let a = v3(2.0, -1.0, 0.0);
+    for distance in [-1.0, 0.0, 1.0] {
+        let b = a + normal * distance;
+        let contact = Contact::try_new(distance, a, b, normal).unwrap();
+        assert_eq!(contact.distance(), distance);
+        assert_eq!(contact.point_a(), a);
+        assert_eq!(contact.point_b(), b);
+        assert_eq!(contact.normal(), normal);
+    }
+}
+
+#[test]
+fn a_contact_rejects_nonunit_normals_and_nonfinite_witnesses() {
+    let p = Vec3::<f64>::zeros();
+    let x = Vec3::unit(0);
+    for normal in [p, x * 0.5, x * 2.0, x * f64::MAX, v3(0.0, f64::NAN, 0.0)] {
+        assert!(Contact::try_new(0.0, p, p, normal).is_none());
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let invalid = v3(value, 0.0, 0.0);
+        assert!(Contact::try_new(value, p, p, x).is_none());
+        assert!(Contact::try_new(0.0, invalid, p, x).is_none());
+        assert!(Contact::try_new(0.0, p, invalid, x).is_none());
+    }
 }

@@ -51,7 +51,7 @@ fn avoid<Q: DistanceQuery<f64> + Send + Sync + 'static>(obstacle: impl Fn(Vec3<f
     let distance = |s: &IkSolution<f64>| {
         let contact =
             obstacle(midpoint).query(&forearm_pose(&arm, s), &Se3::IDENTITY, f64::INFINITY);
-        contact.unwrap().distance
+        contact.unwrap().distance()
     };
     assert!(free.worst_residual().0 < 1e-6, "{free:?}");
     assert!(distance(&free) < 0.0, "the obstacle must sit on the free solution's forearm");
@@ -115,16 +115,32 @@ mod parry {
     }
 
     #[test]
+    fn a_nonfinite_parry_query_propagates_to_the_contact_and_gradient() {
+        let pair = ParryPair::new(SharedShape::ball(0.1), SharedShape::ball(0.1));
+        let invalid_pose = Se3::from_translation(Vec3::new(f64::NAN, 0.0, 0.0));
+        for (pose, limit) in [(invalid_pose, 1.0), (Se3::IDENTITY, f64::NAN)] {
+            let contact = pair.query(&pose, &Se3::IDENTITY, limit).unwrap();
+            assert!(contact.distance().is_nan());
+            assert!(
+                contact
+                    .gradient(&Se3::IDENTITY, &Se3::IDENTITY)
+                    .iter()
+                    .all(|g| g.iter().all(|x| x.is_nan()))
+            );
+        }
+    }
+
+    #[test]
     fn parry_and_built_in_capsules_agree() {
         let a = Capsule::new(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), 0.1);
         let b = Capsule::new(v3(-0.5, 0.4, 0.5), v3(0.5, 0.4, 0.7), 0.05);
         let (ta, tb) = (Se3::exp(Vector([0.1, 0.0, 0.2, 0.3, 0.1, 0.0])), Se3::IDENTITY);
         let built_in = ShapePair::new(a, b).query(&ta, &tb, 10.0).unwrap();
         let parry = ParryPair::new(capsule(a), capsule(b)).query(&ta, &tb, 10.0).unwrap();
-        assert!((built_in.distance - parry.distance).abs() < 1e-9, "{built_in:?} vs {parry:?}");
-        assert!((built_in.normal - parry.normal).norm() < 1e-9);
+        assert!((built_in.distance() - parry.distance()).abs() < 1e-9, "{built_in:?} vs {parry:?}");
+        assert!((built_in.normal() - parry.normal()).norm() < 1e-9);
         // parry's witnesses come out of an iterative support-map solve; they agree to its
         // ~1e-8 tolerance even though the distances agree to round-off.
-        assert!((built_in.point_a - parry.point_a).norm() < 1e-7, "{built_in:?} vs {parry:?}");
+        assert!((built_in.point_a() - parry.point_a()).norm() < 1e-7, "{built_in:?} vs {parry:?}");
     }
 }

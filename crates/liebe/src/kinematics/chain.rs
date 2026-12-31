@@ -15,8 +15,8 @@ use crate::kinematics::tree::{JointId, Tree};
 /// let z = Vec3::new(0.0, 0.0, 1.0);
 /// let lift = Chain::new([Screw::prismatic(z)], Se3::IDENTITY);
 /// let k = lift.kinematics(&Vector([0.25]));
-/// assert_eq!(k.pose.translation(), z * 0.25);
-/// assert_eq!(k.body_jacobian.column(0), lift.screws()[0].twist());
+/// assert_eq!(k.pose().translation(), z * 0.25);
+/// assert_eq!(k.body_jacobian().column(0), lift.screws()[0].twist());
 /// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,15 +28,22 @@ pub struct Chain<S: Scalar, const N: usize> {
 }
 
 /// Pose and both geometric Jacobians at one configuration, from a single forward sweep.
+///
+/// A task cannot replace the pose independently of its Jacobians.
+///
+/// ```compile_fail,E0616
+/// use liebe::{Se3, kinematics::Kinematics};
+///
+/// fn reset_pose(tip: &mut Kinematics<f64, 1>) {
+///     tip.pose = Se3::IDENTITY;
+/// }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kinematics<S: Scalar, const N: usize> {
-    /// End-effector pose `T(q)`.
-    pub pose: Se3<S>,
-    /// Space Jacobian, columns `J_s,i = Ad_{T_{i−1}} S_i`: `Ṫ T⁻¹ = J_s q̇`.
-    pub space_jacobian: Matrix<S, 6, N>,
-    /// Body Jacobian `J_b = Ad_{T⁻¹} J_s`: `T⁻¹ Ṫ = J_b q̇`, so `T(q + δ) ≈ T(q) exp(J_b δ)`.
-    pub body_jacobian: Matrix<S, 6, N>,
+    pose: Se3<S>,
+    space_jacobian: Matrix<S, 6, N>,
+    body_jacobian: Matrix<S, 6, N>,
 }
 
 impl<S: Scalar, const N: usize> Chain<S, N> {
@@ -127,13 +134,13 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     /// The space Jacobian `J_s(q)`.
     #[inline]
     pub fn space_jacobian(&self, q: &Vector<S, N>) -> Matrix<S, 6, N> {
-        self.kinematics(q).space_jacobian
+        self.kinematics(q).space_jacobian()
     }
 
     /// The body Jacobian `J_b(q)`.
     #[inline]
     pub fn body_jacobian(&self, q: &Vector<S, N>) -> Matrix<S, 6, N> {
-        self.kinematics(q).body_jacobian
+        self.kinematics(q).body_jacobian()
     }
 
     /// Pose and both Jacobians in one sweep: the prefix products `T_{i−1}` transport each
@@ -157,6 +164,24 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
 }
 
 impl<S: Scalar, const N: usize> Kinematics<S, N> {
+    /// End-effector pose `T(q)`.
+    #[inline]
+    pub const fn pose(&self) -> Se3<S> {
+        self.pose
+    }
+
+    /// Space Jacobian `Ṫ T⁻¹ = J_s q̇` with columns `J_s,i = Ad_{T_{i−1}} S_i`.
+    #[inline]
+    pub const fn space_jacobian(&self) -> Matrix<S, 6, N> {
+        self.space_jacobian
+    }
+
+    /// Body Jacobian `J_b = Ad_{T⁻¹} J_s` with `T⁻¹ Ṫ = J_b q̇`, so `T(q + δ) ≈ T(q) exp(J_b δ)`.
+    #[inline]
+    pub const fn body_jacobian(&self) -> Matrix<S, 6, N> {
+        self.body_jacobian
+    }
+
     /// Yoshikawa manipulability, the product of the Jacobian's singular values:
     /// `√det(JᵀJ)` for `N ≤ 6` and `√det(J Jᵀ)` otherwise, so it is meaningful for every `N`.
     ///
@@ -168,5 +193,37 @@ impl<S: Scalar, const N: usize> Kinematics<S, N> {
         let gram =
             if N <= 6 { determinant(j.transpose() * *j) } else { determinant(*j * j.transpose()) };
         if gram < S::ZERO { S::ZERO } else { gram.sqrt() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use liebe_core::Vec3;
+
+    use super::*;
+
+    fn at_home() -> Kinematics<f64, 4> {
+        let screws = [
+            Screw::prismatic(Vec3::unit(0)),
+            Screw::prismatic(Vec3::unit(1)),
+            Screw::prismatic(Vec3::unit(2)),
+            Screw::revolute(Vec3::unit(0), Vec3::zeros()),
+        ];
+        Chain::new(screws, Se3::IDENTITY).kinematics(&Vector::zeros())
+    }
+
+    #[test]
+    fn non_finite_manipulability_is_not_a_singularity() {
+        let mut k = at_home();
+        k.body_jacobian[0][0] = f64::NAN;
+        assert!(k.manipulability().is_nan());
+    }
+
+    #[test]
+    fn a_zero_pivot_cannot_hide_a_non_finite_joint() {
+        let mut k = at_home();
+        k.body_jacobian = Matrix::zeros();
+        k.body_jacobian[0][1] = f64::NAN;
+        assert!(k.manipulability().is_nan());
     }
 }

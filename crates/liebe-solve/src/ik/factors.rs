@@ -199,13 +199,13 @@ impl<S: Scalar> Factor<S, 1> for SeparationFactor<S> {
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
-        let gap = self.contact(x).2.map_or(S::ZERO, |c| hinge(self.margin - c.distance));
+        let gap = self.contact(x).2.map_or(S::ZERO, |c| hinge(self.margin - c.distance()));
         Vector([gap * self.weight])
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
         let (pa, pb, Some(contact)) = self.contact(x) else { return };
-        if hinge(self.margin - contact.distance) == S::ZERO {
+        if hinge(self.margin - contact.distance()) == S::ZERO {
             return;
         }
         let [ga, gb] = contact.gradient(&pa, &pb);

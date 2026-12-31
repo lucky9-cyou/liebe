@@ -58,8 +58,8 @@ impl<S: Scalar> FootContact<S> {
     ) -> Result<Self, FilterError> {
         let encoder_noise = try_covariance(encoder_noise)?;
         let foot = leg.kinematics(q);
-        let position = foot.pose * local_point;
-        let j = task::point_jacobian(&foot.pose, local_point) * foot.body_jacobian;
+        let position = foot.pose() * local_point;
+        let j = task::point_jacobian(&foot.pose(), local_point) * foot.body_jacobian();
         let covariance = covariance::transport(j, encoder_noise);
         if !position.is_finite() || !covariance.max_abs().is_finite() {
             return Err(FilterError::NonFinite);

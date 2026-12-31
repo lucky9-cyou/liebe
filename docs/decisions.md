@@ -201,6 +201,12 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 ## 逆运动学与约束
 
+### 运动学查询与接触
+
+- `Chain::kinematics` 返回的 `Kinematics` 通过 `pose()`、`space_jacobian()` 和 `body_jacobian()` 读取同一次正运动学的结果。`IkReport` 的 `iterations()`、`translation_error()`、`rotation_error()`、`manipulability()` 和 `converged()` 描述同一次求解的最终状态。
+- `Contact::try_new(d, p_a, p_b, n)` 要求有符号距离和世界系见证点有限，法线通过 `Vec3::is_unit` 检查。外部距离库负责保证法线从第一形状指向第二形状，且见证点与距离一致。内置形状的核心重合时，法线取第一条线段的确定垂向，零长度线段取正 x 轴。
+- `DistanceQuery::query` 以 `None` 表示超过查询距离。计算无效或查询上限为 NaN 时返回 `Some(Contact::nan())`，使距离和梯度都传播 NaN，避免把无效几何当成已满足间距约束。
+
 ### 几何任务
 
 `liebe::kinematics::task` 为优化 IK 与微分 IK 提供同一份几何残差 `r` 和右扰动雅可比 `J`。令 `δ = [v; ω]`，则 `r(T exp(δ)) ≈ r(T) + J δ`，关节雅可比为 `J J_b`。`point_jacobian` 给出局部点 `x` 的导数 `[R, −R[x]×]`，接触梯度先将世界接触点变回连杆坐标，再复用这一导数。

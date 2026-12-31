@@ -337,10 +337,10 @@ fn solve_fixed<const N: usize>(
     Ok((
         q.to_vec(),
         report.converged(),
-        report.iterations,
-        report.translation_error,
-        report.rotation_error,
-        report.manipulability,
+        report.iterations(),
+        report.translation_error(),
+        report.rotation_error(),
+        report.manipulability(),
     ))
 }
 

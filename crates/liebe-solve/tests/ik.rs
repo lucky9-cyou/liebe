@@ -84,9 +84,9 @@ fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> T
 
         let mut q = Vector(starts[0]);
         let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
-        if reached((report.translation_error, report.rotation_error)) {
+        if reached((report.translation_error(), report.rotation_error())) {
             tally.dls += 1;
-            tally.dls_iterations += report.iterations;
+            tally.dls_iterations += report.iterations();
         }
     }
     let mean = |sum: usize, n: usize| sum as f64 / n.max(1) as f64;

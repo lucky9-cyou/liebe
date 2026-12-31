@@ -49,24 +49,50 @@ impl<S: Scalar> Default for IkOptions<S> {
 }
 
 /// Outcome of an IK solve.
+///
+/// The final errors and convergence flag describe the same iterate.
+///
+/// ```compile_fail,E0616
+/// use liebe::kinematics::IkReport;
+///
+/// fn clear_error(report: &mut IkReport<f64>) {
+///     report.translation_error = 0.0;
+/// }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IkReport<S: Scalar> {
     converged: bool,
-    /// Iterations performed.
-    pub iterations: usize,
-    /// Final `‖t − t*‖`.
-    pub translation_error: S,
-    /// Final rotation angle between `R` and `R*`.
-    pub rotation_error: S,
-    /// Manipulability at the final configuration (see [`crate::kinematics::Kinematics::manipulability`]).
-    pub manipulability: S,
+    iterations: usize,
+    translation_error: S,
+    rotation_error: S,
+    manipulability: S,
 }
 
 impl<S: Scalar> IkReport<S> {
     /// Whether the pose tolerances were met and the joint step settled.
     pub const fn converged(&self) -> bool {
         self.converged
+    }
+
+    /// Iterations performed, including rejected steps.
+    pub const fn iterations(&self) -> usize {
+        self.iterations
+    }
+
+    /// Final translation error `‖t − t*‖` in the chain's length unit.
+    pub const fn translation_error(&self) -> S {
+        self.translation_error
+    }
+
+    /// Final angle between `R` and `R*` in radians.
+    pub const fn rotation_error(&self) -> S {
+        self.rotation_error
+    }
+
+    /// [Yoshikawa manipulability](Kinematics::manipulability) at the final configuration.
+    pub const fn manipulability(&self) -> S {
+        self.manipulability
     }
 }
 
@@ -111,7 +137,7 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         }
         let mut iterations = 0;
         loop {
-            let j = current.kinematics.body_jacobian;
+            let j = current.kinematics.body_jacobian();
             let q0 = secondary(q);
             let twist = j * q0;
             // Both right-hand sides vanish even at a singularity when the
@@ -170,7 +196,7 @@ struct Probe<S: Scalar, const N: usize> {
 impl<S: Scalar, const N: usize> Probe<S, N> {
     fn new(chain: &Chain<S, N>, q: &Vector<S, N>, target: &Se3<S>, options: &IkOptions<S>) -> Self {
         let kinematics = chain.kinematics(q);
-        let pose = kinematics.pose;
+        let pose = kinematics.pose();
         let error = (pose.inverse() * *target).log();
         let translation_error = (pose.translation() - target.translation()).norm();
         let rotation_error = (pose.rotation().inverse() * target.rotation()).angle();

@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Kinematics`, `IkReport` and `Contact` fields → same-named accessors. Build contacts through `Contact::try_new`, which checks finite witnesses and a unit normal.
 - `Rot6D(v)` → `Rot6D::from_vector(v)`, `Rot9D(m)` → `Rot9D::from_matrix(&m)` and `.0` → `input()`. Use `InverseDepth::new` or `try_from_point` and read `bearing()` and `rho()`.
 - `Framed` and `DynTransform` fields → `frame()`, `dst()`, `src()`, `get()` and `into_inner()`. `FrameTree::tag` checks dynamic indices within one tree.
 - Reference tests now name the operation and precision they verify and share the same maximum-distance assertion.

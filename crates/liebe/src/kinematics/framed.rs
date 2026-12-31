@@ -146,18 +146,18 @@ impl<Base: Frame, Tip: Frame, S: Scalar, const N: usize> FramedKinematics<Base, 
     /// The pose of `Tip` in `Base`.
     #[inline]
     pub const fn pose(&self) -> Transform<Base, Tip, Se3<S>> {
-        Transform::new(self.motion.pose)
+        Transform::new(self.motion.pose())
     }
 
     /// `T⁻¹ Ṫ = J_b q̇` in `Tip`.
     #[inline]
     pub const fn body_jacobian(&self) -> In<Tip, Matrix<S, 6, N>> {
-        In::new(self.motion.body_jacobian)
+        In::new(self.motion.body_jacobian())
     }
 
     /// `Ṫ T⁻¹ = J_s q̇` in `Base`.
     #[inline]
     pub const fn space_jacobian(&self) -> In<Base, Matrix<S, 6, N>> {
-        In::new(self.motion.space_jacobian)
+        In::new(self.motion.space_jacobian())
     }
 }
