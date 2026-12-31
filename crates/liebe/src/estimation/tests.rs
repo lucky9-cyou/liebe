@@ -151,7 +151,7 @@ fn stationary_f32_updates_preserve_a_symmetric_positive_covariance() {
     assert_eq!(filter.state(), Se23::IDENTITY);
     let p = filter.covariance();
     assert_eq!(p, p.transpose());
-    let solved = Cholesky::new(p).solve(Vector([1.; 9]));
+    let solved = Cholesky::try_new(p).unwrap().solve(Vector([1.; 9]));
     assert!(solved.norm().is_finite());
 }
 
@@ -213,7 +213,7 @@ impl Ordinary {
 
 /// `NEES = eᵀ P⁻¹ e`, one terminal sample per independent trajectory.
 fn nees(error: Vector<f64, 9>, covariance: Matrix<f64, 9, 9>) -> f64 {
-    error.dot(&Cholesky::new(covariance).solve(error))
+    error.dot(&Cholesky::try_new(covariance).unwrap().solve(error))
 }
 
 #[test]

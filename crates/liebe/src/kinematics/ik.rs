@@ -1,9 +1,9 @@
 //! Damped least-squares inverse kinematics (design §6.2, audit P2-1).
 
+use liebe_core::linalg::Cholesky;
 use liebe_core::{LieGroup, Matrix, Scalar, Se3, Vector};
 
 use crate::kinematics::chain::{Chain, Kinematics};
-use crate::kinematics::dense::Cholesky;
 
 /// Settings for [`Chain::solve_ik`].
 ///
@@ -121,7 +121,11 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
             } else {
                 let jt = j.transpose();
                 let error_damping = Matrix::identity() * (S::HALF * current.cost());
-                let gram = task_factor::<S, N>(j * jt + damping * mu + error_damping, options);
+                let Some(gram) =
+                    task_factor::<S, N>(j * jt + damping * mu + error_damping, options)
+                else {
+                    return current.report(false, iterations);
+                };
                 (jt * gram.solve(current.error), q0 - jt * gram.solve(twist))
             };
             let step = task + null;
@@ -197,10 +201,10 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
 fn task_factor<S: Scalar, const N: usize>(
     mut gram: Matrix<S, 6, 6>,
     options: &IkOptions<S>,
-) -> Cholesky<S, 6> {
-    let factor = Cholesky::new(gram);
+) -> Option<Cholesky<S, 6>> {
+    let factor = Cholesky::try_new(gram);
     let undamped = options.translation_damping == S::ZERO || options.rotation_damping == S::ZERO;
-    if !undamped || factor.has_positive_pivots() || !gram.max_abs().is_finite() {
+    if !undamped || factor.is_some() || !gram.max_abs().is_finite() {
         return factor;
     }
     // Two roundings per product and sum in the N-term dots and the 6-row
@@ -211,7 +215,7 @@ fn task_factor<S: Scalar, const N: usize>(
         let diagonal = gram[i][i];
         gram[i][i] = if diagonal == S::ZERO { S::ONE } else { diagonal + shift * diagonal };
     }
-    Cholesky::new(gram)
+    Cholesky::try_new(gram)
 }
 
 /// `Λ = diag(λ_v² I₃, λ_ω² I₃)`.

@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Use `linalg::Cholesky` and `linalg::PivotedLdlt` for fixed-size systems. Filtering, kinematics and dynamics share these factorizations.
 - Use `Mat3::solve` and `Mat3::try_inverse` for scaled three-dimensional systems. Both report numerical singularity through `None`.
 - Add `Vector::concat`, `to_column`, `Matrix::set_column`, `Vec3::any_perpendicular` and scalar rounding and ordering. Custom `Tangent` implementations now supply `Coordinates`, `coordinates` and `from_coordinates`.
 - `linalg::compensated_dot` exposes fixed-size compensated products for residuals with cancellation, including a worked example and range limits.

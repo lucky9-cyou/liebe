@@ -40,7 +40,7 @@
 
 use core::fmt;
 
-use crate::kinematics::dense::Cholesky;
+use crate::linalg::{Cholesky, PivotedLdlt};
 use crate::series::{one_minus_cos_over_sq, se3_q, se3_q_derivatives};
 use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se23, So3, Vec3, Vector};
 
@@ -123,8 +123,9 @@ pub fn try_covariance<S: Scalar, const N: usize>(
         }
         p = symmetrize(p);
     }
-    covariance_rank(covariance::equilibrate(p), S::ZERO)?;
-    Ok(p)
+    PivotedLdlt::try_new(covariance::equilibrate(p))
+        .map(|_| p)
+        .map_err(|_| FilterError::InvalidCovariance)
 }
 
 /// A right-invariant extended Kalman filter with state `(R, v, p)` and known world gravity.
@@ -290,10 +291,11 @@ fn gain<S: Scalar, const D: usize>(
     // check by the contributions before cancellation as well as the result.
     let innovation = symmetrize(innovation);
     let floor = innovation_floor(p, &h, &noise, &innovation);
-    if covariance_rank(innovation, floor) != Ok(3) {
+    let factor = PivotedLdlt::try_new(innovation).map_err(|_| FilterError::SingularInnovation)?;
+    if factor.rank() != 3 || factor.pivots().any(|d| d <= floor) {
         return Err(FilterError::SingularInnovation);
     }
-    let innovation = Cholesky::new(innovation);
+    let innovation = Cholesky::try_new(innovation).ok_or(FilterError::SingularInnovation)?;
     // K(cH, c²N) = K(H, N) / c.
     let k = Matrix(cross.0.map(|row| innovation.solve(Vector(row)).0)) * scale;
     if !k.max_abs().is_finite() {
@@ -404,53 +406,6 @@ fn innovation_floor<S: Scalar, const D: usize>(
         }
     }
     floor
-}
-
-/// Returns the number of pivots above `floor` in a diagonally pivoted LDLᵀ. Dividing
-/// by the largest pivot before multiplying keeps all multipliers bounded by one
-/// for a valid covariance and avoids taking two rounded square roots.
-fn covariance_rank<S: Scalar, const N: usize>(
-    mut p: Matrix<S, N, N>,
-    floor: S,
-) -> Result<usize, FilterError> {
-    for k in 0..N {
-        let largest = (k + 1..N).fold(k, |j, i| if p[i][i] > p[j][j] { i } else { j });
-        if largest != k {
-            p.swap(largest, k);
-            for row in &mut p[k..] {
-                row.swap(largest, k);
-            }
-        }
-        let pivot = p[k][k];
-        if pivot < S::ZERO || !pivot.is_finite() {
-            return Err(FilterError::InvalidCovariance);
-        }
-        if pivot == S::ZERO {
-            // A positive semidefinite matrix with zero diagonal is identically zero.
-            return if p[k..].iter().all(|row| row[k..].iter().all(|&x| x == S::ZERO)) {
-                Ok(k)
-            } else {
-                Err(FilterError::InvalidCovariance)
-            };
-        }
-        if pivot <= floor {
-            return Ok(k);
-        }
-        for i in k + 1..N {
-            // A zero-variance coordinate cannot covary with any other coordinate.
-            // Check this before its squared covariance can underflow to zero.
-            if p[i][i] == S::ZERO && p[i][k] != S::ZERO {
-                return Err(FilterError::InvalidCovariance);
-            }
-            let multiplier = p[i][k] / pivot;
-            for j in k + 1..=i {
-                let reduced = p[i][j] - multiplier * p[j][k];
-                p[i][j] = reduced;
-                p[j][i] = reduced;
-            }
-        }
-    }
-    Ok(N)
 }
 
 #[cfg(doctest)]

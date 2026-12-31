@@ -1,11 +1,11 @@
 //! Seven revolute joints with a spherical shoulder and an offset wrist.
 
+use liebe_core::linalg::Cholesky;
 use liebe_core::{LieGroup, Matrix, Scalar, Se3, So3, Vec3, Vector};
 
 use super::super::subproblem::{principal, roundoff};
 use super::srs::{Ball, Elbow, Limit, Orbit, revolute_axes};
 use super::{Chain, Fit, Solutions, StructureError, require, rotate, rotate_onto, tolerance, wrap};
-use crate::kinematics::dense::Cholesky;
 
 /// Closed-form IK at a fixed seventh joint, including Franka Panda wrist offsets.
 ///
@@ -195,7 +195,7 @@ impl<S: Scalar> SevenOffset<S> {
         let j = Matrix::<S, 6, 7>::from_fn(|i, k| {
             if fixed[k] == S::ONE { S::ZERO } else { kinematics.body_jacobian[i][k] }
         });
-        let normal = Cholesky::new(j.transpose() * j + Matrix::diagonal(&fixed));
+        let normal = Cholesky::try_new(j.transpose() * j + Matrix::diagonal(&fixed))?;
         let step = normal.solve(j.transpose() * residual);
         if !step.is_finite() {
             return None;

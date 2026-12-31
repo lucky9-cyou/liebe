@@ -1,9 +1,13 @@
-//! Fixed-size vectors and row-major matrices with natural operators.
+//! Fixed-size vectors, row-major matrices and symmetric factorizations.
 //!
-//! Both are `#[repr(transparent)]` over plain arrays and deref to them, so
+//! Vectors and matrices are `#[repr(transparent)]` over plain arrays and deref to them, so
 //! `v[i]`, `m[row][col]` and `let [x, y, z] = *v;` all work.
 
+mod factor;
+
 use core::ops::{Add, AddAssign, Deref, DerefMut, Mul, MulAssign, Neg, Sub, SubAssign};
+
+pub use factor::{Cholesky, LdltError, PivotedLdlt};
 
 use crate::scalar::power_of_two_near;
 use crate::{Scalar, lanes};

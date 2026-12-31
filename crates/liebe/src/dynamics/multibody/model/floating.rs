@@ -9,7 +9,7 @@ use super::{
 };
 use crate::frames::{Transform, Twist, Wrench};
 use crate::kinematics::JointId;
-use crate::kinematics::dense::Cholesky;
+use crate::linalg::Cholesky;
 use crate::{LieGroup, Matrix, Scalar, Se3, Vec3, Vector};
 
 /// A [`Multibody`] with a common, freely moving rigid base on SE(3).
@@ -347,7 +347,7 @@ impl<S: Scalar> FloatingBase<S> {
         if !inertia.max_abs().is_finite() {
             return None;
         }
-        let factor = Cholesky::new(inertia);
+        let factor = Cholesky::try_new(inertia)?;
         let mut compliance = Matrix::zeros();
         for j in 0..6 {
             compliance.set_column(j, &factor.solve(Vector::unit(j)));
