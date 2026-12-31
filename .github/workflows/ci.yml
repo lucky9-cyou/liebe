@@ -10,3 +10,16 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build -p liebe-core --no-default-features --features libm
+  proofs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proofs
+    steps:
+      - uses: actions/checkout@v4
+      - name: generated algebra is up to date
+        run: python3 gen/pga.py | diff - LiebeProofs/Pga/Algebra.lean
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          use-mathlib-cache: false

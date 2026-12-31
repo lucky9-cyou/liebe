@@ -1,0 +1,10 @@
+name = "LiebeProofs"
+defaultTargets = ["LiebeProofs"]
+
+# Core Lean only: `grind`'s commutative-ring solver discharges every Tier-1 identity,
+# so the proofs build in seconds without Mathlib.
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "LiebeProofs"

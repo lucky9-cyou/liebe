@@ -3,3 +3,4 @@
 /proofs/.lake
 /proofs/lake-packages
 .DS_Store
+__pycache__/
