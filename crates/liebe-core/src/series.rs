@@ -53,6 +53,19 @@ pub fn jl_inv_gamma<S: Scalar>(theta: S) -> S {
     }
 }
 
+/// `atan2(y, x) / y` for `y ≥ 0`, `x ≥ 0`, not both zero.
+///
+/// The quaternion logarithm reads `θ/‖u‖ = 2 atan2(‖u‖, w)/‖u‖`; this is its
+/// removable singularity at `‖u‖ = 0`, expanded in `r = y/x` as `(1 − r²/3 + r⁴/5)/x`.
+#[inline(always)]
+pub fn atan2_over_y<S: Scalar>(y: S, x: S) -> S {
+    if y < S::SMALL_EPS_LOW * x {
+        horner((y / x).squared(), [1.0, -1.0 / 3.0, 1.0 / 5.0]) / x
+    } else {
+        y.atan2(x) / y
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +103,16 @@ mod tests {
         let below = theta_minus_sin_over_cube(t * (1.0 - 1e-6));
         let above = theta_minus_sin_over_cube(t * (1.0 + 1e-6));
         assert!((below - above).abs() / above < 1e-5);
+    }
+
+    #[test]
+    fn atan2_over_y_is_continuous_and_exact_away_from_zero() {
+        let x = 0.75;
+        let y = f64::SMALL_EPS_LOW * x;
+        let below = atan2_over_y(y * (1.0 - 1e-9), x);
+        let above = atan2_over_y(y * (1.0 + 1e-9), x);
+        assert!((below - above).abs() / above < 1e-12);
+        assert!((atan2_over_y(0.0, 2.0) - 0.5).abs() < 1e-16);
+        assert!((atan2_over_y(1.0, 0.0) - core::f64::consts::FRAC_PI_2).abs() < 1e-16);
     }
 }
