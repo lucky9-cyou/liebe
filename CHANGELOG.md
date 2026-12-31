@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Lean verifies the weighted sum for every finite Jacobian truncation, both extended-pose projections and block inverse identities given the diagonal inverses.
 - `ReusableLinearSolver::factorize` lets the dense, sparse and faer backends solve multiple right-hand sides from one factorization. Sparse solvers reject mismatched patterns, and faer rejects non-finite shifted diagonals.
 - `General6R` now has an independent Manocha–Canny regression suite covering nine arms and every even real solution count from zero to sixteen.
 - The Lean oracle checks `ad` for SO(3), SE(3) and Sim(3), plus both Sim(3) exponential and logarithm maps in isolation. Twelve repeated SO(3) inputs now exercise additional axes and branch boundaries.

@@ -36,6 +36,7 @@
 | 小伴随与相似变换 | Lean 参考值覆盖三个群的 `ad` 以及 `Sim3::exp`、`log`，每个群有 24 个不同的雅可比输入。 |
 | `General6R` 交叉验证 | 独立 Manocha–Canny 消元和特征值法对照九组构型，覆盖从 0 到 16 个实解的每种偶数分支数。 |
 | `ReusableLinearSolver` 和 `Factorization` | 稠密、稀疏 LDLᵀ 和 `faer` Cholesky 支持一次分解、多次求解或整批列主序右端项。 |
+| Lean 雅可比证明 | 两类有限级数的累加和、SE₂(3) 双投影及 SE(3)、Sim(3)、SE₂(3) 分块逆恒等式。逆的结论以对角块相应侧可逆为前提。 |
 
 ## 尚待解决
 

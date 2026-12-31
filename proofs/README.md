@@ -1,8 +1,9 @@
 # liebe proofs (Lean 4)
 
-Formula cross-checks for design doc §8.1. Core Lean only, no Mathlib and no axioms: every
-identity is either a ring identity closed by `grind`'s ring solver or a finite rational
-computation closed by `decide +kernel`.
+The project uses Lean 4 without Mathlib or project-specific axioms. Lean
+checks algebraic identities and finite sums. Exact rational evaluation
+produces sample data for the Rust tests. Neither layer verifies general
+floating-point behavior or the whole library.
 
 ```bash
 cd proofs && lake build                              # ~10 min from clean (CGA), ~15 s without
@@ -20,13 +21,17 @@ python3 gen/cga.py rust > ../crates/liebe-core/src/cga/kernel.rs
 - `LiebeProofs/Pga.lean`: duality, meet/join, Study condition and normalization, rotor and
   translator actions, reflections, similarity scaling.
 - `LiebeProofs/LieSim3.lean`: `Sim(3)` group laws and action, `SE(3)`/`Sim(3)` adjoints.
-- `LiebeProofs/Jacobian.lean`: the small adjoint `ad` on `[v; ω; σ]` is the bracket of the
-  generators (`ad_is_bracket`), `ad_ζⁿ ζ = 0` (`adPow_self`), and `J_l(ζ) = Σ ad_ζⁿ/(n + 1)!`
-  (`jlApply`, with `jlStep_power` pinning the carried power to `ad_ζⁿ`).
-- `LiebeProofs/Se23.lean` verifies the extended pose on `[v; p; ω]`. Each projection to
-  `SE(3)` commutes with the bracket and every power of `ad` (`project_power`), so the
-  two Jacobian couplings share their angular coefficients. `adjoint_conjugates` checks
-  both vector columns of the adjoint, and `jlStep_power` checks the full 9D series.
+- `LiebeProofs/Jacobian.lean` identifies `ad` on `[v; ω; σ]` with the bracket
+  of the generators. For every rational input and finite term count, `jlApply_sum`
+  proves that the accumulator equals `Σ_{n<N} ad_ζⁿ/(n+1)!` acting on a tangent.
+  Every nonempty sum fixes ζ. Its diagonal blocks are W, J and 1. At unit scale
+  the SE(3) restriction has the two diagonal blocks J.
+- `LiebeProofs/Se23.lean` verifies both vector columns of the adjoint and
+  proves that projection to either SE(3) commutes with the full finite sum.
+  Both files prove the block inverse identities in each direction, assuming
+  the corresponding inverses of the diagonal blocks. The proofs leave the
+  coupling blocks symbolic. They do not derive their closed forms or
+  establish convergence to the differential of the exponential.
 
 Reflections in an arbitrary plane are proven in general: points map to their Householder image
 with weight `−‖n‖² w` (`reflect_point_general`), meets are preserved
