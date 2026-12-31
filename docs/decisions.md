@@ -203,6 +203,7 @@ let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k *
 **frames 与其余模块打通**
 - 类型参数改为 `Transform<Dst, Src, G>`，和 `ᴰˢᵗT_Src` 的记号、`world_from_rig` 的命名读起来同一个方向：`world_from_rig: Transform<World, Rig>`。
 - `Transform<Dst, Src, G>` 实现 `Manifold`，右扰动的切向量位于 `Src` 系，所以可以直接作为优化变量。spline、kinematics 和 `liebe-solve` 的公开入口接受带坐标系的类型，坐标系从输入传到输出，调用方不再需要 `.into_inner()` 拆箱。
+- 区分速度旋量和力旋量：`Twist<F>` 和 `Wrench<F>` 是两个不同的类型。twist 用 `Ad` 变换，wrench 用余伴随 `Ad⁻ᵀ` 变换；`twist·wrench` 得到功率（标量）；`Jᵀ` 把末端 wrench 映射为关节力矩。两者混用会编译报错。
 - 为了省去冗余的 `DOF` 参数，提供别名 `So3Spline<S>`、`Se3Spline<S>`、`Sim3Spline<S>`。`CubicSpline<G, DOF>` 本身保留。
 
 **Python 覆盖面**：API 改造完成后，补上 spline、kinematics（含解析 IK）、`liebe-solve` 的 IK 和 fit，以及运行时的 `FrameTree`。编译期坐标系在 Python 里没有对应物，不绑定。
