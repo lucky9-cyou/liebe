@@ -31,31 +31,9 @@ const fn vec3(v: [f32; 3]) -> Vec3<f32> {
     Vec3::new(v[0], v[1], v[2])
 }
 
-const fn motor(m: [f32; 8]) -> Motor<f32> {
-    Motor { p1: [m[0], m[1], m[2], m[3]], p2: [m[4], m[5], m[6], m[7]] }
-}
-
-const fn motor_array(m: Motor<f32>) -> [f32; 8] {
-    let ([s, a, b, c], [d, e, f, g]) = (m.p1, m.p2);
-    [s, a, b, c, d, e, f, g]
-}
-
-fn line(l: [f32; 6]) -> Line<f32> {
-    Line::try_from_plucker(vec3([l[0], l[1], l[2]]), vec3([l[3], l[4], l[5]]), 0.0)
-        .expect("fixture lines are simple")
-}
-
-const fn line_array(l: Line<f32>) -> [f32; 6] {
-    bivector_array(l.bivector())
-}
-
-const fn bivector(b: [f32; 6]) -> Bivector<f32> {
-    Bivector::new(vec3([b[0], b[1], b[2]]), vec3([b[3], b[4], b[5]]))
-}
-
-const fn bivector_array(b: Bivector<f32>) -> [f32; 6] {
-    let ([a, b1, c], [d, e, f]) = (b.euclidean.0, b.ideal.0);
-    [a, b1, c, d, e, f]
+/// Fixture lines are joins of dyadic points, so `d · m = 0` exactly.
+fn line(coordinates: [f32; 6]) -> Line<f32> {
+    Line::try_from_array(coordinates, 0.0).expect("fixture lines are simple")
 }
 
 fn mat3(m: [f32; 9]) -> Mat3<f32> {
@@ -86,54 +64,65 @@ fn branch_tolerance(condition: f64) -> f64 {
 #[test]
 fn incidence_matches_the_oracle_in_f32() {
     for_each_case("pga_incidence", |c| {
-        let (p, q) = (Plane(c.input_f32("plane_p")), Plane(c.input_f32("plane_q")));
+        let (p, q) =
+            (Plane::from_array(c.input_f32("plane_p")), Plane::from_array(c.input_f32("plane_q")));
         let (l, k) = (line(c.input_f32("line_l")), line(c.input_f32("line_k")));
-        let (x, y) = (Point(c.input_f32("point_x")), Point(c.input_f32("point_y")));
-        c.check_f32("p_meet_q", line_array(p ^ q), EXACT);
-        c.check_f32("p_meet_l", (p ^ l).0, EXACT);
+        let (x, y) =
+            (Point::from_array(c.input_f32("point_x")), Point::from_array(c.input_f32("point_y")));
+        c.check_f32("p_meet_q", (p ^ q).to_array(), EXACT);
+        c.check_f32("p_meet_l", (p ^ l).to_array(), EXACT);
         c.check_f32("p_meet_x", [p ^ x], EXACT);
         c.check_f32("l_meet_k", [l ^ k], EXACT);
-        c.check_f32("x_join_y", line_array(x & y), EXACT);
-        c.check_f32("x_join_l", (x & l).0, EXACT);
-        c.check_f32("dual_p", (!p).0, EXACT);
-        c.check_f32("dual_l", line_array(!l), EXACT);
+        c.check_f32("x_join_y", (x & y).to_array(), EXACT);
+        c.check_f32("x_join_l", (x & l).to_array(), EXACT);
+        c.check_f32("dual_p", (!p).to_array(), EXACT);
+        c.check_f32("dual_l", (!l).to_array(), EXACT);
     });
 }
 
 #[test]
 fn motors_and_sandwiches_match_the_oracle_in_f32() {
     for_each_case("pga_motor", |c| {
-        let (m, n) = (motor(c.input_f32("m")), motor(c.input_f32("n")));
-        c.check_f32("m_times_n", motor_array(m * n), EXACT);
+        let (m, n) = (Motor::from_array(c.input_f32("m")), Motor::from_array(c.input_f32("n")));
+        c.check_f32("m_times_n", (m * n).to_array(), EXACT);
         c.check_f32("study_m", m.study_residuals(), EXACT);
-        c.check_f32("inverse_m", motor_array(m.inverse()), DIVIDED);
-        c.check_f32("normalized_raw", motor_array(motor(c.input_f32("raw")).normalized()), DIVIDED);
+        c.check_f32("inverse_m", m.inverse().to_array(), DIVIDED);
+        c.check_f32(
+            "normalized_raw",
+            Motor::from_array(c.input_f32("raw")).normalized().to_array(),
+            DIVIDED,
+        );
         let rigid = Motor::new(
             So3::from_quaternion(c.input_f32("quaternion")),
             vec3(c.input_f32("translation")),
         );
-        c.check_f32("rigid", motor_array(rigid), DIVIDED);
+        c.check_f32("rigid", rigid.to_array(), DIVIDED);
     });
     for_each_case("pga_sandwich", |c| {
-        let m = motor(c.input_f32("m"));
-        c.check_f32("plane", (m * Plane(c.input_f32("plane"))).0, EXACT);
-        c.check_f32("point", (m * Point(c.input_f32("point"))).0, EXACT);
-        c.check_f32("line", line_array(m * line(c.input_f32("line"))), EXACT);
-        c.check_f32("bivector", bivector_array(m * bivector(c.input_f32("bivector"))), EXACT);
+        let m = Motor::from_array(c.input_f32("m"));
+        c.check_f32("plane", (m * Plane::from_array(c.input_f32("plane"))).to_array(), EXACT);
+        c.check_f32("point", (m * Point::from_array(c.input_f32("point"))).to_array(), EXACT);
+        c.check_f32("line", (m * line(c.input_f32("line"))).to_array(), EXACT);
+        c.check_f32(
+            "bivector",
+            (m * Bivector::from_array(c.input_f32("bivector"))).to_array(),
+            EXACT,
+        );
     });
 }
 
 #[test]
 fn reflections_match_the_oracle_in_f32() {
     for_each_case("pga_reflect", |c| {
-        let mirror = Plane(c.input_f32("mirror"));
-        let (x, y) = (Point(c.input_f32("point_x")), Point(c.input_f32("point_y")));
-        c.check_f32("point_x", mirror.reflect(x).0, DIVIDED);
-        c.check_f32("line", line_array(mirror.reflect(line(c.input_f32("line")))), DIVIDED);
-        c.check_f32("reflected_join", line_array(mirror.reflect(x & y)), DIVIDED);
+        let mirror = Plane::from_array(c.input_f32("mirror"));
+        let (x, y) =
+            (Point::from_array(c.input_f32("point_x")), Point::from_array(c.input_f32("point_y")));
+        c.check_f32("point_x", mirror.reflect(x).to_array(), DIVIDED);
+        c.check_f32("line", mirror.reflect(line(c.input_f32("line"))).to_array(), DIVIDED);
+        c.check_f32("reflected_join", mirror.reflect(x & y).to_array(), DIVIDED);
         c.check_f32(
             "join_of_reflections",
-            line_array(mirror.reflect(x) & mirror.reflect(y)),
+            (mirror.reflect(x) & mirror.reflect(y)).to_array(),
             DIVIDED,
         );
     });
@@ -197,8 +186,8 @@ fn jacobians_match_the_oracle_in_f32() {
 fn exponentials_and_half_turns_match_the_oracle_in_f32() {
     for_each_case("motor_exp", |c| {
         let xi = c.input_f32::<6>("twist");
-        c.check_f32("motor", motor_array(Motor::exp(Bivector::from_twist(Vector(xi)))), DIVIDED);
-        let exact = motor(c.output_f32("motor"));
+        c.check_f32("motor", Motor::exp(Bivector::from_twist(Vector(xi))).to_array(), DIVIDED);
+        let exact = Motor::from_array(c.output_f32("motor"));
         assert_ulps_f32(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log (f32)", c.name));
     });
     for_each_case("half_turn", |c| {

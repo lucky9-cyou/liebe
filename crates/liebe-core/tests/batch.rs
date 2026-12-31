@@ -140,6 +140,18 @@ proptest! {
 }
 
 #[test]
+fn motor_batch_preserves_raw_blade_coefficients() {
+    let coefficients = [
+        [2.0_f32, -0.0, 3.0, 4.0, -1.0, 6.0, 7.0, 8.0],
+        [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, f32::NAN],
+    ];
+    let motors: MotorBatch<_> = coefficients.into_iter().map(Motor::from_array).collect();
+    for (i, expected) in coefficients.iter().enumerate() {
+        assert_eq!(motors.get(i).to_array().map(f32::to_bits), expected.map(f32::to_bits));
+    }
+}
+
+#[test]
 fn quaternion_aos_is_normalized_like_from_quaternion() {
     let aos = [2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 4.0, 0.0];
     let batch = So3Batch::from_aos(&aos);

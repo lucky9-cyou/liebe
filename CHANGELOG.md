@@ -33,6 +33,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Public PGA storage fields → `from_array()` / `to_array()` and typed accessors. `Line::try_from_array` checks incidence. `Plane`, `Point` and `Motor` no longer implement `Default`.
+
 - `Motor::canonical(self)` and `align_hemisphere(self, …)` → shared `&self` receivers.
 
 - PGA `Point::direction(x, y, z)` → `Point::ideal(x, y, z)` for a point of weight zero.

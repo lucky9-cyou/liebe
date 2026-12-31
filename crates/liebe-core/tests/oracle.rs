@@ -47,32 +47,9 @@ const fn vec3(v: [f64; 3]) -> Vec3<f64> {
     Vec3::new(v[0], v[1], v[2])
 }
 
-const fn motor(m: [f64; 8]) -> Motor<f64> {
-    Motor { p1: [m[0], m[1], m[2], m[3]], p2: [m[4], m[5], m[6], m[7]] }
-}
-
-const fn motor_array(m: Motor<f64>) -> [f64; 8] {
-    let ([s, a, b, c], [d, e, f, g]) = (m.p1, m.p2);
-    [s, a, b, c, d, e, f, g]
-}
-
-/// A line from `[d; m]`. Fixture lines are joins of dyadic points, so `d · m = 0` exactly.
-fn line(l: [f64; 6]) -> Line<f64> {
-    Line::try_from_plucker(vec3([l[0], l[1], l[2]]), vec3([l[3], l[4], l[5]]), 0.0)
-        .expect("fixture lines are simple")
-}
-
-const fn line_array(l: Line<f64>) -> [f64; 6] {
-    bivector_array(l.bivector())
-}
-
-const fn bivector(b: [f64; 6]) -> Bivector<f64> {
-    Bivector::new(vec3([b[0], b[1], b[2]]), vec3([b[3], b[4], b[5]]))
-}
-
-const fn bivector_array(b: Bivector<f64>) -> [f64; 6] {
-    let ([a, b1, c], [d, e, f]) = (b.euclidean.0, b.ideal.0);
-    [a, b1, c, d, e, f]
+/// Fixture lines are joins of dyadic points, so `d · m = 0` exactly.
+fn line(coordinates: [f64; 6]) -> Line<f64> {
+    Line::try_from_array(coordinates, 0.0).expect("fixture lines are simple")
 }
 
 fn mat3(m: [f64; 9]) -> Mat3<f64> {
@@ -105,42 +82,47 @@ fn for_each_case(category: &str, check: impl Fn(&Case)) {
 #[test]
 fn incidence_matches_the_oracle() {
     for_each_case("pga_incidence", |c| {
-        let (p, q) = (Plane(c.input("plane_p")), Plane(c.input("plane_q")));
+        let (p, q) = (Plane::from_array(c.input("plane_p")), Plane::from_array(c.input("plane_q")));
         let (l, k) = (line(c.input("line_l")), line(c.input("line_k")));
-        let (x, y) = (Point(c.input("point_x")), Point(c.input("point_y")));
-        c.check("p_meet_q", line_array(p ^ q), EXACT);
-        c.check("p_meet_l", (p ^ l).0, EXACT);
-        c.check("l_meet_p", (l ^ p).0, EXACT);
+        let (x, y) = (Point::from_array(c.input("point_x")), Point::from_array(c.input("point_y")));
+        c.check("p_meet_q", (p ^ q).to_array(), EXACT);
+        c.check("p_meet_l", (p ^ l).to_array(), EXACT);
+        c.check("l_meet_p", (l ^ p).to_array(), EXACT);
         c.check("p_meet_x", [p ^ x], EXACT);
         c.check("x_meet_p", [x ^ p], EXACT);
         c.check("l_meet_k", [l ^ k], EXACT);
-        c.check("x_join_y", line_array(x & y), EXACT);
-        c.check("x_join_l", (x & l).0, EXACT);
-        c.check("l_join_x", (l & x).0, EXACT);
-        c.check("dual_p", (!p).0, EXACT);
-        c.check("dual_x", (!x).0, EXACT);
-        c.check("dual_l", line_array(!l), EXACT);
+        c.check("x_join_y", (x & y).to_array(), EXACT);
+        c.check("x_join_l", (x & l).to_array(), EXACT);
+        c.check("l_join_x", (l & x).to_array(), EXACT);
+        c.check("dual_p", (!p).to_array(), EXACT);
+        c.check("dual_x", (!x).to_array(), EXACT);
+        c.check("dual_l", (!l).to_array(), EXACT);
     });
 }
 
 #[test]
 fn motor_algebra_matches_the_oracle() {
     for_each_case("pga_motor", |c| {
-        let (m, n) = (motor(c.input("m")), motor(c.input("n")));
-        c.check("m_times_n", motor_array(m * n), EXACT);
-        c.check("reverse_m", motor_array(m.reverse()), EXACT);
+        let (m, n) = (Motor::from_array(c.input("m")), Motor::from_array(c.input("n")));
+        c.check("m_times_n", (m * n).to_array(), EXACT);
+        c.check("reverse_m", m.reverse().to_array(), EXACT);
         c.check("study_m", m.study_residuals(), EXACT);
-        c.check("inverse_m", motor_array(m.inverse()), DIVIDED);
+        c.check("inverse_m", m.inverse().to_array(), DIVIDED);
         c.check(
             "p_times_q",
-            motor_array(Plane(c.input("plane_p")) * Plane(c.input("plane_q"))),
+            (Plane::from_array(c.input("plane_p")) * Plane::from_array(c.input("plane_q")))
+                .to_array(),
             EXACT,
         );
-        c.check("normalized_raw", motor_array(motor(c.input("raw")).normalized()), DIVIDED);
+        c.check(
+            "normalized_raw",
+            Motor::from_array(c.input("raw")).normalized().to_array(),
+            DIVIDED,
+        );
         let t = c.input::<3>("translation");
         let rigid = Motor::new(So3::from_quaternion(c.input("quaternion")), vec3(t));
-        c.check("rigid", motor_array(rigid), DIVIDED);
-        let exact_rigid = motor(c.output("rigid"));
+        c.check("rigid", rigid.to_array(), DIVIDED);
+        let exact_rigid = Motor::from_array(c.output("rigid"));
         assert_ulps(&exact_rigid.translation().0, &t, DIVIDED, &format!("{} translation", c.name));
     });
 }
@@ -148,24 +130,24 @@ fn motor_algebra_matches_the_oracle() {
 #[test]
 fn sandwiches_match_the_oracle() {
     for_each_case("pga_sandwich", |c| {
-        let m = motor(c.input("m"));
-        c.check("plane", (m * Plane(c.input("plane"))).0, EXACT);
-        c.check("point", (m * Point(c.input("point"))).0, EXACT);
-        c.check("line", line_array(m * line(c.input("line"))), EXACT);
-        c.check("bivector", bivector_array(m * bivector(c.input("bivector"))), EXACT);
+        let m = Motor::from_array(c.input("m"));
+        c.check("plane", (m * Plane::from_array(c.input("plane"))).to_array(), EXACT);
+        c.check("point", (m * Point::from_array(c.input("point"))).to_array(), EXACT);
+        c.check("line", (m * line(c.input("line"))).to_array(), EXACT);
+        c.check("bivector", (m * Bivector::from_array(c.input("bivector"))).to_array(), EXACT);
     });
 }
 
 #[test]
 fn reflections_match_the_oracle() {
     for_each_case("pga_reflect", |c| {
-        let mirror = Plane(c.input("mirror"));
-        let (x, y) = (Point(c.input("point_x")), Point(c.input("point_y")));
-        c.check("plane", mirror.reflect(Plane(c.input("plane"))).0, DIVIDED);
-        c.check("point_x", mirror.reflect(x).0, DIVIDED);
-        c.check("line", line_array(mirror.reflect(line(c.input("line")))), DIVIDED);
-        c.check("reflected_join", line_array(mirror.reflect(x & y)), DIVIDED);
-        c.check("join_of_reflections", line_array(mirror.reflect(x) & mirror.reflect(y)), DIVIDED);
+        let mirror = Plane::from_array(c.input("mirror"));
+        let (x, y) = (Point::from_array(c.input("point_x")), Point::from_array(c.input("point_y")));
+        c.check("plane", mirror.reflect(Plane::from_array(c.input("plane"))).to_array(), DIVIDED);
+        c.check("point_x", mirror.reflect(x).to_array(), DIVIDED);
+        c.check("line", mirror.reflect(line(c.input("line"))).to_array(), DIVIDED);
+        c.check("reflected_join", mirror.reflect(x & y).to_array(), DIVIDED);
+        c.check("join_of_reflections", (mirror.reflect(x) & mirror.reflect(y)).to_array(), DIVIDED);
     });
 }
 
@@ -323,9 +305,9 @@ fn sim3_w_matches_the_oracle() {
 fn motor_exponential_matches_the_oracle() {
     for_each_case("motor_exp", |c| {
         let xi = c.input::<6>("twist");
-        c.check("motor", motor_array(Motor::exp(Bivector::from_twist(Vector(xi)))), DIVIDED);
-        c.check("motor", motor_array(Se3::exp(Vector(xi)).motor()), DIVIDED);
-        let exact = motor(c.output("motor"));
+        c.check("motor", Motor::exp(Bivector::from_twist(Vector(xi))).to_array(), DIVIDED);
+        c.check("motor", Se3::exp(Vector(xi)).motor().to_array(), DIVIDED);
+        let exact = Motor::from_array(c.output("motor"));
         assert_ulps(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log", c.name));
         let se3 = Se3::from_motor(exact).log();
         assert_ulps(&se3.0, &xi, DIVIDED, &format!("{} Se3::log", c.name));
@@ -380,7 +362,7 @@ fn half_turn_logarithms_match_the_oracle() {
         c.check("so3_log", rotation.log().0, DIVIDED);
         let t = vec3(c.input("translation"));
         let m = Motor::new(rotation, t);
-        c.check("motor", motor_array(m), DIVIDED);
+        c.check("motor", m.to_array(), DIVIDED);
         c.check("twist", m.log().twist().0, DIVIDED);
         c.check("twist", Se3::new(rotation, t).log().0, DIVIDED);
     });

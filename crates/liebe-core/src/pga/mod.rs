@@ -24,18 +24,18 @@ use crate::linalg::{Vec3, Vector};
 use crate::scalar::power_of_two_near;
 
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
-pub struct Plane<S: Scalar>(pub [S; 4]);
+pub struct Plane<S: Scalar>([S; 4]);
 
 /// A general bivector: a screw axis or a line with a pitch. Lines are the simple ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Bivector<S: Scalar> {
     /// Euclidean part `[e23, e31, e12]`.
-    pub euclidean: Vec3<S>,
+    euclidean: Vec3<S>,
     /// Ideal part `[e01, e02, e03]`.
-    pub ideal: Vec3<S>,
+    ideal: Vec3<S>,
 }
 
 /// A line: a simple bivector, `direction · moment = 0`.
@@ -47,21 +47,40 @@ pub struct Bivector<S: Scalar> {
 pub struct Line<S: Scalar>(Bivector<S>);
 
 /// The homogeneous point `x e032 + y e013 + z e021 + w e123`, stored as `[x, y, z, w]`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
-pub struct Point<S: Scalar>(pub [S; 4]);
+pub struct Point<S: Scalar>([S; 4]);
 
 /// An element of the even subalgebra; a rigid motion when `M M̃ = 1`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Motor<S: Scalar> {
     /// Rotor lane `[s, e23, e31, e12]`.
-    pub p1: [S; 4],
+    p1: [S; 4],
     /// Ideal lane `[e0123, e01, e02, e03]`.
-    pub p2: [S; 4],
+    p2: [S; 4],
 }
 
 impl<S: Scalar> Plane<S> {
+    /// A plane from storage order `[d, a, b, c]`, with the offset first.
+    ///
+    /// ```
+    /// use liebe_core::Plane;
+    /// let floor = Plane::new(0.0, 0.0, 1.0, -2.0);
+    /// assert_eq!(floor.to_array(), [-2.0, 0.0, 0.0, 1.0]);
+    /// assert_eq!(Plane::from_array(floor.to_array()), floor);
+    /// ```
+    #[inline(always)]
+    pub const fn from_array(coefficients: [S; 4]) -> Self {
+        Self(coefficients)
+    }
+
+    /// `[d, a, b, c]` for `ax + by + cz + d = 0`.
+    #[inline(always)]
+    pub const fn to_array(&self) -> [S; 4] {
+        self.0
+    }
+
     /// The plane `ax + by + cz + d = 0`.
     #[inline(always)]
     pub const fn new(a: S, b: S, c: S, d: S) -> Self {
@@ -92,6 +111,31 @@ impl<S: Scalar> Plane<S> {
 }
 
 impl<S: Scalar> Bivector<S> {
+    /// A bivector from `[e23, e31, e12, e01, e02, e03]`, Euclidean part first.
+    #[inline(always)]
+    pub const fn from_array([d1, d2, d3, m1, m2, m3]: [S; 6]) -> Self {
+        Self::new(Vec3::new(d1, d2, d3), Vec3::new(m1, m2, m3))
+    }
+
+    /// `[e23, e31, e12, e01, e02, e03]`.
+    #[inline(always)]
+    pub const fn to_array(&self) -> [S; 6] {
+        let ([d1, d2, d3], [m1, m2, m3]) = (self.euclidean.0, self.ideal.0);
+        [d1, d2, d3, m1, m2, m3]
+    }
+
+    /// Euclidean part `[e23, e31, e12]`.
+    #[inline(always)]
+    pub const fn euclidean(&self) -> Vec3<S> {
+        self.euclidean
+    }
+
+    /// Ideal part `[e01, e02, e03]`.
+    #[inline(always)]
+    pub const fn ideal(&self) -> Vec3<S> {
+        self.ideal
+    }
+
     /// The bivector with Euclidean part `[e23, e31, e12]` and ideal part `[e01, e02, e03]`.
     #[inline(always)]
     pub const fn new(euclidean: Vec3<S>, ideal: Vec3<S>) -> Self {
@@ -114,6 +158,26 @@ impl<S: Scalar> Bivector<S> {
 }
 
 impl<S: Scalar> Line<S> {
+    /// Plücker coordinates `[e23, e31, e12, e01, e02, e03]` checked by [`Line::try_from_plucker`].
+    ///
+    /// ```
+    /// use liebe_core::{Line, Point};
+    /// let axis = Point::new(0.0, 0.0, 0.0) & Point::new(1.0, 0.0, 0.0);
+    /// assert_eq!(axis.to_array(), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    /// assert_eq!(Line::try_from_array(axis.to_array(), 0.0), Some(axis));
+    /// ```
+    #[inline]
+    pub fn try_from_array(coordinates: [S; 6], tol: S) -> Option<Self> {
+        let b = Bivector::from_array(coordinates);
+        Self::try_from_plucker(b.euclidean, b.ideal, tol)
+    }
+
+    /// Direction and moment `[e23, e31, e12, e01, e02, e03]`.
+    #[inline(always)]
+    pub const fn to_array(&self) -> [S; 6] {
+        self.0.to_array()
+    }
+
     /// The line through `point` along `direction`: moment `point × direction`.
     #[inline]
     pub fn through(point: Vec3<S>, direction: Vec3<S>) -> Self {
@@ -173,6 +237,25 @@ impl<S: Scalar> From<Line<S>> for Bivector<S> {
 }
 
 impl<S: Scalar> Point<S> {
+    /// A homogeneous point from `[x, y, z, w]`, including ideal points (`w = 0`).
+    ///
+    /// ```
+    /// use liebe_core::{Point, Vec3};
+    /// let p = Point::from_array([2.0, 4.0, 6.0, 2.0]);
+    /// assert_eq!(p.xyz(), Vec3::new(1.0, 2.0, 3.0));
+    /// assert_eq!(p.to_array(), [2.0, 4.0, 6.0, 2.0]);
+    /// ```
+    #[inline(always)]
+    pub const fn from_array(coordinates: [S; 4]) -> Self {
+        Self(coordinates)
+    }
+
+    /// `[x, y, z, w]`, preserving the homogeneous weight.
+    #[inline(always)]
+    pub const fn to_array(&self) -> [S; 4] {
+        self.0
+    }
+
     /// The Euclidean point `(x, y, z, 1)`.
     #[inline(always)]
     pub const fn new(x: S, y: S, z: S) -> Self {
@@ -208,6 +291,26 @@ impl<S: Scalar> Point<S> {
 }
 
 impl<S: Scalar> Motor<S> {
+    /// An even element from `[s, e23, e31, e12, e0123, e01, e02, e03]`, without normalization.
+    ///
+    /// ```
+    /// use liebe_core::{Motor, Point};
+    /// let m = Motor::from_array([1.0, 0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0]);
+    /// assert_eq!(m * Point::new(0.0, 0.0, 0.0), Point::new(1.0, 0.0, 0.0));
+    /// assert_eq!(Motor::from_array(m.to_array()), m);
+    /// ```
+    #[inline(always)]
+    pub const fn from_array([s, b1, b2, b3, c, m1, m2, m3]: [S; 8]) -> Self {
+        Self { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }
+    }
+
+    /// `[s, e23, e31, e12, e0123, e01, e02, e03]`, rotor lane first.
+    #[inline(always)]
+    pub const fn to_array(&self) -> [S; 8] {
+        let ([s, b1, b2, b3], [c, m1, m2, m3]) = (self.p1, self.p2);
+        [s, b1, b2, b3, c, m1, m2, m3]
+    }
+
     /// The identity motor.
     pub const IDENTITY: Self = Self { p1: [S::ONE, S::ZERO, S::ZERO, S::ZERO], p2: [S::ZERO; 4] };
 
@@ -215,7 +318,7 @@ impl<S: Scalar> Motor<S> {
     #[inline(always)]
     pub const fn from_parts(s: S, b: Vec3<S>, c: S, m: Vec3<S>) -> Self {
         let ([b1, b2, b3], [m1, m2, m3]) = (b.0, m.0);
-        Self { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }
+        Self::from_array([s, b1, b2, b3, c, m1, m2, m3])
     }
 
     /// `(s, [e23, e31, e12], e0123, [e01, e02, e03])`.

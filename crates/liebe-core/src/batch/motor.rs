@@ -36,17 +36,14 @@ impl<S: BatchScalar> MotorBatch<S> {
 
     /// The `i`-th motor.
     pub fn get(&self, i: usize) -> Motor<S> {
-        let [s, b1, b2, b3, c, m1, m2, m3] = self.0.row(i);
-        Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }
+        Motor::from_array(self.0.row(i))
     }
 }
 
 impl<S: BatchScalar> FromIterator<Motor<S>> for MotorBatch<S> {
     fn from_iter<T: IntoIterator<Item = Motor<S>>>(iter: T) -> Self {
         let mut columns = Columns(core::array::from_fn(|_| Vec::new()));
-        iter.into_iter().for_each(|Motor { p1: [s, b1, b2, b3], p2: [c, m1, m2, m3] }| {
-            columns.push([s, b1, b2, b3, c, m1, m2, m3]);
-        });
+        iter.into_iter().for_each(|m| columns.push(m.to_array()));
         Self(columns)
     }
 }

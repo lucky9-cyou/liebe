@@ -132,7 +132,7 @@ trait Embed {
 impl Embed for Plane<f64> {
     fn mv(&self) -> Mv {
         let mut out = Mv::zero();
-        embed(&mut out, &self.0, &PLANE_BASIS);
+        embed(&mut out, &self.to_array(), &PLANE_BASIS);
         out
     }
 }
@@ -140,8 +140,8 @@ impl Embed for Plane<f64> {
 impl Embed for Bivector<f64> {
     fn mv(&self) -> Mv {
         let mut out = Mv::zero();
-        embed(&mut out, &self.euclidean.0, &EUCLIDEAN_BASIS);
-        embed(&mut out, &self.ideal.0, &IDEAL_BASIS);
+        embed(&mut out, &self.euclidean().0, &EUCLIDEAN_BASIS);
+        embed(&mut out, &self.ideal().0, &IDEAL_BASIS);
         out
     }
 }
@@ -155,7 +155,7 @@ impl Embed for Line<f64> {
 impl Embed for Point<f64> {
     fn mv(&self) -> Mv {
         let mut out = Mv::zero();
-        embed(&mut out, &self.0, &POINT_BASIS);
+        embed(&mut out, &self.to_array(), &POINT_BASIS);
         out
     }
 }
@@ -163,8 +163,9 @@ impl Embed for Point<f64> {
 impl Embed for Motor<f64> {
     fn mv(&self) -> Mv {
         let mut out = Mv::zero();
-        embed(&mut out, &self.p1, &ROTOR_BASIS);
-        embed(&mut out, &self.p2, &DUAL_BASIS);
+        let coefficients = self.to_array();
+        embed(&mut out, &coefficients[..4], &ROTOR_BASIS);
+        embed(&mut out, &coefficients[4..], &DUAL_BASIS);
         out
     }
 }
@@ -189,7 +190,7 @@ fn vec3(r: f64) -> impl Strategy<Value = Vec3<f64>> {
 
 fn any_plane() -> impl Strategy<Value = Plane<f64>> {
     proptest::array::uniform4(-2.0..2.0)
-        .prop_map(Plane)
+        .prop_map(Plane::from_array)
         .prop_filter("proper plane", |p| p.parts().0.norm() > 0.1)
 }
 
@@ -198,7 +199,7 @@ fn unit_plane() -> impl Strategy<Value = Plane<f64>> {
 }
 
 fn any_point() -> impl Strategy<Value = Point<f64>> {
-    proptest::array::uniform4(-2.0..2.0).prop_map(Point)
+    proptest::array::uniform4(-2.0..2.0).prop_map(Point::from_array)
 }
 
 fn any_rotation() -> impl Strategy<Value = So3<f64>> {
@@ -221,8 +222,7 @@ fn any_line() -> impl Strategy<Value = Line<f64>> {
 
 /// An arbitrary even element: not a rigid motion, so formulas are tested as algebra.
 fn any_even() -> impl Strategy<Value = Motor<f64>> {
-    (proptest::array::uniform4(-2.0..2.0), proptest::array::uniform4(-2.0..2.0))
-        .prop_map(|(p1, p2)| Motor { p1, p2 })
+    proptest::array::uniform8(-2.0..2.0).prop_map(Motor::from_array)
 }
 
 /// A twist with rotation angle `2‖d‖ < π`, so `log ∘ exp` is the identity on it.
@@ -234,6 +234,37 @@ fn principal_bivector() -> impl Strategy<Value = Bivector<f64>> {
 fn rigid_motion() -> impl Strategy<Value = Motor<f64>> {
     (unit_axis(), 0.0..FRAC_PI_2, vec3(3.0))
         .prop_map(|(axis, u, m)| Motor::exp(Bivector::new(axis * u, m)))
+}
+
+// ---- Storage --------------------------------------------------------------------------------
+
+#[test]
+fn arrays_follow_the_blade_order() {
+    let d = Vec3::new(1.0, 2.0, 3.0);
+    let m = Vec3::new(4.0, 5.0, 6.0);
+    let plane = Plane::new(1.0, 2.0, 3.0, -4.0);
+    assert_eq!(plane.to_array(), [-4.0, 1.0, 2.0, 3.0]);
+    assert_eq!(Plane::from_array(plane.to_array()), plane);
+
+    let point = Point::from_parts(d, -4.0);
+    assert_eq!(point.to_array(), [1.0, 2.0, 3.0, -4.0]);
+    assert_eq!(Point::from_array(point.to_array()), point);
+
+    let bivector = Bivector::new(d, m);
+    assert_eq!(bivector.to_array(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(Bivector::from_array(bivector.to_array()), bivector);
+
+    let motor = Motor::from_parts(-1.0, d, -2.0, m);
+    assert_eq!(motor.to_array(), [-1.0, 1.0, 2.0, 3.0, -2.0, 4.0, 5.0, 6.0]);
+    assert_eq!(Motor::from_array(motor.to_array()), motor);
+}
+
+#[test]
+fn line_array_preserves_the_plucker_condition() {
+    let line = Line::through(Vec3::new(4.0, 5.0, 6.0), Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(line.to_array(), [1.0, 2.0, 3.0, 3.0, -6.0, 3.0]);
+    assert_eq!(Line::try_from_array(line.to_array(), 0.0), Some(line));
+    assert!(Line::try_from_array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 0.0).is_none());
 }
 
 // ---- Products match the reference algebra ---------------------------------------------------
@@ -295,7 +326,7 @@ proptest! {
         assert_close!((!p).mv(), p.mv().complement(), 0.0);
         assert_close!((!x).mv(), x.mv().complement(), 0.0);
         assert_close!((!b).mv(), b.mv().complement(), 0.0);
-        assert_close!(p.mv().outer((!p).mv()), Mv::pseudoscalar(p.0.iter().map(|c| c * c).sum()), 1e-12);
+        assert_close!(p.mv().outer((!p).mv()), Mv::pseudoscalar(p.to_array().iter().map(|c| c * c).sum()), 1e-12);
     }
 
     #[test]
@@ -336,7 +367,7 @@ proptest! {
         let (n, d) = r.parts();
         let p = x.xyz();
         let mirrored = r.reflect(x);
-        assert_close!(mirrored.0[3], -1.0, 0.0);
+        assert_close!(mirrored.parts().1, -1.0, 0.0);
         assert_close!(mirrored.xyz(), p - n * (2.0 * (n.dot(&p) + d)), 1e-12);
     }
 
@@ -415,7 +446,7 @@ fn plucker_constructor_rejects_screws() {
 proptest! {
     #[test]
     fn inverse_is_the_two_sided_inverse(m in any_even()) {
-        prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
+        prop_assume!(m.to_array()[..4].iter().map(|x| x * x).sum::<f64>() > 1e-2);
         assert_close!((m * m.inverse()).mv(), Motor::IDENTITY.mv(), 1e-10);
         assert_close!((m.inverse() * m).mv(), Motor::IDENTITY.mv(), 1e-10);
     }
@@ -429,7 +460,7 @@ proptest! {
 
     #[test]
     fn normalization_projects_onto_rigid_motions(m in any_even()) {
-        prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
+        prop_assume!(m.to_array()[..4].iter().map(|x| x * x).sum::<f64>() > 1e-2);
         assert_normalization_is_an_idempotent_projection(m);
     }
 }
@@ -444,10 +475,16 @@ fn assert_normalization_is_an_idempotent_projection(m: Motor<f64>) {
 /// which failed the original 1e-15 tolerance.
 #[test]
 fn normalization_is_idempotent_on_a_recorded_rounding_case() {
-    assert_normalization_is_an_idempotent_projection(Motor {
-        p1: [0.2919279569510859, 0.09570379257944309, 0.11204213076068578, 0.0],
-        p2: [0.0, 0.0, 0.0, -1.9772127300204554],
-    });
+    assert_normalization_is_an_idempotent_projection(Motor::from_array([
+        0.2919279569510859,
+        0.09570379257944309,
+        0.11204213076068578,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.9772127300204554,
+    ]));
 }
 
 proptest! {
@@ -455,7 +492,7 @@ proptest! {
     #[test]
     fn hemisphere_alignment_keeps_the_motion(m in rigid_motion(), r in rigid_motion(), x in any_point()) {
         let aligned = (-m).align_hemisphere(&r);
-        assert!((0..4).map(|i| aligned.p1[i] * r.p1[i]).sum::<f64>() >= 0.0);
+        assert!((0..4).map(|i| aligned.to_array()[i] * r.to_array()[i]).sum::<f64>() >= 0.0);
         assert_close!((aligned * x).mv(), (m * x).mv(), 1e-12);
     }
 }
@@ -484,8 +521,8 @@ proptest! {
     #[test]
     fn log_inverts_exp(b in principal_bivector()) {
         let back = Motor::exp(b).log();
-        assert_close!(back.euclidean, b.euclidean, 1e-9);
-        assert_close!(back.ideal, b.ideal, 1e-9);
+        assert_close!(back.euclidean(), b.euclidean(), 1e-9);
+        assert_close!(back.ideal(), b.ideal(), 1e-9);
     }
 
     #[test]
@@ -520,8 +557,8 @@ fn log_is_exact_near_the_branch_points() {
     for u in [0.0, 1e-12, 1e-7, 1e-4, 0.1, FRAC_PI_2 - 1e-7, FRAC_PI_2 - 1e-12] {
         let b = Bivector::new(axis * u, m);
         let back = Motor::exp(b).log();
-        assert_close!(back.euclidean, b.euclidean, 1e-12);
-        assert_close!(back.ideal, b.ideal, 1e-9);
+        assert_close!(back.euclidean(), b.euclidean(), 1e-12);
+        assert_close!(back.ideal(), b.ideal(), 1e-9);
     }
 }
 
