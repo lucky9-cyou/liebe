@@ -2,160 +2,240 @@
 
 use alloc::vec::Vec;
 
-use liebe_core::{LieGroup, Matrix, Scalar, Se3, So3, Vec3};
+use liebe_core::{LieGroup, Matrix, Scalar, Se3, So3, Tangent, Vec3};
 
-use crate::spline::basis::Weights;
-use crate::spline::cubic::CubicSpline;
-use crate::spline::knots::{Knot, Knots};
-use crate::spline::segment::{Linearization, MotionLinearization};
+use super::{
+    ControlPoint, Knots, MotionLinearization, Sample, Segment, So3Spline, SplitAttitude, Weights,
+};
 
 /// A trajectory `(R(t), p(t))` with a cumulative spline on `SO(3)` for the
 /// attitude and an ordinary cubic B-spline in `ℝ³` for the position.
 ///
-/// Unlike the coupled [`CubicSpline`] on `SE(3)`, the world-frame position is
-/// linear in its control points, so the linear acceleration `p̈` is a plain
-/// weighted sum and does not pick up the rotation: what an accelerometer sees
-/// is exactly `Rᵀ(p̈ − g)`.
+/// Both parts share one knot vector. Position is linear in the world-frame
+/// control points, so `p̈` is a weighted sum and the specific force is `Rᵀ(p̈ − g)`.
 ///
-/// Both parts share one knot vector.
+/// ```
+/// use liebe::frames::{frames, In, Transform};
+/// use liebe::spline::{Knots, SplitSe3Spline};
+/// use liebe::{So3, Vec3};
+///
+/// frames!(World, Imu);
+/// let attitude = Transform::<World, Imu, So3<f64>>::new(So3::IDENTITY);
+/// let origin = In::<World, _>::new(Vec3::zeros());
+/// let path = SplitSe3Spline::new(Knots::new(0.0, 0.1, 4), vec![attitude; 4], vec![origin; 4]);
+/// let gravity = In::<World, _>::new(Vec3::new(0.0, 0.0, -9.81));
+/// let sample = path.sample(0.05);
+/// let pose: Transform<World, Imu> = sample.pose;
+/// let force: In<Imu, _> = sample.specific_force(gravity);
+/// assert_eq!(force.get()[2], 9.81);
+/// ```
+#[must_use]
 #[derive(Clone, Debug)]
-pub struct SplitSe3Spline<S: Scalar> {
-    rotation: CubicSpline<So3<S>, 3>,
-    positions: Vec<Vec3<S>>,
+pub struct SplitSe3Spline<S: Scalar, A: SplitAttitude<S> = So3<S>> {
+    attitude: So3Spline<S, A>,
+    positions: Vec<A::Position>,
+}
+
+/// Four consecutive attitude and position control points of a split spline.
+///
+/// Use [`SplitSe3Spline::segment`] for a cached segment or [`Self::from_points`]
+/// when the four control points live in an optimization problem.
+#[must_use]
+#[derive(Clone, Copy, Debug)]
+pub struct SplitSegment<S: Scalar, A: SplitAttitude<S> = So3<S>> {
+    attitude: Segment<So3<S>, 3, A>,
+    positions: [A::Position; 4],
 }
 
 /// Attitude, position and their derivatives at one instant.
+#[must_use]
 #[derive(Clone, Copy, Debug)]
-pub struct SplitSample<S: Scalar> {
+pub struct SplitSample<S: Scalar, A: SplitAttitude<S> = So3<S>> {
     /// `(R, p)` as a rigid motion.
-    pub pose: Se3<S>,
+    pub pose: A::Pose,
     /// Body angular velocity `ω_b = (RᵀṘ)^∨`.
-    pub angular_velocity: Vec3<S>,
+    pub angular_velocity: A::Tangent,
     /// Body angular acceleration `ω̇_b`.
-    pub angular_acceleration: Vec3<S>,
+    pub angular_acceleration: A::Tangent,
     /// World linear velocity `ṗ`.
-    pub velocity: Vec3<S>,
+    pub linear_velocity: A::Position,
     /// World linear acceleration `p̈`.
-    pub acceleration: Vec3<S>,
+    pub linear_acceleration: A::Position,
 }
 
-impl<S: Scalar> SplitSample<S> {
+impl<S: Scalar, A: SplitAttitude<S>> SplitSample<S, A> {
     /// The specific force an accelerometer measures, `Rᵀ(p̈ − g)`.
     #[inline]
-    pub fn proper_acceleration(&self, gravity: Vec3<S>) -> Vec3<S> {
-        self.pose.rotation().inverse() * (self.acceleration - gravity)
+    pub fn specific_force(&self, gravity: A::Position) -> A::Tangent {
+        let to_body = self.pose.group().rotation().inverse();
+        let acceleration = Vec3::from_slice(self.linear_acceleration.as_slice());
+        A::body(to_body * (acceleration - Vec3::from_slice(gravity.as_slice())))
     }
 }
 
 /// A split sample with its control-point Jacobians.
+#[must_use]
 #[derive(Clone, Copy, Debug)]
-pub struct SplitLinearization<S: Scalar> {
+pub struct SplitLinearization<S: Scalar, A: SplitAttitude<S> = So3<S>> {
     /// The sample.
-    pub sample: SplitSample<S>,
+    pub sample: SplitSample<S, A>,
     /// Index of the first of the four control points it depends on.
     pub first: usize,
     /// `∂R/∂δₖ` of the attitude under `Rₖ ↦ Rₖ·exp(δₖ)`.
-    pub rotation: [Matrix<S, 3, 3>; 4],
+    pub rotation_jacobians: [Matrix<S, 3, 3>; 4],
     /// `∂ω_b/∂δₖ` and `∂ω̇_b/∂δₖ` under the same perturbation.
-    pub angular: MotionLinearization<So3<S>, 3>,
+    pub angular: MotionLinearization<A, 3>,
     /// `∂p/∂pₖ = wₖ I`, and likewise for `ṗ` and `p̈`.
     pub weights: Weights<S>,
 }
 
-impl<S: Scalar> SplitSe3Spline<S> {
-    /// The spline through `rotations` and `positions` with knots `start, start + step, …`.
+impl<S: Scalar, A: SplitAttitude<S>> SplitSe3Spline<S, A> {
+    /// The spline on `knots` with attitude and position control points.
     ///
     /// # Panics
     ///
-    /// If the control points are fewer than four or unequal in number, or
-    /// `step` is not positive.
-    pub fn new(start: S, step: S, rotations: Vec<So3<S>>, positions: Vec<Vec3<S>>) -> Self {
-        Self::on(Knots::new(start, step, rotations.len()), rotations, positions)
-    }
-
-    /// The spline on `knots`.
-    ///
-    /// # Panics
-    ///
-    /// If either list of control points does not have `knots.count()` entries.
-    pub fn on(knots: Knots<S>, rotations: Vec<So3<S>>, positions: Vec<Vec3<S>>) -> Self {
-        assert_eq!(positions.len(), knots.count(), "one position per knot");
-        Self { rotation: CubicSpline::on(knots, rotations), positions }
+    /// If either list of control points does not have `knots.point_count()` entries.
+    pub fn new(knots: Knots<S>, rotations: Vec<A>, positions: Vec<A::Position>) -> Self {
+        assert_eq!(positions.len(), knots.point_count(), "one position per knot");
+        Self { attitude: So3Spline::new(knots, rotations), positions }
     }
 
     /// The knot vector.
     #[inline]
     pub const fn knots(&self) -> Knots<S> {
-        self.rotation.knots()
+        self.attitude.knots()
     }
 
     /// The attitude spline.
     #[inline]
-    pub const fn rotation(&self) -> &CubicSpline<So3<S>, 3> {
-        &self.rotation
+    pub const fn attitude(&self) -> &So3Spline<S, A> {
+        &self.attitude
     }
 
     /// The position control points.
     #[inline]
-    pub fn positions(&self) -> &[Vec3<S>] {
+    pub fn positions(&self) -> &[A::Position] {
         &self.positions
     }
 
-    /// `(R(t), p(t))`.
+    /// The segment holding `t` and its normalized time `u`.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds if `t` is outside the domain or NaN.
     #[inline]
-    pub fn evaluate(&self, t: S) -> Se3<S> {
-        let Knot { segment, u } = self.knots().locate(t);
-        let w = Weights::at(u, self.knots().step());
-        Se3::new(self.rotation.evaluate(t), self.combine(segment, w.position))
+    pub fn segment(&self, t: S) -> (SplitSegment<S, A>, S) {
+        let (attitude, u) = self.attitude.segment(t);
+        let positions = core::array::from_fn(|k| self.positions[attitude.first() + k]);
+        (SplitSegment { attitude, positions }, u)
     }
 
-    /// `(R(t), p(t))`, or `None` if `t` is outside the domain or NaN (see the
-    /// [module docs](super)).
+    /// `(R(t), p(t))`.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds if `t` is outside the domain or NaN.
     #[inline]
-    pub fn try_evaluate(&self, t: S) -> Option<Se3<S>> {
+    pub fn evaluate(&self, t: S) -> A::Pose {
+        let (segment, u) = self.segment(t);
+        segment.evaluate(u)
+    }
+
+    /// `(R(t), p(t))`, or `None` if `t` is outside the domain or NaN.
+    #[inline]
+    pub fn try_evaluate(&self, t: S) -> Option<A::Pose> {
         self.knots().contains(t).then(|| self.evaluate(t))
     }
 
     /// [`sample`](Self::sample), or `None` if `t` is outside the domain or NaN.
     #[inline]
-    pub fn try_sample(&self, t: S) -> Option<SplitSample<S>> {
+    pub fn try_sample(&self, t: S) -> Option<SplitSample<S, A>> {
         self.knots().contains(t).then(|| self.sample(t))
     }
 
     /// Attitude, position and their derivatives at `t`.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds if `t` is outside the domain or NaN.
     #[inline]
-    pub fn sample(&self, t: S) -> SplitSample<S> {
-        let Knot { segment, u } = self.knots().locate(t);
-        let w = Weights::at(u, self.knots().step());
-        let angular = self.rotation.sample(t);
-        SplitSample {
-            pose: Se3::new(angular.pose, self.combine(segment, w.position)),
-            angular_velocity: angular.velocity,
-            angular_acceleration: angular.acceleration,
-            velocity: self.combine(segment, w.velocity),
-            acceleration: self.combine(segment, w.acceleration),
-        }
+    pub fn sample(&self, t: S) -> SplitSample<S, A> {
+        let (segment, u) = self.segment(t);
+        segment.sample(u, self.knots().step())
     }
 
     /// The sample at `t` with its control-point Jacobians.
-    pub fn linearize(&self, t: S) -> SplitLinearization<S> {
-        let Knot { segment, u } = self.knots().locate(t);
-        let weights = Weights::at(u, self.knots().step());
-        let Linearization { jacobians: rotation, .. } = self.rotation.linearize(t);
-        let angular = self.rotation.linearize_motion(t);
-        let sample = SplitSample {
-            pose: Se3::new(angular.sample.pose, self.combine(segment, weights.position)),
-            angular_velocity: angular.sample.velocity,
-            angular_acceleration: angular.sample.acceleration,
-            velocity: self.combine(segment, weights.velocity),
-            acceleration: self.combine(segment, weights.acceleration),
-        };
-        SplitLinearization { sample, first: segment, rotation, angular, weights }
+    ///
+    /// # Panics
+    ///
+    /// In debug builds if `t` is outside the domain or NaN.
+    #[inline]
+    pub fn linearize(&self, t: S) -> SplitLinearization<S, A> {
+        let (segment, u) = self.segment(t);
+        segment.linearize(u, self.knots().step())
+    }
+}
+
+impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
+    /// The segment from four attitude and position control points, numbered `0..4`.
+    #[inline]
+    pub fn from_points(rotations: [A; 4], positions: [A::Position; 4]) -> Self {
+        Self { attitude: Segment::from_points(rotations), positions }
     }
 
-    /// `Σₖ wₖ p_{first+k}`.
-    #[inline(always)]
-    fn combine(&self, first: usize, w: [S; 4]) -> Vec3<S> {
-        (0..4).fold(Vec3::zeros(), |sum, k| sum + self.positions[first + k] * w[k])
+    /// The attitude segment, for measurements that depend on rotation alone.
+    #[inline]
+    pub const fn attitude(&self) -> &Segment<So3<S>, 3, A> {
+        &self.attitude
+    }
+
+    /// `Σₖ wₖ pₖ` with the position, velocity or acceleration weights from [`Weights`].
+    #[inline]
+    pub fn weighted_position(&self, weights: [S; 4]) -> A::Position {
+        A::Position::from_slice(&self.combine(weights).0)
+    }
+
+    #[inline]
+    fn combine(&self, weights: [S; 4]) -> Vec3<S> {
+        (0..4).fold(Vec3::zeros(), |sum, k| {
+            sum + Vec3::from_slice(self.positions[k].as_slice()) * weights[k]
+        })
+    }
+
+    /// `(R(u), Σₖ wₖ(u) pₖ)`.
+    #[inline]
+    pub fn evaluate(&self, u: S) -> A::Pose {
+        let position = self.combine(Weights::at(u, S::ONE).position);
+        A::Pose::from_group(Se3::new(self.attitude.evaluate(u).group(), position))
+    }
+
+    /// Attitude, position and their derivatives at `u` for knot spacing `step`.
+    #[inline]
+    pub fn sample(&self, u: S, step: S) -> SplitSample<S, A> {
+        self.with_position(self.attitude.sample(u, step), Weights::at(u, step))
+    }
+
+    /// The sample and its control-point Jacobians at `u` for knot spacing `step`.
+    #[inline]
+    pub fn linearize(&self, u: S, step: S) -> SplitLinearization<S, A> {
+        let rotation_jacobians = self.attitude.linearize(u).pose_jacobians;
+        let angular = self.attitude.linearize_motion(u, step);
+        let weights = Weights::at(u, step);
+        let sample = self.with_position(angular.sample, weights);
+        SplitLinearization { sample, first: angular.first, rotation_jacobians, angular, weights }
+    }
+
+    #[inline]
+    fn with_position(&self, angular: Sample<A, 3>, weights: Weights<S>) -> SplitSample<S, A> {
+        SplitSample {
+            pose: A::Pose::from_group(Se3::new(
+                angular.pose.group(),
+                self.combine(weights.position),
+            )),
+            angular_velocity: angular.velocity,
+            angular_acceleration: angular.acceleration,
+            linear_velocity: self.weighted_position(weights.velocity),
+            linear_acceleration: self.weighted_position(weights.acceleration),
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! The coupled spline fitter.
 
-use liebe::spline::{CubicSpline, Knot, Knots};
+use liebe::spline::{ControlPoint, CubicSpline, Knots, SegmentTime};
 use liebe_core::{LieGroup, Matrix, Scalar, Vector};
 
 use super::factors::{Derivative, Motion, Pose, Window};
@@ -30,19 +30,44 @@ use crate::values::VarId;
 /// assert!(summary.converged());
 /// assert!(spline.evaluate(1.3).boxminus(&truth(1.3)).norm() < 1e-4);
 /// ```
-pub struct SplineFitter<G: SplineGroup<DOF>, const DOF: usize> {
+///
+/// Supplying a frame-tagged pose keeps the frames on the optimization
+/// variables and on the returned spline.
+///
+/// ```
+/// use liebe::frames::{Transform, frames};
+/// use liebe::spline::Knots;
+/// use liebe::{Matrix, Se3};
+/// use liebe_solve::fit::SplineFitter;
+/// use liebe_solve::{LevenbergMarquardt, Loss, VarId};
+///
+/// frames!(World, Camera);
+/// let home = Transform::<World, Camera>::new(Se3::IDENTITY);
+/// let mut fitter = SplineFitter::new(Knots::new(0.0, 1.0, 4));
+/// for t in [0.0, 0.3, 0.6, 1.0] {
+///     fitter.add_pose(t, home, Matrix::identity(), Loss::Squared);
+/// }
+/// let first: VarId<Transform<World, Camera>> = fitter.points()[0];
+/// let (path, summary) = fitter.solve(&mut LevenbergMarquardt::default());
+/// let pose: Transform<World, Camera> = path.evaluate(0.5);
+/// assert!(summary.converged());
+/// assert_eq!(pose, home);
+/// ```
+pub struct SplineFitter<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF> = G> {
     knots: Knots<G::Scalar>,
     problem: Problem<G::Scalar>,
-    points: Vec<VarId<G>>,
+    points: Vec<VarId<P>>,
     poses: Vec<(G::Scalar, G)>,
     initialized: bool,
 }
 
-impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
+impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitter<G, DOF, P> {
     /// A fitter for a spline on `knots`, with every control point at the identity.
     pub fn new(knots: Knots<G::Scalar>) -> Self {
         let mut problem = Problem::new();
-        let points = (0..knots.count()).map(|_| problem.add_variable(G::IDENTITY)).collect();
+        let points = (0..knots.point_count())
+            .map(|_| problem.add_variable(P::from_group(G::IDENTITY)))
+            .collect();
         Self { knots, problem, points, poses: Vec::new(), initialized: false }
     }
 
@@ -57,7 +82,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     }
 
     /// The control-point variables.
-    pub fn points(&self) -> &[VarId<G>] {
+    pub fn points(&self) -> &[VarId<P>] {
         &self.points
     }
 
@@ -67,15 +92,16 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     ///
     /// # Panics
     ///
-    /// If `t` lies outside the knot domain.
+    /// If `t` lies outside the knot domain or the loss scale is invalid.
     pub fn add_pose(
         &mut self,
         t: G::Scalar,
-        pose: G,
+        pose: P,
         sqrt_information: Matrix<G::Scalar, DOF, DOF>,
         loss: Loss<G::Scalar>,
     ) {
         let (window, u) = self.window(t);
+        let pose = pose.group();
         self.poses.push((t, pose));
         let factor = Pose { window, u, measured_inverse: pose.inverse(), sqrt_information };
         self.problem.add_robust_factor(factor, loss);
@@ -88,7 +114,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     ///
     /// # Panics
     ///
-    /// If `t` lies outside the knot domain.
+    /// If `t` lies outside the knot domain or the loss scale is invalid.
     pub fn add_velocity<const R: usize>(
         &mut self,
         t: G::Scalar,
@@ -112,18 +138,23 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     /// Starts every control point on the geodesic between the two pose
     /// observations around its center; [`solve`](Self::solve) does this on its own
     /// unless this or [`initialize_with`](Self::initialize_with) ran first.
+    ///
+    /// # Panics
+    ///
+    /// If an observation timestamp is NaN. [`Self::add_pose`] rejects such timestamps.
     pub fn initialize_from_poses(&mut self) {
         self.poses.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("timestamps are not NaN"));
         if !self.poses.is_empty() {
             for (k, &id) in self.points.iter().enumerate() {
-                self.problem[id] = interpolate(&self.poses, self.knots.center(k), geodesic);
+                self.problem[id] =
+                    P::from_group(interpolate(&self.poses, self.knots.center(k), geodesic));
             }
         }
         self.initialized = true;
     }
 
     /// Starts control point `k` at `initial(center(k))`, e.g. from a prior trajectory.
-    pub fn initialize_with(&mut self, initial: impl Fn(G::Scalar) -> G) {
+    pub fn initialize_with(&mut self, initial: impl Fn(G::Scalar) -> P) {
         for (k, &id) in self.points.iter().enumerate() {
             self.problem[id] = initial(self.knots.center(k));
         }
@@ -134,13 +165,13 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     pub fn solve<L: LinearSolver<G::Scalar>>(
         mut self,
         solver: &mut LevenbergMarquardt<G::Scalar, L>,
-    ) -> (CubicSpline<G, DOF>, Summary<G::Scalar>) {
+    ) -> (CubicSpline<G, DOF, P>, Summary<G::Scalar>) {
         if !self.initialized {
             self.initialize_from_poses();
         }
         let summary = solver.solve(&mut self.problem);
         let points = self.points.iter().map(|&id| self.problem[id]).collect();
-        (CubicSpline::on(self.knots, points), summary)
+        (CubicSpline::new(self.knots, points), summary)
     }
 
     fn add_motion<const R: usize>(
@@ -153,12 +184,13 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
     ) {
         let (window, u) = self.window(t);
         let step = self.knots.step();
-        self.problem.add_robust_factor(Motion { window, u, step, derivative, h, z }, loss);
+        self.problem
+            .add_robust_factor(Motion::<G, DOF, R, P> { window, u, step, derivative, h, z }, loss);
     }
 
-    fn window(&self, t: G::Scalar) -> (Window<G>, G::Scalar) {
+    fn window(&self, t: G::Scalar) -> (Window<P>, G::Scalar) {
         assert!(self.knots.contains(t), "observation at {t:?} outside the knot domain");
-        let Knot { segment, u } = self.knots.locate(t);
+        let SegmentTime { segment, u } = self.knots.locate(t);
         (core::array::from_fn(|k| self.points[segment + k]), u)
     }
 }
@@ -166,7 +198,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize> SplineFitter<G, DOF> {
 /// Midpoints of `samples` equal sub-intervals of every segment.
 pub(crate) fn midpoints<S: Scalar>(knots: Knots<S>, samples: usize) -> impl Iterator<Item = S> {
     let per = S::ONE / S::lit(samples as f64);
-    (0..knots.segments()).flat_map(move |segment| {
+    (0..knots.segment_count()).flat_map(move |segment| {
         (0..samples).map(move |q| {
             let u = (S::lit(q as f64) + S::HALF) * per;
             knots.start() + knots.step() * (S::lit(segment as f64) + u)

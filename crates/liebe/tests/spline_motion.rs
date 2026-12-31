@@ -42,7 +42,10 @@ where
         };
         let velocity = central_difference(|delta| moved(delta).velocity, h);
         let acceleration = central_difference(|delta| moved(delta).acceleration, h);
-        for error in [linear.velocity[k] - velocity, linear.acceleration[k] - acceleration] {
+        for error in [
+            linear.velocity_jacobians[k] - velocity,
+            linear.acceleration_jacobians[k] - acceleration,
+        ] {
             let gap = error.max_abs();
             if gap.is_nan() || gap > worst {
                 worst = gap;

@@ -146,7 +146,7 @@ fn sim3_jacobians_hold_next_to_a_half_turn_increment() {
         let mut moved = points;
         moved[k] = moved[k].boxplus(direction * h);
         let actual = at(moved).pose.boxminus(&linearization.pose) * (1.0 / h);
-        let predicted = linearization.jacobians[k] * direction;
+        let predicted = linearization.pose_jacobians[k] * direction;
         let error = (actual - predicted).norm() / predicted.norm().max(1.0);
         assert!(error < 1e-5, "control point {k}: relative error {error:e}");
     }

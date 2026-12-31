@@ -4,7 +4,7 @@
 //! Every factor stores its normalized time `u` and knot spacing, so building
 //! the segment from the current control points is all evaluation needs.
 
-use liebe::spline::{Segment, Weights};
+use liebe::spline::{ControlPoint, Segment, SplitSegment, Weights};
 use liebe_core::{LieGroup, Manifold, Matrix, Scalar, So3, Vec3, Vector};
 
 use super::group::SplineGroup;
@@ -21,35 +21,37 @@ fn read<M: Manifold>(x: &Values<M::Scalar>, window: &Window<M>) -> [M; 4] {
 }
 
 /// `W log(T̄⁻¹ T(t))`: a pose observation with the right-invariant residual.
-pub(crate) struct Pose<G: SplineGroup<DOF>, const DOF: usize> {
-    pub window: Window<G>,
+pub(crate) struct Pose<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF> = G> {
+    pub window: Window<P>,
     pub u: G::Scalar,
     pub measured_inverse: G,
     pub sqrt_information: Matrix<G::Scalar, DOF, DOF>,
 }
 
-impl<G: SplineGroup<DOF>, const DOF: usize> Pose<G, DOF> {
+impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Pose<G, DOF, P> {
     #[inline]
     fn error(&self, pose: G) -> Vector<G::Scalar, DOF> {
         (self.measured_inverse * pose).log()
     }
 }
 
-impl<G: SplineGroup<DOF>, const DOF: usize> Factor<G::Scalar, DOF> for Pose<G, DOF> {
+impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Factor<G::Scalar, DOF>
+    for Pose<G, DOF, P>
+{
     fn keys(&self) -> impl Keys {
         self.window
     }
 
     fn residual(&self, x: &Values<G::Scalar>) -> Vector<G::Scalar, DOF> {
         self.sqrt_information
-            * self.error(Segment::from_points(read(x, &self.window)).evaluate(self.u))
+            * self.error(Segment::from_points(read(x, &self.window).map(P::group)).evaluate(self.u))
     }
 
     /// `∂r/∂δₖ = W J_r⁻¹(e) ∂T/∂δₖ`.
     fn jacobians(&self, x: &Values<G::Scalar>, j: &mut Jacobians<'_, G::Scalar, DOF>) {
-        let linear = G::linearize(read(x, &self.window), self.u);
+        let linear = G::linearize(read(x, &self.window).map(P::group), self.u);
         let chain = self.sqrt_information * G::right_jacobian_inv(self.error(linear.pose));
-        for (id, block) in self.window.iter().zip(linear.jacobians) {
+        for (id, block) in self.window.iter().zip(linear.pose_jacobians) {
             j.set(*id, chain * block);
         }
     }
@@ -67,8 +69,13 @@ pub(crate) enum Derivative {
 /// `H ξ − z` for the body velocity or acceleration `ξ` at one instant: a linear,
 /// already whitened observation such as a gyroscope (`H` picks the angular rows)
 /// or a smoothness prior (`H = √w I`, `z = 0`).
-pub(crate) struct Motion<G: SplineGroup<DOF>, const DOF: usize, const R: usize> {
-    pub window: Window<G>,
+pub(crate) struct Motion<
+    G: SplineGroup<DOF>,
+    const DOF: usize,
+    const R: usize,
+    P: ControlPoint<G, DOF> = G,
+> {
+    pub window: Window<P>,
     pub u: G::Scalar,
     pub step: G::Scalar,
     pub derivative: Derivative,
@@ -76,15 +83,16 @@ pub(crate) struct Motion<G: SplineGroup<DOF>, const DOF: usize, const R: usize> 
     pub z: Vector<G::Scalar, R>,
 }
 
-impl<G: SplineGroup<DOF>, const DOF: usize, const R: usize> Factor<G::Scalar, R>
-    for Motion<G, DOF, R>
+impl<G: SplineGroup<DOF>, const DOF: usize, const R: usize, P: ControlPoint<G, DOF>>
+    Factor<G::Scalar, R> for Motion<G, DOF, R, P>
 {
     fn keys(&self) -> impl Keys {
         self.window
     }
 
     fn residual(&self, x: &Values<G::Scalar>) -> Vector<G::Scalar, R> {
-        let sample = Segment::from_points(read(x, &self.window)).sample(self.u, self.step);
+        let sample =
+            Segment::from_points(read(x, &self.window).map(P::group)).sample(self.u, self.step);
         let observed = match self.derivative {
             Derivative::Velocity => sample.velocity,
             Derivative::Acceleration => sample.acceleration,
@@ -93,10 +101,10 @@ impl<G: SplineGroup<DOF>, const DOF: usize, const R: usize> Factor<G::Scalar, R>
     }
 
     fn jacobians(&self, x: &Values<G::Scalar>, j: &mut Jacobians<'_, G::Scalar, R>) {
-        let linear = G::linearize_motion(read(x, &self.window), self.u, self.step);
+        let linear = G::linearize_motion(read(x, &self.window).map(P::group), self.u, self.step);
         let blocks = match self.derivative {
-            Derivative::Velocity => linear.velocity,
-            Derivative::Acceleration => linear.acceleration,
+            Derivative::Velocity => linear.velocity_jacobians,
+            Derivative::Acceleration => linear.acceleration_jacobians,
         };
         for (id, block) in self.window.iter().zip(blocks) {
             j.set(*id, self.h * block);
@@ -120,19 +128,13 @@ impl<S: Scalar> SplitWindow<S> {
     }
 
     #[inline(always)]
-    fn segment(&self, x: &Values<S>) -> Segment<So3<S>, 3> {
-        Segment::from_points(read(x, &self.rotations))
+    fn segment(&self, x: &Values<S>) -> SplitSegment<S> {
+        SplitSegment::from_points(read(x, &self.rotations), read(x, &self.positions))
     }
 
     #[inline(always)]
     fn weights(&self) -> Weights<S> {
         Weights::at(self.u, self.step)
-    }
-
-    /// `Σₖ wₖ pₖ`.
-    #[inline(always)]
-    fn combine(&self, x: &Values<S>, w: [S; 4]) -> Vec3<S> {
-        (0..4).fold(Vec3::zeros(), |sum, k| sum + x[self.positions[k]] * w[k])
     }
 }
 
@@ -151,18 +153,22 @@ impl<S: Scalar> Factor<S, 6> for SplitPose<S> {
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
         let w = &self.window;
-        let position = w.combine(x, w.weights().position) - self.translation;
-        let attitude = (self.rotation_inverse * w.segment(x).evaluate(w.u)).log();
+        let segment = w.segment(x);
+        let position = segment.weighted_position(w.weights().position) - self.translation;
+        let attitude = (self.rotation_inverse * segment.attitude().evaluate(w.u)).log();
         self.sqrt_information * stack(position, attitude)
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
         let w = &self.window;
-        let linear = w.segment(x).linearize(w.u);
+        let linear = w.segment(x).attitude().linearize(w.u);
         let attitude = So3::right_jacobian_inv((self.rotation_inverse * linear.pose).log());
         let weights = w.weights().position;
         for k in 0..4 {
-            j.set(w.rotations[k], self.sqrt_information * below(attitude * linear.jacobians[k]));
+            j.set(
+                w.rotations[k],
+                self.sqrt_information * below(attitude * linear.pose_jacobians[k]),
+            );
             j.set(w.positions[k], self.sqrt_information * above(Matrix::identity() * weights[k]));
         }
     }
@@ -182,14 +188,16 @@ impl<S: Scalar> Factor<S, 3> for Gyroscope<S> {
 
     fn residual(&self, x: &Values<S>) -> Vec3<S> {
         let w = &self.window;
-        self.sqrt_information * (w.segment(x).sample(w.u, w.step).velocity - self.measured)
+        self.sqrt_information
+            * (Segment::from_points(read(x, &w.rotations)).sample(w.u, w.step).velocity
+                - self.measured)
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 3>) {
         let w = &self.window;
-        let linear = w.segment(x).linearize_motion(w.u, w.step);
+        let linear = Segment::from_points(read(x, &w.rotations)).linearize_motion(w.u, w.step);
         for k in 0..4 {
-            j.set(w.rotations[k], self.sqrt_information * linear.velocity[k]);
+            j.set(w.rotations[k], self.sqrt_information * linear.velocity_jacobians[k]);
         }
     }
 }
@@ -209,21 +217,24 @@ impl<S: Scalar> Factor<S, 3> for Accelerometer<S> {
 
     fn residual(&self, x: &Values<S>) -> Vec3<S> {
         let w = &self.window;
-        let attitude = w.segment(x).evaluate(w.u);
-        let force = attitude.inverse() * (w.combine(x, w.weights().acceleration) - self.gravity);
+        let segment = w.segment(x);
+        let attitude = segment.attitude().evaluate(w.u);
+        let force = attitude.inverse()
+            * (segment.weighted_position(w.weights().acceleration) - self.gravity);
         self.sqrt_information * (force - self.measured)
     }
 
     /// Under `R ↦ R exp(Jδ)`, `Rᵀ ↦ exp(−Jδ) Rᵀ`, so `∂f/∂δ = [f]× J`; and `∂f/∂pₖ = Rᵀ wₖ''`.
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 3>) {
         let w = &self.window;
-        let linear = w.segment(x).linearize(w.u);
+        let segment = w.segment(x);
+        let linear = segment.attitude().linearize(w.u);
         let to_body = linear.pose.inverse();
         let weights = w.weights().acceleration;
-        let force = to_body * (w.combine(x, weights) - self.gravity);
+        let force = to_body * (segment.weighted_position(weights) - self.gravity);
         let to_body = to_body.to_matrix();
         for k in 0..4 {
-            j.set(w.rotations[k], self.sqrt_information * force.skew() * linear.jacobians[k]);
+            j.set(w.rotations[k], self.sqrt_information * force.skew() * linear.pose_jacobians[k]);
             j.set(w.positions[k], self.sqrt_information * to_body * weights[k]);
         }
     }
@@ -242,17 +253,16 @@ impl<S: Scalar> Factor<S, 6> for SplitSmoothness<S> {
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
         let w = &self.window;
-        let linear = w.combine(x, w.weights().acceleration);
-        let angular = w.segment(x).sample(w.u, w.step).acceleration;
-        stack(linear, angular) * self.scale
+        let sample = w.segment(x).sample(w.u, w.step);
+        stack(sample.linear_acceleration, sample.angular_acceleration) * self.scale
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
         let w = &self.window;
-        let linear = w.segment(x).linearize_motion(w.u, w.step);
+        let linear = w.segment(x).attitude().linearize_motion(w.u, w.step);
         let weights = w.weights().acceleration;
         for k in 0..4 {
-            j.set(w.rotations[k], below(linear.acceleration[k] * self.scale));
+            j.set(w.rotations[k], below(linear.acceleration_jacobians[k] * self.scale));
             j.set(w.positions[k], above(Matrix::identity() * (weights[k] * self.scale)));
         }
     }

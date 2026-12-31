@@ -1,6 +1,6 @@
 //! Cumulative cubic B-splines on `SE(3)`: the coupled screw interpolant.
 
-use liebe::spline::CubicSpline;
+use liebe::spline::{CubicSpline, Knots};
 use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, Manifold, Se3, Vector};
 use proptest::prelude::*;
@@ -38,8 +38,9 @@ fn control_points() -> impl Strategy<Value = Vec<Pose>> {
 }
 
 fn spline() -> impl Strategy<Value = Spline> {
-    (-5.0..5.0, 0.5..2.0, control_points())
-        .prop_map(|(start, step, points)| Spline::new(start, step, points))
+    (-5.0..5.0, 0.5..2.0, control_points()).prop_map(|(start, step, points)| {
+        Spline::new(Knots::new(start, step, points.len()), points)
+    })
 }
 
 fn spline_and_time(margin: f64) -> impl Strategy<Value = (Spline, f64)> {
@@ -80,7 +81,7 @@ proptest! {
     fn control_point_jacobians_match_central_differences((spline, t) in spline_and_time(0.0)) {
         let h = 1e-6;
         let linear = spline.linearize(t);
-        for (k, jacobian) in linear.jacobians.iter().enumerate() {
+        for (k, jacobian) in linear.pose_jacobians.iter().enumerate() {
             let index = linear.first + k;
             let original = spline.points()[index];
             let numeric = central_difference(|delta| {

@@ -34,7 +34,7 @@ Status: pre-alpha (milestone M1). APIs will change.
 
 ```rust
 use liebe::frames::{In, Transform, frames};
-use liebe::spline::CubicSpline;
+use liebe::spline::{Knots, So3Spline};
 use liebe::{LieGroup, Plane, So3, Vec3};
 
 frames!(World, Camera);
@@ -50,7 +50,7 @@ let p_world: In<World, Vec3<f64>> = world_from_camera * p_camera;
 
 // A C² trajectory with analytic body velocity, exactly on the group.
 let spin = (0..8).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * k as f64))).collect();
-let velocity = CubicSpline::new(0.0, 0.1, spin).sample(0.25).velocity; // [0, 0, 2]
+let velocity = So3Spline::new(Knots::new(0.0, 0.1, 8), spin).sample(0.25).velocity; // [0, 0, 2]
 ```
 
 More in [`crates/liebe/examples`](crates/liebe/examples):

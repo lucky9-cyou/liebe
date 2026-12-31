@@ -23,7 +23,7 @@
 //! use core::f64::consts::PI;
 //!
 //! use liebe::frames::{In, Transform, frames};
-//! use liebe::spline::CubicSpline;
+//! use liebe::spline::{Knots, So3Spline};
 //! use liebe::{LieGroup, Plane, Point, So3, Vec3};
 //!
 //! // Rotations: the logarithm stays exact through the half turn.
@@ -48,7 +48,7 @@
 //!
 //! // Trajectories: a C² spline through rotations, with analytic body velocity.
 //! let spin = (0..6).map(|k| So3::exp(Vec3::new(0.0, 0.0, 0.2 * k as f64))).collect();
-//! let spline = CubicSpline::new(0.0, 0.1, spin);
+//! let spline = So3Spline::new(Knots::new(0.0, 0.1, 6), spin);
 //! assert!((spline.sample(0.15).velocity[2] - 2.0).abs() < 1e-12);
 //! ```
 //!

@@ -6,7 +6,7 @@
 //! The spline is built directly from control points; fitting one to measurements is an
 //! optimization problem and belongs to `liebe_solve::fit`.
 
-use liebe::spline::CubicSpline;
+use liebe::spline::{Knots, So3Spline};
 use liebe::{LieGroup, Manifold, So3, Vec3};
 
 /// Control points every 0.1 s of a tumbling motion: a steady spin about z plus a wobble.
@@ -23,7 +23,8 @@ fn control_points(step: f64, count: usize) -> Vec<So3<f64>> {
 
 fn main() {
     let step = 0.1;
-    let spline = CubicSpline::new(0.0, step, control_points(step, 24));
+    let knots = Knots::new(0.0, step, 24);
+    let spline = So3Spline::new(knots, control_points(step, knots.point_count()));
     println!(
         "So3 spline: {} control points, Δt = {step} s, valid on [{:.2}, {:.2}] s",
         spline.points().len(),
@@ -79,6 +80,6 @@ fn main() {
         "\nlinearize(0.37) depends on control points {}..={}; ‖∂T/∂δ₀‖ = {:.4}",
         linearization.first,
         linearization.first + 3,
-        linearization.jacobians[0].max_abs()
+        linearization.pose_jacobians[0].max_abs()
     );
 }

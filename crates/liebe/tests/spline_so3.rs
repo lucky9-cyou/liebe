@@ -1,6 +1,6 @@
 //! Cumulative cubic B-splines on `SO(3)`.
 
-use liebe::spline::CubicSpline;
+use liebe::spline::{CubicSpline, Knots};
 use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, Manifold, So3, Vector};
 use proptest::prelude::*;
@@ -43,8 +43,9 @@ fn control_points() -> impl Strategy<Value = Vec<Rotation>> {
 
 /// A spline with random knots `start ∈ [−5, 5]`, `step ∈ [0.5, 2]`.
 fn spline() -> impl Strategy<Value = Spline> {
-    (-5.0..5.0, 0.5..2.0, control_points())
-        .prop_map(|(start, step, points)| Spline::new(start, step, points))
+    (-5.0..5.0, 0.5..2.0, control_points()).prop_map(|(start, step, points)| {
+        Spline::new(Knots::new(start, step, points.len()), points)
+    })
 }
 
 /// A spline and an instant inside its domain, at least `margin` from either end.
@@ -59,7 +60,7 @@ fn spline_and_time(margin: f64) -> impl Strategy<Value = (Spline, f64)> {
 #[test]
 fn constant_spline_stands_still() {
     let pose = Rotation::exp(Vector([0.3, -1.2, 0.7]));
-    let spline = Spline::new(1.0, 0.25, vec![pose; 6]);
+    let spline = Spline::new(Knots::new(1.0, 0.25, 6), vec![pose; 6]);
     for t in [1.0, 1.1, 1.5, 1.75] {
         let sample = spline.sample(t);
         assert!(distance(&sample.pose, &pose) < 1e-15);
@@ -71,7 +72,7 @@ fn constant_spline_stands_still() {
 #[test]
 fn four_points_make_one_segment() {
     let points = (0..4).map(|k| Rotation::exp(Vector([0.2 * k as f64, 0.0, 0.1]))).collect();
-    let spline = Spline::new(2.0, 0.5, points);
+    let spline = Spline::new(Knots::new(2.0, 0.5, 4), points);
     assert_eq!(spline.end(), 2.5);
     assert!(distance(&spline.evaluate(2.5), &spline.evaluate(2.5 - 1e-12)) < 1e-10);
 }
@@ -113,7 +114,7 @@ proptest! {
         let h = 1e-6;
         let linear = spline.linearize(t);
         prop_assert!(distance(&linear.pose, &spline.evaluate(t)) < 1e-14);
-        for (k, jacobian) in linear.jacobians.iter().enumerate() {
+        for (k, jacobian) in linear.pose_jacobians.iter().enumerate() {
             let index = linear.first + k;
             let original = spline.points()[index];
             let numeric = central_difference(|delta| {
@@ -128,7 +129,7 @@ proptest! {
     #[test]
     fn f32_tracks_f64((spline, t) in spline_and_time(0.0)) {
         let points = spline.points().iter().map(|p| So3::<f32>::from_quaternion(p.quaternion().map(|x| x as f32))).collect();
-        let narrow = CubicSpline::<So3<f32>, 3>::new(spline.start() as f32, spline.step() as f32, points);
+        let narrow = CubicSpline::<So3<f32>, 3>::new(Knots::new(spline.start() as f32, spline.step() as f32, spline.knots().point_count()), points);
         let (wide, narrow) = (spline.sample(t), narrow.sample(t as f32));
         let widened = Rotation::from_quaternion(narrow.pose.quaternion().map(f64::from));
         prop_assert!(distance(&wide.pose, &widened) < 1e-4);
@@ -143,7 +144,7 @@ proptest! {
 #[cfg_attr(debug_assertions, should_panic(expected = "outside"))]
 fn evaluating_at_nan_does_not_invent_a_pose() {
     let points = [0.0, 0.4, 0.9, 1.5, 2.0].map(|a| Rotation::exp(Vector([0.0, 0.0, a])));
-    let spline = Spline::new(0.0, 1.0, points.to_vec());
+    let spline = Spline::new(Knots::new(0.0, 1.0, points.len()), points.to_vec());
     let knot = spline.knots().locate(f64::NAN);
     assert!(knot.u.is_nan(), "{knot:?}");
     assert!(spline.evaluate(f64::NAN).quaternion().iter().all(|x| x.is_nan()));
@@ -159,7 +160,7 @@ fn nan_max(m: f64, x: f64) -> f64 {
 fn checked_queries_reject_instants_outside_the_domain() {
     let points: Vec<_> =
         (0..6).map(|k| So3::exp(Vector([0.1 * k as f64, -0.05 * k as f64, 0.2]))).collect();
-    let spline = CubicSpline::new(0.0, 0.5, points);
+    let spline = CubicSpline::new(Knots::new(0.0, 0.5, points.len()), points);
     let (start, end) = (spline.start(), spline.end());
     for t in [start, 0.5 * (start + end), end] {
         assert_eq!(spline.try_evaluate(t), Some(spline.evaluate(t)));

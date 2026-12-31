@@ -1,7 +1,8 @@
 //! One segment of a cumulative cubic B-spline and its derivatives (§5.2).
 
-use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Scalar, Vector};
+use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Scalar, Tangent, Vector};
 
+use crate::spline::ControlPoint;
 use crate::spline::basis::Basis;
 
 /// The four control points `T₀ … T₃` a segment depends on, stored as `T₀` and
@@ -13,61 +14,80 @@ use crate::spline::basis::Basis;
 ///
 /// [`CubicSpline`](crate::spline::CubicSpline) hands out segments over its cached
 /// increments; a fitter builds them straight from the current control points.
+#[must_use]
 #[derive(Clone, Copy, Debug)]
-pub struct Segment<G: LieGroup<DOF>, const DOF: usize> {
+pub struct Segment<G: LieGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF> = G> {
     first: usize,
-    base: G,
+    base: P,
     omegas: [Vector<G::Scalar, DOF>; 3],
 }
 
 /// Pose, body velocity `ξ_b = (T⁻¹Ṫ)^∨` and body acceleration `ξ̇_b` at one instant.
+#[must_use]
 #[derive(Clone, Copy, Debug)]
-pub struct Sample<G: LieGroup<DOF>, const DOF: usize> {
+pub struct Sample<P: Manifold, const DOF: usize>
+where
+    P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
+{
     /// `T(t)`.
-    pub pose: G,
+    pub pose: P,
     /// `ξ_b(t)`.
-    pub velocity: Vector<G::Scalar, DOF>,
+    pub velocity: P::Tangent,
     /// `ξ̇_b(t)`.
-    pub acceleration: Vector<G::Scalar, DOF>,
+    pub acceleration: P::Tangent,
 }
 
 /// The pose at one instant with its Jacobians under right perturbation.
 ///
 /// Perturbing the control points as `Tₖ ↦ Tₖ·exp(δₖ)` moves the pose to
-/// `T·exp(Σₖ jacobians[k] δ_{first+k})` to first order.
+/// `T·exp(Σₖ pose_jacobians[k] δ_{first+k})` to first order.
+#[must_use]
 #[derive(Clone, Copy, Debug)]
-pub struct Linearization<G: LieGroup<DOF>, const DOF: usize> {
+pub struct Linearization<P: Manifold, const DOF: usize>
+where
+    P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
+{
     /// `T(t)`.
-    pub pose: G,
+    pub pose: P,
     /// Index of the first of the four control points `T(t)` depends on.
     pub first: usize,
     /// `∂T/∂δ_{first+k}` for `k = 0..4`.
-    pub jacobians: [Matrix<G::Scalar, DOF, DOF>; 4],
+    pub pose_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
 }
 
 /// Body velocity and acceleration with their Jacobians under right perturbation.
 ///
 /// Perturbing the control points as `Tₖ ↦ Tₖ·exp(δₖ)` moves `ξ_b` by
-/// `Σₖ velocity[k] δ_{first+k}` to first order, and `ξ̇_b` likewise.
+/// `Σₖ velocity_jacobians[k] δ_{first+k}` to first order, and `ξ̇_b` likewise.
+#[must_use]
 #[derive(Clone, Copy, Debug)]
-pub struct MotionLinearization<G: LieGroup<DOF>, const DOF: usize> {
+pub struct MotionLinearization<P: Manifold, const DOF: usize>
+where
+    P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
+{
     /// The sample the Jacobians are taken at.
-    pub sample: Sample<G, DOF>,
+    pub sample: Sample<P, DOF>,
     /// Index of the first of the four control points the sample depends on.
     pub first: usize,
     /// `∂ξ_b/∂δ_{first+k}`.
-    pub velocity: [Matrix<G::Scalar, DOF, DOF>; 4],
+    pub velocity_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
     /// `∂ξ̇_b/∂δ_{first+k}`.
-    pub acceleration: [Matrix<G::Scalar, DOF, DOF>; 4],
+    pub acceleration_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
 }
 
 type Jacobian<G, const DOF: usize> = Matrix<<G as Manifold>::Scalar, DOF, DOF>;
 
-impl<G: LieGroup<DOF>, const DOF: usize> Segment<G, DOF> {
+impl<G: LieGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Segment<G, DOF, P> {
+    /// Index of this segment's first control point.
+    #[inline(always)]
+    pub(super) const fn first(&self) -> usize {
+        self.first
+    }
+
     /// The segment through four consecutive control points, numbered `0..4`.
     #[inline]
-    pub fn from_points(points: [G; 4]) -> Self {
-        let omega = |j: usize| points[j + 1].boxminus(&points[j]);
+    pub fn from_points(points: [P; 4]) -> Self {
+        let omega = |j: usize| points[j + 1].group().boxminus(&points[j].group());
         Self { first: 0, base: points[0], omegas: [omega(0), omega(1), omega(2)] }
     }
 
@@ -75,7 +95,7 @@ impl<G: LieGroup<DOF>, const DOF: usize> Segment<G, DOF> {
     #[inline(always)]
     pub(crate) const fn from_increments(
         first: usize,
-        base: G,
+        base: P,
         omegas: [Vector<G::Scalar, DOF>; 3],
     ) -> Self {
         Self { first, base, omegas }
@@ -83,13 +103,16 @@ impl<G: LieGroup<DOF>, const DOF: usize> Segment<G, DOF> {
 
     /// `T(u)`.
     #[inline]
-    pub fn evaluate(&self, u: G::Scalar) -> G {
+    pub fn evaluate(&self, u: G::Scalar) -> P {
         let basis = Basis::at(u, G::Scalar::ONE);
-        (0..3).fold(self.base, |pose, j| pose * G::exp(self.omegas[j] * basis.value[j]))
+        P::from_group(
+            (0..3)
+                .fold(self.base.group(), |pose, j| pose * G::exp(self.omegas[j] * basis.value[j])),
+        )
     }
 }
 
-impl<G: LieAlgebra<DOF>, const DOF: usize> Segment<G, DOF> {
+impl<G: LieAlgebra<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Segment<G, DOF, P> {
     /// Pose, body velocity and body acceleration at `u`, for knot spacing `step`.
     ///
     /// With `Aⱼ = exp(B̃ⱼΩⱼ)`, `ηⱼ = B̃ⱼ'Ωⱼ` and `η̇ⱼ = B̃ⱼ''Ωⱼ`, starting from zero:
@@ -99,25 +122,30 @@ impl<G: LieAlgebra<DOF>, const DOF: usize> Segment<G, DOF> {
     /// ξ̇⁽ʲ⁾ = Ad(Aⱼ⁻¹) ξ̇⁽ʲ⁻¹⁾ + η̇ⱼ + ad(ξ⁽ʲ⁾) ηⱼ
     /// ```
     #[inline]
-    pub fn sample(&self, u: G::Scalar, step: G::Scalar) -> Sample<G, DOF> {
+    pub fn sample(&self, u: G::Scalar, step: G::Scalar) -> Sample<P, DOF> {
         let basis = Basis::at(u, step);
-        let mut sample =
-            Sample { pose: self.base, velocity: Vector::zeros(), acceleration: Vector::zeros() };
+        let mut pose = self.base.group();
+        let mut body_velocity = Vector::zeros();
+        let mut body_acceleration = Vector::zeros();
         for j in 0..3 {
             let omega = self.omegas[j];
             let a = G::exp(omega * basis.value[j]);
             let (eta, eta_dot) = (omega * basis.rate[j], omega * basis.curvature[j]);
             let transport = a.inverse().adjoint();
-            sample.velocity = transport * sample.velocity + eta;
-            sample.acceleration =
-                transport * sample.acceleration + eta_dot + G::ad(sample.velocity) * eta;
-            sample.pose = sample.pose * a;
+            body_velocity = transport * body_velocity + eta;
+            body_acceleration =
+                transport * body_acceleration + eta_dot + G::ad(body_velocity) * eta;
+            pose = pose * a;
         }
-        sample
+        Sample {
+            pose: P::from_group(pose),
+            velocity: P::body(body_velocity),
+            acceleration: P::body(body_acceleration),
+        }
     }
 }
 
-impl<G: LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
+impl<G: LieJacobian<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Segment<G, DOF, P> {
     /// `T(u)` and its Jacobians with respect to the four control points.
     ///
     /// With suffix transports `Pⱼ = Ad((Aⱼ₊₁⋯A₃)⁻¹)` and `Dⱼ = B̃ⱼ Pⱼ J_r(B̃ⱼΩⱼ)`,
@@ -128,7 +156,7 @@ impl<G: LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
     /// ∂T/∂δⱼ = DⱼJ_r⁻¹(Ωⱼ) − Dⱼ₊₁J_l⁻¹(Ωⱼ₊₁)    (j = 1, 2)
     /// ∂T/∂δ₃ = D₃J_r⁻¹(Ω₃)
     /// ```
-    pub fn linearize(&self, u: G::Scalar) -> Linearization<G, DOF> {
+    pub fn linearize(&self, u: G::Scalar) -> Linearization<P, DOF> {
         let basis = Basis::at(u, G::Scalar::ONE);
         let scaled: [_; 3] = core::array::from_fn(|j| self.omegas[j] * basis.value[j]);
         let a = scaled.map(G::exp);
@@ -141,10 +169,10 @@ impl<G: LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
             transports[j + 1] * G::right_jacobian(scaled[j]) * basis.value[j]
         });
 
-        let mut jacobians = self.onto_points(by_omega);
-        jacobians[0] += transports[0];
-        let pose = a.iter().fold(self.base, |pose, &a| pose * a);
-        Linearization { pose, first: self.first, jacobians }
+        let mut pose_jacobians = self.onto_points(by_omega);
+        pose_jacobians[0] += transports[0];
+        let pose = P::from_group(a.iter().fold(self.base.group(), |pose, &a| pose * a));
+        Linearization { pose, first: self.first, pose_jacobians }
     }
 
     /// Spreads Jacobians with respect to `Ω₁, Ω₂, Ω₃` onto the four control points:
@@ -160,7 +188,9 @@ impl<G: LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
     }
 }
 
-impl<G: LieAlgebra<DOF> + LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
+impl<G: LieAlgebra<DOF> + LieJacobian<DOF>, const DOF: usize, P: ControlPoint<G, DOF>>
+    Segment<G, DOF, P>
+{
     /// Body velocity and acceleration at `u` with their control-point Jacobians.
     ///
     /// Differentiating the recursion of [`sample`](Self::sample): since
@@ -172,11 +202,12 @@ impl<G: LieAlgebra<DOF> + LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
     /// ```
     ///
     /// and the bracket by `d[ad(ξ⁽ʲ⁾) ηⱼ] = ad(ξ⁽ʲ⁾) dηⱼ − ad(ηⱼ) dξ⁽ʲ⁾`.
-    pub fn linearize_motion(&self, u: G::Scalar, step: G::Scalar) -> MotionLinearization<G, DOF> {
+    pub fn linearize_motion(&self, u: G::Scalar, step: G::Scalar) -> MotionLinearization<P, DOF> {
         let basis = Basis::at(u, step);
         let identity = Matrix::<G::Scalar, DOF, DOF>::identity();
-        let mut sample =
-            Sample { pose: self.base, velocity: Vector::zeros(), acceleration: Vector::zeros() };
+        let mut pose = self.base.group();
+        let mut body_velocity = Vector::zeros();
+        let mut body_acceleration = Vector::zeros();
         // ∂ξ⁽ʲ⁾/∂Ωₘ and ∂ξ̇⁽ʲ⁾/∂Ωₘ for m = 1..3, updated as j runs.
         let mut velocity = [Matrix::zeros(); 3];
         let mut acceleration = [Matrix::zeros(); 3];
@@ -189,7 +220,7 @@ impl<G: LieAlgebra<DOF> + LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
             let transport_moves = |x| transport * G::ad(x) * G::left_jacobian(omega * b) * b;
 
             let (moved_velocity, moved_acceleration) =
-                (transport_moves(sample.velocity), transport_moves(sample.acceleration));
+                (transport_moves(body_velocity), transport_moves(body_acceleration));
             for m in 0..3 {
                 velocity[m] = transport * velocity[m];
                 acceleration[m] = transport * acceleration[m];
@@ -197,23 +228,27 @@ impl<G: LieAlgebra<DOF> + LieJacobian<DOF>, const DOF: usize> Segment<G, DOF> {
             velocity[j] += moved_velocity + identity * basis.rate[j];
             acceleration[j] += moved_acceleration + identity * basis.curvature[j];
 
-            sample.velocity = transport * sample.velocity + eta;
-            let bracket = G::ad(sample.velocity);
+            body_velocity = transport * body_velocity + eta;
+            let bracket = G::ad(body_velocity);
             let bracket_by_velocity = -G::ad(eta);
             for m in 0..3 {
                 acceleration[m] += bracket_by_velocity * velocity[m];
             }
             acceleration[j] += bracket * basis.rate[j];
 
-            sample.acceleration = transport * sample.acceleration + eta_dot + bracket * eta;
-            sample.pose = sample.pose * a;
+            body_acceleration = transport * body_acceleration + eta_dot + bracket * eta;
+            pose = pose * a;
         }
 
         MotionLinearization {
-            sample,
+            sample: Sample {
+                pose: P::from_group(pose),
+                velocity: P::body(body_velocity),
+                acceleration: P::body(body_acceleration),
+            },
             first: self.first,
-            velocity: self.onto_points(velocity),
-            acceleration: self.onto_points(acceleration),
+            velocity_jacobians: self.onto_points(velocity),
+            acceleration_jacobians: self.onto_points(acceleration),
         }
     }
 }

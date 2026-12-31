@@ -71,6 +71,7 @@ impl<S: Scalar> Basis<S> {
 /// A Euclidean spline is the cumulative spline on the translation group, where
 /// `exp` is the identity, so it is linear in its control points:
 /// `p(t) = Σₖ wₖ(t) pₖ`.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Weights<S> {
     /// `p(t) = Σₖ position[k] pₖ`.

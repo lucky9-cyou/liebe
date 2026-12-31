@@ -6,6 +6,7 @@ use liebe_core::Scalar;
 ///
 /// They span `count − 3` segments on `[start, end]`; segment `i` covers
 /// `[start + i·step, start + (i+1)·step]` and depends on control points `i … i+3`.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knots<S> {
     start: S,
@@ -14,8 +15,9 @@ pub struct Knots<S> {
 }
 
 /// Where an instant falls: its segment and the parameter `u ∈ [0, 1]` inside it.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Knot<S> {
+pub struct SegmentTime<S> {
     /// Segment index, which is also the first of its four control points.
     pub segment: usize,
     /// Normalized time inside the segment.
@@ -27,16 +29,25 @@ impl<S: Scalar> Knots<S> {
     ///
     /// # Panics
     ///
-    /// If `count < 4` or `step` is not positive.
+    /// If `count < 4`, `start` or `step` is nonfinite, or `step` is not positive.
     pub fn new(start: S, step: S, count: usize) -> Self {
         assert!(count >= 4, "a cubic spline needs at least four control points");
-        assert!(step > S::ZERO, "knot spacing must be positive");
+        assert!(start.is_finite(), "invalid start time");
+        assert!(step > S::ZERO && step.is_finite(), "invalid knot spacing");
         Self { start, step, count }
     }
 
     /// The fewest control points whose domain covers `[start, end]`.
+    ///
+    /// # Panics
+    ///
+    /// If the endpoints or spacing are nonfinite, `end < start`, the spacing is
+    /// not positive or the knot count would overflow `usize`.
     pub fn covering(start: S, end: S, step: S) -> Self {
-        let segments = libm_ceil(((end - start) / step).to_f64()).max(1.0) as usize;
+        assert!(start.is_finite() && end.is_finite() && start <= end, "invalid time interval");
+        assert!(step > S::ZERO && step.is_finite(), "invalid knot spacing");
+        let segments = (libm_ceil(((end - start) / step).to_f64()) as usize).max(1);
+        assert!(segments <= usize::MAX - 3, "knot count overflow");
         Self::new(start, step, segments + 3)
     }
 
@@ -49,7 +60,7 @@ impl<S: Scalar> Knots<S> {
     /// The last instant of the domain, `start + (count − 3)·step`.
     #[inline(always)]
     pub fn end(&self) -> S {
-        self.start + self.step * S::lit(self.segments() as f64)
+        self.start + self.step * S::lit(self.segment_count() as f64)
     }
 
     /// The knot spacing `Δt`.
@@ -60,13 +71,13 @@ impl<S: Scalar> Knots<S> {
 
     /// The number of control points.
     #[inline(always)]
-    pub const fn count(&self) -> usize {
+    pub const fn point_count(&self) -> usize {
         self.count
     }
 
     /// The number of segments, `count − 3`.
     #[inline(always)]
-    pub const fn segments(&self) -> usize {
+    pub const fn segment_count(&self) -> usize {
         self.count - 3
     }
 
@@ -86,7 +97,7 @@ impl<S: Scalar> Knots<S> {
 
     /// The segment holding `t`, or `None` if `t` is outside the domain or NaN.
     #[inline(always)]
-    pub fn try_locate(&self, t: S) -> Option<Knot<S>> {
+    pub fn try_locate(&self, t: S) -> Option<SegmentTime<S>> {
         self.contains(t).then(|| self.locate(t))
     }
 
@@ -95,18 +106,22 @@ impl<S: Scalar> Knots<S> {
     /// Querying outside the domain is a logic error: debug builds panic,
     /// release builds clamp `t`. A NaN `t` gives a NaN `u`, so whatever is evaluated from it is
     /// NaN rather than a plausible pose.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds if `t` is outside the domain or NaN.
     #[inline(always)]
-    pub fn locate(&self, t: S) -> Knot<S> {
+    pub fn locate(&self, t: S) -> SegmentTime<S> {
         debug_assert!(self.contains(t), "t = {t:?} outside [{:?}, {:?}]", self.start, self.end());
         // Comparisons rather than `max`/`min`, which ignore NaN and would land it on a knot.
         let s = (t - self.start) / self.step;
         let s = if s < S::ZERO { S::ZERO } else { s };
         // The saturating cast floors non-negative values (and maps NaN to 0); `min` keeps
         // `t = end` in the last segment.
-        let segment = (s.to_f64() as usize).min(self.segments() - 1);
+        let segment = (s.to_f64() as usize).min(self.segment_count() - 1);
         let u = s - S::lit(segment as f64);
         let u = if u > S::ONE { S::ONE } else { u };
-        Knot { segment, u }
+        SegmentTime { segment, u }
     }
 }
 
