@@ -1,7 +1,7 @@
 //! Weighted link poses, geometric tasks and clearances between bodies.
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{JointId, task};
@@ -55,11 +55,11 @@ pub(crate) enum Target<S: Scalar> {
 
 /// A shared distance query; compared by identity, since queries need not be comparable.
 #[derive(Clone)]
-pub(crate) struct Query<S: Scalar>(pub(crate) Rc<dyn DistanceQuery<S>>);
+pub(crate) struct Query<S: Scalar>(pub(crate) Arc<dyn DistanceQuery<S> + Send + Sync>);
 
 impl<S: Scalar> PartialEq for Query<S> {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -141,18 +141,21 @@ impl<S: Scalar> Goal<S> {
     /// C⁰ where the closest features switch; Levenberg–Marquardt copes, but expect a few
     /// more iterations than for smooth goals.
     ///
+    /// Each start may query the same pair concurrently. The distance and witnesses must
+    /// depend only on the poses and distance bound to keep multistart reproducible.
+    ///
     /// # Panics
     /// If both bodies are the world, or `margin` is not finite.
     pub fn separation(
         a: impl Into<Anchor>,
         b: impl Into<Anchor>,
-        query: impl DistanceQuery<S> + 'static,
+        query: impl DistanceQuery<S> + Send + Sync + 'static,
         margin: S,
     ) -> Self {
         let (a, b) = (a.into(), b.into());
         assert!(a != Anchor::World || b != Anchor::World, "a separation needs a link");
         assert!(margin.is_finite(), "separation margin must be finite");
-        Self::new(Target::Separation { a, b, query: Query(Rc::new(query)), margin })
+        Self::new(Target::Separation { a, b, query: Query(Arc::new(query)), margin })
     }
 
     /// The same goal with one weight for translation and rotation.

@@ -18,7 +18,7 @@
 //! of both contributions, which cancel for relative poses.
 
 use std::boxed::Box;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use liebe::kinematics::proximity::Contact;
 use liebe::kinematics::{JointId, Tree, task};
@@ -50,19 +50,19 @@ impl<S: Scalar> Model<S> {
 
 /// The joints that move one link, root first; no joints for the world.
 pub(crate) struct Branch<S: Scalar> {
-    model: Rc<Model<S>>,
+    model: Arc<Model<S>>,
     link: Option<JointId>,
     path: Box<[JointId]>,
 }
 
 impl<S: Scalar> Branch<S> {
-    pub(crate) fn new(model: Rc<Model<S>>, link: JointId) -> Self {
+    pub(crate) fn new(model: Arc<Model<S>>, link: JointId) -> Self {
         let path = model.tree.path(link).into();
         Self { model, link: Some(link), path }
     }
 
     /// The branch of a link, or the empty branch of the world.
-    pub(crate) fn of(model: Rc<Model<S>>, anchor: Anchor) -> Self {
+    pub(crate) fn of(model: Arc<Model<S>>, anchor: Anchor) -> Self {
         match anchor {
             Anchor::Link(link) => Self::new(model, link),
             Anchor::World => Self { model, link: None, path: Box::new([]) },
@@ -306,7 +306,7 @@ fn hinge<S: Scalar>(x: S) -> S {
 
 /// `w (q_j − q̄_j)`, pulling one joint towards its rest value.
 pub(crate) struct PriorFactor<S: Scalar> {
-    pub(crate) model: Rc<Model<S>>,
+    pub(crate) model: Arc<Model<S>>,
     pub(crate) joint: JointId,
     pub(crate) rest: S,
     pub(crate) weight: S,

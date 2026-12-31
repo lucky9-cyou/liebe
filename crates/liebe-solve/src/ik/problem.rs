@@ -1,11 +1,14 @@
 //! The IK problem builder and its solution.
 
-use std::rc::Rc;
+use core::cmp::Ordering;
+use std::sync::Arc;
 use std::vec::Vec;
 
 use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{Chain, JointId, Tree, task};
 use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 use super::chart::Chart;
 use super::factors::{
@@ -174,7 +177,7 @@ impl<S: Scalar> IkProblem<S> {
         self,
         a: impl Into<Anchor>,
         b: impl Into<Anchor>,
-        query: impl DistanceQuery<S> + 'static,
+        query: impl DistanceQuery<S> + Send + Sync + 'static,
         margin: S,
     ) -> Self {
         self.goal(Goal::separation(a, b, query, margin))
@@ -238,7 +241,7 @@ impl<S: Scalar> IkProblem<S> {
             }
         }
 
-        let model = Rc::new(Model {
+        let model = Arc::new(Model {
             tree: self.tree.clone(),
             charts: charts.into(),
             variables: variables.into(),
@@ -270,26 +273,34 @@ impl<S: Scalar> IkProblem<S> {
     /// start stays in its own; a handful of starts (random, or previous solutions) finds the
     /// basin that reaches the goals.
     ///
+    /// The default `rayon` feature collects the starts and solves them in parallel. Without
+    /// it the solves run in sequence. A numeric cost always beats NaN. Ties, including an
+    /// all-NaN result, go to the earliest input in either mode.
+    ///
     /// # Panics
     /// If `starts` is empty or any start violates the requirements of [`solve`](Self::solve).
-    pub fn solve_multistart<Q: AsRef<[S]>>(
+    pub fn solve_multistart<Q: AsRef<[S]> + Send>(
         &self,
         starts: impl IntoIterator<Item = Q>,
         options: &LmOptions<S>,
     ) -> IkSolution<S> {
+        let starts = starts.into_iter();
+        #[cfg(feature = "rayon")]
+        let starts = starts.collect::<Vec<_>>().into_par_iter();
+
+        // Rayon may combine partial minima in any order. Rank by input index on ties.
         starts
-            .into_iter()
-            .map(|q0| self.solve(q0.as_ref(), options))
-            .reduce(
-                |best, s| {
-                    if improves(s.summary.final_cost, best.summary.final_cost) { s } else { best }
-                },
-            )
+            .enumerate()
+            .map(|(i, q0)| (i, self.solve(q0.as_ref(), options)))
+            .min_by(|(i, a), (j, b)| {
+                compare_cost(a.summary.final_cost, b.summary.final_cost).then(i.cmp(j))
+            })
             .expect("at least one start")
+            .1
     }
 }
 
-fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Rc<Model<S>>, goal: &Goal<S>) {
+fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &Goal<S>) {
     let branch = |link| Branch::new(model.clone(), link);
     let (wt, wr) = (goal.translation_weight, goal.rotation_weight);
     match goal.target.clone() {
@@ -396,10 +407,12 @@ impl<S: Scalar> IkSolution<S> {
     }
 }
 
-/// Whether `cost` beats `best`. A NaN never beats a number and always loses to one, so a
-/// diverged start cannot hide a good one.
-fn improves<S: Scalar>(cost: S, best: S) -> bool {
-    cost < best || (best.is_nan() && !cost.is_nan())
+/// Numeric costs in ascending order followed by all NaNs.
+fn compare_cost<S: Scalar>(a: S, b: S) -> Ordering {
+    match a.partial_cmp(&b) {
+        Some(order) => order,
+        None => a.is_nan().cmp(&b.is_nan()),
+    }
 }
 
 /// The larger error, propagating NaN instead of ignoring it like `max` does.

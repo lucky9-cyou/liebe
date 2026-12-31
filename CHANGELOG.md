@@ -8,6 +8,10 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- `IkProblem` now supports parallel multistart through the default `rayon` feature. Disabling default features retains serial execution. Start elements must be `Send` and distance queries must be `Send + Sync`.
+
 ### Added
 
 - `Goal::relative` controls the transform between two links. Shared ancestors cancel in the body Jacobian, including two arms on a moving base.

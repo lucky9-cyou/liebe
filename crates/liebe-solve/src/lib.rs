@@ -11,7 +11,7 @@
 //!   ordering). The block [`Pattern`] of `H` is computed once per solve.
 //! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
 //! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits,
-//!   clearances.
+//!   clearances. The default `rayon` feature solves independent starts in parallel.
 //! - [`homotopy`]: polynomial homotopy continuation — linear-product start systems, parameter
 //!   homotopies, a Cauchy endgame — and on it [`ik::General6R`], every IK solution of a
 //!   general 6R arm.
@@ -23,7 +23,7 @@
 //!
 //! | Feature | Effect |
 //! | --- | --- |
-//! | Default | Dense and sparse LDLᵀ, spline fitting, IK, continuation and rotation averaging |
+//! | Base | Dense and sparse LDLᵀ, spline fitting, IK, continuation and rotation averaging |
 //! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
 //! | `parry` | Distance queries for `parry3d-f64` shapes |
 //!

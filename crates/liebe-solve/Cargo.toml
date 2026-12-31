@@ -9,7 +9,9 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = []
+default = ["rayon"]
+# Independent IK solves in the current Rayon thread pool.
+rayon = ["dep:rayon"]
 # Sparse Cholesky with AMD ordering through faer.
 faer = ["dep:faer"]
 # Distance queries for separation goals through parry3d-f64 (any convex shape or mesh).
@@ -17,6 +19,7 @@ parry = ["dep:parry3d-f64"]
 
 [dependencies]
 liebe = { workspace = true, features = ["std"] }
+rayon = { version = "=1.12.0", optional = true }
 faer = { version = "=0.24.4", default-features = false, features = ["std", "sparse-linalg"], optional = true }
 parry3d-f64 = { version = "=0.31.1", optional = true }
 

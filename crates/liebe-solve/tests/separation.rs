@@ -39,7 +39,7 @@ fn forearm_pose(arm: &Chain<f64, 7>, solution: &IkSolution<f64>) -> Se3<f64> {
 
 /// Solves without the obstacle, builds it around the free solution's forearm midpoint
 /// with `obstacle`, and solves again with a separation goal; checks both.
-fn avoid<Q: DistanceQuery<f64> + 'static>(obstacle: impl Fn(Vec3<f64>) -> Q) {
+fn avoid<Q: DistanceQuery<f64> + Send + Sync + 'static>(obstacle: impl Fn(Vec3<f64>) -> Q) {
     let arm = arm7();
     let target = arm.forward(&Vector(GENERATING));
     let reach = IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0);

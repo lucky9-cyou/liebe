@@ -57,3 +57,41 @@ fn relative_error_and_jacobians_are_invariant_to_a_change_of_world_frame() {
     let shared = j_a * a.inverse().adjoint() + j_b * b.inverse().adjoint();
     assert!(shared.max_abs() < tolerance);
 }
+
+#[test]
+fn multistart_matches_serial_for_mixed_geometric_goals() {
+    use liebe::{Line, Plane, Vec3};
+
+    let (tree, left, right) = dual_arm();
+    let q = [0.2, -0.6, 0.4, 1.2, -0.4, 0.5, 0.2].repeat(2);
+    let poses = tree.forward(&q);
+    let (a, b) = (poses[left.index()], poses[right.index()]);
+    let point = b.translation();
+    let problem = IkProblem::new(&tree)
+        .relative(left, right, a.inverse() * b, 1.0)
+        .axis(left, a.translation(), a.rotation() * Vec3::unit(2), 1.0)
+        .look_at(right, Vec3::unit(0), point + b.rotation() * Vec3::unit(0), 1.0)
+        .on_line(right, Vec3::zeros(), Line::through(point, Vec3::unit(1)), 1.0)
+        .on_plane(right, Vec3::zeros(), Plane::new(0.0, 1.0, 0.0, -point[1]), 1.0);
+    let starts: Vec<_> = (0..8)
+        .map(|i| {
+            let mut start = q.clone();
+            start[0] += 0.02 * (f64::from(i) - 3.5);
+            start[7] -= 0.04;
+            start
+        })
+        .collect();
+    let options = LmOptions::default();
+    let expected = starts
+        .iter()
+        .map(|start| problem.solve(start, &options))
+        .min_by(|a, b| a.summary.final_cost.total_cmp(&b.summary.final_cost))
+        .unwrap();
+    let actual = problem.solve_multistart(starts, &options);
+    assert!(actual.summary.converged());
+    assert_eq!(actual, expected);
+    assert_eq!(
+        actual.joints::<14>().0.map(f64::to_bits),
+        expected.joints::<14>().0.map(f64::to_bits)
+    );
+}

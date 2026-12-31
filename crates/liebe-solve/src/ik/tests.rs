@@ -1,6 +1,6 @@
 //! Every factor's analytic Jacobian against central differences on the chart coordinates.
 
-use std::rc::Rc;
+use std::sync::Arc;
 use std::vec::Vec;
 
 use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair, Sphere};
@@ -41,11 +41,11 @@ fn tree() -> (Tree<f64>, [Chart<f64>; 5]) {
     (tree, charts)
 }
 
-fn setup(phi: [f64; 5]) -> (Problem<f64>, Rc<Model<f64>>) {
+fn setup(phi: [f64; 5]) -> (Problem<f64>, Arc<Model<f64>>) {
     let (tree, charts) = tree();
     let mut problem = Problem::new();
     let variables: Vec<_> = phi.iter().map(|&p| problem.add_variable(Vector([p]))).collect();
-    let model = Rc::new(Model { tree, charts: charts.into(), variables: variables.into() });
+    let model = Arc::new(Model { tree, charts: charts.into(), variables: variables.into() });
     (problem, model)
 }
 
@@ -146,15 +146,15 @@ fn branch_pose_matches_tree_forward_kinematics() {
 
 /// A separation factor between two anchors, with a margin large enough to be active.
 fn separation(
-    model: &Rc<Model<f64>>,
+    model: &Arc<Model<f64>>,
     a: Anchor,
     b: Anchor,
-    query: impl DistanceQuery<f64> + 'static,
+    query: impl DistanceQuery<f64> + Send + Sync + 'static,
 ) -> SeparationFactor<f64> {
     SeparationFactor {
         a: Branch::of(model.clone(), a),
         b: Branch::of(model.clone(), b),
-        query: Query(Rc::new(query)),
+        query: Query(Arc::new(query)),
         margin: 50.0,
         weight: 1.7,
     }

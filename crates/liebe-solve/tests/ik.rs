@@ -345,6 +345,82 @@ fn a_joint_pushed_past_its_upper_limit_stays_inside_it() {
 }
 
 #[test]
+fn ik_problems_can_be_shared_by_workers() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<IkProblem<f32>>();
+    assert_send_sync::<IkProblem<f64>>();
+}
+
+#[test]
+fn multistart_ties_keep_the_first_start() {
+    // A joint with no goals stays where it started, at exactly zero cost.
+    let problem = IkProblem::from(&pendulum());
+    let starts = (0..64).map(|i| [f64::from(i) - 31.0]);
+    let solution = problem.solve_multistart(starts, &options());
+    assert_eq!(solution.q, [-31.0]);
+}
+
+#[test]
+fn multistart_keeps_the_first_start_if_all_costs_are_nan() {
+    let arm = pendulum();
+    let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
+    let solution = problem.solve_multistart([[f64::NAN], [-f64::NAN]], &options());
+    assert!(solution.summary.final_cost.is_nan());
+    assert_eq!(solution.q[0].to_bits(), f64::NAN.to_bits());
+}
+
+#[test]
+fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
+    use std::time::{Duration, Instant};
+
+    #[cfg(feature = "rayon")]
+    eprintln!("Rayon workers: {}", rayon::current_num_threads());
+    const TRIALS: usize = 16;
+    let arm = limited(ur5(), 3.0);
+    let (lower, upper) = arm.limits();
+    for count in [16, 64] {
+        let mut samples = Samples(0x5eed);
+        let mut serial = Duration::ZERO;
+        let mut multistart = Duration::ZERO;
+        for _ in 0..TRIALS {
+            let target = arm.forward(&samples.joints(&lower, &upper));
+            let starts: Vec<_> = (0..count).map(|_| samples.joints(&lower, &upper).0).collect();
+            let problem = IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0);
+
+            let clock = Instant::now();
+            let expected = starts
+                .iter()
+                .map(|q| problem.solve(q, &options()))
+                .reduce(|a, b| if b.summary.final_cost < a.summary.final_cost { b } else { a })
+                .unwrap();
+            serial += clock.elapsed();
+            let clock = Instant::now();
+            let actual = problem.solve_multistart(&starts, &options());
+            multistart += clock.elapsed();
+
+            assert_eq!(actual, expected);
+            let bits = |solution: &liebe_solve::ik::IkSolution<f64>| {
+                let goal = solution.errors[0];
+                (
+                    solution.joints::<6>().0.map(f64::to_bits),
+                    solution.summary.initial_cost.to_bits(),
+                    solution.summary.final_cost.to_bits(),
+                    goal.translation.map(f64::to_bits),
+                    goal.rotation.map(f64::to_bits),
+                )
+            };
+            assert_eq!(bits(&actual), bits(&expected));
+        }
+        let ms = |elapsed: Duration| 1e3 * elapsed.as_secs_f64() / TRIALS as f64;
+        eprintln!(
+            "UR5 ±3 rad, {count} starts, mean of {TRIALS} targets: serial {:.3} ms, multistart {:.3} ms",
+            ms(serial),
+            ms(multistart)
+        );
+    }
+}
+
+#[test]
 fn multistart_ignores_a_start_that_diverges_to_nan() {
     let arm = pendulum();
     let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);

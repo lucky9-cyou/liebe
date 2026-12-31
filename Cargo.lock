@@ -805,6 +805,7 @@ dependencies = [
  "liebe",
  "parry3d-f64",
  "proptest",
+ "rayon",
 ]
 
 [[package]]
