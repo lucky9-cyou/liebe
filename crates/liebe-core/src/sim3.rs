@@ -133,7 +133,7 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
         Self { rotation, translation: -(rotation * self.translation) * scale, scale }
     }
 
-    /// `exp(ζ) = (exp(ω), W(σ, ω) v, eᶠ)` with `W v = A v + B ω × v + C ω × (ω × v)`.
+    /// `exp(ζ) = (exp(ω), W(σ, ω) v, e^σ)` with `W v = A v + B ω × v + C ω × (ω × v)`.
     #[inline]
     fn exp(zeta: Vector<S, 7>) -> Self {
         let (v, omega, sigma) = split(zeta);
@@ -220,7 +220,8 @@ impl<S: Scalar> Blocks<S> {
         let rotate_scale = |m: Mat3<S>| k * m + m * sigma;
         let identity = Mat3::identity();
         let mut h = Self { w: identity, q: Mat3::zeros(), c: Vector::zeros(), j: identity };
-        for d in (2..=taylor_terms::<S>() + 1).rev() {
+        // With ρ = |σ + iθ| ≤ ½ the translation blocks contribute at most n ρⁿ⁻¹ ‖v‖/(n+1)!.
+        for d in (2..=S::SIM3_JACOBIAN_TERMS + 1).rev() {
             let inv = S::ONE / S::lit(d as f64);
             h = Self {
                 w: identity + rotate_scale(h.w) * inv,
@@ -274,12 +275,6 @@ fn halvings<S: Scalar>(mut modulus_sq: S) -> u32 {
         k += 1;
     }
     k
-}
-
-/// Taylor terms `N` of `φ(ad)` for `|σ + iθ| ≤ ½`: the translation blocks' terms are bounded by
-/// `n ρⁿ⁻¹/(n + 1)!`, below `ε` at `N = 14` (f64) and `N = 8` (f32).
-const fn taylor_terms<S>() -> usize {
-    if size_of::<S>() == size_of::<f32>() { 8 } else { 14 }
 }
 
 impl<S: Scalar> LieAlgebra<7> for Sim3<S> {

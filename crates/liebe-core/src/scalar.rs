@@ -19,6 +19,8 @@ mod sealed {
 /// | --- | --- | --- | --- |
 /// | [`SMALL_EPS_LOW`](Self::SMALL_EPS_LOW) | `1e-4` | `1e-2` | Avoid `0/0` in stable ratios such as `sin θ / θ`. |
 /// | [`SMALL_EPS_HIGH`](Self::SMALL_EPS_HIGH) | `1e-1` | `5e-1` | Avoid cancellation in `(θ − sin θ)/θ³` and `γ(θ)`. |
+/// | [`SIM3_W_TERMS`](Self::SIM3_W_TERMS) | `20` | `12` | Sum the translation coefficients for `σ² + θ² < 1`. |
+/// | [`SIM3_JACOBIAN_TERMS`](Self::SIM3_JACOBIAN_TERMS) | `14` | `8` | Sum the nonconstant powers of `ad` after scaling to `σ² + θ² ≤ ¼`. |
 /// | [`STUDY_TOL`](Self::STUDY_TOL) | `1e-11` | `1e-5` | Bound each Study residual in [`Se3::try_from_motor`](crate::Se3::try_from_motor). |
 ///
 /// The more sensitive `c₃` and `c₄` in [`se3_q`](crate::series::se3_q) use series for
@@ -65,6 +67,10 @@ pub trait Scalar:
     const SMALL_EPS_LOW: Self;
     /// Series switch for coefficients whose relative error grows as `ε/θ²`.
     const SMALL_EPS_HIGH: Self;
+    /// Powers `n = 1, …, N` of `σ + iθ` used by [`sim3_w`](crate::series::sim3_w) inside the unit disc.
+    const SIM3_W_TERMS: usize;
+    /// Powers `n = 1, …, N` of `ad_ζ` in the scaled [`Sim3`](crate::Sim3) left Jacobian.
+    const SIM3_JACOBIAN_TERMS: usize;
     /// Tolerance on Motor Study-condition residuals.
     const STUDY_TOL: Self;
 
@@ -138,7 +144,9 @@ macro_rules! forward {
 }
 
 macro_rules! impl_scalar {
-    ($t:ident { low: $low:expr, high: $high:expr, study: $study:expr }, $suffix:ident) => {
+    ($t:ident {
+        low: $low:expr, high: $high:expr, sim3_w: $w:expr, sim3_jacobian: $j:expr, study: $study:expr
+    }, $suffix:ident) => {
         impl Scalar for $t {
             const ZERO: Self = 0.0;
             const ONE: Self = 1.0;
@@ -151,6 +159,8 @@ macro_rules! impl_scalar {
             const INFINITY: Self = $t::INFINITY;
             const SMALL_EPS_LOW: Self = $low;
             const SMALL_EPS_HIGH: Self = $high;
+            const SIM3_W_TERMS: usize = $w;
+            const SIM3_JACOBIAN_TERMS: usize = $j;
             const STUDY_TOL: Self = $study;
 
             #[inline(always)]
@@ -258,8 +268,8 @@ macro_rules! paste_libm {
     };
 }
 
-impl_scalar!(f32 { low: 1e-2, high: 5e-1, study: 1e-5 }, f32);
-impl_scalar!(f64 { low: 1e-4, high: 1e-1, study: 1e-11 }, f64);
+impl_scalar!(f32 { low: 1e-2, high: 5e-1, sim3_w: 12, sim3_jacobian: 8, study: 1e-5 }, f32);
+impl_scalar!(f64 { low: 1e-4, high: 1e-1, sim3_w: 20, sim3_jacobian: 14, study: 1e-11 }, f64);
 
 #[cfg(not(feature = "std"))]
 #[inline(always)]

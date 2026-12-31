@@ -76,7 +76,7 @@ pub fn sin_minus_cos_over_cube_of<V: lanes::Lanes>(u: V, sin: V, cos: V) -> V {
     )
 }
 
-/// `γ(θ) =(1 − (θ/2) cot(θ/2)) / θ²`, the `[ω]×²` coefficient of `J_l⁻¹` on `SO(3)`.
+/// `γ(θ) = (1 − (θ/2) cot(θ/2)) / θ²`, the `[ω]×²` coefficient of `J_l⁻¹` on `SO(3)`.
 ///
 /// Smooth on `[0, 2π)`; `γ(π) = 1/π²`. Diverges as `θ → 2π`.
 #[inline(always)]
@@ -121,7 +121,7 @@ pub fn exp_m1_over_x<V: lanes::Lanes>(x: V) -> V {
 /// `W(σ, ω) = ∫₀¹ e^{στ} exp(τ[ω]×) dτ = A I + B [ω]× + C [ω]×²`, with `θ = ‖ω‖`.
 ///
 /// With `z = σ + iθ` and `φ(z) = (eᶻ − 1)/z`: `A = φ(σ)`, `B = Im φ(z)/θ` and
-/// `C = (φ(σ) − Re φ(z))/θ²`. In closed form, with `s = eᶠ`,
+/// `C = (φ(σ) − Re φ(z))/θ²`. In closed form, with `s = e^σ`,
 /// `B = (σ(s sinc θ − A) + sθ² (1 − cos θ)/θ²)/|z|²` and `C = (sσ (1 − cos θ)/θ² + A − s sinc θ)/|z|²`.
 ///
 /// The closed forms cancel as `|z| → 0` (`B → ½`, `C → ⅙`, relative error `~ε/|z|²` in `C`),
@@ -249,18 +249,14 @@ fn sim3_w_series<V: lanes::Lanes>(sigma: V, theta_sq: V) -> (V, V) {
     let zero = V::splat(Scalar::ZERO);
     let (mut a, mut b, mut c) = (sigma, V::splat(Scalar::ONE), zero);
     let (mut sum_b, mut sum_c) = (zero, zero);
-    for &weight in &INV_FACTORIAL[2..unit_disc_terms::<V::Scalar>() + 2] {
+    // On the unit disc both summands are bounded by n²/(n+1)!.
+    for &weight in &INV_FACTORIAL[2..=V::Scalar::SIM3_W_TERMS + 1] {
         let weight = V::splat(Scalar::lit(weight));
         sum_b = b.mul_add(weight, sum_b);
         sum_c = c.mul_add(weight, sum_c);
         (a, b, c) = (sigma * a - theta_sq * b, a + sigma * b, sigma * c + b);
     }
     (sum_b, sum_c)
-}
-
-/// Terms after which the `φ` series is below `ε` on the unit disc: `n²/(n + 2)! < ε`.
-const fn unit_disc_terms<S>() -> usize {
-    if size_of::<S>() == size_of::<f32>() { 12 } else { 20 }
 }
 
 /// `1/n!` for `n = 0..=28`.
@@ -277,6 +273,30 @@ const INV_FACTORIAL: [f64; 29] = {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sim3_translation_series_tail_is_below_roundoff() {
+        fn check<S: Scalar>() {
+            // n²/(n+1)! decreases by at least a factor of two throughout the tail.
+            let n = S::SIM3_W_TERMS + 1;
+            let first_omitted = (n * n) as f64 * INV_FACTORIAL[n + 1];
+            assert!(2.0 * first_omitted < S::EPSILON.to_f64());
+        }
+        check::<f32>();
+        check::<f64>();
+    }
+
+    #[test]
+    fn scaled_sim3_jacobian_tail_is_below_roundoff_per_unit_translation() {
+        fn check<S: Scalar>() {
+            // The majorant n·2¹⁻ⁿ/(n+1)! falls by more than half at each step.
+            let n = S::SIM3_JACOBIAN_TERMS + 1;
+            let first_omitted = n as f64 * INV_FACTORIAL[n + 1] / f64::from(1_u32 << (n - 1));
+            assert!(2.0 * first_omitted < S::EPSILON.to_f64());
+        }
+        check::<f32>();
+        check::<f64>();
+    }
 
     #[cfg(feature = "simd")]
     #[test]
@@ -315,7 +335,7 @@ mod tests {
         }
     }
 
-    /// Reference values from the closed forms evaluated well away from the switch.
+    /// The ratio is well conditioned on both sides of the switch for nonzero `t`.
     fn closed_sinc(t: f64) -> f64 {
         t.sin() / t
     }
