@@ -17,6 +17,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
 - `liebe::dynamics`: rigid-body integrators on `SO(3) × ℝ³` behind one `Integrator` trait — `Lgvi` (Lee–Leok–McClamroch Lie-group variational integrator, second order; spatial angular momentum and symmetry momentum maps conserved to round-off, energy error bounded), `RkMk4` (fourth-order Runge–Kutta–Munthe-Kaas) and `CrouchGrossman3`; configuration-dependent `Loads` (torque in the body frame, force in the world frame). About 70 ns per LGVI step.
+- `liebe::dynamics::multibody`: articulated-body dynamics on a PoE `Tree` — `SpatialInertia` (ten-parameter form, `transported`, `momentum`, 6×6 view), and `Multibody` with inverse dynamics (RNEA), the mass matrix (CRBA), forward dynamics (ABA), bias and gravity torques, and centroidal momentum `h_G = A_G(q) q̇` with the composite rigid-body inertia; allocation-free `_into` variants on a `Workspace`.
 
 ### Changed
 
