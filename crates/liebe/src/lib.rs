@@ -6,6 +6,9 @@
 //! - the core: plane-based PGA `R(3,0,1)`, the Lie groups `SO(3)` / `SE(3)` / `Sim(3)` with
 //!   closed-form Jacobians, the `Rot6D` / `Rot9D` learning representations and the
 //!   zero-cost coordinate [`frames`];
+//! - `cga` (feature `cga`, on by default): conformal geometric algebra `R(4,1)` — spheres,
+//!   circles, point pairs, inversions and similarity versors, always written `cga::Point` etc.
+//!   because the bare names belong to PGA;
 //! - [`spline`]: continuous-time cumulative B-splines on any Lie group;
 //! - [`kinematics`]: product-of-exponentials chains and trees, damped IK and closed-form
 //!   Paden–Kahan IK;

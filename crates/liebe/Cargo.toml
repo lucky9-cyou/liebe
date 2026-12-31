@@ -9,11 +9,13 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "cga"]
 std = ["liebe-core/std"]
 libm = ["liebe-core/libm"]
 # Nightly `portable_simd` lanes for the `batch` kernels.
 simd = ["liebe-core/simd"]
+# 3D conformal geometric algebra (`liebe::cga`).
+cga = ["liebe-core/cga"]
 
 [dependencies]
 liebe-core = { workspace = true, features = ["alloc"] }
