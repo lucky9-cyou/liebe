@@ -1,0 +1,22 @@
+[package]
+name = "liebe-spline"
+description = "Continuous-time cumulative B-splines on Lie groups"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["std"]
+std = ["liebe-core/std"]
+libm = ["liebe-core/libm"]
+
+[dependencies]
+liebe-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c91e3ec66243dd5919f64ff1d1e6be39e6a843e1438752a5c1681b2afa161dee # shrinks to (spline, t) = (CubicSpline { start: 0.0, step: 0.5, points: [So3 { q: [1.0, 0.0, 0.0, 0.0] }, So3 { q: [1.0, 0.0, 0.0, 0.0] }, So3 { q: [0.946737141605623, 0.0, 0.0, -0.3220074295795279] }, So3 { q: [0.9184566246189197, 0.07811638310780278, 0.22967072950031342, -0.312388564762812] }], increments: [Vector([0.0, 0.0, 0.0]), Vector([0.0, 0.0, -0.6556981823893689]), Vector([0.0, 0.49007327017215024, 0.0])] }, 0.22655406207463344)
