@@ -405,6 +405,29 @@ fn a_single_precision_arm_keeps_the_eight_branches_of_the_example_pose() {
 }
 
 #[test]
+fn half_turns_use_positive_pi_at_the_branch_cut() {
+    fn check<S: liebe::Scalar>() {
+        let arm = skew_arm::<S>();
+        let ik = General6R::new(&arm).unwrap();
+        for i in [0, 5] {
+            let mut q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6].map(S::lit));
+            q[i] = S::PI;
+            let roots = ik.solve(&arm.forward(&q));
+            // The original branch must survive up to the angular resolution √ε.
+            assert!(roots.iter().any(|root| {
+                let delta = (root - q).map(|angle| angle.sin().atan2(angle.cos()));
+                delta.norm() < S::EPSILON.sqrt()
+            }));
+            for root in roots {
+                assert!(root.iter().all(|&theta| theta > -S::PI && theta <= S::PI), "{root:?}");
+            }
+        }
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
 fn a_finite_double_root_survives_the_cauchy_endgame() {
     let arm = skew_arm();
     // Bisection on det J. The two paths coalesce to within the √ε angular resolution.

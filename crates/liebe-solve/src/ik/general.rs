@@ -281,6 +281,8 @@ impl<S: Scalar> General6R<S> {
         q: Vector<S, 6>,
         target: &Se3<S>,
     ) {
+        // Both atan2 and the sign change in the reverse sweep can produce −π.
+        let q = q.map(|angle| if angle == -S::PI { S::PI } else { angle });
         let fresh = solutions.iter().all(|s| max_angle_gap(&s, &q) > S::EPSILON.sqrt());
         if fresh && solutions.len() < 16 && self.reproduces(&q, target) {
             solutions.push(q);
