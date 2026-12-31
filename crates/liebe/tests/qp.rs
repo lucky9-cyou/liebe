@@ -572,3 +572,120 @@ fn a_weak_positive_pivot_can_release_a_bound() {
     // Powers of two keep even the weak pivot and its right-hand side exact.
     assert_eq!(answer.x(), optimum);
 }
+
+#[test]
+fn a_tight_row_recovers_a_singleton_from_nearly_parallel_equations() {
+    let delta = 1.0 / 256.0;
+    let equations =
+        [(Vector([1.0_f64, 1.0 + delta]), 1.0 + 0.5 * delta), (Vector([1.0, 1.0]), 1.0)];
+    let g = Vector([1.0, -1.0]);
+    let upper = Vector([1.0; 2]);
+    let point = Vector([0.5; 2]);
+    let rows = [(Vector::unit(0), 0.5), (Vector::unit(1), 0.5)];
+    for (bound, constraints) in [(upper, &rows[..]), (point, &[][..])] {
+        let answer =
+            solve(&Matrix::identity(), &g, &-upper, &bound, constraints, &equations).unwrap();
+        assert_eq!(answer.x(), point);
+        assert_eq!(answer.active_count(), 2);
+    }
+}
+
+#[test]
+fn a_redundant_equation_at_a_narrow_vertex_still_checks_consistency() {
+    let delta = 1.0 / 128.0;
+    let solve_at = |x| {
+        let equations = [
+            (Vector([1.0_f32, 1.0 + delta]), 1.0 + 0.5 * delta),
+            (Vector([1.0, 1.0]), 1.0),
+            (Vector::unit(0), x),
+        ];
+        let upper = Vector([1.0; 2]);
+        solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &[], &equations)
+    };
+    assert_eq!(solve_at(0.5).unwrap().x(), Vector([0.5; 2]));
+    assert_eq!(solve_at(0.625), Err(QpError::Infeasible));
+}
+
+#[test]
+fn separate_ill_conditioned_blocks_exchange_independent_rows() {
+    let delta = 1.0 / 256.0;
+    let equations = [
+        (Vector([1.0_f64, 1.0 + delta, 0.0, 0.0]), 1.0 + 0.5 * delta),
+        (Vector([1.0, 1.0, 0.0, 0.0]), 1.0),
+        (Vector([0.0, 0.0, 1.0, 1.0 + delta]), 1.0 + 0.5 * delta),
+        (Vector([0.0, 0.0, 1.0, 1.0]), 1.0),
+    ];
+    let point = Vector([0.5; 4]);
+    let answer =
+        solve(&Matrix::identity(), &Vector::zeros(), &-point, &point, &[], &equations).unwrap();
+    assert_eq!(answer.x(), point);
+}
+
+#[test]
+fn a_fixed_pair_is_stable_when_an_unrelated_coordinate_is_free() {
+    let delta = 1.0 / 256.0;
+    let equations =
+        [(Vector([1.0_f64, 1.0 + delta, 0.0]), 1.0 + 0.5 * delta), (Vector([1.0, 1.0, 0.0]), 1.0)];
+    let upper = Vector([1.0; 3]);
+    let mut rows = [
+        (Vector::unit(0), 0.5),
+        (Vector::unit(1), 0.5),
+        (Vector::unit(2), 0.5),
+        (-Vector::unit(2), -0.5),
+    ];
+    for _ in 0..2 {
+        let answer =
+            solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &rows, &equations)
+                .unwrap();
+        assert_eq!(answer.x(), Vector([0.5; 3]));
+        rows.reverse();
+    }
+}
+
+#[test]
+fn parallel_rows_at_a_singleton_use_the_tightest_bound_first() {
+    let delta = 1.0 / 65536.0;
+    let equations =
+        [(Vector([1.0_f64, 1.0 + delta]), 1.0 + 0.5 * delta), (Vector([1.0, 1.0]), 1.0)];
+    let upper = Vector([1.0; 2]);
+    let rows = [(Vector::unit(1), 0.5 + 1e-12), (Vector::unit(1), 0.5)];
+    let answer =
+        solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &rows, &equations).unwrap();
+    assert_eq!(answer.x(), Vector([0.5; 2]));
+}
+
+#[test]
+fn a_small_free_coefficient_can_project_the_origin_to_a_distant_bound() {
+    let g = Vector([0.0_f32, -1.0]);
+    let upper = Vector([f32::INFINITY; 2]);
+    let rows = [(Vector([1.0, 2e-6]), -1e-4)];
+    let fixed = [(Vector::unit(0), 0.0)];
+    let solution = solve(&Matrix::zeros(), &g, &-upper, &upper, &rows, &fixed).unwrap();
+    assert_eq!(solution.x(), Vector([0.0, -1e-4 / 2e-6]));
+}
+
+#[test]
+fn a_coupled_row_at_a_box_corner_leaves_both_stops_exact() {
+    let delta = 1.0 / 256.0;
+    let point = Vector([0.5_f64; 2]);
+    let equations = [Vector([1.0, 1.0 + delta]), Vector([1.0, 1.0])].map(|a| (a, a.dot(&point)));
+    let rows = [(Vector([1.0, -4.0]), -1.5)];
+    let answer =
+        solve(&Matrix::identity(), &Vector::zeros(), &-point, &point, &rows, &equations).unwrap();
+    assert_eq!(answer.x(), point);
+}
+
+#[test]
+fn a_redundant_row_can_precede_the_last_independent_equation() {
+    let delta = 1.0 / 256.0;
+    let equations = [
+        (Vector([1.0_f64, 1.0 + delta, 0.0]), 1.0 + 0.5 * delta),
+        (Vector([1.0, 1.0, 0.0]), 1.0),
+        (Vector::unit(0), 0.5),
+        (Vector::unit(2), 0.5),
+    ];
+    let upper = Vector([1.0; 3]);
+    let answer =
+        solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &[], &equations).unwrap();
+    assert_eq!(answer.x(), Vector([0.5; 3]));
+}

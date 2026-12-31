@@ -616,6 +616,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         &self,
         equalities: &[(Vector<S, N>, S)],
         feasible: Option<&Vector<S, N>>,
+        priority: &[(Vector<S, N>, S)],
     ) -> Result<(Equalities<S, N>, usize), QpError> {
         if feasible.is_some_and(|x| !x.is_finite()) {
             return Err(QpError::NonFinite);
@@ -636,7 +637,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             }
         }
 
-        for &(a, b) in equalities {
+        for &(a, b) in priority.iter().chain(equalities) {
             if let Some(x) = feasible {
                 let (a, b) = normalize(a, b)?;
                 let residual = a.dot(x) - b;
@@ -645,10 +646,112 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                 }
                 fixed.insert_through(a, x)?;
             } else {
-                fixed.insert(a, b)?;
+                // A nearly dependent equation can look inconsistent until a
+                // better basis is chosen. The original equations are all
+                // rechecked in initial_face, in their own units.
+                match fixed.insert(a, b) {
+                    Ok(()) | Err(QpError::Infeasible) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok((fixed, fixed_bounds))
+    }
+
+    /// Snap only coordinates fixed by the equations. Free coordinates still
+    /// need the minimum-norm projection onto the feasible region.
+    fn snap_fixed(&self, x: &mut Vector<S, N>, active: &Active<S, N>) {
+        for i in 0..N {
+            let bound = if x[i] < self.lower[i] {
+                self.lower[i]
+            } else if x[i] > self.upper[i] {
+                self.upper[i]
+            } else {
+                continue;
+            };
+            let a = Vector::unit(i);
+            if (x[i] - bound).abs() <= row_tolerance(&a, bound, x)
+                && active.free_slope(&a, &(active.q * a)).is_none()
+            {
+                x[i] = bound;
+            }
+        }
+    }
+
+    /// Exchange tightly constrained rows into a poorly conditioned basis.
+    /// A row determined by the equations has no freedom to correct its
+    /// residual later. Rebuilding with that row first removes the amplified
+    /// roundoff without changing the face or enlarging the feasibility budget.
+    fn initial_face(
+        &self,
+        active: &mut Active<S, N>,
+        fixed: &mut Equalities<S, N>,
+        equalities: &[(Vector<S, N>, S)],
+    ) -> Result<Vector<S, N>, QpError> {
+        let mut priority = Equalities::new();
+        loop {
+            let mut x = Vector::zeros();
+            for &(a, b) in fixed.as_slice() {
+                active.insert(usize::MAX, active.q * a)?;
+                x += a * b;
+            }
+            active.fixed = active.rank;
+            if equalities.is_empty() {
+                return Ok(x);
+            }
+            if !x.is_finite() {
+                return Err(QpError::NumericalFailure);
+            }
+            let estimate = x;
+            self.snap_fixed(&mut x, active);
+            let mut pivot = None;
+            let mut largest_violation = S::ZERO;
+            for &(a, b) in equalities {
+                let (a, b) = normalize(a, b)?;
+                let residual = (a.dot(&x) - b).abs();
+                if !residual.is_finite() {
+                    return Err(QpError::NumericalFailure);
+                }
+                if residual > row_tolerance(&a, b, &x) && residual > largest_violation {
+                    pivot = Some((a, b));
+                    largest_violation = residual;
+                }
+            }
+            for row in self.rows() {
+                let Row { id, a, b } = row?;
+                let residual = a.dot(&x) - b;
+                let tolerance = if id < 2 * N { S::ZERO } else { row_tolerance(&a, b, &x) };
+                if residual > tolerance
+                    && residual > largest_violation
+                    && active.free_slope(&a, &(active.q * a)).is_none()
+                {
+                    pivot = Some((a, b));
+                    largest_violation = residual;
+                }
+            }
+            let Some((a, b)) = pivot else {
+                // Only the original rows can certify a snapped point. Store it
+                // in the compressed basis after that check succeeds.
+                if estimate != x {
+                    for (q, b) in &mut fixed.rows[..fixed.rank] {
+                        *b = q.dot(&x);
+                    }
+                }
+                return Ok(x);
+            };
+            // Each exchange must add an independent row, limiting retries to N.
+            let rank = priority.rank;
+            priority.insert(a, b)?;
+            if priority.rank == rank {
+                return Err(QpError::Infeasible);
+            }
+            let (next, _) = self.equations(equalities, None, priority.as_slice())?;
+            if next.rank != fixed.rank {
+                return Err(QpError::NumericalFailure);
+            }
+            *fixed = next;
+            *active = Active::new();
+        }
     }
 
     fn solve(
@@ -668,17 +771,14 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         if coupled_zero || (*h - h.transpose()).max_abs() > tolerance * h.max_abs() {
             return Err(QpError::NonConvex);
         }
-        let (fixed, fixed_bounds) = self.equations(equalities, feasible.as_ref())?;
+        let (mut fixed, fixed_bounds) = self.equations(equalities, feasible.as_ref(), &[])?;
         let mut active = Active::new();
         // Check convexity on the whole space, including directions that may
         // later disappear under an equality or an active bound.
         let mut first = Some(active.step(h, g, &g.map(S::abs), false)?);
-        let mut x = Vector::zeros();
-        for &(a, b) in fixed.as_slice() {
-            active.insert(usize::MAX, active.q * a)?;
-            x += a * b;
-        }
-        active.fixed = active.rank;
+        // Warm starts have already passed a check against the original rows.
+        let cold_rows = if feasible.is_none() { equalities } else { &[] };
+        let mut x = self.initial_face(&mut active, &mut fixed, cold_rows)?;
 
         let limit = 16 * (N + 1) * (N + 1 + self.inequalities.len());
         let mut iterations = 0;
@@ -718,6 +818,15 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                 active.remove(k);
             } else {
                 let (x, tight) = self.finish(x, &active, &fixed)?;
+                // A replacement row is valid only if the final, snapped point
+                // satisfies all the original equations at their original scale.
+                for &(a, b) in equalities {
+                    let (a, b) = normalize(a, b)?;
+                    let residual = (a.dot(&x) - b).abs();
+                    if !residual.is_finite() || residual > row_tolerance(&a, b, &x) {
+                        return Err(QpError::NumericalFailure);
+                    }
+                }
                 return Ok(Solution { x, active_count: fixed_bounds + tight, iterations });
             }
         }
