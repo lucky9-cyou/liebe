@@ -7,6 +7,7 @@ use core::f64::consts::PI;
 use common::{any_vector, assert_close, rotation_vector};
 use liebe_core::align::{AlignError, Alignment, MeanOptions, chordal_mean, mean};
 use liebe_core::{LieGroup, Manifold, Scalar, Se3, Sim3, So3, Vec3, Vector};
+use nalgebra::{Matrix4, Vector4};
 use proptest::prelude::*;
 
 #[test]
@@ -242,6 +243,15 @@ proptest! {
     }
 
     #[test]
+    fn positive_weights_match_the_spherical_newton_solution(
+        radius in (1.0 / 65_536.0)..0.5f64,
+        weights in proptest::array::uniform5((1.0 / 64.0)..4.0f64),
+    ) {
+        check_karcher::<f64>(radius, Some(weights));
+        check_karcher::<f32>(radius, Some(weights));
+    }
+
+    #[test]
     fn weighted_mean_of_two_points_lies_on_the_geodesic(a in rotation(), xi in rotation_vector(0.0..2.5), t in 0.0..1.0f64) {
         let b = a * So3::exp(xi);
         let result = mean(&[a, b], Some(&[1.0 - t, t]), a, &MeanOptions::default()).unwrap();
@@ -341,6 +351,79 @@ fn degenerate_inputs_are_reported() {
 
     let half_turn = So3::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), PI);
     assert_eq!(chordal_mean(&[So3::IDENTITY, half_turn], None), Err(AlignError::Degenerate));
+}
+
+/// Minimize `½ Σ wᵢ acos²(|q·qᵢ|)` on the unit sphere in ℝ⁴ by Newton's method.
+/// Each spherical distance is half the angular distance on SO(3).
+fn sphere_mean(samples: &[Vector4<f64>; 5], weights: &[f64; 5]) -> Vector4<f64> {
+    let total = weights.iter().sum::<f64>();
+    let mut q = Vector4::new(0.0, 1.0, 0.0, 0.0);
+    for _ in 0..8 {
+        let radial = q * q.transpose();
+        let tangent = Matrix4::identity() - radial;
+        let mut descent = Vector4::zeros();
+        // Give the unused radial direction unit curvature per unit weight.
+        let mut hessian = radial * total;
+        for (sample, &weight) in samples.iter().zip(weights) {
+            let dot = q.dot(sample);
+            let v = sample * dot.signum() - q * dot.abs();
+            let sine = v.norm();
+            let theta = sine.atan2(dot.abs());
+            // The fixtures keep the samples distinct from each iterate and
+            // within the cap where the Hessian eigenvalues exceed 1/2.
+            assert!(0.0 < theta && theta < PI / 3.0);
+            // In the geodesic direction the curvature is 1, transversely θ cot θ.
+            let direction = v / sine;
+            let transverse = theta * dot.abs() / sine;
+            descent += direction * (weight * theta);
+            let along = direction * direction.transpose();
+            hessian += (along + (tangent - along) * transverse) * weight;
+        }
+        // Sum of five weighted tangent projections of unit four-vectors.
+        if descent.norm() <= 16.0 * f64::EPSILON * total {
+            return q;
+        }
+        let step = hessian.cholesky().unwrap().solve(&descent);
+        q = (q + step).normalize();
+    }
+    panic!("spherical Newton iteration failed to reach stationarity");
+}
+
+fn check_karcher<S: Scalar>(radius: f64, weights: Option<[f64; 5]>) {
+    // Noncommuting rotations around a half turn, using both lifts to S³.
+    let samples = [
+        Vector4::new(radius, 1.0, 0.0, 0.0),
+        Vector4::new(0.0, -1.0, radius, 0.0),
+        Vector4::new(0.0, 1.0, 0.0, radius),
+        Vector4::new(-0.6 * radius, 1.0, 0.8 * radius, 0.0),
+        Vector4::new(0.0, -1.0, -0.6 * radius, 0.8 * radius),
+    ]
+    .map(|q| q.normalize());
+    let reference = sphere_mean(&samples, &weights.unwrap_or([1.0; 5]));
+    let points = samples.map(|q| So3::from_quaternion(core::array::from_fn(|i| S::lit(q[i]))));
+    let weights = weights.map(|w| w.map(S::lit));
+    let weights = weights.as_ref().map(|w| &w[..]);
+    let report = mean(&points, weights, points[0], &MeanOptions::default()).unwrap();
+    assert!(report.converged(), "{report:?}");
+
+    let actual = Vector(report.mean().quaternion().map(Scalar::to_f64));
+    let expected = Vector::from_fn(|i| reference[i]);
+    let sign = actual.dot(&expected).signum();
+    // The SO(3) diameter is at most 4 atan(radius). For θ < π/3 on S³,
+    // θ cot θ > 1/2, so the half-angle absorbs the inverse curvature
+    // in the default 64 ε stopping budget.
+    let scale = 1.0 + 4.0 * radius.atan();
+    assert_close!(actual, expected * sign, 64.0 * S::EPSILON.to_f64() * scale);
+}
+
+#[test]
+fn karcher_mean_matches_newton_on_the_quaternion_sphere() {
+    for radius in [1.0 / 1024.0, 0.5] {
+        for weights in [None, Some([1.0, 0.0, 0.5, 2.0, 4.0])] {
+            check_karcher::<f64>(radius, weights);
+            check_karcher::<f32>(radius, weights);
+        }
+    }
 }
 
 #[test]
