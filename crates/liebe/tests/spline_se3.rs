@@ -9,7 +9,7 @@ type Spline = CubicSpline<Pose, 6>;
 
 /// `‖a − b‖∞` for vectors.
 fn gap<const N: usize>(a: Vector<f64, N>, b: Vector<f64, N>) -> f64 {
-    (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max)
+    (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, nan_max)
 }
 
 /// `‖log(b⁻¹ a)‖`.
@@ -94,4 +94,9 @@ proptest! {
             prop_assert!((*jacobian - numeric).max_abs() < 1e-5, "k = {k}");
         }
     }
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }

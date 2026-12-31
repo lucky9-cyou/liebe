@@ -105,7 +105,7 @@ impl Mv {
 
 impl Distance for Mv {
     fn distance(&self, other: &Self) -> f64 {
-        (0..16).map(|i| (self.0[i] - other.0[i]).abs()).fold(0.0, f64::max)
+        (0..16).map(|i| (self.0[i] - other.0[i]).abs()).fold(0.0, common::nan_max)
     }
 }
 

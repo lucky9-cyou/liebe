@@ -182,10 +182,16 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
         }
     }
 
-    /// Largest absolute entry, `max |mᵢⱼ|`.
+    /// Largest absolute entry, `max |mᵢⱼ|`; NaN if any entry is NaN.
+    ///
+    /// `S::max` would skip a NaN entry and report a finite maximum, hiding it from every check
+    /// built on this.
     #[inline(always)]
     pub fn max_abs(&self) -> S {
-        self.iter().flatten().fold(S::ZERO, |m, &x| m.max(x.abs()))
+        self.iter().flatten().fold(S::ZERO, |m, &x| {
+            let a = x.abs();
+            if a.is_nan() || a > m { a } else { m }
+        })
     }
 }
 

@@ -9,7 +9,7 @@ type Spline = CubicSpline<Rotation, 3>;
 
 /// `‖a − b‖∞` for vectors.
 fn gap<const N: usize>(a: Vector<f64, N>, b: Vector<f64, N>) -> f64 {
-    (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max)
+    (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, nan_max)
 }
 
 /// Geodesic distance between two rotations.
@@ -150,4 +150,9 @@ fn evaluating_at_nan_does_not_invent_a_pose() {
     let knot = spline.knots().locate(f64::NAN);
     assert!(knot.u.is_nan(), "{knot:?}");
     assert!(spline.evaluate(f64::NAN).quaternion().iter().all(|x| x.is_nan()));
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }

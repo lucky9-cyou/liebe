@@ -261,7 +261,7 @@ fn assert_grid_converges<L: LinearSolver<f64>>(
         .iter()
         .zip(&truth)
         .map(|(&id, &t)| (t.inverse() * problem[id]).log().norm())
-        .fold(0.0, f64::max);
+        .fold(0.0, nan_max);
     assert!(worst < 0.2, "largest pose error {worst}");
 
     let (symbolic, numeric) = factorizations(lm.linear_solver());
@@ -346,4 +346,9 @@ fn vanishing_couplings_keep_their_structural_slots() {
     assert!((problem[x] - Vector([1.0, 2.0, 3.0])).norm() < 1e-6);
     assert!((problem[y] - Vector([-1.0, 0.0, 1.0])).norm() < 1e-9);
     assert_eq!(lm.linear_solver().factorizations().symbolic, 1);
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }

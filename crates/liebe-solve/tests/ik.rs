@@ -256,7 +256,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let squared = goals(Loss::Squared).solve(&rest, &options());
     let huber = goals(Loss::Huber(1e-3)).solve(&rest, &options());
     let worst = |s: &liebe_solve::ik::IkSolution<f64>| {
-        s.errors[..4].iter().map(|e| e.translation.unwrap()).fold(0.0, f64::max)
+        s.errors[..4].iter().map(|e| e.translation.unwrap()).fold(0.0, nan_max)
     };
     assert!(worst(&huber) < worst(&squared), "{} vs {}", worst(&huber), worst(&squared));
 }
@@ -385,4 +385,9 @@ fn chains_reject_inverted_limits_in_release_builds_too() {
 #[should_panic(expected = "empty or NaN joint range")]
 fn chains_reject_nan_limits() {
     let _ = pendulum().with_limits(Vector([f64::NAN]), Vector([1.0]));
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }

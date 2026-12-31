@@ -406,5 +406,10 @@ fn ur5_far_start_stall_is_covered_by_the_analytic_solver() {
 
 fn max_abs_angle<const N: usize>(d: &Vector<f64, N>) -> f64 {
     use core::f64::consts::{PI, TAU};
-    d.iter().map(|x| ((x + PI).rem_euclid(TAU) - PI).abs()).fold(0.0, f64::max)
+    d.iter().map(|x| ((x + PI).rem_euclid(TAU) - PI).abs()).fold(0.0, nan_max)
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }
