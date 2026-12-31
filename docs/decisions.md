@@ -200,6 +200,13 @@ let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k *
 - Python 批处理走 `liebe_core::batch`。
 - 删除 `tools/`（CI 校验的生成器是 `proofs/gen/pga.py`）。
 
+**frames 与其余模块打通**
+- 类型参数改为 `Transform<Dst, Src, G>`，和 `ᴰˢᵗT_Src` 的记号、`world_from_rig` 的命名读起来同一个方向：`world_from_rig: Transform<World, Rig>`。
+- `Transform<Dst, Src, G>` 实现 `Manifold`，右扰动的切向量位于 `Src` 系，所以可以直接作为优化变量。spline、kinematics 和 `liebe-solve` 的公开入口接受带坐标系的类型，坐标系从输入传到输出，调用方不再需要 `.into_inner()` 拆箱。
+- 为了省去冗余的 `DOF` 参数，提供别名 `So3Spline<S>`、`Se3Spline<S>`、`Sim3Spline<S>`。`CubicSpline<G, DOF>` 本身保留。
+
+**Python 覆盖面**：API 改造完成后，补上 spline、kinematics（含解析 IK）、`liebe-solve` 的 IK 和 fit，以及运行时的 `FrameTree`。编译期坐标系在 Python 里没有对应物，不绑定。
+
 **Python 输入策略**：与 Rust 类型保持一致。`so3` 会归一化，`sim3` 拒绝非法尺度，`pga` 的 motor 按原样使用。
 
 ## 提交规范
