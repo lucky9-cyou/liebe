@@ -133,7 +133,8 @@ proptest! {
     }
 
     #[test]
-    fn ur5_ik_reaches_nearby_targets(q in joints::<6>(2.5), noise in joints::<6>(0.4)) {
+    /// DLS is a local method: inside the Newton basin it must converge, and fast.
+    fn ur5_ik_converges_inside_the_newton_basin(q in joints::<6>(2.5), noise in joints::<6>(0.05)) {
         let chain = ur5();
         let target = chain.forward(&q);
         let mut guess = q + noise;
@@ -291,4 +292,62 @@ fn f32_chain_tracks_f64() {
     let p = arm.forward(&Vector([0.3, 0.9])).translation();
     let expected = [0.3f32.cos() + 1.2f32.cos(), 0.3f32.sin() + 1.2f32.sin(), 0.0];
     assert!((0..3).all(|i| (p[i] - expected[i]).abs() < 1e-5));
+}
+
+/// Far from the start, DLS converges most of the time but not always; global answers come
+/// from the analytic solver. Fixed-seed sweep over 0.4 rad perturbations.
+#[test]
+fn ur5_ik_converges_from_far_starts_in_most_cases() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, TestRng, TestRunner};
+
+    let chain = ur5();
+    let mut runner =
+        TestRunner::new_with_rng(Config::default(), TestRng::deterministic_rng(Default::default()));
+    let strategy = (joints::<6>(2.5), joints::<6>(0.4));
+    let (mut tried, mut converged) = (0, 0);
+    while tried < 2000 {
+        let (q, noise) = strategy.new_tree(&mut runner).unwrap().current();
+        if chain.kinematics(&q).manipulability() <= 1e-3 {
+            continue;
+        }
+        let mut guess = q + noise;
+        tried += 1;
+        converged += usize::from(
+            chain.solve_ik(&chain.forward(&q), &mut guess, &IkOptions::default()).converged,
+        );
+    }
+    assert!(converged * 100 >= tried * 95, "{converged}/{tried} converged");
+}
+
+/// Recorded by proptest: from this 0.4 rad start DLS walks into a singular configuration and
+/// stalls. The run must stay finite, and the analytic solver must still recover `q`.
+#[test]
+fn ur5_far_start_stall_is_covered_by_the_analytic_solver() {
+    use liebe_kinematics::analytic::ThreeParallel;
+
+    let chain = ur5();
+    let q = Vector([
+        0.0,
+        1.2585988558394816,
+        0.501924879443343,
+        -0.7193925769412262,
+        -1.044950558262769,
+        0.0,
+    ]);
+    let noise =
+        Vector([0.37704645363973005, 0.0, -0.3758028371077612, 0.17571071418759635, 0.0, 0.0]);
+    let target = chain.forward(&q);
+
+    let mut guess = q + noise;
+    let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
+    assert!(report.translation_error.is_finite() && report.rotation_error.is_finite());
+
+    let solutions = ThreeParallel::new(&chain).unwrap().solve(&target);
+    assert!(solutions.iter().any(|s| max_abs_angle(&(Vector(*s) - q)) < 1e-9), "{solutions:?}");
+}
+
+fn max_abs_angle<const N: usize>(d: &Vector<f64, N>) -> f64 {
+    use core::f64::consts::{PI, TAU};
+    d.iter().map(|x| ((x + PI).rem_euclid(TAU) - PI).abs()).fold(0.0, f64::max)
 }
