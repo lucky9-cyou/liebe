@@ -93,18 +93,23 @@ impl<S: Scalar> Axis<S> {
         self.sine_to(other) <= tolerance::<S>()
     }
 
-    /// The crossing point with `other`, if the two axes meet (PGA: `L₁ ∧ L₂ = 0`) at an angle
-    /// wide enough for the point to be trusted (see [`crossing_tolerance`]).
+    /// The crossing point if the axes meet above [`crossing_tolerance`].
+    ///
+    /// For unit directions, `|L₁ ∧ L₂| = distance · sin θ`. Scale the distance tolerance
+    /// by the same sine so that shallow angles cannot hide a gap between skew axes.
     fn meet(&self, other: &Self) -> Option<Vec3<S>> {
-        let across = self.k.cross(&other.k);
-        let line = |a: &Self| liebe_core::Line::through(a.o, a.k);
-        let coplanar = (line(self) ^ line(other)).abs();
-        let scale = S::ONE + Vector([self.o.norm(), other.o.norm()]).max_abs();
-        if self.sine_to(other) <= crossing_tolerance::<S>() || coplanar > tolerance::<S>() * scale {
+        let sine = self.sine_to(other);
+        if sine <= crossing_tolerance::<S>() {
             return None;
         }
-        let s = (other.o - self.o).cross(&other.k).dot(&across) / across.norm_squared();
-        Some(self.o + self.k * s)
+        let line = |a: &Self| liebe_core::Line::through(a.o, a.k);
+        let wedge = (line(self) ^ line(other)).abs();
+        let scale = S::ONE + Vector([self.o.norm(), other.o.norm()]).max_abs();
+        (scale.is_finite() && wedge <= tolerance::<S>() * scale * sine).then(|| {
+            let across = self.k.cross(&other.k);
+            let s = (other.o - self.o).cross(&other.k).dot(&across) / across.norm_squared();
+            self.o + self.k * s
+        })
     }
 
     fn passes_through(&self, point: Vec3<S>) -> bool {

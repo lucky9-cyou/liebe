@@ -84,7 +84,8 @@ impl<S: Scalar> SevenOffset<S> {
     /// Pass [`Chain::limits`] to use the chain's limits. The first six joints may
     /// shift by full turns. If the prescribed `q7` is out of bounds the set is empty.
     /// A root just outside a stop can be recovered by fixing the joint to the
-    /// stop, correcting the other axes once and checking forward kinematics.
+    /// stop and correcting the other axes once. All candidates must reproduce
+    /// the target under forward kinematics of the original chain.
     pub fn solve_with_limits(
         &self,
         target: &Se3<S>,
@@ -170,10 +171,15 @@ impl<S: Scalar> SevenOffset<S> {
                 at_edge = true;
             }
         }
-        if !at_edge {
-            return Some(q);
+        if at_edge {
+            q = self.correct_endpoint(target, q, fixed, limits)?;
         }
-        self.correct_endpoint(target, q, fixed, limits)
+        // Even a gap inside the structural tolerance can move the tool by
+        // more than roundoff when the wrist turns about the actual screw.
+        let error = self.chain.forward(&q).inverse() * *target;
+        (error.translation().norm() <= self.elbow.precision
+            && error.rotation().angle() <= roundoff::<S>())
+        .then_some(q)
     }
 
     /// `min ‖J_free δ − log(T(q)⁻¹ T*)‖²`. Unit diagonal entries on the
@@ -203,10 +209,7 @@ impl<S: Scalar> SevenOffset<S> {
                 return None;
             }
         }
-        let error = self.chain.forward(&q).inverse() * *target;
-        (error.translation().norm() <= self.elbow.precision
-            && error.rotation().angle() <= roundoff::<S>())
-        .then_some(q)
+        Some(q)
     }
 
     /// A free wrist joint sweeps the remaining shoulder rotation through a circle.
@@ -268,12 +271,14 @@ impl<S: Scalar> SevenOffset<S> {
             let q5 = rotate_onto(a, a.cross(&u), ra).0;
             pairs.push(Wrist::Fixed(q5, sixth.lo));
         } else {
-            let across = a.cross(&b);
+            let cos = a.dot(&b);
+            // Subtract the nearer of ±a before crossing. The products then
+            // scale with sin θ even when both directions are oblique.
+            let across = a.cross(&(b - a * S::ONE.copysign(cos)));
             let sin = across.norm();
             let normal = across * (S::ONE / sin);
             let (x, y) = (normal.cross(&a), normal.cross(&b));
-            let (ha, hb, cos) = (a.dot(&r), b.dot(&p), a.dot(&b));
-            let (u, v) = ((hb - cos * ha) / sin, (cos * hb - ha) / sin);
+            let (u, v) = wrist_coordinates((a.dot(&r), radius_a), (b.dot(&p), radius_b), sin, cos);
             // The smaller circle retains the height near a pole. As in the elbow
             // equation, round to tangency from the interior only within ε of the radius.
             // Exterior tangents are always checked against the full Cartesian vector.
@@ -296,6 +301,26 @@ impl<S: Scalar> SevenOffset<S> {
             }
         }
         pairs
+    }
+}
+
+/// `hᵦ = cos θ hₐ + sin θ u` and `v = cos θ u − sin θ hₐ` in the two circle planes.
+/// Solving both heights independently would amplify their rounding by `1/sin θ`.
+fn wrist_coordinates<S: Scalar>((ha, ra): (S, S), (hb, rb): (S, S), sin: S, cos: S) -> (S, S) {
+    let sign = S::ONE.copysign(cos);
+    let heights = sign * ha + hb;
+    if heights.abs() > ra + rb {
+        // Near a pole the radii resolve u² − v² = rₐ² − rᵦ². Factor it
+        // using the stable half-angle form of δ = u − sign(cos θ) v.
+        let delta = heights * sin / (S::ONE + cos.abs());
+        let sum = (ra - rb) * ((ra + rb) / delta);
+        ((sum + delta) * S::HALF, sign * (sum - delta) * S::HALF)
+    } else if ra < rb {
+        let u = (hb - cos * ha) / sin;
+        (u, cos * u - sin * ha)
+    } else {
+        let v = (cos * hb - ha) / sin;
+        (cos * v + sin * hb, v)
     }
 }
 

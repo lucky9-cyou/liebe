@@ -7,7 +7,7 @@ use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use liebe::kinematics::analytic::{Fit, SevenOffset, SevenSrs, StructureError};
 use liebe::kinematics::{Chain, Screw};
-use liebe::{LieGroup, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 use robots::panda;
 
@@ -227,6 +227,112 @@ fn only_the_first_six_axes_have_incidence_requirements() {
         Err(StructureError::NotIntersecting(4, 5))
     );
     assert!(build(6, Screw::revolute(Vec3::unit(1), z)).is_ok());
+}
+
+fn wrist_axes<S: Scalar>(a: Vec3<S>, b: Vec3<S>, shift: Vec3<S>) -> Chain<S, 7> {
+    let arm = panda::<S>();
+    let wrist = Vec3::unit(2) * S::lit(1.033);
+    let mut screws = *arm.screws();
+    screws[4] = Screw::revolute(a, wrist);
+    screws[5] = Screw::revolute(b, wrist + shift);
+    Chain::new(screws, arm.home())
+}
+
+// The fifth axis is z. Tilting the sixth in the xz plane leaves y as
+// the common normal, so the prescribed y shift is the actual line distance.
+fn shallow_wrist<S: Scalar>(slope: S, shift: S) -> Chain<S, 7> {
+    let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+    wrist_axes(z, z + x * slope, y * shift)
+}
+
+fn check_wrist_gap<S: Scalar>(slope: S, gap: S) {
+    assert!(SevenOffset::new(&shallow_wrist(slope, S::ZERO)).is_ok());
+    for shift in [-gap, gap] {
+        let arm = shallow_wrist(slope, shift);
+        assert_eq!(SevenOffset::new(&arm), Err(StructureError::NotIntersecting(4, 5)));
+    }
+}
+
+#[test]
+fn a_shallow_wrist_angle_cannot_hide_a_centimetre_gap_in_f32() {
+    check_wrist_gap(0.025_f32, 0.01);
+}
+
+#[test]
+fn a_shallow_wrist_angle_cannot_hide_a_two_micrometre_gap_in_f64() {
+    check_wrist_gap(0.004_f64, 2e-6);
+}
+
+#[test]
+fn a_gap_within_the_structure_tolerance_cannot_create_false_exact_roots() {
+    // 10 nm is below √ε on the metre-scale Panda, but moving the tilted
+    // joint about the wrong line can still move the tool well beyond roundoff.
+    let arm = shallow_wrist(0.004_f64, 1e-8);
+    let solver = SevenOffset::new(&arm).unwrap();
+    // The seven joint motions cost tens of ulps. The length scale includes
+    // both the shoulder and wrist distances from the base (decisions.md).
+    let roundoff = 64.0 * f64::EPSILON;
+    let length = 1.0 + 0.333 + 1.033;
+    for sixth in [0.0, 1.4] {
+        let q = Vector([0.4, -0.7, 2.8, -1.7, 0.15, sixth, -0.2]);
+        let target = arm.forward(&q);
+        let roots = solver.solve(&target, q[6]);
+        if sixth == 0.0 {
+            // At zero angle a change of axis origin leaves the motion unchanged.
+            assert!(roots.iter().any(|joint| same_angles(q, joint)));
+        }
+        for joint in roots {
+            let error = arm.forward(&Vector(joint)).inverse() * target;
+            assert!(error.translation().norm() <= roundoff * length, "{error:?}");
+            assert!(error.rotation().angle() <= roundoff, "{error:?}");
+        }
+    }
+}
+
+fn check_intersecting_wrist(arm: &Chain<f64, 7>, q: Vector<f64, 7>) {
+    let target = arm.forward(&q);
+    let roots = SevenOffset::new(arm).unwrap().solve(&target, q[6]);
+    assert!(roots.iter().any(|joint| same_angles(q, joint)), "lost {q:?} in {roots:?}");
+    for joint in roots {
+        verify_pose(arm, target, joint);
+    }
+}
+
+#[test]
+fn a_nearly_parallel_or_antiparallel_wrist_recovers_the_generating_angles() {
+    // A slope just above ε^(1/4) still defines a reliable intersection.
+    let (x, z) = (Vec3::unit(0), Vec3::unit(2));
+    for sign in [1.0, -1.0] {
+        let arm = wrist_axes(z, z * sign + x * 0.00015, Vec3::zeros());
+        // The two bends place the reach nearer the equator and pole, respectively.
+        for bend in [-1.7, -0.3] {
+            let q = Vector([0.4, -0.7, 2.8, bend, 0.15, 1.4, -0.2]);
+            check_intersecting_wrist(&arm, q);
+        }
+    }
+}
+
+fn oblique_wrist<S: Scalar>(angle: S, roll: S, slope: S) -> Chain<S, 7> {
+    let (x, z) = (Vec3::unit(0), Vec3::unit(2));
+    let axis = Vector([0.31, -0.43, 0.81].map(S::lit)).normalized();
+    let tilt = So3::from_axis_angle(axis, angle) * So3::from_axis_angle(x, roll);
+    wrist_axes(tilt * z, tilt * (z + x * slope), Vec3::zeros())
+}
+
+#[test]
+fn a_shallow_intersection_survives_oblique_wrist_axes() {
+    let arm = oblique_wrist(0.4, 0.7, 0.00015);
+    check_intersecting_wrist(&arm, Vector([1.3, 2.3, 0.6, 1.4, 2.8, 1.4, -0.3]));
+}
+
+#[test]
+fn an_oblique_wrist_keeps_its_shallow_intersection_in_f32() {
+    let arm = oblique_wrist(4.4_f32, 7.7, 0.025);
+    let q = Vector([3.0, -2.6, 0.8, -1.1, 1.0, -0.4, -2.5]);
+    let target = arm.forward(&q);
+    let roots = SevenOffset::new(&arm).unwrap().solve(&target, q[6]);
+    // At the smallest trusted sine, ε / sin² θ reaches √ε in the recovered angles.
+    assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < f32::EPSILON.sqrt()));
 }
 
 #[test]
