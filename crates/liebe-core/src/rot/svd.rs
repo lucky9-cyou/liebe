@@ -31,10 +31,18 @@ impl<S: Scalar> Mat3<S> {
     ///
     /// The sweeps work on squared column norms, which overflow or underflow long before `M`
     /// does (`‖M‖ ≳ 1e19` in `f32`), so `M` is first scaled by a power of two near its largest
-    /// entry. That scaling is exact: `U` and `V` are bit-identical to the unscaled run wherever
-    /// it did not overflow, and `σ` is scaled back.
+    /// entry. Where both runs stay in range, `U` and `V` are bit-identical to the unscaled
+    /// result. A singular value too large for the scalar can overflow when scaled back.
     pub fn svd(&self) -> Svd3<S> {
-        let scale = power_of_two_near(self.max_abs());
+        let (mut svd, scale) = self.scaled_svd();
+        svd.sigma *= scale;
+        svd
+    }
+
+    /// `M = scale · U diag(σ) Vᵀ` with the scale kept separate for the projection VJP.
+    pub(super) fn scaled_svd(&self) -> (Svd3<S>, S) {
+        // The smallest subnormal becomes ε, so its square and the reciprocal scale fit.
+        let scale = power_of_two_near(Vector([self.max_abs(), S::MIN_POSITIVE]).max_abs());
         let inv_scale = S::ONE / scale;
         let mut a = [0, 1, 2].map(|j| self.column(j) * inv_scale);
         let mut v = [0, 1, 2].map(Vec3::unit);
@@ -65,11 +73,12 @@ impl<S: Scalar> Mat3<S> {
         let normal = u1.cross(&u2);
         let u3 = if sigma[2] > zero { normal * S::ONE.copysign(a[2].dot(&normal)) } else { normal };
 
-        Svd3 {
+        let svd = Svd3 {
             u: Mat3::from_columns(&u1, &u2, &u3),
-            sigma: Vector(sigma) * scale,
+            sigma: Vector(sigma),
             v: Mat3::from_columns(&v[0], &v[1], &v[2]),
-        }
+        };
+        (svd, scale)
     }
 }
 

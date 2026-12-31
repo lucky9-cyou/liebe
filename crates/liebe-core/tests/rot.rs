@@ -6,7 +6,7 @@ use common::{Distance, any_vector, assert_close, rotation_vector};
 use liebe_core::linalg::max_abs;
 use liebe_core::numeric::central_difference;
 use liebe_core::rot::{Rot6D, Rot9D, Svd3};
-use liebe_core::{Mat3, Matrix, Vec3, Vector};
+use liebe_core::{Mat3, Matrix, Scalar, Vec3, Vector};
 use proptest::prelude::*;
 
 // ---- helpers ------------------------------------------------------------------------
@@ -86,6 +86,23 @@ fn continuous_encodings_keep_their_unprojected_inputs() {
     assert_eq!(six, Rot6D::from_matrix(&m));
     assert_eq!(six.input(), columns);
     assert_eq!(Rot9D::from_matrix(&m).input(), m);
+}
+
+#[test]
+fn rotation_vjps_keep_small_skew_gradients_beside_large_diagonals() {
+    fn check<S: Scalar>() {
+        let [x, y, z] = [0, 1, 2].map(Vec3::<S>::unit);
+        // At I the diagonal has no tangent component. Uniform scaling by 1/MAX
+        // would erase the entire skew part before either pullback sees it.
+        let delta = S::EPSILON.squared();
+        let skew = z.skew() * delta;
+        let grad = Mat3::identity() * S::MAX + skew;
+        let expected = Rot6D::new(y * (S::TWO * delta), Vec3::zeros()).input();
+        assert_eq!(Rot6D::new(x, y).vjp(&grad), expected);
+        assert_eq!(Rot9D::from_matrix(&Mat3::identity()).vjp(&grad), skew);
+    }
+    check::<f32>();
+    check::<f64>();
 }
 
 // ---- Rot6D --------------------------------------------------------------------------
@@ -192,6 +209,52 @@ fn rot6d_handles_huge_and_subnormal_columns() {
     assert_special_orthogonal(&Rot6D::new(a1 * 4e-320, a2 * 4e-320).to_matrix(), 1e-15);
     let r = Rot6D::new(Vec3::new(1e30f32, 2e30, -5e29), Vec3::new(-3e29, 8e29, 1.1e30)).to_matrix();
     assert!((r.transpose() * r - Mat3::identity()).max_abs() < 1e-6);
+}
+
+#[test]
+fn rot6d_projects_oblique_columns_at_independent_extreme_scales() {
+    fn check<S: Scalar>() {
+        let [x, y, z] = [0, 1, 2].map(Vec3::<S>::unit);
+        let expected = Mat3::from_columns(
+            &(x + y).normalized(),
+            &(y - x + z * S::TWO).normalized(),
+            &(x - y + z).normalized(),
+        );
+        // Two projections, two normalizations and a cross product at unit scale.
+        let tolerance = 8.0 * S::EPSILON.to_f64();
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let huge = S::MAX * S::lit(0.625);
+        for (s, t) in [(tiny, tiny), (huge, huge), (tiny, S::MAX), (S::MAX, tiny)] {
+            let r = Rot6D::new((x + y) * s, (y + z) * t).to_matrix();
+            assert_close!(r, expected, tolerance);
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn rot6d_vjp_restores_each_column_scale_after_projection() {
+    fn check<S: Scalar>() {
+        let [x, y, z] = [0, 1, 2].map(Vec3::<S>::unit);
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        // b₂·z varies as δa₂·z/t − δa₁·z/s when a₁ = sx and a₂ = t(x+y).
+        for (s, t, g) in [
+            (tiny, tiny, tiny),
+            (S::ONE, tiny, tiny),
+            (tiny, S::ONE, tiny),
+            (S::MAX, S::MAX, S::MAX),
+        ] {
+            let rot = Rot6D::new(x * s, (x + y) * t);
+            let gradient = rot.vjp(&(z.outer(&y) * g));
+            assert_eq!(gradient.segment::<3>(0), z * -(g / s));
+            assert_eq!(gradient.segment::<3>(3), z * (g / t));
+        }
+        let rot = Rot6D::new(x * tiny, y * tiny);
+        assert_eq!(rot.vjp(&(Mat3::identity() * S::MAX)), Vector::zeros());
+    }
+    check::<f32>();
+    check::<f64>();
 }
 
 #[test]
@@ -327,6 +390,41 @@ fn rot9d_vjp_matches_central_differences_at_edge_cases() {
         let err = rot9d_gradient_error(m, g, h);
         assert!(err < 1e-5, "relative gradient error {err:e} for {m:?}");
     }
+}
+
+#[test]
+fn rot9d_preserves_a_subnormal_half_turn_and_the_absolute_vjp_floor() {
+    fn check<S: Scalar>() {
+        let half_turn = Mat3::diagonal(&Vector([-S::ONE, -S::ONE, S::ONE]));
+        let tiny = S::MIN_POSITIVE * S::EPSILON;
+        let projection = Rot9D::from_matrix(&(half_turn * tiny)).project();
+        assert_eq!(projection.rotation(), half_turn);
+        let skew = Vec3::unit(2).skew();
+        let gain = S::TWO / S::EPSILON.sqrt();
+        assert_eq!(projection.vjp(&skew), skew * gain);
+        assert_eq!(projection.vjp(&(skew * tiny)), skew * (tiny * gain));
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn rot9d_vjp_survives_overflow_of_singular_values_or_their_sum() {
+    fn check<S: Scalar>() {
+        let [x, y, z] = [0, 1, 2].map(Vec3::<S>::unit);
+        let skew = z.skew();
+        // The first matrix has a singular sum 2·MAX, the second has σ₁ = √2·MAX.
+        for m in [Mat3::identity(), Mat3::from_columns(&(x + y), &(y - x), &z)] {
+            let expected = Rot9D::from_matrix(&m).vjp(&skew);
+            let projection = Rot9D::from_matrix(&(m * S::MAX)).project();
+            // Allow the rounding of the subnormal gradient and two basis changes.
+            let tolerance = 8.0 * S::EPSILON.to_f64();
+            assert_close!(projection.vjp(&skew) * S::MAX, expected, tolerance);
+            assert_close!(projection.vjp(&(skew * S::MAX)), expected, tolerance);
+        }
+    }
+    check::<f32>();
+    check::<f64>();
 }
 
 #[test]
