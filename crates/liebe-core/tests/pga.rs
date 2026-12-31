@@ -326,6 +326,9 @@ fn line_through_preserves_a_one_ulp_offset_from_the_axis() {
         let line = Line::through(point, direction);
         assert_eq!(line.moment(), moment);
         assert_eq!(Line::try_from_array(line.to_array(), S::ZERO), Some(line));
+        let finite = Point::from_homogeneous(point, S::ONE);
+        let ideal = Point::from_homogeneous(direction, S::ZERO);
+        assert_eq!(finite & ideal, line);
         #[cfg(feature = "cga")]
         assert_eq!(liebe_core::cga::Line::through(point, direction).plucker(), (direction, moment));
     }
@@ -339,15 +342,21 @@ fn point_joins_and_dual_plane_meets_retain_small_plucker_coordinates() {
         let (three, five) = (S::lit(3.0), S::lit(5.0));
         let d = Vec3::new(S::ONE, three, five);
         let p = d + Vec3::unit(0) * S::EPSILON;
+        let x = Point::from_homogeneous(p, S::ONE + S::EPSILON);
+        let y = Point::from_homogeneous(d, S::ONE);
+        // (1 + ε) d − p and p × d are both exact multiples of ε.
+        let direction = Vec3::new(S::ZERO, three, five) * S::EPSILON;
         let moment = Vec3::new(S::ZERO, -five, three) * S::EPSILON;
-        // For w = 1 + ε and v = 1, w d − v p = ε (0, 3, 5) is also exact.
-        let offset = Vec3::new(S::ZERO, three, five) * S::EPSILON;
-        for (w, v, direction) in [(S::ONE, S::ZERO, d), (S::ONE + S::EPSILON, S::ONE, offset)] {
-            let x = Point::from_homogeneous(p, w);
-            let y = Point::from_homogeneous(d, v);
-            let line = x & y;
-            assert_eq!((line.direction(), line.moment()), (direction, moment));
-            assert_eq!(!x ^ !y, !line);
+        let line = x & y;
+        assert_eq!((line.direction(), line.moment()), (direction, moment));
+        assert_eq!(!x ^ !y, !line);
+        #[cfg(feature = "cga")]
+        {
+            use liebe_core::cga;
+            let meet = cga::Plane::from(!x) ^ cga::Plane::from(!y);
+            assert_eq!(Line::from(meet), !line);
+            let [a, b] = [x, y].map(|p| cga::Point::try_from(p).expect("finite point"));
+            assert_eq!(Line::from(cga::Line::through_points(&a, &b)), line);
         }
     }
     check::<f32>();

@@ -90,9 +90,9 @@ mod versor;
 pub use local::Local;
 pub use round::PointError;
 
-use crate::Scalar;
 use crate::linalg::{Vec3, Vector, compensated_dot};
 use crate::scalar::power_of_two_near;
+use crate::{Scalar, pga};
 
 /// A point `w (x + ½‖x‖² ei + e0)`, stored as `[e1, e2, e3, e0, ei]`; `w` is its weight.
 #[must_use]
@@ -464,13 +464,14 @@ impl<S: Scalar> Line<S> {
     /// The line through `point` along `direction`.
     #[inline]
     pub fn through(point: Vec3<S>, direction: Vec3<S>) -> Self {
-        Self::from(crate::pga::Line::through(point, direction))
+        Self::from(pga::Line::through(point, direction))
     }
 
     /// The line through two points, `!(p ∧ q ∧ ei)`.
     #[inline]
     pub fn through_points(p: &Point<S>, q: &Point<S>) -> Self {
-        Self(kernel::dual_3(&kernel::wedge_2_1(&kernel::wedge_1_1(&p.0, &q.0), &infinity())))
+        // Wedging with ei drops the radial terms, leaving the homogeneous PGA join.
+        Self::from(pga::Point::from(*p) & pga::Point::from(*q))
     }
 
     /// The line with Plücker direction `[e23, e31, e12]` and moment `[e1i, e2i, e3i]`

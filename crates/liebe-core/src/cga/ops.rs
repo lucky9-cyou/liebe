@@ -6,7 +6,7 @@
 use core::ops::{BitAnd, BitXor, Mul, Not};
 
 use super::{Circle, DualSphere, Line, Plane, Point, PointPair, Sphere, Versor, kernel};
-use crate::Scalar;
+use crate::{Scalar, pga};
 
 /// `a ^ b` for two grade-1 IPNS objects.
 macro_rules! meet_vectors {
@@ -26,7 +26,16 @@ meet_vectors! {
     Sphere ^ Sphere -> Circle;
     Sphere ^ Plane -> Circle;
     Plane ^ Sphere -> Circle;
-    Plane ^ Plane -> Line;
+}
+
+/// `P ∧ Q` has the same Plücker coordinates as the compensated PGA meet.
+impl<S: Scalar> BitXor for Plane<S> {
+    type Output = Line<S>;
+
+    #[inline]
+    fn bitxor(self, rhs: Self) -> Line<S> {
+        Line::from(pga::Plane::from(self) ^ pga::Plane::from(rhs))
+    }
 }
 
 /// `a ^ b` of a grade-2 and a grade-1 IPNS object, in either order (they commute).
