@@ -10,6 +10,7 @@
 //! | `W log(T*⁻¹ T)` | `W J_r⁻¹(e) J_b,j q'` |
 //! | `w (p − p*)` | `w R v_j q'`, where `v_j` is the linear part of `J_b,j` |
 //! | `w log(R*⁻¹ R)` | `w J_r⁻¹(e) ω_j q'`, where `ω_j` is the angular part |
+//! | `W e(T)` for a geometric task | `W (∂e/∂δ) J_b,j q'` |
 //! | `w (q − q̄)` | `w q'` |
 //! | `w max(0, m − d)` | `−w (g_a · J_b,j^a q' + g_b · J_b,j^b q')`, with `g = ∂d/∂ξ` from the contact |
 //!
@@ -181,6 +182,35 @@ impl<S: Scalar> Factor<S, 3> for OrientationFactor<S> {
         let dlog = So3::right_jacobian_inv(self.error(&pose));
         self.branch.for_each_column(x, |variable, column| {
             j.set(variable, column_matrix(dlog * column.segment::<3>(3) * self.weight));
+        });
+    }
+}
+
+/// `W e(T)` for a task returning `(e, ∂e/∂δ)` under a right increment of the link pose.
+pub(crate) struct TaskFactor<S: Scalar, const D: usize, F> {
+    pub(crate) branch: Branch<S>,
+    pub(crate) weight: Vector<S, D>,
+    pub(crate) task: F,
+}
+
+impl<S: Scalar, const D: usize, F> Factor<S, D> for TaskFactor<S, D, F>
+where
+    F: Fn(&Se3<S>) -> (Vector<S, D>, Matrix<S, D, 6>) + 'static,
+{
+    fn keys(&self) -> impl Keys {
+        BranchKeys(&self.branch)
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, D> {
+        let (error, _) = (self.task)(&self.branch.pose(x));
+        weighted(&self.weight, error)
+    }
+
+    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, D>) {
+        let pose = self.branch.pose(x);
+        let (_, derivative) = (self.task)(&pose);
+        self.branch.for_each_column(x, |variable, column| {
+            j.set(variable, column_matrix(weighted(&self.weight, derivative * column)));
         });
     }
 }

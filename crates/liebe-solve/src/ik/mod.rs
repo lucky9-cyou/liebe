@@ -6,6 +6,8 @@
 //!
 //! - any number of [`Goal`]s on any links of a [`Tree`](liebe::kinematics::Tree): full poses, positions
 //!   only or orientations only, each weighted and optionally under a robust loss;
+//! - [`Goal::axis`] and [`Goal::look_at`] for pointing, [`Goal::on_line`] and [`Goal::on_plane`]
+//!   for placing a tool point, all sharing the [`liebe::kinematics::task`] Jacobians;
 //! - [`Goal::separation`]: clearances between links and obstacles through any
 //!   [`DistanceQuery`](liebe::kinematics::proximity::DistanceQuery) — the built-in
 //!   spheres and capsules, or a collision library such as `parry` (feature `parry`);

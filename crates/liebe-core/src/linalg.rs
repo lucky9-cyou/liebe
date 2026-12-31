@@ -125,6 +125,19 @@ impl<S: lanes::Lanes> Vec3<S> {
 }
 
 impl<S: Scalar> Vec3<S> {
+    /// Orthonormal tangent basis `[b₁ b₂]` with `b₁ × b₂ = self` for a **unit** normal.
+    ///
+    /// The Duff et al. (2017) construction is valid at both poles. Choose a fixed normal
+    /// for differentiation since the basis changes charts across `z = 0`.
+    #[inline]
+    pub fn tangent_basis(&self) -> Matrix<S, 3, 2> {
+        let [x, y, z] = self.0;
+        let sign = S::ONE.copysign(z);
+        let a = -S::ONE / (sign + z);
+        let b = x * y * a;
+        Matrix([[S::ONE + sign * x * x * a, b], [sign * b, sign + y * y * a], [-sign * x, -y]])
+    }
+
     /// The skew-symmetric matrix `[self]×`, with `[a]× b = a × b`.
     #[inline(always)]
     pub fn skew(&self) -> Mat3<S> {

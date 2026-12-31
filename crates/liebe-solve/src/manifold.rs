@@ -96,11 +96,7 @@ impl<S: Scalar> S2<S> {
     /// The orthonormal tangent basis `B(x) = [b₁ b₂]`, with `b₁ × b₂ = x`.
     #[inline]
     pub fn basis(&self) -> Matrix<S, 3, 2> {
-        let [x, y, z] = self.0.0;
-        let sign = S::ONE.copysign(z);
-        let a = -S::ONE / (sign + z);
-        let b = x * y * a;
-        Matrix([[S::ONE + sign * x * x * a, b], [sign * b, sign + y * y * a], [-sign * x, -y]])
+        self.0.tangent_basis()
     }
 }
 

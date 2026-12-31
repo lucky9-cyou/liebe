@@ -6,6 +6,7 @@
 //!   pose, space and body Jacobians in one sweep, and damped least-squares IK.
 //! - [`FramedChain`]: the same operations checked against base and tool frame tags.
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
+//! - [`task`]: geometric task residuals and their right-perturbation Jacobians.
 //! - [`proximity`]: signed distances between posed shapes, with gradients, through the
 //!   [`DistanceQuery`](proximity::DistanceQuery) hook that external collision libraries
 //!   can implement.
@@ -44,6 +45,7 @@ mod framed;
 mod ik;
 pub mod proximity;
 mod screw;
+pub mod task;
 mod tree;
 
 pub use chain::{Chain, Kinematics};

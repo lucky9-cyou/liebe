@@ -8,6 +8,10 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `Goal::axis`, `look_at`, `on_line` and `on_plane` constrain selected degrees of freedom. Angular residuals measure the projected cross product in radians, including an explicit turn at opposite directions.
+
 ### Fixed
 
 - The SE(3) Jacobian property now includes half turns and runs at 10,000 cases without exhausting the default rejection budget.

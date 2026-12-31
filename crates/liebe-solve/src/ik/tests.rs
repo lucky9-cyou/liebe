@@ -262,3 +262,73 @@ mod parry {
         }
     }
 }
+
+mod partial {
+    use liebe::kinematics::task;
+    use liebe::{Line, Matrix, Plane};
+
+    use super::super::factors::TaskFactor;
+    use super::*;
+
+    // Sweep both hemispheres up to the cut locus, keeping the angular error known.
+    fn angled(pose: &Se3<f64>, local: Vec3<f64>, angle: f64) -> Vec3<f64> {
+        let axis = local.normalized();
+        let tangent = axis.tangent_basis().column(0);
+        pose.rotation() * (axis * angle.cos() + tangent * angle.sin())
+    }
+
+    fn check_task<const D: usize>(
+        problem: &Problem<f64>,
+        branch: Branch<f64>,
+        weight: Vector<f64, D>,
+        task: impl Fn(&Se3<f64>) -> (Vector<f64, D>, Matrix<f64, D, 6>) + 'static,
+    ) {
+        let factor = TaskFactor { branch, weight, task };
+        let error = max_jacobian_error(&factor, problem.values(), H);
+        assert!(error < TOLERANCE, "Jacobian discrepancy {error:e}");
+    }
+
+    proptest! {
+        #[test]
+        fn axis_jacobian_matches_central_differences(phi in coordinates(), angle in -3.0..3.0) {
+            let (problem, model) = setup(phi);
+            let branch = Branch::new(model.clone(), model.tree.joint(2).unwrap());
+            let local = Vec3::new(0.5, -0.2, 1.0);
+            let axis = angled(&branch.pose(problem.values()), local, angle) * 3.0;
+            let weight = Vector([2.0, 2.0, 2.0, 0.5, 0.5]);
+            check_task(&problem, branch, weight, move |pose| {
+                task::axis_with(pose, local, Vec3::new(0.4, -0.2, 1.2), axis)
+            });
+        }
+
+        #[test]
+        fn look_at_jacobian_matches_central_differences(phi in coordinates(), angle in -3.0..3.0) {
+            let (problem, model) = setup(phi);
+            let branch = Branch::new(model.clone(), model.tree.joint(4).unwrap());
+            let pose = branch.pose(problem.values());
+            let local = Vec3::new(1.2, 0.5, -0.4);
+            let point = pose.translation() + angled(&pose, local, angle) * 1.7;
+            check_task(&problem, branch, Vector([0.7; 2]), move |pose| {
+                task::look_at(pose, local, point)
+            });
+        }
+
+        #[test]
+        fn line_jacobian_matches_central_differences(phi in coordinates(), t in target()) {
+            let (problem, model) = setup(phi);
+            let line = Line::through(t.translation(), t.rotation() * Vec3::new(0.2, 0.7, -2.0));
+            check_task(&problem, Branch::new(model.clone(), model.tree.joint(2).unwrap()), Vector([1.6; 2]), move |pose| {
+                task::on_line(pose, Vec3::new(0.8, 0.3, -0.2), line)
+            });
+        }
+
+        #[test]
+        fn plane_jacobian_matches_central_differences(phi in coordinates(), t in target()) {
+            let (problem, model) = setup(phi);
+            let plane = Plane::from_parts(t.rotation() * Vec3::new(-3.0, 0.1, 0.3), -1.2);
+            check_task(&problem, Branch::new(model.clone(), model.tree.joint(4).unwrap()), Vector([2.1]), move |pose| {
+                task::on_plane(pose, Vec3::new(-0.2, 0.3, 0.1), plane)
+            });
+        }
+    }
+}

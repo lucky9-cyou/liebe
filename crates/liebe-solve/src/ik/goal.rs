@@ -1,12 +1,11 @@
-//! What the solution should achieve: a link pose, position or orientation, or a clearance
-//! between two bodies.
+//! Weighted link poses, geometric tasks and clearances between bodies.
 
 use std::fmt;
 use std::rc::Rc;
 
-use liebe::kinematics::JointId;
 use liebe::kinematics::proximity::DistanceQuery;
-use liebe::{LieGroup, Scalar, Se3, So3, Vec3};
+use liebe::kinematics::{JointId, task};
+use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 
 use crate::Loss;
 
@@ -16,6 +15,7 @@ use crate::Loss;
 /// with their square. Translation and rotation are weighted separately because they carry
 /// different units: `weights(1.0, 0.1)` trades one metre against ten radians. A separation
 /// goal's residual is a length and uses the translation weight.
+#[must_use]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Goal<S: Scalar> {
     pub(crate) target: Target<S>,
@@ -45,6 +45,10 @@ pub(crate) enum Target<S: Scalar> {
     Pose(JointId, Se3<S>),
     Position(JointId, Vec3<S>),
     Orientation(JointId, So3<S>),
+    Axis { link: JointId, local: Vec3<S>, point: Vec3<S>, axis: Vec3<S> },
+    LookAt { link: JointId, local: Vec3<S>, target: Vec3<S> },
+    OnLine(JointId, Vec3<S>, Line<S>),
+    OnPlane(JointId, Vec3<S>, Plane<S>),
     Separation { a: Anchor, b: Anchor, query: Query<S>, margin: S },
 }
 
@@ -80,6 +84,43 @@ impl<S: Scalar> Goal<S> {
         Self::new(Target::Orientation(link, orientation))
     }
 
+    /// Place the origin at `point` and align the link's `+z` direction with `axis`.
+    ///
+    /// Both inputs are in the world frame. The five residuals leave roll about
+    /// `axis` free. Use [`Self::axis_with`] to choose a different local axis.
+    pub const fn axis(link: JointId, point: Vec3<S>, axis: Vec3<S>) -> Self {
+        Self::axis_with(link, Vec3::new(S::ZERO, S::ZERO, S::ONE), point, axis)
+    }
+
+    /// Place the origin at `point` and align `local_axis` to the world direction `axis`.
+    ///
+    /// The directions must be nonzero. [`task::axis_with`] measures the two projected
+    /// cross-product components in radians, distinguishing alignment from reversal.
+    pub const fn axis_with(
+        link: JointId,
+        local_axis: Vec3<S>,
+        point: Vec3<S>,
+        axis: Vec3<S>,
+    ) -> Self {
+        Self::new(Target::Axis { link, local: local_axis, point, axis })
+    }
+
+    /// Aim the nonzero local `axis` from the link origin at a world point, with two
+    /// angular residuals. The bearing is undefined if the two points coincide.
+    pub const fn look_at(link: JointId, axis: Vec3<S>, target_point: Vec3<S>) -> Self {
+        Self::new(Target::LookAt { link, local: axis, target: target_point })
+    }
+
+    /// Put `local_point` on a finite world line, leaving motion along that line free.
+    pub const fn on_line(link: JointId, local_point: Vec3<S>, line: Line<S>) -> Self {
+        Self::new(Target::OnLine(link, local_point, line))
+    }
+
+    /// Put `local_point` on a finite world plane with one signed distance residual.
+    pub const fn on_plane(link: JointId, local_point: Vec3<S>, plane: Plane<S>) -> Self {
+        Self::new(Target::OnPlane(link, local_point, plane))
+    }
+
     /// Keep the shapes of `query`, the first on `a` and the second on `b`, at least `margin`
     /// apart, with the hinge residual `max(0, margin − d)`.
     ///
@@ -105,20 +146,17 @@ impl<S: Scalar> Goal<S> {
     }
 
     /// The same goal with one weight for translation and rotation.
-    #[must_use]
     pub fn weight(self, weight: S) -> Self {
         self.weights(weight, weight)
     }
 
     /// The same goal with separate translation and rotation weights.
-    #[must_use]
     pub fn weights(self, translation: S, rotation: S) -> Self {
         Self { translation_weight: translation, rotation_weight: rotation, ..self }
     }
 
     /// The same goal under a robust loss, e.g. `Loss::Huber(0.01)` for a target that may be
     /// unreachable or an outlier.
-    #[must_use]
     pub fn loss(self, loss: Loss<S>) -> Self {
         Self { loss, ..self }
     }
@@ -132,9 +170,9 @@ impl<S: Scalar> Goal<S> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct GoalResidual<S> {
-    /// `‖p − p*‖` for pose and position goals.
+    /// Euclidean position error, including the distance to a target line or plane.
     pub translation: Option<S>,
-    /// The angle between `R` and `R*` for pose and orientation goals.
+    /// Angular error in radians, using only the direction for axis and look-at goals.
     pub rotation: Option<S>,
     /// The signed distance between the two shapes for separation goals.
     pub distance: Option<S>,
@@ -144,9 +182,13 @@ impl<S: Scalar> Target<S> {
     /// The links whose joints this target depends on.
     pub(crate) fn links(&self) -> impl Iterator<Item = JointId> {
         let (first, second) = match self {
-            Self::Pose(link, _) | Self::Position(link, _) | Self::Orientation(link, _) => {
-                (Some(*link), None)
-            }
+            Self::Pose(link, _)
+            | Self::Position(link, _)
+            | Self::Orientation(link, _)
+            | Self::Axis { link, .. }
+            | Self::LookAt { link, .. }
+            | Self::OnLine(link, _, _)
+            | Self::OnPlane(link, _, _) => (Some(*link), None),
             Self::Separation { a, b, .. } => (link(*a), link(*b)),
         };
         first.into_iter().chain(second)
@@ -171,6 +213,26 @@ impl<S: Scalar> Target<S> {
             }
             Self::Orientation(link, r) => {
                 GoalResidual { rotation: rotation(&poses[link.index()], r), ..none }
+            }
+            Self::Axis { link, local, point, axis } => {
+                let (e, _) = task::axis_with(&poses[link.index()], *local, *point, *axis);
+                GoalResidual {
+                    translation: Some(e.segment::<3>(0).norm()),
+                    rotation: Some(e.segment::<2>(3).norm()),
+                    ..none
+                }
+            }
+            Self::LookAt { link, local, target } => {
+                let (e, _) = task::look_at(&poses[link.index()], *local, *target);
+                GoalResidual { rotation: Some(e.norm()), ..none }
+            }
+            Self::OnLine(link, local, line) => {
+                let (e, _) = task::on_line(&poses[link.index()], *local, *line);
+                GoalResidual { translation: Some(e.norm()), ..none }
+            }
+            Self::OnPlane(link, local, plane) => {
+                let (Vector([distance]), _) = task::on_plane(&poses[link.index()], *local, *plane);
+                GoalResidual { translation: Some(distance.abs()), ..none }
             }
             Self::Separation { a, b, query, .. } => {
                 let at = |anchor: &Anchor| match anchor {

@@ -4,12 +4,13 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use liebe::kinematics::proximity::DistanceQuery;
-use liebe::kinematics::{Chain, JointId, Tree};
-use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
+use liebe::kinematics::{Chain, JointId, Tree, task};
+use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 
 use super::chart::Chart;
 use super::factors::{
     Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, SeparationFactor,
+    TaskFactor,
 };
 use super::goal::{Anchor, Goal, GoalResidual, Target};
 use crate::{LevenbergMarquardt, LinearSolver, LmOptions, LmSummary, Problem};
@@ -116,6 +117,42 @@ impl<S: Scalar> IkProblem<S> {
     #[must_use]
     pub fn orientation(self, link: JointId, orientation: So3<S>, weight: S) -> Self {
         self.goal(Goal::orientation(link, orientation).weight(weight))
+    }
+
+    /// Place the origin at `point` and align the local `+z` direction with `axis`.
+    ///
+    /// # Panics
+    /// If `link` is outside this tree.
+    #[must_use]
+    pub fn axis(self, link: JointId, point: Vec3<S>, axis: Vec3<S>, weight: S) -> Self {
+        self.goal(Goal::axis(link, point, axis).weight(weight))
+    }
+
+    /// Aim the local `axis` from the link origin at a world point.
+    ///
+    /// # Panics
+    /// If `link` is outside this tree.
+    #[must_use]
+    pub fn look_at(self, link: JointId, axis: Vec3<S>, target: Vec3<S>, weight: S) -> Self {
+        self.goal(Goal::look_at(link, axis, target).weight(weight))
+    }
+
+    /// Put a link-local point on a world line.
+    ///
+    /// # Panics
+    /// If `link` is outside this tree.
+    #[must_use]
+    pub fn on_line(self, link: JointId, local: Vec3<S>, line: Line<S>, weight: S) -> Self {
+        self.goal(Goal::on_line(link, local, line).weight(weight))
+    }
+
+    /// Put a link-local point on a world plane.
+    ///
+    /// # Panics
+    /// If `link` is outside this tree.
+    #[must_use]
+    pub fn on_plane(self, link: JointId, local: Vec3<S>, plane: Plane<S>, weight: S) -> Self {
+        self.goal(Goal::on_plane(link, local, plane).weight(weight))
     }
 
     /// Keep the shapes of `query` on `a` and `b` at least `margin` apart; see
@@ -261,6 +298,38 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Rc<Model<S>>, goal: &Go
         ),
         Target::Orientation(link, r) => problem.add_robust_factor(
             OrientationFactor { branch: branch(link), target_inverse: r.inverse(), weight: wr },
+            goal.loss,
+        ),
+        Target::Axis { link, local, point, axis } => problem.add_robust_factor(
+            TaskFactor {
+                branch: branch(link),
+                weight: Vector([wt, wt, wt, wr, wr]),
+                task: move |pose: &Se3<S>| task::axis_with(pose, local, point, axis),
+            },
+            goal.loss,
+        ),
+        Target::LookAt { link, local, target } => problem.add_robust_factor(
+            TaskFactor {
+                branch: branch(link),
+                weight: Vector([wr; 2]),
+                task: move |pose: &Se3<S>| task::look_at(pose, local, target),
+            },
+            goal.loss,
+        ),
+        Target::OnLine(link, local, line) => problem.add_robust_factor(
+            TaskFactor {
+                branch: branch(link),
+                weight: Vector([wt; 2]),
+                task: move |pose: &Se3<S>| task::on_line(pose, local, line),
+            },
+            goal.loss,
+        ),
+        Target::OnPlane(link, local, plane) => problem.add_robust_factor(
+            TaskFactor {
+                branch: branch(link),
+                weight: Vector([wt]),
+                task: move |pose: &Se3<S>| task::on_plane(pose, local, plane),
+            },
             goal.loss,
         ),
         Target::Separation { a, b, query, margin } => problem.add_robust_factor(
