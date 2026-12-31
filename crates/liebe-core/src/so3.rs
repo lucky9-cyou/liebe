@@ -6,7 +6,7 @@
 use core::ops::Mul;
 
 use crate::Scalar;
-use crate::lie::{LieGroup, LieJacobian};
+use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
 use crate::series::{
     atan2_over_y, jl_inv_gamma, one_minus_cos_over_sq, sinc, theta_minus_sin_over_cube,
@@ -164,6 +164,14 @@ impl<S: Scalar> LieJacobian<3> for So3<S> {
         let theta = omega.norm();
         let k = omega.skew();
         Mat3::identity() - k * S::HALF + (k * k) * jl_inv_gamma(theta)
+    }
+}
+
+impl<S: Scalar> LieAlgebra<3> for So3<S> {
+    /// `ad_ω = [ω]×`, since `[ω₁, ω₂] = ω₁ × ω₂`.
+    #[inline]
+    fn ad(omega: Vec3<S>) -> Mat3<S> {
+        omega.skew()
     }
 }
 
