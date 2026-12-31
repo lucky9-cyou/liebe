@@ -45,6 +45,19 @@ fn nan_gradient_is_not_reported_as_converged() {
     assert_eq!(problem[x][0], 5.0);
 }
 
+/// With a wrong-sign Jacobian every step is rejected. λ then shrinks δ until it
+/// fell under the step tolerance, which used to end with `StepTolerance` and
+/// `converged() = true` after zero accepted steps.
+#[test]
+fn rejected_steps_are_not_reported_as_converged() {
+    let (mut problem, x) = offset_problem(5.0, -1.0);
+    let summary = LevenbergMarquardt::default().solve(&mut problem);
+    assert_eq!(summary.successful_steps, 0, "{summary:?}");
+    assert_eq!(summary.termination, Termination::NoProgress, "{summary:?}");
+    assert!(!summary.converged());
+    assert_eq!(problem[x][0], 5.0);
+}
+
 #[test]
 fn nan_residual_is_not_reported_as_converged() {
     let (mut problem, _) = offset_problem(f64::NAN, 1.0);

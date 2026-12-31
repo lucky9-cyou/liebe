@@ -23,7 +23,9 @@ pub struct Options<S> {
     pub max_iterations: usize,
     /// Stop when `‖∇F‖∞` falls below this.
     pub gradient_tolerance: S,
-    /// Stop when `‖δ‖` falls below this.
+    /// Stop when an accepted step has `‖δ‖` below this. `δ` lives in the tangent
+    /// spaces of the variables, so the tolerance is absolute in those units: a
+    /// manifold has no ambient norm `‖x‖` to scale it by, as Ceres does.
     pub step_tolerance: S,
     /// Stop when an accepted step lowers the cost by less than this fraction.
     pub cost_tolerance: S,
@@ -48,7 +50,7 @@ impl<S: Scalar> Default for Options<S> {
 pub enum Termination {
     /// `‖∇F‖∞` is below the gradient tolerance.
     GradientTolerance,
-    /// The step is below the step tolerance.
+    /// An accepted step is below the step tolerance.
     StepTolerance,
     /// The relative cost decrease is below the cost tolerance.
     CostTolerance,
@@ -167,9 +169,6 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 (lambda, nu) = (lambda * nu, nu * S::TWO);
                 continue;
             }
-            if norm(&delta) <= o.step_tolerance {
-                break Termination::StepTolerance;
-            }
 
             trial.retract_all(&problem.values, &delta, layout.columns());
             let trial_cost = problem.evaluate(&trial, &mut trial_residuals);
@@ -190,6 +189,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 successful_steps += 1;
                 let shrink = S::ONE - (S::TWO * gain - S::ONE) * (S::TWO * gain - S::ONE).squared();
                 (lambda, nu) = (lambda * shrink.max(S::ONE / S::lit(3.0)), S::TWO);
+                // Only an accepted step can show convergence: after rejections λ alone
+                // shrinks δ, so a tiny rejected step says nothing about the minimum.
+                if norm(&delta) <= o.step_tolerance {
+                    break Termination::StepTolerance;
+                }
                 if decrease <= o.cost_tolerance * (cost + decrease) {
                     break Termination::CostTolerance;
                 }

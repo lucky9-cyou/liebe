@@ -16,6 +16,9 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 - `liebe-solve`: Levenberg–Marquardt no longer reports a NaN gradient or cost as
   converged. It now stops with the new non-converged `Termination::NonFinite`.
+- `liebe-solve`: `Termination::StepTolerance` is only reached after an accepted
+  step. A run where every step is rejected used to stop as "converged" once the
+  growing damping had shrunk the step; it now ends with `NoProgress`.
 
 ## [0.1.0] - TBD
 
