@@ -11,6 +11,7 @@ publish.workspace = true
 default = ["std"]
 std = ["liebe-core/std", "dyn-frame"]
 dyn-frame = []
+libm = ["liebe-core/libm"]
 
 [dependencies]
 liebe-core.workspace = true
