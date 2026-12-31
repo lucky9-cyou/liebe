@@ -689,3 +689,115 @@ fn a_redundant_row_can_precede_the_last_independent_equation() {
         solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &[], &equations).unwrap();
     assert_eq!(answer.x(), Vector([0.5; 3]));
 }
+
+#[test]
+fn a_weak_rank_one_update_of_a_gram_matrix_preserves_convexity() {
+    fn check<S: liebe::Scalar>() {
+        let a = Vector([9.0, 6.0, 3.0].map(S::lit));
+        let b = Vector([6.0, 10.0, -1.0].map(S::lit));
+        let strong = a.outer(&a);
+        let weak = b.outer(&b) * (S::lit(32.0) * S::EPSILON);
+        let h = strong + weak;
+        // These dyadic entries add exactly, so H is positive semidefinite
+        // even when interpreted as a matrix of exact binary inputs.
+        assert_eq!(h - strong, weak);
+        let upper = Vector([S::ONE; 3]);
+        let answer = solve(&h, &Vector::zeros(), &-upper, &upper, &[], &[]).unwrap();
+        assert_eq!(answer.x(), Vector::zeros());
+    }
+
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
+fn a_zero_schur_diagonal_cannot_hide_negative_curvature() {
+    let mut h = Matrix([[1.0_f64; 3]; 3]);
+    h[1][2] += 128.0 * f64::EPSILON;
+    h[2][1] = h[1][2];
+    // Along (0, 1, −1) the common rank-one contribution cancels.
+    let upper = Vector([1.0; 3]);
+    assert_eq!(solve(&h, &Vector::zeros(), &-upper, &upper, &[], &[]), Err(QpError::NonConvex));
+}
+
+#[test]
+fn weak_couplings_can_jointly_expose_a_negative_eigenvalue() {
+    let ones = Vector([1.0_f64; 7]);
+    let v = Vector([0.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0]);
+    let tolerance = 8.0 * 8.0 * f64::EPSILON;
+    // Every remaining diagonal is 0.75τ and each coupling is just 1.25τ.
+    // Their common eigenvector v nevertheless has eigenvalue −5.5τ.
+    let h = ones.outer(&ones)
+        + (Matrix::diagonal(&v.map(f64::abs)) * 2.0 - v.outer(&v) * 1.25) * tolerance;
+    assert_eq!(solve(&h, &Vector::zeros(), &-ones, &ones, &[], &[]), Err(QpError::NonConvex));
+}
+
+#[test]
+fn a_target_in_the_weak_gram_range_has_a_finite_minimum() {
+    fn check<S: liebe::Scalar>(weight: S) {
+        let a = Vector([9.0, 6.0, 3.0].map(S::lit));
+        let b = Vector([6.0, 10.0, -1.0].map(S::lit));
+        let h = a.outer(&a) + b.outer(&b) * weight;
+        let optimum = Vector([S::ONE, -S::ONE, -S::ONE]);
+        let upper = Vector([S::lit(f64::INFINITY); 3]);
+        let g = -(h * optimum);
+        let answer = solve(&h, &g, &-upper, &upper, &[], &[]).unwrap();
+        let delta = answer.x() - optimum;
+        // The exact gap is a sum of two squares. Compare with three-term
+        // normal-equation roundoff, independent of the null-space component.
+        let gap = a.dot(&delta).squared() + weight * b.dot(&delta).squared();
+        assert!(gap <= S::lit(4.0) * S::EPSILON * h.max_abs());
+    }
+
+    check::<f64>(32.0 * f64::EPSILON);
+    check::<f32>(32.0 * f32::EPSILON);
+    check::<f64>(1.0 / 128.0);
+    check::<f32>(1.0 / 512.0);
+}
+
+#[test]
+fn a_linear_cost_along_the_gram_kernel_is_unbounded() {
+    fn check<S: liebe::Scalar>() {
+        let a = Vector([9.0, 6.0, 3.0].map(S::lit));
+        let b = Vector([6.0, 10.0, -1.0].map(S::lit));
+        let h = a.outer(&a) + b.outer(&b) * (S::lit(32.0) * S::EPSILON);
+        let kernel = Vector([-4.0, 3.0, 6.0].map(S::lit));
+        assert_eq!(h * kernel, Vector::zeros());
+        let upper = Vector([S::lit(f64::INFINITY); 3]);
+        for i in 0..3 {
+            let g = Vector::unit(i);
+            assert_ne!(g.dot(&kernel), S::ZERO);
+            assert_eq!(solve(&h, &g, &-upper, &upper, &[], &[]), Err(QpError::Unbounded));
+        }
+    }
+
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
+fn a_free_axis_remains_a_descent_ray_when_other_kernel_directions_are_blocked() {
+    let a = Vector([1.0, 2.0, 0.0, 2.0, 0.0]);
+    let h = a.outer(&a);
+    let g = Vector([-2.25, 4.5, -5.0, 2.5, -1.0]);
+    let upper = Vector([f64::INFINITY; 5]);
+    let inequalities = [
+        (Vector([1.0, -1.0, 1.0, -1.0, 0.0]), -1.5),
+        (Vector([1.0, 0.0, -1.0, 0.0, 0.0]), 0.0),
+        (Vector([-1.0, -1.0, 0.0, -1.0, 0.0]), 0.75),
+        (Vector([0.0, 0.0, 1.0, 1.0, -1.0]), 0.0),
+    ];
+    // From any feasible point, +e₅ costs −1 per unit without tightening a row.
+    assert_eq!(solve(&h, &g, &-upper, &upper, &inequalities, &[]), Err(QpError::Unbounded));
+}
+
+#[test]
+fn a_descent_axis_does_not_certify_an_infeasible_program() {
+    let g = Vector([0.0, 1.0]);
+    let upper = Vector([f64::INFINITY; 2]);
+    let inequalities = [(Vector::unit(0), -1.0), (-Vector::unit(0), 0.0)];
+    assert_eq!(
+        solve(&Matrix::zeros(), &g, &-upper, &upper, &inequalities, &[]),
+        Err(QpError::Infeasible)
+    );
+}

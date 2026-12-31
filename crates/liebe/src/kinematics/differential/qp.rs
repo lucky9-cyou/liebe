@@ -13,6 +13,7 @@
 
 use core::fmt;
 
+use liebe_core::linalg::compensated_dot;
 use liebe_core::{Matrix, Scalar, Vector};
 
 /// A quadratic program without a finite solution, or a failed numerical solve.
@@ -467,6 +468,63 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         bound
     }
 
+    /// Back-substitute through Lᵀ and map the scaled free coordinates to x.
+    fn back_substitute(
+        &self,
+        reduced: &Matrix<S, N, N>,
+        rank: usize,
+        scale: &Vector<S, N>,
+        mut coordinates: Vector<S, N>,
+    ) -> Vector<S, N> {
+        for i in (self.rank..rank).rev() {
+            coordinates[i] = coordinates[i]
+                - (i + 1..N).fold(S::ZERO, |sum, j| sum + reduced[j][i] * coordinates[j]);
+        }
+        for i in self.rank..N {
+            coordinates[i] /= scale[i];
+        }
+        self.free(&coordinates)
+    }
+
+    /// A small positive pivot can amplify roundoff enough to rotate a computed
+    /// null vector into the range of H. Refine against the original H, keeping
+    /// the chosen free kernel coordinate fixed throughout.
+    fn kernel_vector(
+        &self,
+        h: &Matrix<S, N, N>,
+        reduced: &Matrix<S, N, N>,
+        rank: usize,
+        scale: &Vector<S, N>,
+        index: usize,
+    ) -> Result<Vector<S, N>, QpError> {
+        let mut z = self.back_substitute(reduced, rank, scale, Vector::unit(index));
+        if !z.is_finite() {
+            return Err(QpError::NumericalFailure);
+        }
+        // Reuse the positive pivots to remove the projected residual H z.
+        // Cap refinement even if the residual stagnates near numerical rank.
+        for _ in 0..16 {
+            let hz = Vector::from_fn(|i| compensated_dot(Vector(h[i]), z));
+            let mut correction = Vector::<S, N>::zeros();
+            for i in self.rank..rank {
+                correction[i] = -Vector(self.q[i]).dot(&hz) / scale[i]
+                    - (self.rank..i).fold(S::ZERO, |sum, j| sum + reduced[i][j] * correction[j]);
+            }
+            for i in self.rank..rank {
+                correction[i] /= reduced[i][i];
+            }
+            let update = self.back_substitute(reduced, rank, scale, correction);
+            z += update;
+            if !z.is_finite() {
+                return Err(QpError::NumericalFailure);
+            }
+            if update.max_abs() <= S::EPSILON * z.max_abs() {
+                break;
+            }
+        }
+        Ok(z)
+    }
+
     /// Minimizes the quadratic along the active face. Pivoted LDLᵀ exposes a
     /// linear objective on the kernel of H when no finite Newton step exists.
     fn step(
@@ -510,12 +568,29 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         let mut rank = self.rank;
         for k in self.rank..N {
             let pivot = (k..N).fold(k, |p, i| if reduced[i][i] > reduced[p][p] { i } else { p });
-            if reduced[pivot][pivot] <= tolerance {
-                // A PSD matrix with a zero diagonal has a zero row and column.
-                if (k..N).any(|i| (k..N).any(|j| reduced[i][j].abs() > tolerance)) {
+            let diagonal = reduced[pivot][pivot];
+            if diagonal <= tolerance {
+                let mut peak = S::ZERO;
+                for row in &reduced[k..] {
+                    for &entry in &row[k..] {
+                        if !entry.is_finite() {
+                            return Err(QpError::NumericalFailure);
+                        }
+                        if entry.abs() > peak {
+                            peak = entry.abs();
+                        }
+                    }
+                }
+                if peak <= tolerance {
+                    break;
+                }
+                // A coupling c gives a Rayleigh quotient at most diagonal − |c|
+                // along (eᵢ ± eⱼ)/√2. A marginally larger coupling alone does
+                // not prove negative curvature. Eliminate the positive pivot
+                // and test the next Schur complement instead.
+                if peak > diagonal + tolerance {
                     return Err(QpError::NonConvex);
                 }
-                break;
             }
             if pivot != k {
                 reduced.swap(pivot, k);
@@ -542,8 +617,33 @@ impl<S: Scalar, const N: usize> Active<S, N> {
             rank += 1;
         }
 
-        let ray = (rank..N).any(|i| rhs[i].abs() > error[i]);
+        if !rhs.is_finite() || !error.is_finite() {
+            return Err(QpError::NumericalFailure);
+        }
+        let mut ray = false;
+        for index in rank..N {
+            if rhs[index].abs() <= error[index] {
+                continue;
+            }
+            if rank == self.rank {
+                // The entire face is flat, so no positive pivot needs correction.
+                ray = true;
+                break;
+            }
+            let z = self.kernel_vector(h, &reduced, rank, &scale, index)?;
+            let slope = gradient.dot(&z);
+            let bound = error[index] + tolerance * gradient_scale.dot(&z.map(S::abs));
+            if !slope.is_finite() || !bound.is_finite() {
+                return Err(QpError::NumericalFailure);
+            }
+            if slope.abs() > bound {
+                ray = true;
+                break;
+            }
+        }
         if ray {
+            // Move along the full reduced descent, so a blocker of one basis
+            // vector does not obscure descent in the other flat directions.
             rhs[self.rank..rank].fill(S::ZERO);
             let length = rhs.max_abs();
             rhs[rank..].iter_mut().for_each(|r| *r /= length);
@@ -553,13 +653,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
                 rhs[i] /= reduced[i][i];
             }
         }
-        for i in (self.rank..rank).rev() {
-            rhs[i] = rhs[i] - (i + 1..N).fold(S::ZERO, |sum, j| sum + reduced[j][i] * rhs[j]);
-        }
-        for i in self.rank..N {
-            rhs[i] /= scale[i];
-        }
-        let direction = self.free(&rhs);
+        let direction = self.back_substitute(&reduced, rank, &scale, rhs);
         if !direction.is_finite() {
             return Err(QpError::NumericalFailure);
         }
@@ -754,6 +848,31 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         }
     }
 
+    /// A zero column of H makes the cost linear in that coordinate.
+    /// Use the exact signs of the original rows before rotations can obscure
+    /// an axis along which every constraint stays fixed or becomes looser.
+    fn has_axis_ray(
+        &self,
+        h: &Matrix<S, N, N>,
+        g: &Vector<S, N>,
+        equalities: &[(Vector<S, N>, S)],
+    ) -> bool {
+        (0..N).any(|i| {
+            if h[i][i] != S::ZERO || g[i] == S::ZERO {
+                return false;
+            }
+            let increasing = g[i] < S::ZERO;
+            let bound = if increasing { self.upper[i] } else { self.lower[i] };
+            !bound.is_finite()
+                && h.iter().all(|row| row[i] == S::ZERO)
+                && equalities.iter().all(|(a, _)| a[i] == S::ZERO)
+                && self
+                    .inequalities
+                    .iter()
+                    .all(|(a, _)| if increasing { a[i] <= S::ZERO } else { a[i] >= S::ZERO })
+        })
+    }
+
     fn solve(
         &self,
         h: &Matrix<S, N, N>,
@@ -796,6 +915,10 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             }
         }
 
+        // A recession direction certifies unboundedness only from a feasible point.
+        if self.has_axis_ray(h, g, equalities) {
+            return Err(QpError::Unbounded);
+        }
         let mut released = None;
         let mut reblocked = false;
         while iterations < limit {
