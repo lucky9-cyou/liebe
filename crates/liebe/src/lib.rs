@@ -46,4 +46,7 @@
 
 pub use liebe_core as core;
 pub use liebe_frames as frames;
+pub use liebe_kinematics as kinematics;
+#[cfg(feature = "std")]
+pub use liebe_optim as optim;
 pub use liebe_spline as spline;

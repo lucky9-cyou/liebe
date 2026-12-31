@@ -23,7 +23,7 @@ Status: pre-alpha (milestone M1). APIs will change.
 | Trajectories | Cumulative cubic B-splines: pose, body velocity/acceleration, control-point Jacobians | ✅ |
 | Optimization | Manifold Levenberg–Marquardt, Huber/Cauchy, `S²`, inverse depth | ✅ |
 | Fitting & sparse | Spline fitting from async sensors, sparse `faer` backend | 🚧 |
-| Kinematics | Product-of-exponentials chains | 🚧 |
+| Kinematics | PoE chains and trees, space/body Jacobians, damped IK | ✅ |
 | Python | Batched NumPy kernels, PyTorch autograd (`gradcheck`-verified) | ✅ |
 | Proofs | Lean 4 checks of the algebra, group laws, spline and VJP formulas | ✅ |
 
@@ -68,11 +68,12 @@ cargo run -p liebe --example similarity     # Sim(3) alignment of a wrongly scal
 | [`liebe-frames`](crates/liebe-frames) | 2 | `frames!`, `In`, `Transform`, `FrameTree` (`dyn-frame`) |
 | [`liebe-spline`](crates/liebe-spline) | 3 | `CubicSpline`, `Sample`, `Linearization` |
 | [`liebe-optim`](crates/liebe-optim) | 4 | `Manifold`, `Problem`, `Factor`, `Loss`, `LevenbergMarquardt` |
-| [`liebe`](crates/liebe) | facade | re-exports `core`, `frames`, `spline` |
+| [`liebe-kinematics`](crates/liebe-kinematics) | 4 | `Screw`, `Chain`, `Tree`, `solve_ik` |
+| [`liebe`](crates/liebe) | facade | re-exports `core`, `frames`, `spline`, `kinematics`, `optim` (std) |
 | [`bindings/liebe-py`](bindings/liebe-py) | — | PyO3 extension and the `liebe` Python package |
 | [`proofs`](proofs) | — | Lean 4 formula checks |
 
-Spline fitting, the sparse solver, kinematics and `Se3` examples land next.
+Spline fitting, the sparse solver and `Se3` examples land next.
 
 ## Correctness and speed
 
