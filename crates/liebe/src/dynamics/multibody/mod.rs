@@ -8,12 +8,13 @@
 //!
 //! ```
 //! use liebe::dynamics::multibody::{Multibody, SpatialInertia};
-//! use liebe::kinematics::{Screw, Tree};
+//! use liebe::kinematics::{Screw, Tree, TreeError};
 //! use liebe::{Se3, Vec3};
 //!
 //! // A pendulum: one revolute joint about z, a 2 kg point mass 0.5 m along x.
 //! let mut tree = Tree::new();
-//! tree.add(None, Screw::revolute(Vec3::new(0.0, 0.0, 1.0), Vec3::zeros()), Se3::IDENTITY);
+//! let axis = Screw::revolute(Vec3::new(0.0, 0.0, 1.0), Vec3::zeros());
+//! let _pivot = tree.add(None, axis, Se3::IDENTITY)?;
 //! let bob = SpatialInertia::<f64>::point(2.0, Vec3::new(0.5, 0.0, 0.0));
 //! let pendulum = Multibody::new(&tree, &[bob], Vec3::new(0.0, -9.81, 0.0));
 //!
@@ -22,14 +23,42 @@
 //! assert!((tau[0] - 2.0 * 9.81 * 0.5).abs() < 1e-12);
 //! // M = m l² = 0.5 kg·m².
 //! assert!((pendulum.mass_matrix(&[0.3])[0] - 0.5).abs() < 1e-12);
+//! # Ok::<(), TreeError>(())
 //! ```
 //!
-//! Twists are `[v; ω]` and wrenches `[f; τ]`, both as [`Spatial`] six-vectors in the frame of
-//! the link they belong to; they become distinct frame-typed `Twist`/`Wrench` types in the
-//! planned API round.
+//! A [`Twist`](crate::frames::Twist) stores `[v; ω]` and a [`Wrench`](crate::frames::Wrench)
+//! stores `[f; τ]`. Link quantities use [`Link`], with the joint index identifying the link.
+//! Centroidal quantities use [`CenterOfMass`], with world-aligned axes.
+//!
+//! ```compile_fail
+//! use liebe::dynamics::multibody::{CenterOfMass, Link, bracket_dual};
+//! use liebe::frames::{Twist, Wrench};
+//!
+//! let velocity = Twist::<Link>::ZERO;
+//! let momentum = Wrench::<CenterOfMass>::ZERO;
+//! let bias = bracket_dual(&velocity, &momentum);
+//! ```
 
 mod inertia;
 mod model;
 
 pub use inertia::SpatialInertia;
-pub use model::{Centroidal, Multibody, Spatial, Workspace, bracket, bracket_dual};
+pub use model::{Centroidal, Multibody, Workspace, bracket, bracket_dual};
+
+use crate::frames::Frame;
+
+/// A link's own coordinates, with the link selected by joint index at runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Link {}
+
+impl Frame for Link {
+    const NAME: &'static str = "Link";
+}
+
+/// World-aligned axes with origin at the system's centre of mass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CenterOfMass {}
+
+impl Frame for CenterOfMass {
+    const NAME: &'static str = "CenterOfMass";
+}

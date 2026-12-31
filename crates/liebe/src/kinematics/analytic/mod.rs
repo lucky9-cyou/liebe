@@ -58,7 +58,7 @@ mod polynomial;
 mod solutions;
 mod subproblem;
 
-pub use arm::{SphericalWrist, Structure, ThreeParallel};
+pub use arm::{SphericalWrist, StructureError, ThreeParallel};
 pub use polynomial::real_roots;
 pub use solutions::{Fit, Solutions};
 pub use subproblem::{

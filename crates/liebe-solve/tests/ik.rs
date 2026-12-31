@@ -203,15 +203,15 @@ fn a_target_outside_the_limits_stops_at_the_limit() {
 fn hand() -> (Tree<f64>, [JointId; 5]) {
     let (x, y, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0));
     let mut tree = Tree::new();
-    let flex = tree.add(None, Screw::revolute(y, Vec3::zeros()), Se3::IDENTITY);
-    let wrist = tree.add(Some(flex), Screw::revolute(x, Vec3::zeros()), Se3::IDENTITY);
+    let flex = tree.add(None, Screw::revolute(y, Vec3::zeros()), Se3::IDENTITY).unwrap();
+    let wrist = tree.add(Some(flex), Screw::revolute(x, Vec3::zeros()), Se3::IDENTITY).unwrap();
     let tips = [-0.04, -0.02, 0.0, 0.02, 0.04].map(|offset| {
         let knuckle = v3(0.09, offset, 0.0);
-        let mut joint = tree.add(Some(wrist), Screw::revolute(z, knuckle), Se3::IDENTITY);
+        let mut joint = tree.add(Some(wrist), Screw::revolute(z, knuckle), Se3::IDENTITY).unwrap();
         for k in 0..3 {
             let pivot = v3(0.09 + 0.03 * k as f64, offset, 0.0);
             let home = if k == 2 { translation(0.18, offset, 0.0) } else { Se3::IDENTITY };
-            joint = tree.add(Some(joint), Screw::revolute(y, pivot), home);
+            joint = tree.add(Some(joint), Screw::revolute(y, pivot), home).unwrap();
         }
         joint
     });
@@ -222,14 +222,14 @@ fn hand() -> (Tree<f64>, [JointId; 5]) {
 fn a_hand_reaches_five_fingertip_targets_at_once() {
     let (tree, tips) = hand();
     let mut problem = IkProblem::new(&tree);
-    for j in 0..tree.len() {
-        problem = problem.limit(JointId(j), -1.6, 1.6);
+    for j in tree.joints() {
+        problem = problem.limit(j, -1.6, 1.6);
     }
     let mut samples = Samples(0x4a2d);
     let pose: Vec<f64> = (0..tree.len()).map(|_| samples.uniform(-0.9, 0.9)).collect();
     let links = tree.forward(&pose);
     for tip in tips {
-        problem = problem.position(tip, links[tip.0].translation(), 1.0);
+        problem = problem.position(tip, links[tip.index()].translation(), 1.0);
     }
     let rest = vec![0.0; tree.len()];
     // A weak prior biases the goals by O(w²) but also makes progress along the redundant
@@ -249,7 +249,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let goals = |loss| {
         let mut problem = IkProblem::new(&tree);
         for &tip in &tips[..4] {
-            problem = problem.position(tip, links[tip.0].translation(), 1.0);
+            problem = problem.position(tip, links[tip.index()].translation(), 1.0);
         }
         problem.goal(Goal::position(tips[4], v3(2.0, 2.0, 2.0)).loss(loss))
     };
@@ -393,7 +393,7 @@ fn nan_max(m: f64, x: f64) -> f64 {
     if x.is_nan() || x > m { x } else { m }
 }
 
-/// Building the problem from `chain.tree()` used to drop the chain's limits, so the elbow
+/// Building the problem from `chain.to_tree()` used to drop the chain's limits, so the elbow
 /// went past them; the tree now carries them.
 #[test]
 fn a_problem_built_from_the_chain_tree_keeps_the_limits() {
@@ -401,7 +401,7 @@ fn a_problem_built_from_the_chain_tree_keeps_the_limits() {
     let mut q = [0.2, -0.3, -1.5, 0.4, 0.5, 0.6];
     let target = arm.forward(&Vector(q));
     q[2] = 0.0;
-    let solution = IkProblem::new(&arm.tree())
+    let solution = IkProblem::new(&arm.to_tree())
         .position(arm.end_effector(), target.translation(), 1.0)
         .solve(&q, &options());
     assert!(solution.q[2] >= -0.5, "elbow at {}", solution.q[2]);
@@ -414,7 +414,7 @@ fn ik_can_run_on_a_sparse_linear_solver() {
     let q = [0.1; 22];
     let poses = tree.forward(&q);
     let problem = tips.iter().fold(IkProblem::new(&tree).prior(&[0.0; 22], 1e-5), |p, &tip| {
-        p.position(tip, poses[tip.0].translation(), 1.0)
+        p.position(tip, poses[tip.index()].translation(), 1.0)
     });
     let options = Options { max_iterations: 1000, ..options() };
     let dense = problem.solve(&[0.0; 22], &options);

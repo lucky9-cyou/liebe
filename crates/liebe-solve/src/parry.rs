@@ -9,17 +9,18 @@
 //! `[x, y, z, w]`, while liebe's are `[w, x, y, z]`.
 //!
 //! ```
-//! use liebe::kinematics::JointId;
+//! use liebe::kinematics::{Chain, Screw};
 //! use liebe_core::{Se3, So3, Vec3};
 //! use liebe_solve::ik::{Anchor, Goal};
 //! use liebe_solve::parry::ParryPair;
 //! use parry3d_f64::math::Vector;
 //! use parry3d_f64::shape::SharedShape;
 //!
-//! // A 0.1 m ball on link 3 must stay 5 cm clear of a box fixed in the world.
+//! // The slider carries a 0.1 m ball and must stay 5 cm clear of a box.
+//! let slider = Chain::new([Screw::prismatic(Vec3::new(0.0, 0.0, 1.0))], Se3::<f64>::IDENTITY);
 //! let pair = ParryPair::new(SharedShape::ball(0.1), SharedShape::cuboid(0.2, 0.2, 0.2))
 //!     .with_offsets(Se3::IDENTITY, Se3::new(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.4)));
-//! let clearance = Goal::separation(JointId(3), Anchor::World, pair, 0.05);
+//! let clearance = Goal::separation(slider.end_effector(), Anchor::World, pair, 0.05);
 //! ```
 
 use liebe::kinematics::proximity::{Contact, DistanceQuery};

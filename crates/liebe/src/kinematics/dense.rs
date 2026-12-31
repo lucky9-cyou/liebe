@@ -43,7 +43,8 @@ pub(crate) fn determinant<S: Scalar, const K: usize>(mut a: Matrix<S, K, K>) -> 
     for j in 0..K {
         let p = (j..K).fold(j, |p, i| if a[i][j].abs() > a[p][j].abs() { i } else { p });
         if a[p][j] == S::ZERO {
-            return S::ZERO;
+            // An early zero pivot can bypass a non-finite entry in a later column.
+            return if a.max_abs().is_finite() { S::ZERO } else { S::lit(f64::NAN) };
         }
         if p != j {
             a.swap(p, j);

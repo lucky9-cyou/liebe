@@ -38,6 +38,9 @@ impl<T: Copy, const N: usize> Solutions<T, N> {
     }
 
     /// A set with one member.
+    ///
+    /// # Panics
+    /// If the capacity `N` is zero.
     #[inline(always)]
     pub const fn one(value: T, fit: Fit) -> Self {
         let mut solutions = Self::new(fit);
@@ -45,8 +48,10 @@ impl<T: Copy, const N: usize> Solutions<T, N> {
         solutions
     }
 
-    /// Appends a solution. Panics if the set is full: every solver sizes `N` by its
-    /// maximal solution count.
+    /// Appends a solution.
+    ///
+    /// # Panics
+    /// If the set already holds `N` solutions.
     #[inline(always)]
     pub const fn push(&mut self, value: T) {
         self.items[self.len] = Some(value);

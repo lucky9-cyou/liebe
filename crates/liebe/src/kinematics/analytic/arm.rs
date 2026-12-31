@@ -9,6 +9,8 @@
 //! The structure is checked once, when the solver is built from a [`Chain`]; `solve` then
 //! runs without branches on the chain and without allocation.
 
+use core::fmt;
+
 use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 
 use super::subproblem::{
@@ -19,7 +21,7 @@ use crate::kinematics::{Chain, Screw};
 
 /// Why a chain does not have the structure a closed-form solver needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Structure {
+pub enum StructureError {
     /// Joint `i` (0-based) is not revolute.
     NotRevolute(usize),
     /// Axes `i` and `j` should be parallel.
@@ -30,6 +32,19 @@ pub enum Structure {
     Parallel(usize, usize),
 }
 
+impl fmt::Display for StructureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotRevolute(i) => write!(f, "joint {i} is not revolute"),
+            Self::NotParallel(i, j) => write!(f, "axes {i} and {j} must be parallel"),
+            Self::NotIntersecting(i, j) => write!(f, "axes {i} and {j} must intersect"),
+            Self::Parallel(i, j) => write!(f, "axes {i} and {j} must not be parallel"),
+        }
+    }
+}
+
+impl core::error::Error for StructureError {}
+
 /// A revolute axis: unit direction `k` through the point `o` closest to the origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Axis<S: Scalar> {
@@ -38,14 +53,14 @@ struct Axis<S: Scalar> {
 }
 
 impl<S: Scalar> Axis<S> {
-    fn of(screw: &Screw<S>, index: usize) -> Result<Self, Structure> {
+    fn of(screw: &Screw<S>, index: usize) -> Result<Self, StructureError> {
         let omega = screw.omega();
         let n = omega.norm();
         // `ω` is unit for revolute and helical screws and exactly zero for prismatic ones, so
         // the same relative `√ε` that decides exactness elsewhere separates them; a pitch
         // below it is rounding, not a helical joint.
         if n <= tolerance::<S>() || screw.pitch().abs() > tolerance::<S>() {
-            return Err(Structure::NotRevolute(index));
+            return Err(StructureError::NotRevolute(index));
         }
         Ok(Self { k: omega * (S::ONE / n), o: omega.cross(&screw.v()) * (S::ONE / n.squared()) })
     }
@@ -93,13 +108,13 @@ impl<S: Scalar> Axis<S> {
 /// `ε/sin²θ`; at `sin θ = ε^{1/4}` that is `√ε`, the solver's exactness tolerance. Axes between
 /// `√ε` and `ε^{1/4}` apart (up to about 1° in `f32`, `1e-4` rad in `f64`) are therefore neither
 /// parallel nor reliably crossing, and the solvers reject such near-degenerate arms with a
-/// [`Structure`] error instead of returning inaccurate joint angles.
+/// [`StructureError`] error instead of returning inaccurate joint angles.
 #[inline(always)]
 fn crossing_tolerance<S: Scalar>() -> S {
     tolerance::<S>().sqrt()
 }
 
-fn axes<S: Scalar>(chain: &Chain<S, 6>) -> Result<[Axis<S>; 6], Structure> {
+fn axes<S: Scalar>(chain: &Chain<S, 6>) -> Result<[Axis<S>; 6], StructureError> {
     let s = chain.screws();
     Ok([
         Axis::of(&s[0], 0)?,
@@ -111,7 +126,7 @@ fn axes<S: Scalar>(chain: &Chain<S, 6>) -> Result<[Axis<S>; 6], Structure> {
     ])
 }
 
-const fn require(condition: bool, error: Structure) -> Result<(), Structure> {
+const fn require(condition: bool, error: StructureError) -> Result<(), StructureError> {
     if condition { Ok(()) } else { Err(error) }
 }
 
@@ -161,6 +176,7 @@ impl<S: Scalar> Branches<S> {
 /// 3. `e₂` keeps distances to its axis, so `‖e₃ c − o₂‖ = ‖e₁⁻¹ w − o₂‖` — SP3 for `q₃`,
 ///    then SP1 for `q₂`.
 /// 4. The wrist rotation `R₄R₅R₆ = (R₁R₂R₃)ᵀ R_G`: SP2 on `k₆` gives `q₄, q₅`, SP1 gives `q₆`.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SphericalWrist<S: Scalar> {
     axes: [Axis<S>; 6],
@@ -171,14 +187,17 @@ pub struct SphericalWrist<S: Scalar> {
 }
 
 impl<S: Scalar> SphericalWrist<S> {
-    /// The solver for `chain`, or why its axes do not fit the family.
-    pub fn new(chain: &Chain<S, 6>) -> Result<Self, Structure> {
+    /// The solver for `chain`.
+    ///
+    /// # Errors
+    /// [`StructureError`] if a joint is non-revolute or the axes do not fit this family.
+    pub fn new(chain: &Chain<S, 6>) -> Result<Self, StructureError> {
         let axes = axes(chain)?;
-        require(axes[1].parallel(&axes[2]), Structure::NotParallel(1, 2))?;
-        require(!axes[0].parallel(&axes[1]), Structure::Parallel(0, 1))?;
-        require(!axes[3].parallel(&axes[4]), Structure::Parallel(3, 4))?;
-        let wrist = axes[3].meet(&axes[4]).ok_or(Structure::NotIntersecting(3, 4))?;
-        require(axes[5].passes_through(wrist), Structure::NotIntersecting(4, 5))?;
+        require(axes[1].parallel(&axes[2]), StructureError::NotParallel(1, 2))?;
+        require(!axes[0].parallel(&axes[1]), StructureError::Parallel(0, 1))?;
+        require(!axes[3].parallel(&axes[4]), StructureError::Parallel(3, 4))?;
+        let wrist = axes[3].meet(&axes[4]).ok_or(StructureError::NotIntersecting(3, 4))?;
+        require(axes[5].passes_through(wrist), StructureError::NotIntersecting(4, 5))?;
         let probe = perpendicular(axes[5].k);
         Ok(Self { axes, wrist, home_inverse: chain.home().inverse(), probe })
     }
@@ -228,6 +247,7 @@ impl<S: Scalar> SphericalWrist<S> {
 /// 2. `R₂R₃R₄ = R(k, q₂+q₃+q₄)` keeps `k`, so `R₆ (R_Gᵀ R₁ k) = R₅ᵀ k` — SP2 for `q₅, q₆`.
 /// 3. The remaining `H = e₁⁻¹ G e₆⁻¹ e₅⁻¹ = e₂e₃e₄` is planar: SP1 on its rotation gives
 ///    `q₂+q₃+q₄`, and the point `o₄` on axis 4 gives `q₃` (SP3) and `q₂` (SP1).
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThreeParallel<S: Scalar> {
     axes: [Axis<S>; 6],
@@ -239,14 +259,17 @@ pub struct ThreeParallel<S: Scalar> {
 }
 
 impl<S: Scalar> ThreeParallel<S> {
-    /// The solver for `chain`, or why its axes do not fit the family.
-    pub fn new(chain: &Chain<S, 6>) -> Result<Self, Structure> {
+    /// The solver for `chain`.
+    ///
+    /// # Errors
+    /// [`StructureError`] if a joint is non-revolute or the axes do not fit this family.
+    pub fn new(chain: &Chain<S, 6>) -> Result<Self, StructureError> {
         let axes = axes(chain)?;
-        require(axes[1].parallel(&axes[2]), Structure::NotParallel(1, 2))?;
-        require(axes[1].parallel(&axes[3]), Structure::NotParallel(1, 3))?;
-        require(!axes[0].parallel(&axes[1]), Structure::Parallel(0, 1))?;
-        require(!axes[4].parallel(&axes[1]), Structure::Parallel(1, 4))?;
-        let wrist = axes[4].meet(&axes[5]).ok_or(Structure::NotIntersecting(4, 5))?;
+        require(axes[1].parallel(&axes[2]), StructureError::NotParallel(1, 2))?;
+        require(axes[1].parallel(&axes[3]), StructureError::NotParallel(1, 3))?;
+        require(!axes[0].parallel(&axes[1]), StructureError::Parallel(0, 1))?;
+        require(!axes[4].parallel(&axes[1]), StructureError::Parallel(1, 4))?;
+        let wrist = axes[4].meet(&axes[5]).ok_or(StructureError::NotIntersecting(4, 5))?;
         let probe = perpendicular(axes[1].k);
         Ok(Self {
             axes,

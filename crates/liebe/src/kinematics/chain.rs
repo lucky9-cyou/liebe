@@ -9,6 +9,16 @@ use crate::kinematics::tree::{JointId, Tree};
 /// A serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M` with space-frame screws and home pose `M`.
 ///
 /// The joint count is a const generic, so every query lives on the stack.
+///
+/// ```
+/// use liebe::{Se3, Vec3, Vector, kinematics::{Chain, Screw}};
+/// let z = Vec3::new(0.0, 0.0, 1.0);
+/// let lift = Chain::new([Screw::prismatic(z)], Se3::IDENTITY);
+/// let k = lift.kinematics(&Vector([0.25]));
+/// assert_eq!(k.pose.translation(), z * 0.25);
+/// assert_eq!(k.body_jacobian.column(0), lift.screws()[0].twist());
+/// ```
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chain<S: Scalar, const N: usize> {
     screws: [Screw<S>; N],
@@ -18,6 +28,7 @@ pub struct Chain<S: Scalar, const N: usize> {
 }
 
 /// Pose and both geometric Jacobians at one configuration, from a single forward sweep.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kinematics<S: Scalar, const N: usize> {
     /// End-effector pose `T(q)`.
@@ -69,6 +80,11 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         (self.lower, self.upper)
     }
 
+    /// The joint id at `index` in this chain and its [`Tree`], if the joint exists.
+    pub const fn joint(&self, index: usize) -> Option<JointId> {
+        if index < N { Some(JointId(index)) } else { None }
+    }
+
     /// The link of the end effector when the chain is viewed as a [`Tree`].
     pub const fn end_effector(&self) -> JointId {
         JointId(N - 1)
@@ -77,14 +93,12 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     /// The chain as a single-branch [`Tree`] with the same joint limits: link `i` sits at the
     /// prefix `exp(S₁q₁)⋯exp(Sᵢqᵢ)` and the last link at `T(q)`, so [`Chain::end_effector`]
     /// carries the home pose `M`.
-    pub fn tree(&self) -> Tree<S> {
+    pub fn to_tree(&self) -> Tree<S> {
         let mut tree = Tree::new();
         let mut parent = None;
         for (i, &screw) in self.screws.iter().enumerate() {
             let home = if i + 1 == N { self.home } else { Se3::IDENTITY };
-            let joint = tree.add(parent, screw, home);
-            tree.set_limits(joint, self.lower[i], self.upper[i]);
-            parent = Some(joint);
+            parent = Some(tree.push(parent, screw, home, self.lower[i], self.upper[i]));
         }
         tree
     }
@@ -130,7 +144,7 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         let mut space_jacobian = Matrix::zeros();
         let mut prefix = Se3::IDENTITY;
         for (i, (screw, &qi)) in self.screws.iter().zip(q.iter()).enumerate() {
-            set_column(&mut space_jacobian, i, transport(&prefix, screw.0));
+            set_column(&mut space_jacobian, i, (prefix * *screw).twist());
             prefix = prefix * screw.motion(qi);
         }
         let pose = prefix * self.home;
@@ -147,12 +161,14 @@ impl<S: Scalar, const N: usize> Kinematics<S, N> {
     /// Yoshikawa manipulability, the product of the Jacobian's singular values:
     /// `√det(JᵀJ)` for `N ≤ 6` and `√det(J Jᵀ)` otherwise, so it is meaningful for every `N`.
     ///
-    /// It mixes metres and radians; compare it only between configurations of one chain.
+    /// Compare configurations of one chain, since this mixes metres and radians.
+    /// A NaN Jacobian entry propagates to the result. Round-off can make a singular Gram determinant
+    /// slightly negative, which counts as zero.
     pub fn manipulability(&self) -> S {
         let j = &self.body_jacobian;
         let gram =
             if N <= 6 { determinant(j.transpose() * *j) } else { determinant(*j * j.transpose()) };
-        gram.max(S::ZERO).sqrt()
+        if gram < S::ZERO { S::ZERO } else { gram.sqrt() }
     }
 }
 

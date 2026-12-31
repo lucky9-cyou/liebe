@@ -16,16 +16,16 @@ use crate::kinematics::dense::Cholesky;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IkOptions<S: Scalar> {
     /// Translational damping `λ_v`, in the chain's length unit.
-    pub damping_translation: S,
+    pub translation_damping: S,
     /// Rotational damping `λ_ω`, in radians.
-    pub damping_rotation: S,
+    pub rotation_damping: S,
     /// Convergence threshold on `‖t − t*‖ / max(1, ‖t*‖)`.
-    pub tolerance_translation: S,
+    pub translation_tolerance: S,
     /// Convergence threshold on the rotation angle between `R` and `R*`.
-    pub tolerance_rotation: S,
+    pub rotation_tolerance: S,
     /// Convergence threshold on the joint step `‖Δq‖ / max(1, ‖q‖)`, which lets a secondary
     /// objective settle after the pose is reached.
-    pub tolerance_step: S,
+    pub step_tolerance: S,
     /// Largest joint step `‖Δq‖` per iteration; keeps far targets from overshooting.
     pub max_step: S,
     /// Iteration budget.
@@ -37,11 +37,11 @@ impl<S: Scalar> Default for IkOptions<S> {
         // `1e-9` for `f64`; a few ulp where the scalar cannot resolve that.
         let tolerance = S::lit(1e-9).max(S::EPSILON * S::lit(16.0));
         Self {
-            damping_translation: S::lit(1e-3),
-            damping_rotation: S::lit(1e-3),
-            tolerance_translation: tolerance,
-            tolerance_rotation: tolerance,
-            tolerance_step: tolerance,
+            translation_damping: S::lit(1e-3),
+            rotation_damping: S::lit(1e-3),
+            translation_tolerance: tolerance,
+            rotation_tolerance: tolerance,
+            step_tolerance: tolerance,
             max_step: S::HALF,
             max_iterations: 200,
         }
@@ -49,10 +49,10 @@ impl<S: Scalar> Default for IkOptions<S> {
 }
 
 /// Outcome of an IK solve.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IkReport<S: Scalar> {
-    /// The pose tolerances were met and the joint step settled.
-    pub converged: bool,
+    converged: bool,
     /// Iterations performed.
     pub iterations: usize,
     /// Final `‖t − t*‖`.
@@ -61,6 +61,13 @@ pub struct IkReport<S: Scalar> {
     pub rotation_error: S,
     /// Manipulability at the final configuration (see [`crate::kinematics::Kinematics::manipulability`]).
     pub manipulability: S,
+}
+
+impl<S: Scalar> IkReport<S> {
+    /// Whether the pose tolerances were met and the joint step settled.
+    pub const fn converged(&self) -> bool {
+        self.converged
+    }
 }
 
 impl<S: Scalar, const N: usize> Chain<S, N> {
@@ -114,7 +121,7 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
                 return current.report(false, iterations);
             }
 
-            let settled = step.norm() <= options.tolerance_step * q.norm().max(S::ONE);
+            let settled = step.norm() <= options.step_tolerance * q.norm().max(S::ONE);
             if (current.reached && settled) || iterations == options.max_iterations {
                 return current.report(current.reached && settled, iterations);
             }
@@ -153,8 +160,8 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
         let translation_error = (pose.translation() - target.translation()).norm();
         let rotation_error = (pose.rotation().inverse() * target.rotation()).angle();
         let scale = target.translation().norm().max(S::ONE);
-        let reached = translation_error <= options.tolerance_translation * scale
-            && rotation_error <= options.tolerance_rotation;
+        let reached = translation_error <= options.translation_tolerance * scale
+            && rotation_error <= options.rotation_tolerance;
         Self { kinematics, error, translation_error, rotation_error, reached }
     }
 
@@ -176,6 +183,6 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
 
 /// `Λ = diag(λ_v² I₃, λ_ω² I₃)`.
 fn unit_damping<S: Scalar>(options: &IkOptions<S>) -> Matrix<S, 6, 6> {
-    let (v, w) = (options.damping_translation.squared(), options.damping_rotation.squared());
+    let (v, w) = (options.translation_damping.squared(), options.rotation_damping.squared());
     Matrix::diagonal(&Vector([v, v, v, w, w, w]))
 }

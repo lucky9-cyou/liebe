@@ -41,8 +41,8 @@ impl<S: Scalar> Model<S> {
     /// The joint value `q_j` and slope `q'_j` at the current coordinates.
     #[inline]
     fn joint(&self, x: &Values<S>, j: JointId) -> (S, S) {
-        let phi = x[self.variables[j.0]][0];
-        let chart = self.charts[j.0];
+        let phi = x[self.variables[j.index()]][0];
+        let chart = self.charts[j.index()];
         (chart.joint(phi), chart.slope(phi))
     }
 }
@@ -71,29 +71,21 @@ impl<S: Scalar> Branch<S> {
     /// The link pose `T = exp(S₁q₁) ⋯ exp(S_k q_k) M`; the identity for the world.
     pub(crate) fn pose(&self, x: &Values<S>) -> Se3<S> {
         let Some(link) = self.link else { return Se3::IDENTITY };
-        let tree = &self.model.tree;
-        let prefix = self.path.iter().fold(Se3::IDENTITY, |prefix, &j| {
-            prefix * tree.screw(j).motion(self.model.joint(x, j).0)
-        });
-        prefix * tree.home(link)
+        self.model.tree.kinematics_with(link, |id| self.model.joint(x, id).0, |_, _| {})
     }
 
     /// Calls `f(variable, J_b,j q'_j)` for every joint on the branch.
     fn for_each_column(
         &self,
         x: &Values<S>,
-        pose: &Se3<S>,
         mut f: impl FnMut(VarId<Coordinate<S>>, Vector<S, 6>),
     ) {
-        let tree = &self.model.tree;
-        let to_body = pose.inverse();
-        let mut prefix = Se3::IDENTITY;
-        for &j in &self.path {
-            let (q, slope) = self.model.joint(x, j);
-            let screw = tree.screw(j);
-            f(self.model.variables[j.0], screw.transported(&(to_body * prefix)).0 * slope);
-            prefix = prefix * screw.motion(q);
-        }
+        let Some(link) = self.link else { return };
+        let _ = self.model.tree.kinematics_with(
+            link,
+            |id| self.model.joint(x, id).0,
+            |id, column| f(self.model.variables[id.index()], column * self.model.joint(x, id).1),
+        );
     }
 }
 
@@ -102,7 +94,7 @@ pub(crate) struct BranchKeys<'a, S: Scalar>(&'a Branch<S>);
 
 impl<S: Scalar> Keys for BranchKeys<'_, S> {
     fn for_each_key(self, mut f: impl FnMut(Key)) {
-        self.0.path.iter().for_each(|j| f(self.0.model.variables[j.0].key()));
+        self.0.path.iter().for_each(|j| f(self.0.model.variables[j.index()].key()));
     }
 }
 
@@ -131,7 +123,7 @@ impl<S: Scalar> Factor<S, 6> for PoseFactor<S> {
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
         let pose = self.branch.pose(x);
         let dlog = Se3::right_jacobian_inv(self.error(&pose));
-        self.branch.for_each_column(x, &pose, |variable, column| {
+        self.branch.for_each_column(x, |variable, column| {
             j.set(variable, column_matrix(weighted(&self.weight, dlog * column)));
         });
     }
@@ -156,7 +148,7 @@ impl<S: Scalar> Factor<S, 3> for PositionFactor<S> {
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 3>) {
         let pose = self.branch.pose(x);
         let rotation = pose.rotation();
-        self.branch.for_each_column(x, &pose, |variable, column| {
+        self.branch.for_each_column(x, |variable, column| {
             j.set(variable, column_matrix(rotation * column.segment::<3>(0) * self.weight));
         });
     }
@@ -187,7 +179,7 @@ impl<S: Scalar> Factor<S, 3> for OrientationFactor<S> {
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 3>) {
         let pose = self.branch.pose(x);
         let dlog = So3::right_jacobian_inv(self.error(&pose));
-        self.branch.for_each_column(x, &pose, |variable, column| {
+        self.branch.for_each_column(x, |variable, column| {
             j.set(variable, column_matrix(dlog * column.segment::<3>(3) * self.weight));
         });
     }
@@ -219,7 +211,7 @@ impl<S: Scalar> Keys for PairKeys<'_, S> {
     fn for_each_key(self, mut f: impl FnMut(Key)) {
         let (a, b) = (self.0, self.1);
         let shared = a.path.iter().zip(&b.path).take_while(|(i, j)| i == j).count();
-        a.path.iter().chain(&b.path[shared..]).for_each(|j| f(a.model.variables[j.0].key()));
+        a.path.iter().chain(&b.path[shared..]).for_each(|j| f(a.model.variables[j.index()].key()));
     }
 }
 
@@ -239,8 +231,8 @@ impl<S: Scalar> Factor<S, 1> for SeparationFactor<S> {
             return;
         }
         let [ga, gb] = contact.gradient(&pa, &pb);
-        for (branch, pose, g) in [(&self.a, &pa, ga), (&self.b, &pb, gb)] {
-            branch.for_each_column(x, pose, |variable, column| {
+        for (branch, g) in [(&self.a, ga), (&self.b, gb)] {
+            branch.for_each_column(x, |variable, column| {
                 j.add(variable, Matrix([[-self.weight * g.dot(&column)]]));
             });
         }
@@ -263,7 +255,7 @@ pub(crate) struct PriorFactor<S: Scalar> {
 
 impl<S: Scalar> Factor<S, 1> for PriorFactor<S> {
     fn keys(&self) -> impl Keys {
-        self.model.variables[self.joint.0]
+        self.model.variables[self.joint.index()]
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 1> {
@@ -272,7 +264,7 @@ impl<S: Scalar> Factor<S, 1> for PriorFactor<S> {
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 1>) {
         let slope = self.model.joint(x, self.joint).1;
-        j.set(self.model.variables[self.joint.0], Matrix([[slope * self.weight]]));
+        j.set(self.model.variables[self.joint.index()], Matrix([[slope * self.weight]]));
     }
 }
 

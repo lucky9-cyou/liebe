@@ -37,6 +37,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Chain::tree` → `to_tree`, `Tree::add` → `Result<JointId, TreeError>`, `JointId.0` → `index()`, `Screw.0` → `twist()`, `screw.transported(&g)` → `g * screw`. `Structure` → `StructureError`, `IkReport.converged` → `converged()`. `IkOptions` uses `translation_damping`, `rotation_damping`, `translation_tolerance`, `rotation_tolerance` and `step_tolerance`. `Tree::kinematics` shares body Jacobians with IK. `FramedChain` checks tip and base frames. In dynamics `Wrench` → `ExternalLoad`, `Spatial` → `Twist` or `Wrench`, `SpatialInertia::matrix` → `to_matrix`, `inertia.transported(&g)` → `g * inertia`.
+
 - `Transform<Src, Dst, G>` → `Transform<Dst, Src, G>` and `FrameTree::transform(src, dst)` → `transform(dst, src)`. `FrameId.0` → `index()`. Use `In<F, X>` for frame-tagged values. `Transform::ad` → `transport`. Separate `Twist` and `Wrench` with `power` and Jacobian transpose actions. A typed transform is now a `Manifold` with a source-frame tangent.
 
 - `DynTransform::try_then` → `next.try_mul(previous)`. Removed `Scalar::{tan, sinh, cosh}` and `Matrix::trace`.

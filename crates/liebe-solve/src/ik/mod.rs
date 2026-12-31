@@ -22,6 +22,7 @@
 
 mod chart;
 mod factors;
+mod framed;
 mod general;
 mod general_start;
 mod goal;

@@ -2,7 +2,7 @@
 //! of an obstacle placed exactly where the unconstrained solution puts it.
 
 use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair};
-use liebe::kinematics::{Chain, JointId, Screw};
+use liebe::kinematics::{Chain, Screw};
 use liebe_core::{Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{Anchor, IkProblem, IkSolution, Options};
 
@@ -32,7 +32,7 @@ fn arm7() -> Chain<f64, 7> {
 
 /// The link the elbow joint moves. The chain's intermediate links sit at the identity at
 /// `q = 0`, so the forearm capsule is the elbow-to-wrist segment in space coordinates.
-const FOREARM: JointId = JointId(3);
+const FOREARM: usize = 3;
 
 fn forearm() -> Capsule<f64> {
     Capsule::new(v3(0.0, 0.0, 0.7), v3(0.0, 0.0, 1.1), 0.04)
@@ -49,7 +49,7 @@ fn starts() -> Vec<[f64; 7]> {
 }
 
 fn forearm_pose(arm: &Chain<f64, 7>, solution: &IkSolution<f64>) -> Se3<f64> {
-    arm.tree().forward(&solution.q)[FOREARM.0]
+    arm.to_tree().forward(&solution.q)[FOREARM]
 }
 
 /// Solves without the obstacle, builds it around the free solution's forearm midpoint
@@ -72,7 +72,7 @@ fn avoid<Q: DistanceQuery<f64> + 'static>(obstacle: impl Fn(Vec3<f64>) -> Q) {
     assert!(distance(&free) < 0.0, "the obstacle must sit on the free solution's forearm");
 
     let constrained = reach
-        .separation(FOREARM, Anchor::World, obstacle(midpoint), MARGIN)
+        .separation(arm.joint(FOREARM).unwrap(), Anchor::World, obstacle(midpoint), MARGIN)
         .solve_multistart(starts(), &options);
     let (translation, rotation) = constrained.worst_error();
     assert!(translation < 1e-6 && rotation < 1e-6, "{constrained:?}");

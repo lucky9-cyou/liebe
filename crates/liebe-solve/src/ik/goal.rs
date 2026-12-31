@@ -158,7 +158,7 @@ impl<S: Scalar> Target<S> {
         let rotation = |pose: &Se3<S>, r: &So3<S>| Some((r.inverse() * pose.rotation()).angle());
         match self {
             Self::Pose(link, t) => {
-                let pose = &poses[link.0];
+                let pose = &poses[link.index()];
                 GoalError {
                     translation: translation(pose, &t.translation()),
                     rotation: rotation(pose, &t.rotation()),
@@ -166,15 +166,15 @@ impl<S: Scalar> Target<S> {
                 }
             }
             Self::Position(link, p) => {
-                GoalError { translation: translation(&poses[link.0], p), ..none }
+                GoalError { translation: translation(&poses[link.index()], p), ..none }
             }
             Self::Orientation(link, r) => {
-                GoalError { rotation: rotation(&poses[link.0], r), ..none }
+                GoalError { rotation: rotation(&poses[link.index()], r), ..none }
             }
             Self::Separation { a, b, query, .. } => {
                 let at = |anchor: &Anchor| match anchor {
                     Anchor::World => Se3::IDENTITY,
-                    Anchor::Link(link) => poses[link.0],
+                    Anchor::Link(link) => poses[link.index()],
                 };
                 let infinity = S::lit(f64::INFINITY);
                 let distance = query.0.query(&at(a), &at(b), infinity).map(|c| c.distance);

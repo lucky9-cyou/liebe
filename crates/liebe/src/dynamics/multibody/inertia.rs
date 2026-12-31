@@ -1,8 +1,9 @@
 //! Spatial inertia of a rigid link, in the compact ten-parameter form.
 
-use core::ops::{Add, AddAssign};
+use core::ops::{Add, AddAssign, Mul};
 
-use crate::{Mat3, Matrix, Scalar, Se3, Vec3, Vector};
+use crate::frames::{Frame, Twist, Wrench, power};
+use crate::{Mat3, Matrix, Scalar, Se3, Vec3};
 
 /// The spatial inertia `G` of a rigid body, expressed in some frame `{b}`.
 ///
@@ -36,8 +37,8 @@ impl<S: Scalar> SpatialInertia<S> {
     ///
     /// # Panics
     ///
-    /// In debug builds, if `m < 0` or `I_c` is not symmetric. Use [`try_new`](Self::try_new)
-    /// for untrusted input.
+    /// Debug builds check that `m ≥ 0` and `I_c` is symmetric. Release builds skip
+    /// these checks. Use [`try_new`](Self::try_new) for untrusted input.
     pub fn new(mass: S, center_of_mass: Vec3<S>, inertia_about_com: Mat3<S>) -> Self {
         debug_assert!(mass >= S::ZERO, "mass must be non-negative");
         debug_assert!(is_symmetric(&inertia_about_com), "rotational inertia must be symmetric");
@@ -60,6 +61,10 @@ impl<S: Scalar> SpatialInertia<S> {
     }
 
     /// A point mass `m` at `c`.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds require `m ≥ 0`. Release builds skip this check.
     pub fn point(mass: S, position: Vec3<S>) -> Self {
         Self::new(mass, position, Mat3::zeros())
     }
@@ -91,22 +96,32 @@ impl<S: Scalar> SpatialInertia<S> {
     }
 
     /// The momentum `G V = [m v + ω × h; I_o ω + h × v]` of the twist `V = [v; ω]`.
+    ///
+    /// The inertia and twist must be expressed in the same coordinates.
+    ///
+    /// ```compile_fail
+    /// use liebe::dynamics::multibody::{Link, SpatialInertia};
+    /// use liebe::frames::Wrench;
+    ///
+    /// let inertia = SpatialInertia::<f64>::ZERO;
+    /// let momentum = inertia.momentum(&Wrench::<Link>::ZERO);
+    /// ```
     #[inline]
-    pub fn momentum(&self, twist: &Vector<S, 6>) -> Vector<S, 6> {
-        let (v, omega) = split(twist);
+    pub fn momentum<F: Frame>(&self, twist: &Twist<F, S>) -> Wrench<F, S> {
+        let (v, omega) = (twist.linear(), twist.angular());
         let force = v * self.mass + omega.cross(&self.first_moment);
         let torque = self.rotational * omega + self.first_moment.cross(&v);
-        join(force, torque)
+        Wrench::from_load(force, torque)
     }
 
     /// The kinetic energy `½ Vᵀ G V` of the twist `V`.
     #[inline]
-    pub fn kinetic_energy(&self, twist: &Vector<S, 6>) -> S {
-        S::HALF * twist.dot(&self.momentum(twist))
+    pub fn kinetic_energy<F: Frame>(&self, twist: &Twist<F, S>) -> S {
+        S::HALF * power(*twist, self.momentum(twist))
     }
 
     /// The 6×6 matrix `G` acting on twists `[v; ω]`.
-    pub fn matrix(&self) -> Matrix<S, 6, 6> {
+    pub fn to_matrix(&self) -> Matrix<S, 6, 6> {
         let h = self.first_moment.skew();
         let mut g = Matrix::zeros();
         g.set_block(0, 0, &(Mat3::identity() * self.mass));
@@ -116,17 +131,9 @@ impl<S: Scalar> SpatialInertia<S> {
         g
     }
 
-    /// The same inertia expressed in `{a}`, where `pose = T_ab` places this frame `{b}`.
-    ///
-    /// Equals `Ad_{T_ba}ᵀ G Ad_{T_ba}`, so kinetic energy is unchanged:
-    /// `m' = m`, `h' = R h + m p`, `I_o' = R I_o Rᵀ − [p]×[R h]× − [R h]×[p]× − m [p]×²`.
-    pub fn transported(&self, pose: &Se3<S>) -> Self {
-        self.transported_by(&pose.rotation().to_matrix(), &pose.translation())
-    }
-
-    /// [`transported`](Self::transported) by `T_ab = (R, p)` given as a rotation matrix.
+    /// `Ad_{T_ba}ᵀ G Ad_{T_ba}` with `T_ab = (R, p)` already in matrix form.
     #[inline]
-    pub(crate) fn transported_by(&self, rotation: &Mat3<S>, translation: &Vec3<S>) -> Self {
+    pub(super) fn transported_by(&self, rotation: &Mat3<S>, translation: &Vec3<S>) -> Self {
         let rotated = *rotation * self.first_moment;
         let (p, h) = (translation.skew(), rotated.skew());
         Self {
@@ -137,6 +144,19 @@ impl<S: Scalar> SpatialInertia<S> {
                 - h * p
                 - (p * p) * self.mass,
         }
+    }
+}
+
+/// `T_ab * G_b = Ad_{T_ba}ᵀ G_b Ad_{T_ba}`, the same inertia expressed in frame `a`.
+///
+/// This preserves kinetic energy. The transformed parameters satisfy `m′ = m`,
+/// `h′ = R h + m p`, and `I_o′ = R I_o Rᵀ − [p]×[R h]× − [R h]×[p]× − m [p]×²`.
+impl<S: Scalar> Mul<SpatialInertia<S>> for Se3<S> {
+    type Output = SpatialInertia<S>;
+
+    #[inline]
+    fn mul(self, inertia: SpatialInertia<S>) -> Self::Output {
+        inertia.transported_by(&self.rotation().to_matrix(), &self.translation())
     }
 }
 
@@ -162,17 +182,4 @@ impl<S: Scalar> AddAssign for SpatialInertia<S> {
 
 fn is_symmetric<S: Scalar>(m: &Mat3<S>) -> bool {
     (*m - m.transpose()).max_abs() <= S::lit(64.0) * S::EPSILON * m.max_abs()
-}
-
-/// `[v; ω]` (or `[f; τ]`) into its linear and angular parts.
-#[inline(always)]
-pub(crate) fn split<S: Scalar>(x: &Vector<S, 6>) -> (Vec3<S>, Vec3<S>) {
-    (x.segment(0), x.segment(3))
-}
-
-/// The six-vector `[a; b]`.
-#[inline(always)]
-pub(crate) const fn join<S: Scalar>(a: Vec3<S>, b: Vec3<S>) -> Vector<S, 6> {
-    let ([a0, a1, a2], [b0, b1, b2]) = (a.0, b.0);
-    Vector([a0, a1, a2, b0, b1, b2])
 }

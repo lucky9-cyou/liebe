@@ -1,14 +1,44 @@
 //! Kinematic trees (hands, skeletons) in the space-frame product of exponentials.
 
 use alloc::vec::Vec;
+use core::fmt;
 
-use liebe_core::{Scalar, Se3};
+use liebe_core::{LieGroup, Scalar, Se3, Vector};
 
-use crate::kinematics::screw::Screw;
+use super::screw::{Screw, transport};
 
-/// Index of a joint in a [`Tree`]; also the index of the link it moves.
+/// Index of a joint in a [`Tree`] and of the link it moves.
+///
+/// Obtain an id from [`Tree::add`], [`Tree::joint`] or [`Tree::joints`].
+/// Ids are local indices. Use them with the tree that produced them.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct JointId(pub usize);
+pub struct JointId(pub(super) usize);
+
+impl JointId {
+    /// The index into the joint coordinate and link pose slices.
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// A failed change to a kinematic tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeError {
+    /// The parent index is outside this tree.
+    UnknownParent(JointId),
+}
+
+impl fmt::Display for TreeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownParent(id) => write!(f, "unknown parent joint {}", id.index()),
+        }
+    }
+}
+
+impl core::error::Error for TreeError {}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Joint<S: Scalar> {
@@ -19,13 +49,60 @@ struct Joint<S: Scalar> {
     upper: S,
 }
 
+/// Link pose and the nonzero columns of its geometric Jacobians, in root-to-link order.
+#[must_use]
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkKinematics<S: Scalar> {
+    pose: Se3<S>,
+    path: Vec<JointId>,
+    body_jacobian: Vec<Vector<S, 6>>,
+    space_jacobian: Vec<Vector<S, 6>>,
+}
+
+impl<S: Scalar> LinkKinematics<S> {
+    /// The link pose `T(q)` in the space frame.
+    pub const fn pose(&self) -> Se3<S> {
+        self.pose
+    }
+
+    /// The joint of each Jacobian column. All other joints have zero columns.
+    pub const fn path(&self) -> &[JointId] {
+        self.path.as_slice()
+    }
+
+    /// Columns of `J_b` in `T⁻¹ Ṫ = J_b q̇`, indexed by [`Self::path`].
+    pub const fn body_jacobian(&self) -> &[Vector<S, 6>] {
+        self.body_jacobian.as_slice()
+    }
+
+    /// Columns of `J_s` in `Ṫ T⁻¹ = J_s q̇`, indexed by [`Self::path`].
+    pub const fn space_jacobian(&self) -> &[Vector<S, 6>] {
+        self.space_jacobian.as_slice()
+    }
+}
+
 /// A tree of one-DoF joints. Link `i` sits at `T_i(q) = P_i(q) M_i`, where the prefix
-/// `P_i = P_parent · exp(S_i q_i)` runs over the joint's ancestors; screws and home poses
+/// `P_i = P_parent · exp(S_i q_i)` runs over the joint's ancestors. Screws and home poses
 /// are all given in the space frame at `q = 0`.
 ///
 /// Joints are stored parents-first, so one forward pass computes every link pose. Each joint
 /// carries limits `lower ≤ q ≤ upper` (unlimited unless set with [`Tree::set_limits`]), which
 /// IK built on the tree enforces.
+///
+/// ```
+/// use liebe::{Se3, Vec3, kinematics::{Screw, Tree, TreeError}};
+///
+/// let mut tree = Tree::<f64>::new();
+/// let z = Vec3::new(0.0, 0.0, 1.0);
+/// let base = tree.add(None, Screw::revolute(z, Vec3::zeros()), Se3::IDENTITY)?;
+/// let tip = tree.add(Some(base), Screw::prismatic(z), Se3::IDENTITY)?;
+/// let link = tree.kinematics(tip, &[0.0, 0.25]);
+/// assert_eq!(link.path(), &[base, tip]);
+/// assert_eq!(link.pose().translation(), z * 0.25);
+/// assert_eq!(link.body_jacobian()[1].segment::<3>(0), z);
+/// # Ok::<(), TreeError>(())
+/// ```
+#[must_use]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree<S: Scalar> {
     joints: Vec<Joint<S>>,
@@ -38,27 +115,65 @@ impl<S: Scalar> Tree<S> {
     }
 
     /// Adds an unlimited joint under `parent` (`None` for a root) moving a link whose pose at
-    /// `q = 0` is `home`. Panics if `parent` does not exist yet, which keeps joints parents-first.
-    pub fn add(&mut self, parent: Option<JointId>, screw: Screw<S>, home: Se3<S>) -> JointId {
-        assert!(parent.is_none_or(|p| p.0 < self.joints.len()), "unknown parent joint");
+    /// `q = 0` is `home`.
+    ///
+    /// # Errors
+    /// [`TreeError::UnknownParent`] if the parent index is out of bounds. The tree is unchanged.
+    pub fn add(
+        &mut self,
+        parent: Option<JointId>,
+        screw: Screw<S>,
+        home: Se3<S>,
+    ) -> Result<JointId, TreeError> {
+        if let Some(id) = parent
+            && id.index() >= self.len()
+        {
+            return Err(TreeError::UnknownParent(id));
+        }
         let infinity = S::lit(f64::INFINITY);
-        self.joints.push(Joint { parent, screw, home, lower: -infinity, upper: infinity });
-        JointId(self.joints.len() - 1)
+        Ok(self.push(parent, screw, home, -infinity, infinity))
     }
 
-    /// Limits `lower ≤ q ≤ upper` on `joint`; an infinite bound means none on that side.
+    /// The parent was checked by `add` or just inserted by `Chain::to_tree`.
+    pub(super) fn push(
+        &mut self,
+        parent: Option<JointId>,
+        screw: Screw<S>,
+        home: Se3<S>,
+        lower: S,
+        upper: S,
+    ) -> JointId {
+        let id = JointId(self.len());
+        self.joints.push(Joint { parent, screw, home, lower, upper });
+        id
+    }
+
+    /// The id of the joint at `index`, if it exists.
+    pub const fn joint(&self, index: usize) -> Option<JointId> {
+        if index < self.len() { Some(JointId(index)) } else { None }
+    }
+
+    /// Joint ids in insertion order, each parent before its children.
+    pub fn joints(&self) -> impl DoubleEndedIterator<Item = JointId> + ExactSizeIterator + use<S> {
+        (0..self.len()).map(JointId)
+    }
+
+    /// Limits `lower ≤ q ≤ upper` on `joint`. An infinite bound means none on that side.
     ///
     /// # Panics
-    /// If `lower > upper` or a bound is NaN, like [`Chain::with_limits`](crate::kinematics::Chain::with_limits).
+    /// If the index is outside this tree, `lower > upper`, or a bound is NaN.
     pub fn set_limits(&mut self, joint: JointId, lower: S, upper: S) {
         assert!(lower <= upper, "empty or NaN joint range");
-        let joint = &mut self.joints[joint.0];
+        let joint = &mut self.joints[joint.index()];
         (joint.lower, joint.upper) = (lower, upper);
     }
 
-    /// The limits `(lower, upper)` of `joint`; infinite where it is unlimited.
+    /// The limits `(lower, upper)` of `joint`, infinite where it is unlimited.
+    ///
+    /// # Panics
+    /// If the index is outside this tree.
     pub fn limits(&self, joint: JointId) -> (S, S) {
-        let joint = &self.joints[joint.0];
+        let joint = &self.joints[joint.index()];
         (joint.lower, joint.upper)
     }
 
@@ -73,36 +188,102 @@ impl<S: Scalar> Tree<S> {
     }
 
     /// The parent of `joint`.
+    ///
+    /// # Panics
+    /// If the index is outside this tree.
     pub fn parent(&self, joint: JointId) -> Option<JointId> {
-        self.joints[joint.0].parent
+        self.joints[joint.index()].parent
     }
 
     /// The space-frame screw of `joint`.
+    ///
+    /// # Panics
+    /// If the index is outside this tree.
     pub fn screw(&self, joint: JointId) -> Screw<S> {
-        self.joints[joint.0].screw
+        self.joints[joint.index()].screw
     }
 
     /// The pose `M_i = T_i(0)` of the link `joint` moves.
+    ///
+    /// # Panics
+    /// If the index is outside this tree.
     pub fn home(&self, joint: JointId) -> Se3<S> {
-        self.joints[joint.0].home
+        self.joints[joint.index()].home
     }
 
-    /// The joints from the root down to `joint`, inclusive: exactly those that move its link.
+    /// The joints from the root down to `joint`, inclusive, exactly those that move its link.
+    ///
+    /// # Panics
+    /// If the index is outside this tree.
     pub fn path(&self, joint: JointId) -> Vec<JointId> {
-        let mut path: Vec<_> = core::iter::successors(Some(joint), |&j| self.parent(j)).collect();
+        let mut path: Vec<_> = self.ancestors(joint).collect();
         path.reverse();
         path
     }
 
+    fn ancestors(&self, link: JointId) -> impl Iterator<Item = JointId> {
+        core::iter::successors(Some(link), |&id| self.parent(id))
+    }
+
+    /// Pose and geometric Jacobians of one link. Only its ancestors contribute.
+    ///
+    /// # Panics
+    /// If the link index is outside this tree or `q.len() != self.len()`.
+    pub fn kinematics(&self, link: JointId, q: &[S]) -> LinkKinematics<S> {
+        assert_eq!(q.len(), self.len(), "one joint value per joint");
+        let mut path = Vec::new();
+        let mut body_jacobian = Vec::new();
+        let pose = self.kinematics_with(
+            link,
+            |id| q[id.index()],
+            |id, column| {
+                path.push(id);
+                body_jacobian.push(column);
+            },
+        );
+        path.reverse();
+        body_jacobian.reverse();
+        let space_jacobian = body_jacobian.iter().map(|&column| transport(&pose, column)).collect();
+        LinkKinematics { pose, path, body_jacobian, space_jacobian }
+    }
+
+    /// `T(q)` and body Jacobian columns, visiting the link first and the root last.
+    ///
+    /// Reads each moving joint's coordinate with `q(id)` and calls `column(id, J_b,i)`
+    /// once, without allocating. A no-op callback computes just the pose.
+    ///
+    /// # Panics
+    /// If the link index is outside this tree.
+    #[inline]
+    pub fn kinematics_with(
+        &self,
+        link: JointId,
+        mut q: impl FnMut(JointId) -> S,
+        mut column: impl FnMut(JointId, Vector<S, 6>),
+    ) -> Se3<S> {
+        // For T = P exp(Sᵢ qᵢ) U, T⁻¹ ∂ᵢT = Ad_{U⁻¹} Sᵢ. Walking up the tree
+        // keeps just the suffix U and needs no path buffer.
+        let mut suffix = self.home(link);
+        for id in self.ancestors(link) {
+            let screw = self.screw(id);
+            column(id, (suffix.inverse() * screw).twist());
+            suffix = screw.motion(q(id)) * suffix;
+        }
+        suffix
+    }
+
     /// Writes every link pose `T_i(q)` into `poses` without allocating.
     ///
-    /// `poses` doubles as the prefix store: `P_i` is kept there until all children are
-    /// done, then the home pose is applied in a second sweep.
+    /// `poses` doubles as the prefix store. We keep `P_i` there until all children are
+    /// done, then apply the home pose in a second sweep.
+    ///
+    /// # Panics
+    /// If `q` or `poses` has a different length from the tree.
     pub fn forward_into(&self, q: &[S], poses: &mut [Se3<S>]) {
         assert_eq!(q.len(), self.len(), "one joint value per joint");
         assert_eq!(poses.len(), self.len(), "one pose per link");
         for (i, joint) in self.joints.iter().enumerate() {
-            let parent = joint.parent.map_or(Se3::IDENTITY, |p| poses[p.0]);
+            let parent = joint.parent.map_or(Se3::IDENTITY, |p| poses[p.index()]);
             poses[i] = parent * joint.screw.motion(q[i]);
         }
         for (pose, joint) in poses.iter_mut().zip(&self.joints) {
@@ -111,6 +292,9 @@ impl<S: Scalar> Tree<S> {
     }
 
     /// Every link pose `T_i(q)`.
+    ///
+    /// # Panics
+    /// If `q.len() != self.len()`.
     pub fn forward(&self, q: &[S]) -> Vec<Se3<S>> {
         let mut poses = alloc::vec![Se3::IDENTITY; self.len()];
         self.forward_into(q, &mut poses);

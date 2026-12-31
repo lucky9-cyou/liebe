@@ -1,5 +1,7 @@
 //! Joint screws `S = [v; ω]` in the core tangent order (design §6.2).
 
+use core::ops::Mul;
+
 use liebe_core::{Bivector, Line, Scalar, Se3, Vec3, Vector};
 
 /// The space-frame screw axis of a one-degree-of-freedom joint, `S = [v; ω]`.
@@ -8,9 +10,10 @@ use liebe_core::{Bivector, Line, Scalar, Se3, Vec3, Vector};
 /// - revolute: `‖ω‖ = 1`, `v = q₀ × ω` for a point `q₀` on the axis (the radians are `q`);
 /// - prismatic: `ω = 0`, `‖v‖ = 1` (the length is `q`);
 /// - helical: as revolute plus `h ω`, advancing `h` per radian along the axis.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
-pub struct Screw<S: Scalar>(pub Vector<S, 6>);
+pub struct Screw<S: Scalar>(Vector<S, 6>);
 
 impl<S: Scalar> Screw<S> {
     /// A revolute joint turning about `axis` (any nonzero length) through `point`.
@@ -39,6 +42,12 @@ impl<S: Scalar> Screw<S> {
         s.set_segment(0, &v);
         s.set_segment(3, &omega);
         Self(s)
+    }
+
+    /// The joint twist `S = [v; ω]` in the space frame.
+    #[inline(always)]
+    pub const fn twist(&self) -> Vector<S, 6> {
+        self.0
     }
 
     /// The linear part `v`.
@@ -82,11 +91,15 @@ impl<S: Scalar> Screw<S> {
     pub fn motion(&self, q: S) -> Se3<S> {
         liebe_core::LieGroup::exp(self.0 * q)
     }
+}
 
-    /// This screw expressed after the motion `g`: `Ad_g S`, computed as the sandwich `M B M̃`.
+/// Re-expresses the joint screw by `Ad_g S`, the PGA sandwich `M B M̃`.
+impl<S: Scalar> Mul<Screw<S>> for Se3<S> {
+    type Output = Screw<S>;
+
     #[inline(always)]
-    pub fn transported(&self, g: &Se3<S>) -> Self {
-        Self(transport(g, self.0))
+    fn mul(self, screw: Screw<S>) -> Screw<S> {
+        Screw(transport(&self, screw.twist()))
     }
 }
 

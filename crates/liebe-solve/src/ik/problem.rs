@@ -63,19 +63,19 @@ pub struct IkSolution<S: Scalar> {
 impl<S: Scalar> IkProblem<S> {
     /// A problem on `tree` with the tree's joint limits and no goals or prior.
     pub fn new(tree: &Tree<S>) -> Self {
-        let (lower, upper) = (0..tree.len()).map(|j| tree.limits(JointId(j))).unzip();
+        let (lower, upper) = tree.joints().map(|j| tree.limits(j)).unzip();
         Self { tree: tree.clone(), lower, upper, goals: Vec::new(), prior: None }
     }
 
     /// Limits `lower ≤ q ≤ upper` on one joint; an infinite bound means none.
     ///
     /// # Panics
-    /// If `lower > upper` or a bound is NaN, like [`Chain::with_limits`].
+    /// If the index is outside this tree, `lower > upper`, or a bound is NaN.
     #[must_use]
     pub fn limit(mut self, joint: JointId, lower: S, upper: S) -> Self {
         assert!(lower <= upper, "empty or NaN joint range");
-        self.lower[joint.0] = lower;
-        self.upper[joint.0] = upper;
+        self.lower[joint.index()] = lower;
+        self.upper[joint.index()] = upper;
         self
     }
 
@@ -85,7 +85,7 @@ impl<S: Scalar> IkProblem<S> {
     /// If the goal names a link the tree does not have.
     #[must_use]
     pub fn goal(mut self, goal: Goal<S>) -> Self {
-        assert!(goal.target.links().all(|link| link.0 < self.tree.len()), "unknown link");
+        assert!(goal.target.links().all(|link| link.index() < self.tree.len()), "unknown link");
         self.goals.push(goal);
         self
     }
@@ -162,7 +162,7 @@ impl<S: Scalar> IkProblem<S> {
             .collect();
         let mut moved = std::vec![self.prior.is_some(); self.tree.len()];
         for link in self.goals.iter().flat_map(|g| g.target.links()) {
-            self.tree.path(link).into_iter().for_each(|j| moved[j.0] = true);
+            self.tree.path(link).into_iter().for_each(|j| moved[j.index()] = true);
         }
         for ((variable, chart), moved) in variables.iter().zip(&charts).zip(&moved) {
             if !moved || chart.is_fixed() {
@@ -179,8 +179,7 @@ impl<S: Scalar> IkProblem<S> {
             add_goal(&mut problem, &model, goal);
         }
         if let Some((rest, weight)) = &self.prior {
-            for (j, &rest) in rest.iter().enumerate() {
-                let joint = JointId(j);
+            for (joint, &rest) in self.tree.joints().zip(rest) {
                 let prior = PriorFactor { model: model.clone(), joint, rest, weight: *weight };
                 problem.add_factor(prior);
             }
@@ -259,7 +258,7 @@ impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
     /// The chain as a single-branch tree with its joint limits; goals for the end effector
     /// use [`Chain::end_effector`].
     fn from(chain: &Chain<S, N>) -> Self {
-        Self::new(&chain.tree())
+        Self::new(&chain.to_tree())
     }
 }
 

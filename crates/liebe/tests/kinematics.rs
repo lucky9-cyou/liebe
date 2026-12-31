@@ -2,7 +2,7 @@
 
 use core::f64::consts::FRAC_PI_2;
 
-use liebe::kinematics::{Chain, IkOptions, JointId, Kinematics, Screw, Tree};
+use liebe::kinematics::{Chain, IkOptions, Kinematics, Screw, Tree, TreeError};
 use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
@@ -87,7 +87,7 @@ proptest! {
             .screws()
             .iter()
             .zip(q.iter())
-            .fold(Matrix::identity(), |m, (s, &qi)| m * Se3::exp(s.0 * qi).to_matrix());
+            .fold(Matrix::identity(), |m, (s, &qi)| m * Se3::exp(s.twist() * qi).to_matrix());
         let expected = product * chain.home().to_matrix();
         prop_assert!(max_abs(chain.forward(&q).to_matrix() - expected) < 1e-13);
     }
@@ -111,7 +111,7 @@ proptest! {
     fn screw_transport_is_the_adjoint(q in joints::<6>(3.0), k in 0usize..6) {
         let g = ur5().forward(&q);
         let s = ur5().screws()[k];
-        prop_assert!((s.transported(&g).0 - g.adjoint() * s.0).norm() < 1e-13);
+        prop_assert!(((g * s).twist() - g.adjoint() * s.twist()).norm() < 1e-13);
     }
 
     #[test]
@@ -122,7 +122,7 @@ proptest! {
         let mut guess = q + noise;
         prop_assume!(chain.kinematics(&q).manipulability() > 1e-3);
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
-        prop_assert!(report.converged, "{report:?}");
+        prop_assert!(report.converged(), "{report:?}");
         prop_assert!(report.iterations < 50);
     }
 
@@ -133,7 +133,7 @@ proptest! {
         let mut guess = q + noise;
         prop_assume!(chain.kinematics(&q).manipulability() > 1e-3);
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
-        prop_assert!(report.converged, "{report:?}");
+        prop_assert!(report.converged(), "{report:?}");
     }
 
     #[test]
@@ -142,7 +142,7 @@ proptest! {
         let chain = ur5().with_limits(-limit, limit);
         let target = chain.forward(&q);
         let mut guess = q + noise;
-        chain.solve_ik(&target, &mut guess, &IkOptions::default());
+        let _ = chain.solve_ik(&target, &mut guess, &IkOptions::default());
         prop_assert!(guess.iter().all(|x| x.abs() <= 1.2));
     }
 
@@ -152,15 +152,15 @@ proptest! {
         let chain = arm7();
         let s = chain.screws();
         let mut tree = Tree::new();
-        let palm = tree.add(None, s[0], translation(0.0, 0.0, 0.3));
+        let palm = tree.add(None, s[0], translation(0.0, 0.0, 0.3)).unwrap();
         let mut tip = palm;
         for (i, &screw) in s[1..4].iter().enumerate() {
             let home = if i == 2 { chain.home() } else { translation(0.0, 0.0, 0.5) };
-            tip = tree.add(Some(tip), screw, home);
+            tip = tree.add(Some(tip), screw, home).unwrap();
         }
         let mut other = palm;
         for &screw in &s[4..7] {
-            other = tree.add(Some(other), screw, chain.home());
+            other = tree.add(Some(other), screw, chain.home()).unwrap();
         }
 
         let qt = [q[0], q[1], q[2], q[3], q[4], q[5], q[6]];
@@ -168,9 +168,9 @@ proptest! {
         let first = Chain::new([s[0], s[1], s[2], s[3]], chain.home());
         let second = Chain::new([s[0], s[4], s[5], s[6]], chain.home());
         let close = |a: Se3<f64>, b: Se3<f64>| max_abs(a.to_matrix() - b.to_matrix()) < 1e-13;
-        prop_assert!(close(poses[tip.0], first.forward(&Vector([q[0], q[1], q[2], q[3]]))));
-        prop_assert!(close(poses[other.0], second.forward(&Vector([q[0], q[4], q[5], q[6]]))));
-        prop_assert_eq!(tree.parent(tip), Some(JointId(2)));
+        prop_assert!(close(poses[tip.index()], first.forward(&Vector([q[0], q[1], q[2], q[3]]))));
+        prop_assert!(close(poses[other.index()], second.forward(&Vector([q[0], q[4], q[5], q[6]]))));
+        prop_assert_eq!(tree.parent(tip), tree.joint(2));
     }
 }
 
@@ -260,7 +260,7 @@ fn ik_does_not_wander_from_a_poorly_conditioned_start() {
     let target = chain.forward(&q_target);
     let mut q = q_target + Vector([0.345_548_819, 0.245_141_079, 0.0, 0.0, 0.0, 0.0]);
     let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
-    assert!(report.converged && report.iterations < 15, "{report:?}");
+    assert!(report.converged() && report.iterations < 15, "{report:?}");
     assert!((q - q_target).norm() < 1e-6, "converged to another branch: {q:?}");
 }
 
@@ -296,7 +296,7 @@ fn f32_ik_converges_with_default_options() {
             let target = arm.forward(&goal);
             let mut q = goal + Vector([0.1, -0.1]);
             let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
-            assert!(report.converged && report.iterations < 20, "{goal:?}: {report:?}");
+            assert!(report.converged() && report.iterations < 20, "{goal:?}: {report:?}");
         }
     }
 }
@@ -309,12 +309,12 @@ fn ik_tolerance_scales_with_the_target() {
     let target = arm.forward(&Vector([0.3, 0.9]));
     let mut q = Vector([0.2, 1.0]);
     let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
-    assert!(report.converged, "{report:?}");
+    assert!(report.converged(), "{report:?}");
 
     let arm = planar_two_link(1000.0f64);
     let target = arm.forward(&Vector([0.3, 0.9]));
     let mut q = Vector([0.2, 1.0]);
-    assert!(arm.solve_ik(&target, &mut q, &IkOptions::default()).converged);
+    assert!(arm.solve_ik(&target, &mut q, &IkOptions::default()).converged());
 }
 
 /// A NaN step used to pass `(max_step / ‖Δq‖).min(1)` as a full step, and `Chain::clamp`
@@ -329,7 +329,7 @@ fn ik_stops_on_a_non_finite_step() {
     let mut q = Vector([0.2, 0.8]);
     let report =
         arm.solve_ik_with(&target, &mut q, &IkOptions::default(), |_| Vector([f64::NAN, 0.0]));
-    assert!(!report.converged && report.iterations == 0, "{report:?}");
+    assert!(!report.converged() && report.iterations == 0, "{report:?}");
     assert_eq!(q, Vector([0.2, 0.8]), "q must be left untouched");
 }
 
@@ -353,7 +353,7 @@ fn ur5_ik_converges_from_far_starts_in_most_cases() {
         let mut guess = q + noise;
         tried += 1;
         converged += usize::from(
-            chain.solve_ik(&chain.forward(&q), &mut guess, &IkOptions::default()).converged,
+            chain.solve_ik(&chain.forward(&q), &mut guess, &IkOptions::default()).converged(),
         );
     }
     assert!(converged * 100 >= tried * 95, "{converged}/{tried} converged");
@@ -396,21 +396,21 @@ fn nan_max(m: f64, x: f64) -> f64 {
     if x.is_nan() || x > m { x } else { m }
 }
 
-/// `Chain::tree` used to build an unlimited tree, silently dropping the chain's joint limits.
+/// `Chain::to_tree` used to build an unlimited tree, silently dropping the chain's joint limits.
 #[test]
 fn chain_tree_keeps_the_joint_limits() {
     let lower = Vector([-1.0, -2.0, -0.5, -3.0, -1.5, -0.25]);
     let upper = Vector([1.0, 0.5, 2.0, 3.0, 1.5, 0.25]);
-    let tree = ur5().with_limits(lower, upper).tree();
-    for j in 0..6 {
-        assert_eq!(tree.limits(JointId(j)), (lower[j], upper[j]));
+    let tree = ur5().with_limits(lower, upper).to_tree();
+    for j in tree.joints() {
+        assert_eq!(tree.limits(j), (lower[j.index()], upper[j.index()]));
     }
 }
 
 #[test]
 fn tree_joints_start_unlimited() {
     let mut tree = Tree::<f64>::new();
-    let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY);
+    let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY).unwrap();
     assert_eq!(tree.limits(joint), (f64::NEG_INFINITY, f64::INFINITY));
 }
 
@@ -418,6 +418,86 @@ fn tree_joints_start_unlimited() {
 #[should_panic(expected = "empty or NaN joint range")]
 fn tree_rejects_an_empty_joint_range() {
     let mut tree = Tree::<f64>::new();
-    let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY);
+    let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY).unwrap();
     tree.set_limits(joint, 1.0, -1.0);
+}
+
+#[test]
+fn unknown_parent_preserves_tree_and_its_next_index() {
+    let mut tree = Tree::new();
+    let slider = Screw::prismatic(v3(0.0, 0.0, 1.0));
+    let parent = mixed().end_effector();
+    assert_eq!(
+        tree.add(Some(parent), slider, Se3::IDENTITY),
+        Err(TreeError::UnknownParent(parent))
+    );
+    assert!(tree.is_empty());
+    let root = tree.add(None, slider, Se3::IDENTITY).unwrap();
+    assert_eq!(root.index(), 0);
+    assert_eq!(tree.joint(0), Some(root));
+    assert_eq!(tree.joint(1), None);
+    assert_eq!(mixed().joint(4), None);
+}
+
+proptest! {
+    #[test]
+    fn branch_columns_match_the_serial_jacobians(q in joints::<4>(2.0)) {
+        let chain = mixed();
+        let mut tree = Tree::new();
+        let mut parent = None;
+        for (i, &screw) in chain.screws().iter().enumerate() {
+            let next = tree.add(parent, screw, chain.home()).unwrap();
+            // Interleave unrelated siblings. Their NaN coordinates must never be read.
+            let _ = tree.add(parent, screw, Se3::IDENTITY).unwrap();
+            prop_assert_eq!(next.index(), 2 * i);
+            parent = Some(next);
+        }
+
+        let tip = parent.unwrap();
+        let angles = q.iter().flat_map(|&x| [x, f64::NAN]).collect::<Vec<_>>();
+        let branch = tree.kinematics(tip, &angles);
+        let reference = chain.kinematics(&q);
+        prop_assert_eq!(branch.path(), tree.path(tip));
+        prop_assert_eq!(branch.path().len(), 4);
+        // Reverse and forward products incur different rounding in the adjoints.
+        prop_assert!(max_abs(branch.pose().to_matrix() - reference.pose.to_matrix()) < 1e-13);
+        for i in 0..4 {
+            prop_assert!((branch.body_jacobian()[i] - reference.body_jacobian.column(i)).norm() < 1e-13);
+            prop_assert!((branch.space_jacobian()[i] - reference.space_jacobian.column(i)).norm() < 1e-13);
+        }
+    }
+}
+
+#[test]
+fn non_finite_manipulability_is_not_a_singularity() {
+    let mut k = mixed().kinematics(&Vector::zeros());
+    k.body_jacobian[0][0] = f64::NAN;
+    assert!(k.manipulability().is_nan());
+}
+
+#[test]
+fn a_zero_pivot_cannot_hide_a_non_finite_joint() {
+    let mut k = mixed().kinematics(&Vector::zeros());
+    k.body_jacobian = Matrix::zeros();
+    k.body_jacobian[0][1] = f64::NAN;
+    assert!(k.manipulability().is_nan());
+}
+
+#[test]
+fn base_and_tip_jacobians_pair_with_wrenches_in_their_own_frames() {
+    use liebe::frames::{Wrench, frames, power};
+    frames!(Base, Tip);
+
+    let chain = mixed().in_frames::<Base, Tip>();
+    let q = Vector([0.5, 0.3, -0.4, 0.7]);
+    let rates = Vector([-0.1, 0.3, 0.2, -0.5]);
+    let tip_load = Wrench::<Tip>::new(Vector([0.8, -0.2, 1.0, -0.6, 0.1, 0.7]));
+    let motion = chain.kinematics(&q);
+    let space_load = motion.pose() * tip_load;
+    let tip_power = power(motion.body_jacobian() * rates, tip_load);
+    let space_power = power(motion.space_jacobian() * rates, space_load);
+    let joint_torque = chain.space_jacobian(&q).transpose() * space_load;
+    // Both transports involve several cross products and a quaternion product.
+    assert!((tip_power - space_power).abs() < 64.0 * f64::EPSILON);
+    assert!((tip_power - rates.dot(&joint_torque)).abs() < 64.0 * f64::EPSILON);
 }

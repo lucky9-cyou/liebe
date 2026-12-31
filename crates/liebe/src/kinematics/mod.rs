@@ -4,6 +4,7 @@
 //!   with its PGA axis line.
 //! - [`Chain`]: a serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M`, sized at compile time;
 //!   pose, space and body Jacobians in one sweep, and damped least-squares IK.
+//! - [`FramedChain`]: the same operations checked against base and tool frame tags.
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
 //! - [`proximity`]: signed distances between posed shapes, with gradients, through the
 //!   [`DistanceQuery`](proximity::DistanceQuery) hook that external collision libraries
@@ -33,18 +34,20 @@
 //!
 //! let mut q = Vector([0.1, 0.5]);
 //! let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
-//! assert!(report.converged);
+//! assert!(report.converged());
 //! assert!((arm.forward(&q).translation() - target.translation()).norm() < 1e-9);
 //! ```
 pub mod analytic;
 mod chain;
 mod dense;
+mod framed;
 mod ik;
 pub mod proximity;
 mod screw;
 mod tree;
 
 pub use chain::{Chain, Kinematics};
+pub use framed::{FramedChain, FramedKinematics};
 pub use ik::{IkOptions, IkReport};
 pub use screw::Screw;
-pub use tree::{JointId, Tree};
+pub use tree::{JointId, LinkKinematics, Tree, TreeError};

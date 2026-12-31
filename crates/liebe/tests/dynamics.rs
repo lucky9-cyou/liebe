@@ -1,7 +1,7 @@
 //! Rigid-body integrators: structure preservation and convergence order.
 
 use liebe::dynamics::{
-    CrouchGrossman3, Free, Integrator, Lgvi, Loads, RigidBody, RkMk4, State, Wrench,
+    CrouchGrossman3, ExternalLoad, Free, Integrator, Lgvi, Loads, RigidBody, RkMk4, State,
 };
 use liebe::{LieGroup, Mat3, So3, Vec3};
 
@@ -43,9 +43,9 @@ impl HeavyTop {
 
 impl Loads<f64> for HeavyTop {
     /// `τ = m g (Rᵀ e₃) × ρ`: gravity acting at the centre of mass, in the body frame.
-    fn wrench(&self, attitude: &So3<f64>, _: &Vec3<f64>) -> Wrench<f64> {
+    fn wrench(&self, attitude: &So3<f64>, _: &Vec3<f64>) -> ExternalLoad<f64> {
         let up = attitude.inverse() * Vec3::new(0.0, 0.0, 1.0);
-        Wrench::torque(up.cross(&self.lever) * self.weight)
+        ExternalLoad::torque(up.cross(&self.lever) * self.weight)
     }
 }
 
@@ -193,7 +193,8 @@ fn integrators_converge_at_their_nominal_order() {
 #[test]
 fn lgvi_follows_a_ballistic_parabola_exactly() {
     let (body, gravity) = (RigidBody::principal(Vec3::new(1.0, 2.0, 3.0), 2.0), 9.81);
-    let loads = |_: &So3<f64>, _: &Vec3<f64>| Wrench::force(Vec3::new(0.0, 0.0, -2.0 * gravity));
+    let loads =
+        |_: &So3<f64>, _: &Vec3<f64>| ExternalLoad::force(Vec3::new(0.0, 0.0, -2.0 * gravity));
     let state = State {
         linear_momentum: Vec3::new(2.0, 0.0, 10.0),
         ..State::spinning(So3::IDENTITY, Vec3::new(0.0, 0.3, 0.0))

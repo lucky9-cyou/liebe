@@ -52,7 +52,7 @@ impl<S: Scalar> RigidBody<S> {
     ///
     /// # Panics
     ///
-    /// In debug builds, if `J` is not symmetric or `m ≤ 0`.
+    /// Debug builds check symmetry and require `m > 0`. Release builds skip these checks.
     pub fn new(inertia: Mat3<S>, mass: S) -> Self {
         debug_assert!(
             (inertia - inertia.transpose()).max_abs()
@@ -63,6 +63,10 @@ impl<S: Scalar> RigidBody<S> {
     }
 
     /// A body with principal moments `J = diag(j)` and mass `m`.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds check symmetry and require `m > 0`. Release builds skip these checks.
     pub fn principal(moments: Vec3<S>, mass: S) -> Self {
         Self::new(Mat3::diagonal(&moments), mass)
     }
@@ -125,16 +129,18 @@ impl<S: Scalar> State<S> {
 
 /// A torque `τ` in the body frame and a force `f` in the world frame, both through the
 /// centre of mass.
+///
+/// To express both components in a single link frame, use [`Wrench`](crate::frames::Wrench).
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wrench<S: Scalar> {
+pub struct ExternalLoad<S: Scalar> {
     /// Torque about the centre of mass, body frame.
     pub torque: Vec3<S>,
     /// Force at the centre of mass, world frame.
     pub force: Vec3<S>,
 }
 
-impl<S: Scalar> Wrench<S> {
+impl<S: Scalar> ExternalLoad<S> {
     /// No torque and no force.
     pub const ZERO: Self = Self { torque: Vec3::zeros(), force: Vec3::zeros() };
 
@@ -151,16 +157,16 @@ impl<S: Scalar> Wrench<S> {
 
 /// Configuration-dependent loads, for example gravity or a potential field.
 ///
-/// Implemented for closures `Fn(&So3<S>, &Vec3<S>) -> Wrench<S>` taking the attitude and the
+/// Implemented for closures `Fn(&So3<S>, &Vec3<S>) -> ExternalLoad<S>` taking the attitude and the
 /// position.
 pub trait Loads<S: Scalar> {
-    /// The wrench acting on the body in configuration `(R, x)`.
-    fn wrench(&self, attitude: &So3<S>, position: &Vec3<S>) -> Wrench<S>;
+    /// Body torque and world force acting at configuration `(R, x)`.
+    fn wrench(&self, attitude: &So3<S>, position: &Vec3<S>) -> ExternalLoad<S>;
 }
 
-impl<S: Scalar, F: Fn(&So3<S>, &Vec3<S>) -> Wrench<S>> Loads<S> for F {
+impl<S: Scalar, F: Fn(&So3<S>, &Vec3<S>) -> ExternalLoad<S>> Loads<S> for F {
     #[inline]
-    fn wrench(&self, attitude: &So3<S>, position: &Vec3<S>) -> Wrench<S> {
+    fn wrench(&self, attitude: &So3<S>, position: &Vec3<S>) -> ExternalLoad<S> {
         self(attitude, position)
     }
 }
@@ -171,8 +177,8 @@ pub struct Free;
 
 impl<S: Scalar> Loads<S> for Free {
     #[inline]
-    fn wrench(&self, _: &So3<S>, _: &Vec3<S>) -> Wrench<S> {
-        Wrench::ZERO
+    fn wrench(&self, _: &So3<S>, _: &Vec3<S>) -> ExternalLoad<S> {
+        ExternalLoad::ZERO
     }
 }
 

@@ -4,8 +4,9 @@
 use core::f64::consts::PI;
 
 use liebe::kinematics::analytic::{
-    Fit, SphericalWrist, Structure, ThreeParallel, real_roots, rotate_both_onto, rotate_into_plane,
-    rotate_onto, rotate_pairs_into_planes, rotate_three_onto, rotate_to_distance,
+    Fit, SphericalWrist, StructureError, ThreeParallel, real_roots, rotate_both_onto,
+    rotate_into_plane, rotate_onto, rotate_pairs_into_planes, rotate_three_onto,
+    rotate_to_distance,
 };
 use liebe::kinematics::{Chain, IkOptions, Screw};
 use liebe_core::{Matrix, Se3, So3, Vec3, Vector};
@@ -227,7 +228,7 @@ proptest! {
         let target = chain.forward(&q);
         let mut guess = q + Vector(noise);
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
-        prop_assume!(report.converged);
+        prop_assume!(report.converged());
         let solutions = ThreeParallel::new(&chain).unwrap().solve(&target);
         prop_assert!(solutions.iter().any(|s| same_joints(&s, &guess, 1e-6)));
     }
@@ -259,19 +260,18 @@ fn unreachable_targets_get_the_closest_configurations() {
 
 #[test]
 fn solvers_check_the_axis_structure() {
-    assert_eq!(SphericalWrist::new(&ur5()).unwrap_err(), Structure::NotIntersecting(4, 5));
-    assert_eq!(ThreeParallel::new(&industrial()).unwrap_err(), Structure::NotParallel(1, 3));
+    assert_eq!(SphericalWrist::new(&ur5()).unwrap_err(), StructureError::NotIntersecting(4, 5));
+    assert_eq!(ThreeParallel::new(&industrial()).unwrap_err(), StructureError::NotParallel(1, 3));
     let mut screws = *ur5().screws();
     screws[2] = Screw::prismatic(v3(1.0, 0.0, 0.0));
     let slider = Chain::new(screws, ur5().home());
-    assert_eq!(ThreeParallel::new(&slider).unwrap_err(), Structure::NotRevolute(2));
+    assert_eq!(ThreeParallel::new(&slider).unwrap_err(), StructureError::NotRevolute(2));
 }
 
 #[test]
 fn f32_solutions_reproduce_the_pose() {
     let cast = |s: &Screw<f64>| {
-        let v = s.0;
-        Screw(Vector::from_fn(|i| v[i] as f32))
+        Screw::from_parts(Vector(s.v().0.map(|x| x as f32)), Vector(s.omega().0.map(|x| x as f32)))
     };
     let chain = ur5();
     let home = chain.home().to_matrix();
@@ -313,7 +313,7 @@ fn analytic_ik_report() {
         for (pose, q) in poses.iter().zip(&configurations) {
             let mut guess = *q + Vector([0.2; 6]);
             let options = IkOptions::default();
-            converged += usize::from(chain.solve_ik(pose, &mut guess, &options).converged);
+            converged += usize::from(chain.solve_ik(pose, &mut guess, &options).converged());
         }
         let dls = start.elapsed() / poses.len() as u32;
         println!(

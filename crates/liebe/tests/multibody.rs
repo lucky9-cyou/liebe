@@ -1,9 +1,14 @@
 //! Articulated-body dynamics against independent references: textbook closed forms,
 //! a Lagrangian built from finite-difference Jacobians, and conservation laws.
 
-use liebe::dynamics::multibody::{Multibody, Spatial, SpatialInertia, bracket, bracket_dual};
+use liebe::dynamics::multibody::{
+    CenterOfMass, Link, Multibody, SpatialInertia, bracket, bracket_dual,
+};
+use liebe::frames::{InFrame, Transform, Twist, Wrench, frames, power};
 use liebe::kinematics::{JointId, Screw, Tree};
-use liebe::{LieAlgebra, LieGroup, Mat3, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieAlgebra, LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector};
+
+frames!(World);
 
 const GRAVITY: Vec3<f64> = Vec3::new(0.0, 0.0, -9.81);
 
@@ -62,7 +67,7 @@ fn arm7() -> (Tree<f64>, Vec<SpatialInertia<f64>>) {
     let mut parent = None;
     for (axis, point) in joints {
         let home = Se3::new(rng.rotation(), point);
-        parent = Some(tree.add(parent, Screw::revolute(axis, point), home));
+        parent = Some(tree.add(parent, Screw::revolute(axis, point), home).unwrap());
     }
     let inertias = (0..7).map(|_| rng.inertia()).collect();
     (tree, inertias)
@@ -81,14 +86,14 @@ fn tree30() -> (Tree<f64>, Vec<SpatialInertia<f64>>) {
             _ => Screw::revolute(axis, point),
         };
         let home = Se3::new(rng.rotation(), rng.vec3(1.0));
-        tree.add(parent, screw, home)
+        tree.add(parent, screw, home).unwrap()
     };
     let mut trunk = None;
     for k in 0..6 {
         trunk = Some(add(&mut tree, trunk, k));
     }
     for branch in 0..4 {
-        let mut parent = trunk.map(|t| JointId(t.0 - branch));
+        let mut parent = trunk.and_then(|t| tree.joint(t.index() - branch));
         for k in 0..6 {
             parent = Some(add(&mut tree, parent, k + branch));
         }
@@ -119,12 +124,17 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn max_abs(a: &[f64]) -> f64 {
-    a.iter().fold(0.0, |m, x| m.max(x.abs()))
+fn worst<S: Scalar>(previous: S, error: S) -> S {
+    if error.is_nan() || error > previous { error } else { previous }
 }
 
-fn max_diff(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
+fn max_abs<S: Scalar>(a: &[S]) -> S {
+    a.iter().map(|x| x.abs()).fold(S::ZERO, worst)
+}
+
+fn max_diff<S: Scalar>(a: &[S], b: &[S]) -> S {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(&x, &y)| (x - y).abs()).fold(S::ZERO, worst)
 }
 
 fn axpy(x: &[f64], h: f64, d: &[f64]) -> Vec<f64> {
@@ -132,9 +142,8 @@ fn axpy(x: &[f64], h: f64, d: &[f64]) -> Vec<f64> {
 }
 
 /// Fourth-order central difference `(−f(2h) + 8f(h) − 8f(−h) + f(−2h)) / 12h`.
-fn derivative<const N: usize>(f: impl Fn(f64) -> Vec<f64>, h: f64) -> Vec<f64> {
+fn derivative(f: impl Fn(f64) -> Vec<f64>, h: f64) -> Vec<f64> {
     let (a, b, c, d) = (f(2.0 * h), f(h), f(-h), f(-2.0 * h));
-    let _ = N;
     (0..a.len()).map(|i| (-a[i] + 8.0 * b[i] - 8.0 * c[i] + d[i]) / (12.0 * h)).collect()
 }
 
@@ -161,12 +170,12 @@ fn is_positive_definite(m: &[f64], n: usize) -> bool {
 
 /// The body Jacobian of every link by fourth-order differences of the tree's own forward
 /// kinematics: `J_i e_k = d/dε log(T_i(q)⁻¹ T_i(q + ε e_k))`.
-fn body_jacobians(tree: &Tree<f64>, q: &[f64]) -> Vec<Vec<Spatial<f64>>> {
+fn body_jacobians(tree: &Tree<f64>, q: &[f64]) -> Vec<Vec<Twist<Link>>> {
     let at = tree.forward(q);
     let n = q.len();
-    let mut columns = vec![vec![Spatial::zeros(); n]; n];
+    let mut columns = vec![vec![Twist::ZERO; n]; n];
     for k in 0..n {
-        let column = derivative::<0>(
+        let column = derivative(
             |e| {
                 let mut moved = q.to_vec();
                 moved[k] += e;
@@ -176,7 +185,7 @@ fn body_jacobians(tree: &Tree<f64>, q: &[f64]) -> Vec<Vec<Spatial<f64>>> {
             1e-3,
         );
         for i in 0..n {
-            columns[i][k] = Vector(core::array::from_fn(|r| column[6 * i + r]));
+            columns[i][k] = Twist::new(Vector::from_fn(|r| column[6 * i + r]));
         }
     }
     columns
@@ -191,7 +200,7 @@ fn reference_mass(tree: &Tree<f64>, inertias: &[SpatialInertia<f64>], q: &[f64])
         for a in 0..n {
             let momentum = inertia.momentum(&columns[a]);
             for b in 0..n {
-                mass[a * n + b] += columns[b].dot(&momentum);
+                mass[a * n + b] += power(columns[b], momentum);
             }
         }
     }
@@ -214,7 +223,7 @@ fn lagrangian_torques(model: &Multibody<f64>, q: &[f64], qd: &[f64], qdd: &[f64]
     let n = q.len();
     let h = 1e-3;
     let mass = model.mass_matrix(q);
-    let mass_dot_qd = derivative::<0>(|e| mat_vec(&model.mass_matrix(&axpy(q, e, qd)), qd), h);
+    let mass_dot_qd = derivative(|e| mat_vec(&model.mass_matrix(&axpy(q, e, qd)), qd), h);
     let mut tau = mat_vec(&mass, qdd);
     for k in 0..n {
         let along_k = |e: f64| {
@@ -223,7 +232,7 @@ fn lagrangian_torques(model: &Multibody<f64>, q: &[f64], qd: &[f64], qdd: &[f64]
             let quadratic = dot(qd, &mat_vec(&model.mass_matrix(&moved), qd));
             vec![quadratic, reference_potential(&tree, &inertias, &moved)]
         };
-        let [d_quadratic, d_potential] = derivative::<0>(along_k, h)[..] else { unreachable!() };
+        let [d_quadratic, d_potential] = derivative(along_k, h)[..] else { unreachable!() };
         tau[k] += mass_dot_qd[k] - 0.5 * d_quadratic + d_potential;
     }
     tau
@@ -235,9 +244,10 @@ fn lagrangian_torques(model: &Multibody<f64>, q: &[f64], qd: &[f64], qdd: &[f64]
 fn inertia_matrix_acts_like_momentum() {
     let mut rng = Rng(1);
     for _ in 0..50 {
-        let (inertia, twist) = (rng.inertia(), Vector(core::array::from_fn(|_| rng.next())));
-        assert!((inertia.matrix() * twist - inertia.momentum(&twist)).norm() < 1e-15);
-        let g = inertia.matrix();
+        let inertia = rng.inertia();
+        let twist = Twist::<Link>::new(Vector::from_fn(|_| rng.next()));
+        let g = inertia.to_matrix();
+        assert!((g * twist.into_inner() - inertia.momentum(&twist).into_inner()).norm() < 1e-15);
         assert!((g - g.transpose()).max_abs() < 1e-15);
     }
 }
@@ -248,14 +258,19 @@ fn transported_inertia_is_the_adjoint_congruence_and_keeps_kinetic_energy() {
     for _ in 0..50 {
         let inertia = rng.inertia();
         let pose = Se3::new(rng.rotation(), rng.vec3(2.0));
-        let moved = inertia.transported(&pose);
+        let world_from_link = Transform::<World, Link>::new(pose);
+        let moved = world_from_link * inertia.in_frame::<Link>();
         // G_a = Ad_{T_ba}ᵀ G_b Ad_{T_ba} with T_ba = pose⁻¹.
         let ad = pose.inverse().adjoint();
-        assert!((moved.matrix() - ad.transpose() * inertia.matrix() * ad).max_abs() < 1e-13);
+        assert!(
+            (moved.get().to_matrix() - ad.transpose() * inertia.to_matrix() * ad).max_abs() < 1e-13
+        );
         // A body twist seen in {a} has the same kinetic energy.
-        let twist: Spatial<f64> = Vector(core::array::from_fn(|_| rng.next()));
-        let seen = pose.adjoint() * twist;
-        assert!((moved.kinetic_energy(&seen) - inertia.kinetic_energy(&twist)).abs() < 1e-13);
+        let twist = Twist::<Link>::new(Vector::from_fn(|_| rng.next()));
+        let seen = world_from_link * twist;
+        assert!((moved.get().kinetic_energy(&seen) - inertia.kinetic_energy(&twist)).abs() < 1e-13);
+        let momentum = world_from_link * inertia.momentum(&twist);
+        assert!((moved.get().momentum(&seen) - momentum).get().norm() < 1e-13);
     }
 }
 
@@ -278,10 +293,13 @@ fn inertia_round_trips_through_its_center_of_mass_form() {
 fn brackets_match_the_se3_adjoint_matrices() {
     let mut rng = Rng(4);
     for _ in 0..50 {
-        let v: Spatial<f64> = Vector(core::array::from_fn(|_| rng.next()));
-        let w: Spatial<f64> = Vector(core::array::from_fn(|_| rng.next()));
-        assert!((bracket(&v, &w) - Se3::ad(v) * w).norm() < 1e-15);
-        assert!((bracket_dual(&v, &w) + Se3::ad(v).transpose() * w).norm() < 1e-15);
+        let v = Twist::<Link>::new(Vector::from_fn(|_| rng.next()));
+        let w = Vector::from_fn(|_| rng.next());
+        let ad = Se3::ad(v.into_inner());
+        let motion = bracket(&v, &Twist::new(w));
+        let force = bracket_dual(&v, &Wrench::new(w));
+        assert!((motion.into_inner() - ad * w).norm() < 1e-15);
+        assert!((force.into_inner() + ad.transpose() * w).norm() < 1e-15);
     }
 }
 
@@ -295,7 +313,7 @@ fn mass_matrix_is_symmetric_positive_definite() {
         for _ in 0..20 {
             let mass = model.mass_matrix(&rng.joints(n, 3.0));
             let asymmetry = (0..n * n).map(|k| (mass[k] - mass[(k % n) * n + k / n]).abs());
-            assert!(asymmetry.fold(0.0, f64::max) < 1e-14 * max_abs(&mass));
+            assert!(asymmetry.fold(0.0, worst) < 1e-14 * max_abs(&mass));
             assert!(is_positive_definite(&mass, n));
         }
     }
@@ -333,14 +351,43 @@ fn inverse_dynamics_inverts_forward_dynamics() {
         let mut ws = model.workspace();
         for _ in 0..20 {
             let (q, qd, tau) = (rng.joints(n, 3.0), rng.joints(n, 2.0), rng.joints(n, 20.0));
-            let external: Vec<Spatial<f64>> =
-                (0..n).map(|_| Vector(core::array::from_fn(|_| rng.next() * 5.0))).collect();
+            let external: Vec<Wrench<Link>> =
+                (0..n).map(|_| Wrench::new(Vector::from_fn(|_| rng.next() * 5.0))).collect();
             let (mut qdd, mut back) = (vec![0.0; n], vec![0.0; n]);
             model.forward_dynamics_into(&mut ws, &q, &qd, &tau, Some(&external), &mut qdd);
             model.inverse_dynamics_into(&mut ws, &q, &qd, &qdd, Some(&external), &mut back);
             assert!(max_diff(&back, &tau) < 1e-10 * (1.0 + max_abs(&tau)), "{q:?}");
         }
     }
+}
+
+/// At fixed motion an external link wrench reduces actuator torques by `J_bᵀ F`.
+#[test]
+fn external_link_wrenches_match_the_transposed_body_jacobian() {
+    let (tree, inertias) = tree30();
+    let model = Multibody::new(&tree, &inertias, GRAVITY);
+    let mut rng = Rng(17);
+    let n = model.len();
+    let (q, qd, qdd) = (rng.joints(n, 2.0), rng.joints(n, 1.0), rng.joints(n, 1.0));
+    let external: Vec<_> =
+        (0..n).map(|_| Wrench::from_load(rng.vec3(1.0), rng.vec3(1.0))).collect();
+    let mut loaded = vec![0.0; n];
+    model.inverse_dynamics_into(
+        &mut model.workspace(),
+        &q,
+        &qd,
+        &qdd,
+        Some(&external),
+        &mut loaded,
+    );
+    let mut expected = model.inverse_dynamics(&q, &qd, &qdd);
+    for (columns, wrench) in body_jacobians(&tree, &q).iter().zip(external) {
+        for (tau, &column) in expected.iter_mut().zip(columns) {
+            *tau -= power(column, wrench);
+        }
+    }
+    // The finite-difference body Jacobians set the same error scale as in the CRBA test.
+    assert!(max_diff(&loaded, &expected) < 1e-9 * (1.0 + max_abs(&expected)));
 }
 
 #[test]
@@ -381,9 +428,11 @@ fn two_link_arm_matches_the_textbook_equations() {
     let (m1, m2, i1, i2, g) = (2.0, 1.3, 0.2, 0.15, 9.81);
     let z = v3(0.0, 0.0, 1.0);
     let mut tree = Tree::new();
-    let shoulder = tree.add(None, Screw::revolute(z, Vec3::zeros()), Se3::IDENTITY);
+    let shoulder = tree.add(None, Screw::revolute(z, Vec3::zeros()), Se3::IDENTITY).unwrap();
     let elbow_at = v3(l1, 0.0, 0.0);
-    tree.add(Some(shoulder), Screw::revolute(z, elbow_at), Se3::new(So3::IDENTITY, elbow_at));
+    let _elbow = tree
+        .add(Some(shoulder), Screw::revolute(z, elbow_at), Se3::new(So3::IDENTITY, elbow_at))
+        .unwrap();
     let rod = |m: f64, lc: f64, i: f64| {
         SpatialInertia::new(m, v3(lc, 0.0, 0.0), Mat3::diagonal(&v3(0.1, 0.1, i)))
     };
@@ -447,7 +496,7 @@ fn mass_matrix_rate_minus_twice_coriolis_is_skew() {
         for _ in 0..10 {
             let (q, qd) = (rng.joints(n, 3.0), rng.joints(n, 2.0));
             let mass_dot_qd =
-                derivative::<0>(|e| mat_vec(&model.mass_matrix(&axpy(&q, e, &qd)), &qd), 1e-3);
+                derivative(|e| mat_vec(&model.mass_matrix(&axpy(&q, e, &qd)), &qd), 1e-3);
             let coriolis = axpy(&model.bias_forces(&q, &qd), -1.0, &model.gravity_torques(&q));
             let skew = dot(&qd, &mass_dot_qd) - 2.0 * dot(&qd, &coriolis);
             assert!(skew.abs() < 1e-8 * (1.0 + dot(&qd, &mass_dot_qd).abs()), "{skew}");
@@ -474,7 +523,7 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
             }) * (1.0 / mass);
             assert!((centroidal.center_of_mass - com).norm() < 1e-13);
 
-            let twists = derivative::<0>(
+            let twists = derivative(
                 |e| {
                     let moved = tree.forward(&axpy(&q, e, &qd));
                     (0..n).flat_map(|i| (poses[i].inverse() * moved[i]).log().0).collect()
@@ -482,26 +531,27 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
                 1e-3,
             );
             let com_frame = Se3::new(So3::IDENTITY, com);
-            let mut expected = Spatial::zeros();
+            let mut expected = Vector::<f64, 6>::zeros();
             for (i, inertia) in inertias.iter().enumerate() {
-                let twist = Vector(core::array::from_fn(|r| twists[6 * i + r]));
+                let twist = Twist::<Link>::new(Vector::from_fn(|r| twists[6 * i + r]));
                 let link_from_com = (poses[i].inverse() * com_frame).adjoint();
-                expected += link_from_com.transpose() * inertia.momentum(&twist);
+                expected += link_from_com.transpose() * inertia.momentum(&twist).into_inner();
             }
             let scale = 1.0 + expected.norm();
             assert!(
-                (centroidal.momentum - expected).norm() < 1e-9 * scale,
+                (centroidal.momentum.into_inner() - expected).norm() < 1e-9 * scale,
                 "{:?}",
                 centroidal.momentum
             );
-            let summed = columns.iter().zip(&qd).fold(Spatial::zeros(), |s, (c, &v)| s + *c * v);
-            assert!((summed - centroidal.momentum).norm() < 1e-13 * scale);
+            let summed =
+                columns.iter().zip(&qd).fold(Wrench::<CenterOfMass>::ZERO, |s, (c, &v)| s + *c * v);
+            assert!((summed - centroidal.momentum).get().norm() < 1e-13 * scale);
 
             // The CCRBI has the total mass and its centre of mass at the frame origin, and
             // the linear part of h_G is m ċ_G.
             assert!((centroidal.inertia.mass() - mass).abs() < 1e-13 * mass);
             assert!(centroidal.inertia.first_moment().norm() < 1e-12 * mass);
-            let com_rate = derivative::<0>(
+            let com_rate = derivative(
                 |e| {
                     let moved = tree.forward(&axpy(&q, e, &qd));
                     let sum =
@@ -512,7 +562,7 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
                 },
                 1e-3,
             );
-            let linear: Vec3<f64> = centroidal.momentum.segment(0);
+            let linear = centroidal.momentum.force();
             assert!(max_diff(&linear.0, &com_rate) < 1e-9 * scale);
         }
     }
@@ -533,19 +583,22 @@ fn f32_dynamics_stay_consistent() {
         )
     };
     let mut tree32 = Tree::<f32>::new();
-    for j in 0..tree.len() {
-        let screw = tree.screw(JointId(j));
-        let home = tree.home(JointId(j));
+    for joint in tree.joints() {
+        let screw = tree.screw(joint);
+        let home = tree.home(joint);
         let [w, x, y, z] = home.rotation().quaternion();
         let t = home.translation();
-        tree32.add(
-            tree.parent(JointId(j)),
-            Screw(Vector(screw.0.0.map(|s| s as f32))),
-            Se3::new(
-                So3::from_quaternion([w as f32, x as f32, y as f32, z as f32]),
-                Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32),
-            ),
-        );
+        let narrow = |v: Vec3<f64>| Vector(v.0.map(|s| s as f32));
+        let _link = tree32
+            .add(
+                tree.parent(joint),
+                Screw::from_parts(narrow(screw.v()), narrow(screw.omega())),
+                Se3::new(
+                    So3::from_quaternion([w as f32, x as f32, y as f32, z as f32]),
+                    Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32),
+                ),
+            )
+            .unwrap();
     }
     let inertias32: Vec<_> = inertias.iter().map(to_f32).collect();
     let model = Multibody::new(&tree32, &inertias32, Vec3::new(0.0f32, 0.0, -9.81));
@@ -556,7 +609,7 @@ fn f32_dynamics_stay_consistent() {
         let (q, qd, tau) = (pick(&mut rng, 3.0), pick(&mut rng, 2.0), pick(&mut rng, 20.0));
         let qdd = model.forward_dynamics(&q, &qd, &tau);
         let back = model.inverse_dynamics(&q, &qd, &qdd);
-        let err = back.iter().zip(&tau).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
-        assert!(err < 1e-3 * (1.0 + tau.iter().fold(0.0f32, |m, x| m.max(x.abs()))), "{err}");
+        let err = max_diff(&back, &tau);
+        assert!(err < 1e-3 * (1.0 + max_abs(&tau)), "{err}");
     }
 }

@@ -4,7 +4,8 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use liebe::dynamics::multibody::{Multibody, Spatial, SpatialInertia};
+use liebe::dynamics::multibody::{Multibody, SpatialInertia};
+use liebe::frames::Wrench;
 use liebe::kinematics::{JointId, Screw, Tree};
 use liebe::{LieGroup, Mat3, Se3, So3, Vec3};
 
@@ -41,7 +42,7 @@ fn model(n: usize, branching: bool) -> Multibody<f64> {
     let mut add = |tree: &mut Tree<f64>, parent: Option<JointId>| {
         let point = rng.vec3();
         let home = Se3::new(So3::exp(rng.vec3()), point);
-        tree.add(parent, Screw::revolute(rng.vec3(), point), home)
+        tree.add(parent, Screw::revolute(rng.vec3(), point), home).unwrap()
     };
     if branching {
         let trunk_len = n / 5;
@@ -73,7 +74,7 @@ fn bench(c: &mut Criterion) {
         let mut ws = model.workspace();
         let mut out = vec![0.0; n];
         let mut mass = vec![0.0; n * n];
-        let mut columns = vec![Spatial::zeros(); n];
+        let mut columns = vec![Wrench::ZERO; n];
 
         c.bench_function(&format!("multibody/{name}/rnea"), |b| {
             b.iter(|| {
