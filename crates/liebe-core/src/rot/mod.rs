@@ -5,9 +5,11 @@
 //! - [`Rot9D`]: a full 3 × 3 matrix `M`, projected to the closest rotation through the SVD.
 //!
 //! Both expose `to_matrix` for the forward map and `vjp` for the backward map
-//! `∂L/∂R ↦ ∂L/∂input`. Gradients stay finite everywhere; at the genuinely discontinuous
-//! inputs (`a₁ = 0`, `a₂ ∥ a₁`, `M = 0`, or `σ₂ = σ₃` with `det M < 0`) they are bounded
-//! but carry no meaning.
+//! `∂L/∂R ↦ ∂L/∂input`. `Rot6D` is scale-invariant (`[k a₁; k a₂]` maps like `[a₁; a₂]`
+//! for every `k > 0`, from subnormal to near-overflow magnitudes), and its gradient is exact
+//! wherever the map is smooth. At the genuinely discontinuous inputs (`a₁ = 0`, `a₂ ∥ a₁`,
+//! `M = 0`, or `σ₂ = σ₃` with `det M < 0`) gradients stay finite but carry no meaning; for
+//! `Rot6D` the fallback branch has gradient zero.
 
 mod svd;
 
@@ -44,10 +46,10 @@ struct GramSchmidt<S: Scalar> {
     a2: Vec3<S>,
     b1: Vec3<S>,
     b2: Vec3<S>,
-    /// `‖a₁‖`.
-    n1: S,
-    /// `‖a₂ − ⟨b₁, a₂⟩ b₁‖`.
-    n2: S,
+    /// `1/‖a₁‖`, or `0` where `b₁` came from the degenerate fallback.
+    inv_n1: S,
+    /// `1/‖a₂ − ⟨b₁, a₂⟩ b₁‖`, or `0` where `b₂` came from the degenerate fallback.
+    inv_n2: S,
 }
 
 impl<S: Scalar> Rot6D<S> {
@@ -77,42 +79,70 @@ impl<S: Scalar> Rot6D<S> {
     ///
     /// Back-propagates `b₃ = b₁ × b₂`, then the two normalizations and the projection.
     pub fn vjp(&self, grad: &Mat3<S>) -> Vector<S, 6> {
-        let GramSchmidt { a2, b1, b2, n1, n2 } = self.gram_schmidt();
+        let GramSchmidt { a2, b1, b2, inv_n1, inv_n2 } = self.gram_schmidt();
         let [g1, g2, g3] = [0, 1, 2].map(|j| grad.column(j));
 
         let g_b2 = g2 + g3.cross(&b1);
-        let g_u2 = normalize_vjp(&b2, n2, &g_b2);
+        let g_u2 = normalize_vjp(&b2, inv_n2, &g_b2);
         let along = b1.dot(&g_u2);
         let g_a2 = g_u2 - b1 * along;
         let g_b1 = g1 + b2.cross(&g3) - a2 * along - g_u2 * b1.dot(&a2);
-        let g_a1 = normalize_vjp(&b1, n1, &g_b1);
+        let g_a1 = normalize_vjp(&b1, inv_n1, &g_b1);
 
         Self::new(g_a1, g_a2).0
     }
 
-    /// Gram–Schmidt with the degeneracy guards: `b₁ = e₁` when `a₁ ≈ 0`, and `b₂` from the
-    /// axis least parallel to `b₁` when `a₂ ∥ a₁`.
+    /// Gram–Schmidt with the degeneracy guards: `b₁ = e₁` when `a₁ = 0`, and `b₂` from the
+    /// axis least parallel to `b₁` when `a₂ ∥ a₁` to within `ε‖a₂‖`.
+    ///
+    /// Both guards are scale-invariant, so `[a₁; a₂]` and `[k a₁; k a₂]` give the same `R` for
+    /// any `k > 0`; NaN inputs fall through the guards and propagate.
     #[inline]
     fn gram_schmidt(&self) -> GramSchmidt<S> {
         let (a1, a2) = (self.0.segment::<3>(0), self.0.segment::<3>(3));
 
-        let n1 = a1.norm();
-        let b1 = if n1 > S::EPSILON { a1 * (S::ONE / n1) } else { Vec3::unit(0) };
+        let (b1, n1) = direction(&a1);
+        let (b1, inv_n1) = if n1 == S::ZERO { (Vec3::unit(0), S::ZERO) } else { (b1, S::ONE / n1) };
 
         // Project twice: one pass leaves `~ε‖a₂‖/‖u₂‖` of `b₁` behind when `a₂ ∥ a₁`.
         let u2 = a2 - b1 * b1.dot(&a2);
         let u2 = u2 - b1 * b1.dot(&u2);
-        let n2 = u2.norm();
-        let b2 = if n2 > S::EPSILON * a2.norm() { u2 * (S::ONE / n2) } else { orthonormal_to(&b1) };
+        let (b2, n2) = direction(&u2);
+        let (b2, inv_n2) = if n2 <= S::EPSILON * direction(&a2).1 {
+            (orthonormal_to(&b1), S::ZERO)
+        } else {
+            (b2, S::ONE / n2)
+        };
 
-        GramSchmidt { a2, b1, b2, n1, n2 }
+        GramSchmidt { a2, b1, b2, inv_n1, inv_n2 }
     }
 }
 
-/// Backward pass of `b = u / ‖u‖`: `∂L/∂u = (g − b⟨b, g⟩) / ‖u‖`, denominator clamped at `ε`.
+/// `(v/‖v‖, ‖v‖)` without overflow or underflow; `‖v‖ = 0` (and a meaningless direction) for
+/// `v = 0`.
+///
+/// Network outputs are unnormalized, so `‖v‖` may sit far outside `[√MIN, √MAX]`, where the
+/// plain sum of squares flushes to `0` or `∞`. Dividing by `‖v‖₁` first keeps the squares in
+/// range, and normalizing that well-scaled `w` keeps the direction exact even when `‖v‖` itself
+/// is subnormal and only coarsely representable.
 #[inline(always)]
-fn normalize_vjp<S: Scalar>(b: &Vec3<S>, norm: S, g: &Vec3<S>) -> Vec3<S> {
-    (*g - *b * b.dot(g)) * (S::ONE / norm.max(S::EPSILON))
+fn direction<S: Scalar>(v: &Vec3<S>) -> (Vec3<S>, S) {
+    let l1 = v.iter().fold(S::ZERO, |acc, x| acc + x.abs());
+    if l1 == S::ZERO {
+        return (*v, S::ZERO);
+    }
+    let w = v.map(|x| x / l1);
+    let nw = w.norm();
+    (w * (S::ONE / nw), l1 * nw)
+}
+
+/// Backward pass of `b = u / ‖u‖`: `∂L/∂u = (g − b⟨b, g⟩) / ‖u‖`.
+///
+/// `inv_norm` is `0` where the forward pass used a fallback direction, which does not depend on
+/// `u`, so the gradient there is exactly zero rather than an artificially clamped one.
+#[inline(always)]
+fn normalize_vjp<S: Scalar>(b: &Vec3<S>, inv_norm: S, g: &Vec3<S>) -> Vec3<S> {
+    (*g - *b * b.dot(g)) * inv_norm
 }
 
 impl<S: Scalar> Rot9D<S> {
