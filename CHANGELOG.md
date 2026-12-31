@@ -14,6 +14,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
 - `kinematics::analytic`: IK-Geo subproblems SP5 (`rotate_three_onto`) and SP6 (`rotate_pairs_into_planes`), and `real_roots` for quartics by root isolation with safeguarded Newton (accurate on repeated roots).
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
+- `liebe_solve::global`: certifiably correct rotation averaging. `RotationGraph` with chordal initialization (preconditioned CG on the connection Laplacian) and local refinement; `Shonan` runs the Riemannian staircase over `St(3, p)ⁿ` with a trust region, certifies optimality by an `LDLᵀ` of `S + ηI` (`Certificate`), escapes non-global critical points along the Lanczos eigenvector of `λ_min(S) < 0`, and rounds back to `SO(3)`. On 30 random problems started from the identity, local methods were trapped in 19 (chordal trust region) and 30 (geodesic LM) cases; Shonan certified all 30. A 10,000-rotation small-world graph certifies at rank 3 in about 7 s with `faer`.
 
 ### Changed
 

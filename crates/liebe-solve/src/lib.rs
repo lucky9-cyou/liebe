@@ -11,6 +11,7 @@
 //!   ordering). The block [`Pattern`] of `H` is computed once per solve.
 //! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
 //! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits.
+//! - [`global`]: certifiably correct rotation averaging (chordal initialization, Shonan).
 //!
 //! ```
 //! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
@@ -43,6 +44,7 @@ mod factor;
 #[cfg(feature = "faer")]
 mod faer_cholesky;
 pub mod fit;
+pub mod global;
 pub mod ik;
 mod linear;
 mod lm;

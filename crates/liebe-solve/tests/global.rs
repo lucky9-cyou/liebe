@@ -1,0 +1,246 @@
+//! Certifiable rotation averaging: chordal initialization, Shonan and certificates.
+
+mod common;
+
+use common::{Between, Rng, angle_between};
+use liebe_core::{LieGroup, So3};
+use liebe_solve::global::{
+    RotationGraph, Shonan, ShonanOptions, smallest_eigenpair, symmetric_eigen,
+};
+use liebe_solve::{LevenbergMarquardt, Problem};
+
+/// Ground truth and a graph of noisy relative measurements: a cycle plus `chords` random
+/// edges, each measurement perturbed by `noise` radians (σ per axis).
+fn problem(n: usize, chords: usize, noise: f64, seed: u64) -> (Vec<So3<f64>>, RotationGraph) {
+    let mut rng = Rng::new(seed);
+    let truth: Vec<So3<f64>> = (0..n).map(|_| rng.rotation()).collect();
+    let mut graph = RotationGraph::new(n);
+    let measure = |graph: &mut RotationGraph, rng: &mut Rng, i: usize, j: usize| {
+        let measured = truth[i].inverse() * truth[j] * So3::exp(rng.gaussian(noise));
+        graph.add(i, j, measured, 1.0);
+    };
+    for i in 0..n {
+        measure(&mut graph, &mut rng, i, (i + 1) % n);
+    }
+    for _ in 0..chords {
+        let i = (rng.uniform() * n as f64) as usize;
+        let j = (i + 1 + (rng.uniform() * (n - 1) as f64) as usize) % n;
+        measure(&mut graph, &mut rng, i, j);
+    }
+    (truth, graph)
+}
+
+/// Largest rotation error after removing the gauge `R₀`.
+fn max_error(truth: &[So3<f64>], estimate: &[So3<f64>]) -> f64 {
+    let gauge = truth[0] * estimate[0].inverse();
+    truth.iter().zip(estimate).map(|(t, e)| angle_between(*t, gauge * *e)).fold(0.0, f64::max)
+}
+
+fn identity(n: usize) -> Vec<So3<f64>> {
+    vec![So3::IDENTITY; n]
+}
+
+#[test]
+fn exact_measurements_are_recovered_and_certified() {
+    let (truth, graph) = problem(30, 40, 0.0, 1);
+    let solution = Shonan::default().solve(&graph);
+    assert!(solution.certified(), "{:?}", solution.levels);
+    assert!(solution.cost < 1e-16, "cost {}", solution.cost);
+    assert!(max_error(&truth, &solution.rotations) < 1e-9);
+}
+
+#[test]
+fn chordal_initialization_is_close_under_noise() {
+    let (truth, graph) = problem(100, 200, 0.05, 2);
+    let chordal = graph.chordal();
+    assert_eq!(chordal[0], So3::IDENTITY);
+    assert!(max_error(&truth, &chordal) < 0.15, "{}", max_error(&truth, &chordal));
+}
+
+#[test]
+fn noisy_problems_are_solved_and_certified() {
+    for seed in 3..8 {
+        let (truth, graph) = problem(80, 160, 0.1, seed);
+        let solution = Shonan::default().solve(&graph);
+        assert!(solution.certified(), "seed {seed}: {:?}", solution.levels);
+        assert!(max_error(&truth, &solution.rotations) < 0.3);
+        // Global: no lower cost than a local refinement of the truth.
+        assert!(solution.cost <= graph.cost(&graph.refine(&truth)) * (1.0 + 1e-9));
+    }
+}
+
+/// From the identity, a local method stops at a worse critical point; its certificate
+/// fails with a clearly negative eigenvalue, and Shonan from the same start escapes it.
+#[test]
+fn local_minima_are_detected_and_escaped() {
+    let mut found = 0;
+    for seed in 10..40 {
+        let (_, graph) = problem(60, 30, 0.2, seed);
+        let local = graph.refine(&identity(graph.len()));
+        let mut shonan = Shonan::default();
+        let global = shonan.solve_from(&graph, &identity(graph.len()));
+        assert!(global.certified(), "seed {seed}: {:?}", global.levels);
+        if graph.cost(&local) > global.cost * (1.0 + 1e-6) + 1e-9 {
+            let certificate = shonan.certify(&graph, &local);
+            assert!(!certificate.certified, "seed {seed}: a non-global minimum was certified");
+            assert!(
+                certificate.min_eigenvalue < -certificate.tolerance,
+                "seed {seed}: {certificate:?}"
+            );
+            found += 1;
+        }
+    }
+    assert!(found > 0, "no seed produced a non-global local minimum");
+}
+
+/// Geodesic Levenberg–Marquardt from the identity gets trapped on some problems that
+/// Shonan solves with a certificate.
+#[test]
+fn levenberg_marquardt_from_identity_can_fail_where_shonan_certifies() {
+    let mut failures = 0;
+    for seed in 10..20 {
+        let (truth, graph) = problem(60, 30, 0.2, seed);
+        let mut lm_problem = Problem::new();
+        let ids: Vec<_> =
+            (0..graph.len()).map(|_| lm_problem.add_variable(So3::IDENTITY)).collect();
+        for e in graph.edges() {
+            lm_problem.add_factor(Between {
+                from: ids[e.from],
+                to: ids[e.to],
+                measured: e.rotation,
+            });
+        }
+        let _ = LevenbergMarquardt::default().solve(&mut lm_problem);
+        let lm: Vec<So3<f64>> = ids.iter().map(|&id| lm_problem[id]).collect();
+        let solution = Shonan::default().solve_from(&graph, &identity(graph.len()));
+        assert!(solution.certified(), "seed {seed}");
+        assert!(solution.cost <= graph.cost(&lm) * (1.0 + 1e-9), "seed {seed}");
+        // Trapped: far from the truth *and* clearly worse than the certified optimum.
+        if max_error(&truth, &lm) > 1.0 && graph.cost(&lm) > 1.5 * solution.cost {
+            failures += 1;
+        }
+    }
+    assert!(failures > 0, "LM from identity never failed; the test would prove nothing");
+}
+
+#[test]
+fn certificate_tolerance_is_reported_in_cost_units() {
+    let (_, mut graph) = problem(20, 20, 0.05, 50);
+    graph.add(0, 1, So3::IDENTITY, 4.0);
+    let mut shonan =
+        Shonan::new(ShonanOptions { certificate_tolerance: 1e-6, ..ShonanOptions::default() });
+    let solution = shonan.solve(&graph);
+    assert!((solution.certificate.tolerance - 4e-6).abs() < 1e-18);
+}
+
+// ---- Eigen solvers ------------------------------------------------------------------------
+
+fn random_symmetric(n: usize, seed: u64) -> Vec<f64> {
+    let mut rng = Rng::new(seed);
+    let mut a = vec![0.0; n * n];
+    for i in 0..n {
+        for j in i..n {
+            let x = rng.normal();
+            a[i * n + j] = x;
+            a[j * n + i] = x;
+        }
+    }
+    a
+}
+
+#[test]
+fn jacobi_diagonalizes_symmetric_matrices() {
+    let n = 12;
+    let a = random_symmetric(n, 60);
+    let (values, vectors) = symmetric_eigen(&a, n);
+    assert!(values.windows(2).all(|w| w[0] <= w[1]));
+    for k in 0..n {
+        for r in 0..n {
+            let av: f64 = (0..n).map(|c| a[r * n + c] * vectors[c * n + k]).sum();
+            assert!((av - values[k] * vectors[r * n + k]).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn lanczos_matches_dense_eigenvalues() {
+    for (n, seed) in [(8, 61), (40, 62), (120, 63)] {
+        let a = random_symmetric(n, seed);
+        let (values, _) = symmetric_eigen(&a, n);
+        let apply = |x: &[f64]| (0..n).map(|r| (0..n).map(|c| a[r * n + c] * x[c]).sum()).collect();
+        let start: Vec<f64> = (0..n).map(|i| ((i * 7919) % 13) as f64 - 6.0).collect();
+        let pair = smallest_eigenpair(apply, &start, 40, 30, 1e-10);
+        assert!(
+            (pair.value - values[0]).abs() < 1e-8 * values[0].abs().max(1.0),
+            "n = {n}: {} vs {}",
+            pair.value,
+            values[0]
+        );
+        assert!(pair.residual < 1e-6);
+    }
+}
+
+#[test]
+fn lanczos_ritz_values_bound_the_minimum_from_above() {
+    let n = 60;
+    let a = random_symmetric(n, 64);
+    let (values, _) = symmetric_eigen(&a, n);
+    let apply = |x: &[f64]| (0..n).map(|r| (0..n).map(|c| a[r * n + c] * x[c]).sum()).collect();
+    let start = vec![1.0; n];
+    for basis in [2, 5, 10] {
+        let pair = smallest_eigenpair(apply, &start, basis, 0, 0.0);
+        assert!(pair.value >= values[0] - 1e-12);
+    }
+}
+
+// ---- Scaling (run with `cargo test --release -p liebe-solve --features faer --test global -- --ignored --nocapture`)
+
+/// A ring with chords to the next two nodes (`long = false`, algebraic connectivity
+/// ~ (2π/n)²) or, in addition, one random long chord per node (`long = true`, a small world).
+fn ring_problem(n: usize, long: bool, noise: f64, seed: u64) -> RotationGraph {
+    let mut rng = Rng::new(seed);
+    let truth: Vec<So3<f64>> = (0..n).map(|_| rng.rotation()).collect();
+    let mut graph = RotationGraph::new(n);
+    for i in 0..n {
+        let random = (i + 3 + (rng.uniform() * (n - 6) as f64) as usize) % n;
+        let targets = [(i + 1) % n, (i + 2) % n].into_iter().chain(long.then_some(random));
+        for j in targets {
+            graph.add(i, j, truth[i].inverse() * truth[j] * So3::exp(rng.gaussian(noise)), 1.0);
+        }
+    }
+    graph
+}
+
+#[cfg(feature = "faer")]
+fn scaling_solver() -> Shonan<liebe_solve::FaerCholesky<f64>> {
+    Shonan::with_solver(ShonanOptions::default(), liebe_solve::FaerCholesky::default())
+}
+
+#[cfg(not(feature = "faer"))]
+fn scaling_solver() -> Shonan {
+    Shonan::default()
+}
+
+#[test]
+#[ignore = "timing"]
+fn shonan_scaling() {
+    for (n, long) in [(1_000, false), (1_000, true), (10_000, true)] {
+        let graph = ring_problem(n, long, 0.05, 70);
+        let start = std::time::Instant::now();
+        let chordal = graph.chordal();
+        let chordal_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let solution = scaling_solver().solve_from(&graph, &chordal);
+        let total = start.elapsed();
+        let level = solution.levels[solution.levels.len() - 1];
+        println!(
+            "n = {n:>6} {}: chordal {chordal_time:.2?}, shonan {total:.2?}, certified {}, ranks {:?}, \
+             iterations {}, λ_min ≈ {:.1e}",
+            if long { "small world" } else { "ring       " },
+            solution.certified(),
+            solution.levels.iter().map(|l| l.rank).collect::<Vec<_>>(),
+            level.iterations,
+            solution.certificate.min_eigenvalue,
+        );
+    }
+}
