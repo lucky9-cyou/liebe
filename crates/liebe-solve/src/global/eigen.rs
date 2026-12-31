@@ -4,20 +4,34 @@
 /// Eigenvalues (ascending) and eigenvectors (columns of the row-major `n × n` result) of a
 /// dense symmetric matrix, by cyclic Jacobi rotations.
 ///
-/// Only used on small matrices (the `p × p` Gram matrix of a lifted estimate and the
-/// Lanczos tridiagonal), where its `O(n³)` sweeps are negligible and its accuracy —
-/// small eigenvalues to high relative precision — is the point.
+/// Intended for small matrices such as a lifted Gram matrix or a Lanczos
+/// tridiagonal, where the `O(n³)` sweeps are inexpensive.
 ///
 /// # Panics
 /// If `a` contains fewer than `n²` entries.
 pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut a = a.to_vec();
+    // Scale by a binary exponent before squaring. Even a subnormal matrix
+    // then has a largest nonzero entry of at least 2⁻⁵² in magnitude.
+    let input = &a[..n * n];
+    let exponent = input
+        .iter()
+        .map(|x| x.to_bits() & f64::INFINITY.to_bits())
+        .fold(f64::MIN_POSITIVE.to_bits(), u64::max);
+    let scale = f64::from_bits(exponent);
+    let mut a: Vec<_> = input.iter().map(|x| x / scale).collect();
     let mut v: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n))).collect();
     for _ in 0..64 {
-        let total: f64 = a.iter().map(|x| x * x).sum();
-        let off = total - (0..n).map(|i| a[i * n + i].powi(2)).sum::<f64>();
-        let scale = total;
-        if off <= f64::EPSILON.powi(2) * scale {
+        // Subtracting diagonal energy from the total loses couplings below √ε.
+        // The rotations below read only the upper triangle when choosing a pivot.
+        let mut diagonal = 0.0;
+        let mut upper = 0.0;
+        for i in 0..n {
+            let row = &a[i * n..(i + 1) * n];
+            diagonal += row[i].powi(2);
+            upper += row[i + 1..].iter().map(|x| x * x).sum::<f64>();
+        }
+        let off = 2.0 * upper;
+        if off <= f64::EPSILON.powi(2) * (diagonal + off) {
             break;
         }
         for p in 0..n {
@@ -51,7 +65,7 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     }
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]));
-    let values = order.iter().map(|&i| a[i * n + i]).collect();
+    let values = order.iter().map(|&i| scale * a[i * n + i]).collect();
     let vectors = (0..n * n).map(|k| v[(k / n) * n + order[k % n]]).collect();
     (values, vectors)
 }

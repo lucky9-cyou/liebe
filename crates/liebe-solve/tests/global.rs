@@ -149,6 +149,27 @@ fn random_symmetric(n: usize, seed: u64) -> Vec<f64> {
 }
 
 #[test]
+fn jacobi_resolves_small_couplings_between_equal_diagonals() {
+    // Squaring this coupling loses it in 1 + c², but the two roots split by 2c.
+    let c = 2.0_f64.powi(-32);
+    let (values, _) = symmetric_eigen(&[1.0, c, c, 1.0], 2);
+    for (value, expected) in values.into_iter().zip([1.0 - c, 1.0 + c]) {
+        assert!((value - expected).abs() <= 4.0 * f64::EPSILON, "{value} vs {expected}");
+    }
+}
+
+#[test]
+fn jacobi_stopping_rule_is_invariant_to_binary_scale() {
+    for scale in [1e-300, 1e-180, 1e154, 1e160, 1e300] {
+        let coupling = 0.5 * scale;
+        let (values, _) = symmetric_eigen(&[scale, coupling, coupling, scale], 2);
+        for (value, expected) in values.into_iter().zip([0.5, 1.5]) {
+            assert!((value / scale - expected).abs() <= 4.0 * f64::EPSILON);
+        }
+    }
+}
+
+#[test]
 fn jacobi_diagonalizes_symmetric_matrices() {
     let n = 12;
     let a = random_symmetric(n, 60);

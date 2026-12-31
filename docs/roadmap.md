@@ -29,6 +29,7 @@
 | `liebe_core::Se23`、`liebe::estimation::InEkf` | SE₂(3) 表示姿态、速度、位置，含雅可比、伴随和 Lean 对拍。定长滤波器使用已校正零偏的 IMU 和世界系位置观测，已与普通 EKF 对比 NEES |
 | 批处理与回归测试 | `Vec3Batch::transform_each` 由编译器选择向量宽度。SE(3) 指数雅可比测试直接覆盖半圈附近的样本，不再因筛掉这类输入而耗尽拒绝次数 |
 | `Multibody::mass_matrix_into` | 复用质量阵缓冲区时清零不同分支之间的耦合项。 |
+| `global::symmetric_eigen` | 直接累计非对角元素的平方，分辨近重根。 |
 
 ## 尚待解决
 
