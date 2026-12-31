@@ -428,10 +428,27 @@ proptest! {
     #[test]
     fn normalization_projects_onto_rigid_motions(m in any_even()) {
         prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
-        let n = m.normalized();
-        assert_close!(Vector(n.study_residuals()), Vector([0.0; 2]), 1e-14);
-        assert_close!(n.normalized().mv(), n.mv(), 1e-14);
+        assert_normalization_is_an_idempotent_projection(m);
     }
+}
+
+fn assert_normalization_is_an_idempotent_projection(m: Motor<f64>) {
+    let n = m.normalized();
+    assert_close!(Vector(n.study_residuals()), Vector([0.0; 2]), 1e-14);
+    assert_close!(n.normalized().mv(), n.mv(), 1e-14);
+}
+
+/// Recorded by proptest: re-normalizing this unit motor moves a component by 8 ulp,
+/// which failed the original 1e-15 tolerance.
+#[test]
+fn normalization_is_idempotent_on_a_recorded_rounding_case() {
+    assert_normalization_is_an_idempotent_projection(Motor {
+        p1: [0.2919279569510859, 0.09570379257944309, 0.11204213076068578, 0.0],
+        p2: [0.0, 0.0, 0.0, -1.9772127300204554],
+    });
+}
+
+proptest! {
 
     #[test]
     fn hemisphere_alignment_keeps_the_motion(m in rigid_motion(), r in rigid_motion(), x in any_point()) {
