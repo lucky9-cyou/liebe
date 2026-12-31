@@ -3,7 +3,9 @@
 //! For a round `K` in OPNS form: its center is the point `K ei K`, its squared radius is
 //! `ρ² = −K² / (ei ⌋ K)²`, and a point pair `P` splits into the points `(P ± √(P²)) (ei ⌋ P)`.
 
-use super::{Circle, Line, Plane, Point, PointPair, Sphere, euclidean, infinity, inner, kernel};
+use super::{
+    Circle, Line, Plane, Point, PointPair, Sphere, euclidean, infinity, inner, kernel, vector,
+};
 use crate::{Scalar, pga};
 
 impl<S: Scalar> Circle<S> {
@@ -65,6 +67,8 @@ pub enum PointError {
     Ideal,
     /// A coordinate or the weight is not finite.
     NonFinite,
+    /// The rounded `ei` coefficient fails the null check at this weight.
+    Unrepresentable,
 }
 
 impl core::fmt::Display for PointError {
@@ -74,6 +78,7 @@ impl core::fmt::Display for PointError {
             Self::NonFinite => {
                 "a PGA point with a non-finite coordinate has no conformal embedding"
             }
+            Self::Unrepresentable => "the conformal point cannot be represented at this weight",
         })
     }
 }
@@ -88,8 +93,9 @@ impl<S: Scalar> TryFrom<pga::Point<S>> for Point<S> {
     ///
     /// # Errors
     ///
-    /// Returns [`PointError::NonFinite`] if any input component is non-finite,
-    /// or [`PointError::Ideal`] for a finite input of weight zero.
+    /// Returns [`PointError::NonFinite`] for non-finite input, [`PointError::Ideal`]
+    /// for a finite input of weight zero or [`PointError::Unrepresentable`] when
+    /// rounding `½‖v‖²/w` would violate the null condition at the given weight.
     #[inline]
     fn try_from(point: pga::Point<S>) -> Result<Self, PointError> {
         let (v, w) = point.parts();
@@ -99,7 +105,18 @@ impl<S: Scalar> TryFrom<pga::Point<S>> for Point<S> {
         if w == S::ZERO {
             return Err(PointError::Ideal);
         }
-        Ok(Self([v[0], v[1], v[2], w, S::HALF * v.norm_squared() / w]))
+        let scale = v.inverse_binary_scale();
+        let half_squared = S::HALF * (v * scale).norm_squared();
+        let scaled_weight = w * scale;
+        let scaled_radial = half_squared / scaled_weight;
+        // For opposite exponents either scaled coefficient can overflow.
+        // In that case restore the numerator before dividing by w.
+        let radial = if scaled_weight.is_finite() && scaled_radial.is_finite() {
+            scaled_radial / scale
+        } else {
+            half_squared / scale / scale / w
+        };
+        Self::try_from_array(vector(v, w, radial)).ok_or(PointError::Unrepresentable)
     }
 }
 

@@ -373,6 +373,46 @@ fn null_points_keep_extreme_homogeneous_weights() {
 }
 
 #[test]
+fn pga_embedding_preserves_extreme_weights_and_radial_terms() {
+    fn check<S: liebe_core::Scalar>(x: S, w: S, radial: S) {
+        let point = pga::Point::from_homogeneous(Vec3::unit(0) * x, w);
+        let embedded = cga::Point::try_from(point).unwrap();
+        assert_eq!(embedded.to_array(), [x, S::ZERO, S::ZERO, w, radial]);
+        assert_eq!(cga::Point::try_from_array(embedded.to_array()), Some(embedded));
+        assert_eq!(pga::Point::from(embedded), point);
+    }
+    for w in [1e200_f64, -1e-200] {
+        check(w, w, w / 2.0);
+    }
+    for w in [1e20_f32, -1e-30] {
+        check(w, w, w / 2.0);
+    }
+    // x² = 2wi even though one of w/x, i/x overflows.
+    let (x, w, i) = (2_f64.powi(-25), 2_f64.powi(1023), f64::from_bits(1));
+    check(x, w, i);
+    check(x, i, w);
+    let (x, w, i) = (2_f32.powi(-11), 2_f32.powi(126), f32::from_bits(1));
+    check(x, w, i);
+    check(x, i, w);
+}
+
+#[test]
+fn pga_embedding_rejects_unrepresentable_radial_terms() {
+    fn check<S: liebe_core::Scalar>() {
+        let least = S::MIN_POSITIVE * S::EPSILON;
+        // For x = 3w = 3·least, the radial term rounds to a nonzero but inaccurate 4·least.
+        for (x, w) in
+            [(S::MAX, S::ONE), (least, least), (least, S::ONE), (S::lit(3.0) * least, least)]
+        {
+            let point = pga::Point::from_homogeneous(Vec3::unit(0) * x, w);
+            assert_eq!(cga::Point::try_from(point), Err(cga::PointError::Unrepresentable));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
 fn null_check_balances_opposite_weight_and_infinity_exponents() {
     // x² = 2 w i, with w/x outside the finite range.
     let (x, w, i) = (2_f64.powi(-25), 2_f64.powi(1023), f64::from_bits(1));

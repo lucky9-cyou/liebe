@@ -274,6 +274,41 @@ fn arrays_follow_the_blade_order() {
 }
 
 #[test]
+fn xyz_divides_by_subnormal_weights() {
+    fn check<S: Scalar>() {
+        let least = S::MIN_POSITIVE * S::EPSILON;
+        for w in [least, -least] {
+            let point = Point::from_homogeneous(Vec3::new(w, S::ZERO, -w), w);
+            assert_eq!(point.xyz(), Vec3::new(S::ONE, S::ZERO, -S::ONE));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn plane_normalization_preserves_offsets_at_extreme_scales() {
+    fn check<S: Scalar>() {
+        let zero = S::ZERO;
+        for s in [S::MIN_POSITIVE * S::EPSILON, S::MAX] {
+            let plane = Plane::new(s, -s, zero, -s);
+            let unit = S::ONE / S::TWO.sqrt();
+            let (normal, offset) = plane.normalized().parts();
+            // Three rounded operations on the scaled normal.
+            let tolerance = S::lit(3.0) * S::EPSILON;
+            assert!((normal - Vec3::new(unit, -unit, zero)).max_abs() <= tolerance);
+            assert!((offset + unit).abs() <= tolerance);
+        }
+        // Scaling d by the inverse of the largest normal component would overflow.
+        let plane = Plane::new(S::HALF, S::HALF, zero, S::MAX * S::lit(0.625));
+        let (_, offset) = plane.normalized().parts();
+        assert!((offset / S::MAX - S::lit(0.625) * S::TWO.sqrt()).abs() <= S::EPSILON);
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
 fn line_array_preserves_the_plucker_condition() {
     let line = Line::through(Vec3::new(4.0, 5.0, 6.0), Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(line.to_array(), [1.0, 2.0, 3.0, 3.0, -6.0, 3.0]);

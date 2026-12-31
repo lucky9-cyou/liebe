@@ -63,7 +63,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 | 4 阶 `DualSphere` | `[e0123, e123i, e230i, e310i, e120i]` | 球或平面的 OPNS 形式 |
 | 偶 `Versor`、`Motor`、`Similarity` | `[s; 2 阶; 4 阶]` | 刚体分量对应 PGA 的 `e123i ↔ e0123` 和 `[e1i, e2i, e3i] ↔ [e01, e02, e03]` |
 
-根部的 `Point`、`Plane`、`Line`、`Motor` 属于 PGA。共形类型通过 `cga::` 访问。平面、直线和 motor 用 `From` 显式转换。理想点没有共形嵌入，故 `pga::Point` 转 `cga::Point` 用 `TryFrom`。远离原点时，`½‖x‖²` 的绝对舍入误差随坐标平方增长，可选 `cga::Local` 相对参考点嵌入。
+根部的 `Point`、`Plane`、`Line`、`Motor` 属于 PGA。共形类型通过 `cga::` 访问。平面、直线和 motor 用 `From` 显式转换。`cga::Point::try_from` 保留 PGA 点 `(v,w)` 的原始权重。按二进制幂缩放后求 `i = ½‖v‖²/w`，再用 `try_from_array` 的零范数条件校验。理想点、非有限输入和原权重下无法表示的共形点分别返回 `Ideal`、`NonFinite` 和 `Unrepresentable`。远离原点时，`½‖x‖²` 的绝对舍入误差随坐标平方增长，可选 `cga::Local` 相对参考点嵌入。
 
 求球半径平方和点幂时先按分量除以权重。极端量级下改用齐次坐标，补偿累加内积并乘上公式系数后，除以两个权重的积。若权重积下溢则分两次除。求距离时先作欧氏坐标差，坐标自身溢出时用齐次坐标的二阶行列式恢复差值。
 
@@ -108,7 +108,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `So3::from_axis_angle` 直接用 `sin_cos(θ/2)`，由三角函数做参数约化。先按二的幂缩放非零轴再归一化，避免轴长平方上溢或下溢。先将有限大角乘到轴上再求模长会丢失相位，甚至溢出。零轴返回含 NaN 的旋转。
 - `Motor::new(rotation, translation)` 和 `Se3::new(rotation, translation)` 接收 `So3` 和 `Vec3`。`Sim3::new` 的第三个参数是尺度，`Se23::new` 的参数顺序为旋转、速度、位置。`Se3`、`Sim3` 均有 `from_rotation` 和 `from_translation`。`Sim3::rigid_part` 保留 `R,t`。
 - `rotation()` 返回旋转类型，`Motor::quaternion()` 返回 Hamilton 分量。`PartialEq` 比较表示，故 `q` 和 `−q` 不相等。比较旋转时可计算 `(a.inverse() * b).angle()`，比较位姿时分别检查相对平移和相对旋转。
-- PGA 存储字段私有，用 `to_array` 导出，用 `from_array` 按存储顺序读入。`Plane::from_normal(normal, offset)` 表示 `normal · x + offset = 0`，`Point::from_homogeneous(v, w)` 保留齐次权重。直线用 `Line::try_from_array` 或 `try_from_plucker` 检查关联条件。`Motor::from_array` 保留原始系数，`Se3::from_motor` 作 Study 投影，`Se3::try_from_motor` 校验后保留原表示。
+- PGA 存储字段私有，用 `to_array` 导出，用 `from_array` 按存储顺序读入。`Plane::from_normal(normal, offset)` 表示 `normal · x + offset = 0`，`Point::from_homogeneous(v, w)` 保留齐次权重。`xyz()` 逐分量除以非零权重，避免次正规权重的倒数溢出。`Plane::normalized` 在二进制缩放后求法向量的长度，并同比例调整偏移量。直线用 `Line::try_from_array` 或 `try_from_plucker` 检查关联条件。`Motor::from_array` 保留原始系数，`Se3::from_motor` 作 Study 投影，`Se3::try_from_motor` 校验后保留原表示。
 - 外部数据用返回 `Option` 或 `Result` 的构造器。`So3::try_from_quaternion` 接受有限非零四元数。平方范数在正规数范围时与 `from_quaternion` 逐位相等，否则先除以最大绝对分量。`Sim3::try_new` 要求所有分量有限且尺度为正。可信构造器的前提见各自 rustdoc。
 - 参数按 `translation_tolerance`、`rotation_damping` 的顺序命名。收敛报告用 `converged()`，残差用 `GoalResidual` 等 `Residual` 后缀，错误类型如 `StructureError` 实现 `Display` 与 `core::error::Error`。
 - 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::new(v, omega)` 按 `[v; ω]` 构造螺旋轴，`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。`Screw::axis` 返回包含螺旋副在内的有限轴线。`Screw::revolute_axis` 是解析臂与同伦 IK 的共同入口，要求以弧度计量的转动副，返回单位轴向和距原点最近的轴上点。

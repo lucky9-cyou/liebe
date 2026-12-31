@@ -142,12 +142,20 @@ impl<S: Scalar> Plane<S> {
         (Vec3::new(a, b, c), d)
     }
 
-    /// The plane scaled to a unit normal.
+    /// The plane `(n, d) / ‖n‖` for a finite, nonzero normal.
     #[inline]
     pub fn normalized(&self) -> Self {
         let (normal, offset) = self.parts();
-        let inv = S::ONE / normal.norm();
-        Self::from_normal(normal * inv, offset * inv)
+        let scale = normal.inverse_binary_scale();
+        let scaled = normal * scale;
+        let length = scaled.norm();
+        // Scale tiny offsets up before division, and large ones down before multiplication.
+        let distance = if scale > S::ONE && offset.abs() <= S::ONE {
+            offset * scale / length
+        } else {
+            offset / length * scale
+        };
+        Self::from_normal(scaled * (S::ONE / length), distance)
     }
 }
 
@@ -320,7 +328,7 @@ impl<S: Scalar> Point<S> {
     #[inline(always)]
     pub fn xyz(&self) -> Vec3<S> {
         let (v, w) = self.parts();
-        v * (S::ONE / w)
+        v.map(|x| x / w)
     }
 }
 

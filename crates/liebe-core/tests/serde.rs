@@ -273,7 +273,7 @@ fn large_translations_obey_the_same_study_check_in_both_directions() {
 
 #[cfg(feature = "cga")]
 mod conformal {
-    use liebe_core::{Scalar, Se3, Sim3, So3, Vec3, cga};
+    use liebe_core::{Point, Scalar, Se3, Sim3, So3, Vec3, cga};
     use serde::Serialize;
     use serde::de::DeserializeOwned;
     use serde_json::to_string;
@@ -336,6 +336,8 @@ mod conformal {
             for w in [S::MIN_POSITIVE * S::EPSILON, S::MIN_POSITIVE, -S::MAX, S::MAX] {
                 let point = [w, w, S::ZERO, w, w];
                 layout(cga::Point::try_from_array(point).unwrap(), point);
+                let pga_point = Point::from_homogeneous(Vec3::new(w, w, S::ZERO), w);
+                layout(cga::Point::try_from(pga_point).unwrap(), point);
             }
         }
         check::<f32>();

@@ -272,7 +272,9 @@ basis is `{e1, e2, e3, e0, ei}`, with origin `e0`, infinity `ei` and
 
 The crate root reserves `Point`, `Plane`, `Line` and `Motor` for PGA. Use
 `cga::Point` and the other qualified names for conformal objects. Conversions
-are explicit. For example, `cga::Point::try_from` rejects ideal PGA points.
+are explicit. `cga::Point::try_from` preserves the PGA weight. It rejects
+ideal points, non-finite inputs and points whose last coefficient cannot
+represent a null vector at that weight.
 
 Far from the origin, squaring large coordinates can erase small distances.
 Use `cga::Local` to shift coordinates before embedding them. Here two
