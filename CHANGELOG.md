@@ -59,6 +59,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Motor inversion and normalization share the compensated Study check. Cancellation and quaternion boundary regressions cover both precisions and serialization.
 - CGA sphere radii, point powers and distances retain representable results at extreme weights. Regressions cover overflow, subnormals and exact cancellation.
 - The QP solver handles numerically feasible singletons at ill-conditioned intersections. Regressions cover row permutations, coupled box faces and opposite inequalities.
 - Differential IK reserves braking distance under acceleration limits and allows inward recovery outside a joint interval. Tests cover long f32 and f64 trajectories and conflicting hard limits.

@@ -43,11 +43,19 @@ impl<S: Scalar> Motor<S> {
         Self::from_parts(s, -b, c, -m)
     }
 
+    /// `(n², β)` in `M M̃ = n² + 2β e0123`.
+    #[inline]
+    fn study_terms(&self) -> (S, S) {
+        // Match the quaternion sum order used by So3 at the tolerance boundary.
+        let q = Vector(self.quaternion());
+        (q.norm_squared(), compensated_dot(q, Vector(self.p2)))
+    }
+
     /// `M⁻¹ = M̃ (M M̃)⁻¹`, with `M M̃ = n² + 2β e0123` and `(n² + 2β e0123)⁻¹ = (1 − 2β/n² e0123)/n²`.
     #[inline]
     pub fn inverse(&self) -> Self {
         let (s, b, c, m) = self.parts();
-        let (n2, beta) = (s.squared() + b.norm_squared(), s * c - b.dot(&m));
+        let (n2, beta) = self.study_terms();
         let (inv_n2, alpha) = (S::ONE / n2, S::TWO * beta / n2);
         // `M̃ e0123 = s e0123 + b·e0i`.
         Self::from_parts(
@@ -65,9 +73,8 @@ impl<S: Scalar> Motor<S> {
     /// when large translation terms cancel.
     #[inline]
     pub fn study_residuals(&self) -> [S; 2] {
-        let (s, b, ..) = self.parts();
-        let beta = compensated_dot(Vector(self.quaternion()), Vector(self.p2));
-        [s.squared() + b.norm_squared() - S::ONE, beta]
+        let (n2, beta) = self.study_terms();
+        [n2 - S::ONE, beta]
     }
 
     /// The nearest rigid motion, `M (M M̃)^{−1/2}`, in closed form (§3.2).
@@ -76,9 +83,9 @@ impl<S: Scalar> Motor<S> {
     #[inline]
     pub fn normalized(&self) -> Self {
         let (s, b, c, m) = self.parts();
-        let n2 = s.squared() + b.norm_squared();
+        let (n2, beta) = self.study_terms();
         let r = S::ONE / n2.sqrt();
-        let alpha = (s * c - b.dot(&m)) / n2;
+        let alpha = beta / n2;
         // `M e0123 = s e0123 − b·e0i`.
         Self::from_parts(s * r, b * r, (c - alpha * s) * r, (m + b * alpha) * r)
     }

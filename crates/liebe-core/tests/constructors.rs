@@ -112,6 +112,26 @@ fn study_check_retains_small_terms_between_cancelling_products() {
 }
 
 #[test]
+fn study_projection_and_inverse_preserve_exact_cancellation() {
+    fn check<S: Scalar>(large: S) {
+        let unit = Motor::from_parts(
+            S::HALF,
+            Vector([-S::HALF; 3]),
+            -S::ONE,
+            Vec3::new(large, S::ONE, -large),
+        );
+        // β = (−1 + L + 1 − L)/2 = 0. At scale ε, n² is lost in n² − 1.
+        for scale in [S::ONE, S::EPSILON] {
+            let motor = Motor::from_array(unit.to_array().map(|x| x * scale));
+            let inverse = Motor::from_array(unit.reverse().to_array().map(|x| x / scale));
+            assert_eq!((motor.normalized(), motor.inverse()), (unit, inverse));
+        }
+    }
+    check(1e8_f32);
+    check(1e16_f64);
+}
+
+#[test]
 fn study_check_retains_the_roundoff_of_a_product() {
     fn check<S: Scalar>() {
         let epsilon = S::EPSILON;

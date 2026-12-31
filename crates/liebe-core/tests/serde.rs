@@ -194,6 +194,22 @@ fn rotor_and_motor_checks_use_the_scalar_study_tolerance() {
 }
 
 #[test]
+fn rotation_and_motor_round_the_same_norm_at_the_study_boundary() {
+    fn check<S: Scalar + Serialize + DeserializeOwned>(s: S, y: S) {
+        let q = [s, s, y, s];
+        let motor = Motor::from_parts(s, -Vec3::new(s, y, s), S::ZERO, Vec3::zeros());
+        let rotation = from_str::<So3<S>>(&to_string(&q).unwrap()).ok();
+        let motion = from_str::<Se3<S>>(&to_string(&motor).unwrap()).ok();
+        assert_eq!(motion.map(|g| g.rotation()), rotation);
+    }
+    // Grouping the vector part separately changes the sum by one ulp at the cutoff.
+    check(0.12217005_f32, 0.9773604);
+    check(0.16012895_f32, 0.9607737);
+    check(0.05241424183635798_f64, 0.9958705948908017);
+    check(0.05852057359835788_f64, 0.994849751172084);
+}
+
+#[test]
 fn invalid_group_elements_are_rejected_without_projection() {
     reject::<So3<f64>>("[0,0,0,0]");
     reject::<So3<f32>>("[0,2,0,0]");
