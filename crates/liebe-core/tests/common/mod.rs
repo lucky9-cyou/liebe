@@ -1,7 +1,7 @@
 //! Shared test helpers. Include with `mod common;` from an integration test.
 #![allow(dead_code, unused_macros)]
 
-use liebe_core::{Matrix, Vector};
+use liebe_core::{Matrix, Scalar, Vector};
 use proptest::prelude::*;
 
 /// Asserts `‖a − b‖∞ ≤ tol` for scalars, [`Vector`]s or [`Matrix`]es.
@@ -32,15 +32,15 @@ impl Distance for f32 {
     }
 }
 
-impl<const N: usize> Distance for Vector<f64, N> {
+impl<S: Scalar, const N: usize> Distance for Vector<S, N> {
     fn distance(&self, other: &Self) -> f64 {
-        (0..N).map(|i| (self[i] - other[i]).abs()).fold(0.0, f64::max)
+        (0..N).map(|i| (self[i] - other[i]).abs().to_f64()).fold(0.0, f64::max)
     }
 }
 
-impl<const R: usize, const C: usize> Distance for Matrix<f64, R, C> {
+impl<S: Scalar, const R: usize, const C: usize> Distance for Matrix<S, R, C> {
     fn distance(&self, other: &Self) -> f64 {
-        (*self - *other).max_abs()
+        (*self - *other).max_abs().to_f64()
     }
 }
 
@@ -49,11 +49,14 @@ pub fn any_vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N
     proptest::array::uniform(-r..=r).prop_map(Vector)
 }
 
-/// A unit 3-vector, uniform on the sphere.
+/// A unit 3-vector (normalized from a cube, so not uniform on the sphere).
 pub fn unit_axis() -> impl Strategy<Value = Vector<f64, 3>> {
-    any_vector::<3>(1.0)
-        .prop_filter("nonzero", |v| v.norm() > 1e-3)
-        .prop_map(|v| v.normalized())
+    any_vector::<3>(1.0).prop_filter("nonzero", |v| v.norm() > 1e-3).prop_map(|v| v.normalized())
+}
+
+/// A unit quaternion `[w, x, y, z]` (normalized from a cube, so not uniform on `S³`).
+pub fn unit_quaternion() -> impl Strategy<Value = [f64; 4]> {
+    any_vector::<4>(1.0).prop_filter("nonzero", |q| q.norm() > 1e-3).prop_map(|q| q.normalized().0)
 }
 
 /// A rotation vector `θ·axis` with `θ` drawn from `angles`.

@@ -1,13 +1,16 @@
 //! `SO(3)` as unit quaternions (§3.4).
 //!
-//! Storage: Hamilton quaternion `[w, x, y, z]`, active rotation `v ↦ q v q*`.
-//! The PGA rotor lane is `[w, −x, −y, −z]`.
+//! Storage: Hamilton quaternion `q = [w, x, y, z] = (w, u)`, active rotation `v ↦ q v q*`.
+//! `q` and `−q` are the same rotation. The PGA rotor lane is `[w, −x, −y, −z]`.
 
 use core::ops::Mul;
 
 use crate::Scalar;
 use crate::lie::{LieGroup, LieJacobian};
-use crate::linalg::{Mat3, Vec3};
+use crate::linalg::{Mat3, Matrix, Vec3, Vector};
+use crate::series::{
+    atan2_over_y, jl_inv_gamma, one_minus_cos_over_sq, sinc, theta_minus_sin_over_cube,
+};
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,59 +20,174 @@ pub struct So3<S: Scalar> {
 }
 
 impl<S: Scalar> So3<S> {
+    /// The identity rotation.
+    pub const IDENTITY: Self = Self { q: [S::ONE, S::ZERO, S::ZERO, S::ZERO] };
+
+    /// The rotation represented by `q = [w, x, y, z]`, normalized to unit length.
+    #[inline]
+    pub fn from_quaternion(q: [S; 4]) -> Self {
+        let q = Vector(q);
+        debug_assert!(q.norm_squared() > S::ZERO, "zero quaternion");
+        Self { q: q.normalized().0 }
+    }
+
+    /// The rotation by `angle` about `axis` (any nonzero length).
+    #[inline]
+    pub fn from_axis_angle(axis: Vec3<S>, angle: S) -> Self {
+        Self::exp(axis.normalized() * angle)
+    }
+
+    /// The rotation with matrix `r`, by Shepperd's method.
+    ///
+    /// `r` must be a rotation matrix up to rounding; project arbitrary matrices with `Rot9D`.
+    pub fn from_matrix(r: &Mat3<S>) -> Self {
+        let [[m00, m01, m02], [m10, m11, m12], [m20, m21, m22]] = r.0;
+        let trace = m00 + m11 + m22;
+        // Each row is 4q_k · q for the pivot k with the largest |q_k|; normalizing removes 4q_k.
+        let q = if trace >= m00.max(m11).max(m22) {
+            [S::ONE + trace, m21 - m12, m02 - m20, m10 - m01]
+        } else if m00 >= m11 && m00 >= m22 {
+            [m21 - m12, S::ONE + m00 - m11 - m22, m01 + m10, m02 + m20]
+        } else if m11 >= m22 {
+            [m02 - m20, m01 + m10, S::ONE - m00 + m11 - m22, m12 + m21]
+        } else {
+            [m10 - m01, m02 + m20, m12 + m21, S::ONE - m00 - m11 + m22]
+        };
+        Self::from_quaternion(q)
+    }
+
     /// The quaternion `[w, x, y, z]`.
     #[inline(always)]
     pub const fn quaternion(&self) -> [S; 4] {
         self.q
+    }
+
+    /// The rotation matrix `R`.
+    #[inline]
+    pub fn matrix(&self) -> Mat3<S> {
+        let [w, x, y, z] = self.q;
+        let (xx, yy, zz) = (x * x, y * y, z * z);
+        let (xy, xz, yz) = (x * y, x * z, y * z);
+        let (wx, wy, wz) = (w * x, w * y, w * z);
+        let (one, two) = (S::ONE, S::TWO);
+        Matrix([
+            [one - two * (yy + zz), two * (xy - wz), two * (xz + wy)],
+            [two * (xy + wz), one - two * (xx + zz), two * (yz - wx)],
+            [two * (xz - wy), two * (yz + wx), one - two * (xx + yy)],
+        ])
+    }
+
+    /// The rotation angle `θ ∈ [0, π]`.
+    #[inline]
+    pub fn angle(&self) -> S {
+        let [w, ..] = self.q;
+        S::TWO * self.axis_part().norm().atan2(w.abs())
+    }
+
+    /// The vector part `u = [x, y, z]`.
+    #[inline(always)]
+    fn axis_part(&self) -> Vec3<S> {
+        let [_, x, y, z] = self.q;
+        Vector([x, y, z])
+    }
+
+    /// The representative of `±q` in the canonical hemisphere: `w > 0`, or at `w = 0`
+    /// the first nonzero of `x, y, z` positive. Keeps `log` on `θ ∈ [0, π]`.
+    #[inline]
+    fn canonical(&self) -> [S; 4] {
+        let [w, x, y, z] = self.q;
+        let leading = if w != S::ZERO {
+            w
+        } else if x != S::ZERO {
+            x
+        } else if y != S::ZERO {
+            y
+        } else {
+            z
+        };
+        if leading < S::ZERO { [-w, -x, -y, -z] } else { self.q }
     }
 }
 
 impl<S: Scalar> LieGroup<3> for So3<S> {
     type Scalar = S;
 
+    #[inline(always)]
     fn identity() -> Self {
-        todo!()
+        Self::IDENTITY
     }
 
+    /// `q* = (w, −u)`.
+    #[inline(always)]
     fn inverse(&self) -> Self {
-        todo!()
+        let [w, x, y, z] = self.q;
+        Self { q: [w, -x, -y, -z] }
     }
 
-    fn exp(_omega: Vec3<S>) -> Self {
-        todo!()
+    /// `exp(ω) = (cos(θ/2), sin(θ/2)/θ · ω)` with `sin(θ/2)/θ = ½ sinc(θ/2)`.
+    #[inline]
+    fn exp(omega: Vec3<S>) -> Self {
+        let half_theta = S::HALF * omega.norm();
+        let [x, y, z] = (omega * (S::HALF * sinc(half_theta))).0;
+        Self { q: [half_theta.cos(), x, y, z] }
     }
 
+    /// `log(q) = 2 atan2(‖u‖, w)/‖u‖ · u` on the canonical hemisphere, so `θ ∈ [0, π]`.
+    #[inline]
     fn log(&self) -> Vec3<S> {
-        todo!()
+        let [w, x, y, z] = self.canonical();
+        let u = Vector([x, y, z]);
+        u * (S::TWO * atan2_over_y(u.norm(), w))
     }
 
+    /// `Ad_R = R`.
+    #[inline]
     fn adjoint(&self) -> Mat3<S> {
-        todo!()
+        self.matrix()
     }
 }
 
 impl<S: Scalar> LieJacobian<3> for So3<S> {
-    fn left_jacobian(_omega: Vec3<S>) -> Mat3<S> {
-        todo!()
+    /// `J_l(ω) = I + (1 − cos θ)/θ² [ω]× + (θ − sin θ)/θ³ [ω]×²`.
+    #[inline]
+    fn left_jacobian(omega: Vec3<S>) -> Mat3<S> {
+        let theta = omega.norm();
+        let k = omega.skew();
+        Mat3::identity()
+            + k * one_minus_cos_over_sq(theta)
+            + (k * k) * theta_minus_sin_over_cube(theta)
     }
 
-    fn left_jacobian_inv(_omega: Vec3<S>) -> Mat3<S> {
-        todo!()
+    /// `J_l⁻¹(ω) = I − ½[ω]× + γ(θ) [ω]×²`, for `θ < 2π`.
+    #[inline]
+    fn left_jacobian_inv(omega: Vec3<S>) -> Mat3<S> {
+        let theta = omega.norm();
+        let k = omega.skew();
+        Mat3::identity() - k * S::HALF + (k * k) * jl_inv_gamma(theta)
     }
 }
 
+/// The Hamilton product `(w₁w₂ − u₁·u₂, w₁u₂ + w₂u₁ + u₁ × u₂)`.
 impl<S: Scalar> Mul for So3<S> {
     type Output = Self;
 
-    fn mul(self, _rhs: Self) -> Self {
-        todo!()
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        let ([w1, ..], u1) = (self.q, self.axis_part());
+        let ([w2, ..], u2) = (rhs.q, rhs.axis_part());
+        let [x, y, z] = (u2 * w1 + u1 * w2 + u1.cross(&u2)).0;
+        Self { q: [w1 * w2 - u1.dot(&u2), x, y, z] }
     }
 }
 
+/// `R v = v + w t + u × t` with `t = 2 u × v`.
 impl<S: Scalar> Mul<Vec3<S>> for So3<S> {
     type Output = Vec3<S>;
 
-    fn mul(self, _v: Vec3<S>) -> Vec3<S> {
-        todo!()
+    #[inline]
+    fn mul(self, v: Vec3<S>) -> Vec3<S> {
+        let ([w, ..], u) = (self.q, self.axis_part());
+        let t = u.cross(&v) * S::TWO;
+        v + t * w + u.cross(&t)
     }
 }
