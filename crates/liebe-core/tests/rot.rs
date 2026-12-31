@@ -119,7 +119,10 @@ proptest! {
 fn rot6d_degenerate_inputs_stay_finite() {
     let zero = Vec3::zeros();
     let x = Vec3::new(2.0, 0.0, 0.0);
-    for (a1, a2) in [(zero, zero), (zero, x), (x, zero), (x, x * -3.0)] {
+    // Exactly collinear off-axis input: one Gram–Schmidt pass left `b₁` residue in `b₂`.
+    let y = Vec3::new(0.0, -0.4048170197445348, 0.0);
+    for (a1, a2) in [(zero, zero), (zero, x), (x, zero), (x, x * -3.0), (y, y * 1.5107638117043904)]
+    {
         let rot = Rot6D::new(a1, a2);
         assert_special_orthogonal(&rot.to_matrix(), 1e-15);
         assert!(rot.vjp(&Mat3::identity()).iter().all(|g| g.is_finite()));
