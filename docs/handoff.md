@@ -45,7 +45,7 @@
 ```bash
 git clone git@github.com:lucky9-cyou/liebe.git && cd liebe
 source /workspace/yanglin/.toolchain-env.sh     # Rust nightly + Lean(elan)，带 USTC 镜像
-cargo test --workspace --all-features           # 当前约 473 个测试，必须全绿
+cargo test --workspace --all-features           # 当前约 495 个测试，必须全绿
 cargo run -p liebe --example rotations          # 另有 pga_geometry / frames / spline / similarity
 ```
 
@@ -80,7 +80,7 @@ cargo run -p liebe --example rotations          # 另有 pga_geometry / frames /
 | `bindings/liebe-py` | PyO3 abi3 | `liebe.so3`/`se3`/`sim3`/`rot`/`pga`，以及 `liebe.torch` 的 autograd |
 | `proofs/` | Lean 4，无 Mathlib、无公理 | Tier 1 代数、Tier 2 导数、`lake exe oracle` 生成有理数 fixture，由 Rust 逐条对拍（f64 和 f32 都有） |
 
-**交接时可能还有几个分支没合并**：CGA、同伦延拓（通用 6R 逆解）、胶囊距离与 parry 接入。负责人会等它们合并完再交给你，所以你拿到的 `main` 应该已经包含它们。用 `git log --oneline | head -30` 确认一下。
+**交接时可能还有几个分支没合并**：CGA 和同伦延拓（通用 6R 逆解）。负责人会等它们合并完再交给你，所以你拿到的 `main` 应该已经包含它们。用 `git log --oneline | head -30` 确认一下。
 
 ---
 
@@ -285,7 +285,7 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 
 ### 5.0 开工前
 
-1. 确认 `main` 已经包含 CGA、同伦延拓和 proximity 这三个分支（看 `git log`）。
+1. 确认 `main` 已经包含 CGA 和同伦延拓这两个分支（看 `git log`）。
 2. 跑一遍 §3，记下基线测试数。
 3. 新建一个分支，例如 `git switch -c api-round`。整个 API 改造期间**不要穿插其他功能**。
 
@@ -358,7 +358,7 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 | `ik` 里的 `pub use crate::{Loss, Options}` | 删掉 |
 | `Problem::sparsity()` | `pattern()` |
 | 只有部分后端有 `factorizations()` | 改成 `LinearSolver` trait 的方法，`DenseLdlt` 也实现 |
-| `GoalError` | `GoalResidual { translation, rotation }` |
+| `GoalError`（现在含 `translation`、`rotation`、`distance` 三个字段） | `GoalResidual`，字段不变 |
 | `IkProblem::target(...)` | `pose(...)`，另加 `From<&Tree>` |
 | `PositiveScalar::get()` / `S2::get()` | `value()` / `direction()` |
 | 根导出 `fit::*` 但不导出 `ik::*`，两边不一致 | 都只在各自模块下访问，删掉根导出 |
