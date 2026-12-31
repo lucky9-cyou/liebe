@@ -113,6 +113,31 @@ fn sphere_log_keeps_a_subnormal_offset_from_the_antipode() {
     check::<f32>();
 }
 
+/// On either polar chart, x ∝ (2r e, ±(r²−1)) has angle π − 2 atan r.
+/// These half angles also drive the Lean direction oracle.
+#[test]
+fn sphere_log_follows_the_shortest_meridian_from_both_poles() {
+    fn check<S: Scalar>() {
+        for sign in [-S::ONE, S::ONE] {
+            let pole = S2::new(Vec3::unit(2) * sign);
+            let meridian = Vector([S::lit(0.6), sign * S::lit(0.8)]);
+            for r in [2_f64.powi(-54), 2_f64.powi(-16), 0.125, 0.5] {
+                let theta = S::lit(core::f64::consts::PI - 2.0 * r.atan());
+                let target = S2::new(Vec3::new(
+                    S::lit(1.2 * r),
+                    S::lit(1.6 * r),
+                    sign * S::lit(r * r - 1.0),
+                ));
+                let error = (target.boxminus(&pole) - meridian * theta).max_abs();
+                // Two normalizations, tangent projection and angle evaluation.
+                assert!(error <= S::lit(16.0) * S::EPSILON * theta, "r={r}, error={error:?}");
+            }
+        }
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
 #[test]
 fn invalid_values_are_rejected() {
     assert!(PositiveScalar::try_new(0.0).is_none());

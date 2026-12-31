@@ -6,3 +6,4 @@ import LiebeProofs.Diff.So3Jacobian
 import LiebeProofs.Diff.Rot
 import LiebeProofs.Diff.Series
 import LiebeProofs.Diff.GammaLimit
+import LiebeProofs.Diff.Direction

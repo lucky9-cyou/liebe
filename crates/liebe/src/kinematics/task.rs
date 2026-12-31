@@ -19,7 +19,7 @@
 //! ```
 
 use liebe_core::{
-    LieGroup, LieJacobian, Line, Manifold, Mat3, Matrix, Plane, Scalar, Se3, So3, Vec3, Vector,
+    LieGroup, LieJacobian, Line, Manifold, Matrix, Plane, Scalar, Se3, So3, Vec3, Vector,
 };
 
 /// `r = log(T*⁻¹ T)`, `J = Jᵣ⁻¹(r)` for the current pose `T` and target `T*`.
@@ -95,11 +95,9 @@ pub fn look_at<S: Scalar>(
     let (angular, derivative) = alignment(Direction::new(local_axis).unit, bearing);
     // A right increment changes the unnormalized ray by −v + [Rᵀ(target − p)]× ω.
     let mut jacobian = Matrix::zeros();
-    jacobian.set_block(
-        0,
-        0,
-        &(derivative * (Mat3::identity() - bearing.outer(&bearing)) * ray.per_length(S::ONE)),
-    );
+    // The angular derivative kills the radial component. Applying I − bbᵀ again
+    // cancels the small axial slope against terms of order θ near the antipode.
+    jacobian.set_block(0, 0, &(derivative * ray.per_length(S::ONE)));
     jacobian.set_block(0, 3, &(-derivative * bearing.skew()));
     (-angular, jacobian)
 }

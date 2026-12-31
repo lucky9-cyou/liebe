@@ -130,6 +130,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Correct the look-at derivative near antipodal directions. Lean direction fixtures exercise both the task and sphere logarithm in both precisions.
 - Projection handles a subnormal slide coefficient on a very short rod. Test the exact tangent projector against zero and unit blocks.
 - DLS applies relative tolerances without requiring the unscaled target or joint norm to fit. Regress zero and subnormal tolerances at large finite coordinates.
 - Scale extreme Lanczos starts before normalization. Regression tests check unit vectors, Ritz values and residuals over the full exponent range.

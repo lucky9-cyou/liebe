@@ -125,6 +125,12 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   the specified divisor for each precision checks the clamp against
   the same exact Sylvester numerator. Inside the clamp this checks
   the regularization rule, which differs from the derivative.
+- `Direction.lean` proves that projecting the shorter chord gives the
+  tangent part of a sphere log. In the frame of a fixed axis the angular
+  residual rotates that log by a quarter turn. The polar differential
+  agrees with the projected cross-product formula and annihilates radial
+  changes. At the antipode the tests check the chosen meridian and slope.
+  There is no unique differential there.
 - `Series.lean`: the small-angle Taylor coefficients in `series.rs` and §3.4, recomputed from
   exact rational power series (`γ` through its defining relation). For the integrated
   rotation coefficients, `se3_radial_term` proves the coefficient rule for `cⱼ′(θ)/θ`
@@ -189,7 +195,7 @@ definitions the theorems above are stated about (`MV.gp`, `MV.wedge`, `MV.join`,
 cargo test --workspace --all-features
 ```
 
-Both precisions replay all 22 categories, including the feature-gated CGA tests.
+Both precisions replay all 23 categories, including the feature-gated CGA tests.
 The general PGA products are checked twice, against a bitmask implementation and
 against the typed Rust operators on the even and odd parts. The spline tests
 differentiate the basis at two knot spacings. These are numerical checks at
@@ -231,6 +237,14 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   where Lean's multivector field order is mapped to blades. Tolerances are given in ulp of
   the largest exact component, and are 0 ulp for polynomial formulas. Set
   `LIEBE_ORACLE_REPORT=1` with `--nocapture` to print the measured error of every check.
+- `direction` covers parallel, perpendicular and opposing bearings and
+  approaches both poles with half-angle tangents down to `2⁻⁵⁴`. The
+  reference evaluates the alternating atan series at rational inputs up to
+  1/2 and uses `piQ` for quarter turns and obtuse angles. The axis and
+  look-at tests check the angular residual and each derivative column
+  separately to keep the large transverse slope from masking small terms.
+  The sphere tests in `liebe-solve` independently use the half-angle formula
+  on both polar charts and check the exact antipode on an oblique chart.
 - `jacobians` uses 24 distinct inputs per group, including both sides of
   the rotation coefficient switches. The Rust tests compare `ad` directly
   and replay the Sim(3) exponential from `Exp.sim3`. The oracle checks

@@ -6,7 +6,7 @@ Every output below is computed by evaluating, at `Rat`, the very definitions the
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `MV.motorInverse`, `MV.twistBivector`, `Pga.Quaternion.product`,
 `Pga.Quaternion.rotationMatrix`, `Pga.halfTurnLog`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`,
-`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`,
+`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Direction.angular`/`differential`, `Series.*Coeffs` and `Series.*Term`,
 `Exp.wCoeffs`/`Exp.kpow`, `Exp.expSeries`, `Exp.sim3`, `Exp.se23`, `Jacobian.jlApply`,
 `Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA
 `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact. Inputs are deterministic
@@ -833,6 +833,45 @@ def piQ : Rat :=
   let scale : Nat := 2 ^ 160
   ((piBounds.lower * scale).floor : Rat) / scale
 
+/-- Meridians a = sin θ e + cos θ z. A rational half-angle gives exact bearings
+and an independent angle from the alternating atan series, reflected about π/2.
+The task at the identity has `da = ω × a`. For look-at both angular signs
+reverse, while translation contributes the bearing differential divided by range. -/
+private def directionCase (i : Nat) (r : Rat) (obtuse : Bool) (e : Lie.V3 Rat) : Case :=
+  let s := 2 * r / (1 + r * r)
+  let c := (if obtuse then -1 else 1) * (1 - r * r) / (1 + r * r)
+  let a := Direction.bearing e s c
+  let chord := a.sub (Direction.north.smul (if obtuse then -1 else 1))
+  let ref := evenEnclosure Series.atanOverRTerm r 80 1 Series.atan_tail
+  let acute := if r == 1 then piQ / 2 else 2 * r * ref.lower
+  let scale : Nat := 2^200
+  let θ := (((if obtuse then piQ - acute else acute) * scale).floor : Rat) / scale
+  -- At s = 0, k = c gives the identity limit or the chosen meridian slope.
+  let k := if s == 0 then c else θ / s
+  let distance : Rat := if obtuse then 2 else 1/2
+  let xy (v : Lie.V3 Rat) := [v.x, v.y]
+  let columns := ["x", "y", "z"].zipIdx.flatMap fun (label, j) =>
+    let u := v3Of (basisVector 3 j)
+    [("turn_" ++ label, xy (Direction.differential e s c k (u.cross a))),
+     ("move_" ++ label, xy ((Direction.differential e s c k u).smul (1 / distance)))]
+  { name := s!"direction/{i}"
+    inputs := [("bearing", v3List a), ("range", [distance])]
+    outputs := ("angle", xy (Direction.angular e θ)) :: columns
+    checks := [("unit meridian", e.z == 0 && Rot.dot e e == 1),
+      ("unit bearing", Rot.dot a a == 1 && s ≥ 0),
+      ("atan tail", ref.valid && (r == 1 || 2 * r * (ref.upper - ref.lower) < 1/10^45)),
+      ("angular scale or pole", k * s == θ || (a.z == -1 && e.y == 1 && θ == piQ)),
+      ("chord gives the same log", s == 0 ||
+        v3List ((Rot.residual Direction.north chord).smul k) == v3List (Direction.sphereLog e θ))] }
+
+def directions : List Case :=
+  let meridians : List (Lie.V3 Rat) := [⟨3/5, 4/5, 0⟩, ⟨-4/5, 3/5, 0⟩, ⟨0, 1, 0⟩]
+  let sides := [false, true].flatMap fun obtuse =>
+    let angles : List Rat := [1/2^54, 1/2^16, 1/8, 1/2]
+    [(0, obtuse, ⟨0, 1, 0⟩)] ++ angles.flatMap fun r => meridians.map fun e => (r, obtuse, e)
+  let quarter := meridians.map fun e => ((1 : Rat), false, e)
+  (sides ++ quarter).zipIdx.map fun ((r, obtuse, e), i) => directionCase i r obtuse e
+
 /-- The fewest terms `N ≥ 2` with `2Mᴺ/(N + shift)! < 10^{−45}` and `2M ≤ N + 1`: past `N` the
 terms of `Σ Mⁿ/(n + shift)!` at least halve, so twice the term at `N` bounds the tail. -/
 def termsFor (M : Rat) (shift : Nat) : Nat := Id.run do
@@ -1223,6 +1262,7 @@ def categories : List (String × String × List Case) :=
       run rot6d 9 ++ rot6dNear),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
    ("rot9d_cut", "Rot9D projection and scaled VJP on either side of the cut", rot9dCut),
+   ("direction", "Sphere angles and body derivatives of the axis and look-at tasks", directions),
    ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series),
    ("series_full", "Rotation and Jacobian coefficients in both series.rs branches",
       seriesFull),
