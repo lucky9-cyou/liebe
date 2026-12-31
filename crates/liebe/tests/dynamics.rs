@@ -93,7 +93,7 @@ fn lgvi_solves_its_implicit_equation() {
 
     let f = (state.attitude.inverse() * step.state.attitude).to_matrix();
     let j = body.inertia();
-    let j_d = Mat3::identity() * (0.5 * j.trace()) - j;
+    let j_d = Mat3::identity() * (0.5 * (j[0][0] + j[1][1] + j[2][2])) - j;
     let lhs = (f * j_d - j_d * f.transpose()).vee();
     assert!(relative(lhs, state.angular_momentum * h) < 1e-14);
 }

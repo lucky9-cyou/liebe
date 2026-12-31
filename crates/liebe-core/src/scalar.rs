@@ -69,8 +69,6 @@ pub trait Scalar:
     fn cos(self) -> Self;
     /// `(sin self, cos self)`.
     fn sin_cos(self) -> (Self, Self);
-    /// `tan self`.
-    fn tan(self) -> Self;
     /// Four-quadrant `atan(self / x)`.
     fn atan2(self, x: Self) -> Self;
     /// `eˢᵉˡᶠ`.
@@ -81,10 +79,6 @@ pub trait Scalar:
     fn ln(self) -> Self;
     /// `ln(1 + self)`, accurate near zero.
     fn ln_1p(self) -> Self;
-    /// `sinh self`.
-    fn sinh(self) -> Self;
-    /// `cosh self`.
-    fn cosh(self) -> Self;
     /// `|self|`.
     fn abs(self) -> Self;
     /// Larger of two values (NaN-ignoring).
@@ -215,14 +209,11 @@ macro_rules! paste_libm {
             sqrt => sqrt() -> Self;
             sin => sin() -> Self;
             cos => cos() -> Self;
-            tan => tan() -> Self;
             atan2 => atan2(x) -> Self;
             exp => exp() -> Self;
             exp_m1 => expm1() -> Self;
             ln => log() -> Self;
             ln_1p => log1p() -> Self;
-            sinh => sinh() -> Self;
-            cosh => cosh() -> Self;
         }
     };
     (f32) => {
@@ -230,14 +221,11 @@ macro_rules! paste_libm {
             sqrt => sqrtf() -> Self;
             sin => sinf() -> Self;
             cos => cosf() -> Self;
-            tan => tanf() -> Self;
             atan2 => atan2f(x) -> Self;
             exp => expf() -> Self;
             exp_m1 => expm1f() -> Self;
             ln => logf() -> Self;
             ln_1p => log1pf() -> Self;
-            sinh => sinhf() -> Self;
-            cosh => coshf() -> Self;
         }
     };
 }

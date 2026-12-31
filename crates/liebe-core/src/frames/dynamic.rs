@@ -127,15 +127,6 @@ impl<G> DynTransform<G> {
         Ok(DynTransform { src: rhs.src, dst: self.dst, value: self.value * rhs.value })
     }
 
-    /// `next * self` in reading order, requiring `next.src == self.dst`.
-    #[inline]
-    pub fn try_then(self, next: Self) -> Result<Self, FrameError>
-    where
-        G: Mul<Output = G>,
-    {
-        next.try_mul(self)
-    }
-
     /// `self * x`, requiring `x` to be expressed in `self.src`.
     #[inline]
     pub fn try_apply<X>(&self, x: Framed<X>) -> Result<Framed<X>, FrameError>

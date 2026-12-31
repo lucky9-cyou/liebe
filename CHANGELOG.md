@@ -35,6 +35,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `DynTransform::try_then` → `next.try_mul(previous)`. Removed `Scalar::{tan, sinh, cosh}` and `Matrix::trace`.
+
 - `series` and quaternion kernels share their scalar and SIMD formulas through `Lanes`. `no_std` builds on FMA targets use ordinary multiply-add to avoid a recursive call.
 
 - Ignoring a returned PGA, pose or batch value now produces an `unused_must_use` warning.

@@ -213,12 +213,6 @@ impl<S: Scalar, const N: usize> Matrix<S, N, N> {
     pub fn diagonal(d: &Vector<S, N>) -> Self {
         Self::from_fn(|i, j| if i == j { d[i] } else { S::ZERO })
     }
-
-    /// `tr(self)`.
-    #[inline(always)]
-    pub fn trace(&self) -> S {
-        (0..N).fold(S::ZERO, |acc, i| acc + self[i][i])
-    }
 }
 
 impl<S: Scalar> Mat3<S> {
