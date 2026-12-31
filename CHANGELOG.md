@@ -63,6 +63,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Complex reciprocals, division and pivot selection now preserve finite solutions even when squaring magnitudes would overflow or underflow.
 - An additional pair of phase detours restores a missing General6R start path in a seeded arm regression.
 - General6R retries unresolved paths on the reversed chain and removes duplicate splits near a triple root.
 - Single-precision General6R chains track complex paths in double precision and return checked single-precision angles.

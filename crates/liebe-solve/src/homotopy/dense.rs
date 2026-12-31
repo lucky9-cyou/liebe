@@ -6,15 +6,24 @@ use super::Complex;
 
 /// Solves `A x = b` in place: `a` is row-major `n × n`, `b` becomes `x`.
 ///
-/// Returns the pivot ratio `min |pᵢ| / max |pᵢ|` — a cheap conditioning estimate, `0` when
-/// `A` is singular — or `None` if a pivot is zero or not finite.
+/// Returns the pivot ratio `min |pᵢ| / max |pᵢ|`, a cheap conditioning estimate,
+/// or `None` if a pivot is zero or the elimination or solution is nonfinite.
 pub(crate) fn solve_in_place<S: Scalar>(a: &mut [Complex<S>], b: &mut [Complex<S>]) -> Option<S> {
     let n = b.len();
     debug_assert_eq!(a.len(), n * n);
-    let (mut smallest, mut largest) = (S::MAX, S::ZERO);
+    let mut smallest = Complex::new(S::MAX, S::MAX);
+    let mut largest = Complex::ZERO;
     for k in 0..n {
-        let pivot_row = (k..n)
-            .max_by(|&i, &j| a[i * n + k].norm_squared().total(a[j * n + k].norm_squared()))?;
+        let mut pivot_row = k;
+        for i in k..n {
+            let candidate = a[i * n + k];
+            if !candidate.is_finite() {
+                return None;
+            }
+            if at_least_as_large(candidate, a[pivot_row * n + k]) {
+                pivot_row = i;
+            }
+        }
         if pivot_row != k {
             for j in 0..n {
                 a.swap(k * n + j, pivot_row * n + j);
@@ -22,17 +31,23 @@ pub(crate) fn solve_in_place<S: Scalar>(a: &mut [Complex<S>], b: &mut [Complex<S
             b.swap(k, pivot_row);
         }
         let pivot = a[k * n + k];
-        let size = pivot.abs();
-        if !size.is_finite() || size <= S::ZERO {
+        if pivot == Complex::ZERO {
             return None;
         }
-        (smallest, largest) = (smallest.min(size), largest.max(size));
-        let inverse = pivot.recip();
+        if at_least_as_large(smallest, pivot) {
+            smallest = pivot;
+        }
+        if at_least_as_large(pivot, largest) {
+            largest = pivot;
+        }
         for i in k + 1..n {
-            let factor = a[i * n + k] * inverse;
-            if factor == Complex::ZERO {
+            let entry = a[i * n + k];
+            if entry == Complex::ZERO {
                 continue;
             }
+            // Partial pivoting bounds the quotient by one. The reciprocal
+            // alone can overflow or lose a representable component.
+            let factor = entry / pivot;
             for j in k + 1..n {
                 let ukj = a[k * n + j];
                 a[i * n + j] -= factor * ukj;
@@ -47,8 +62,11 @@ pub(crate) fn solve_in_place<S: Scalar>(a: &mut [Complex<S>], b: &mut [Complex<S
             sum -= a[k * n + j] * b[j];
         }
         b[k] = sum / a[k * n + k];
+        if !b[k].is_finite() {
+            return None;
+        }
     }
-    Some(if n == 0 { S::ONE } else { smallest / largest })
+    Some(if n == 0 { S::ONE } else { magnitude_ratio(smallest, largest) })
 }
 
 /// `A x = b` for a fixed-size system; see [`solve_in_place`].
@@ -62,27 +80,73 @@ pub(crate) fn solve<S: Scalar, const N: usize>(
     Some((x, ratio))
 }
 
-/// A total order on magnitudes in which NaN sorts first, so it is never chosen as a pivot.
-trait Total {
-    fn total(self, other: Self) -> core::cmp::Ordering;
+/// `|x| ≥ |y|` for finite entries. Subnormal or overflowing squares
+/// may tie even though the two magnitudes differ by many orders.
+fn at_least_as_large<S: Scalar>(x: Complex<S>, y: Complex<S>) -> bool {
+    let (a, b) = (x.norm_squared(), y.norm_squared());
+    if a == b && (a < S::MIN_POSITIVE || !a.is_finite()) {
+        y == Complex::ZERO || magnitude_ratio(x, y) >= S::ONE
+    } else {
+        a >= b
+    }
 }
 
-impl<S: Scalar> Total for S {
-    #[inline(always)]
-    fn total(self, other: Self) -> core::cmp::Ordering {
-        match (self.is_nan(), other.is_nan()) {
-            (true, true) => core::cmp::Ordering::Equal,
-            (true, false) => core::cmp::Ordering::Less,
-            (false, true) => core::cmp::Ordering::Greater,
-            (false, false) => self.partial_cmp(&other).unwrap_or(core::cmp::Ordering::Equal),
-        }
-    }
+/// `|x| / |y|` for finite pivots, `y ≠ 0`. Either magnitude can be
+/// unrepresentable even when their ratio is well conditioned.
+fn magnitude_ratio<S: Scalar>(x: Complex<S>, y: Complex<S>) -> S {
+    let scale = liebe::linalg::max_abs([x.re, x.im, y.re, y.im]);
+    let scaled = |z: Complex<S>| Complex::new(z.re / scale, z.im / scale).abs();
+    scaled(x) / scaled(y)
 }
 
 #[cfg(test)]
 mod tests {
     use super::solve;
     use crate::homotopy::Complex;
+
+    #[test]
+    fn huge_pivots_do_not_erase_a_finite_newton_step() {
+        let z = Complex::new(1e200, 1e200);
+        let (step, ratio) = solve(&[[z]], &[Complex::new(1.0, 1.0)]).unwrap();
+        assert_eq!(step, [Complex::real(1e-200)]);
+        assert_eq!(ratio, 1.0);
+    }
+
+    #[test]
+    fn elimination_does_not_need_a_representable_pivot_reciprocal() {
+        let z = Complex::real(f64::from_bits(1));
+        let a = [[z, z], [z, -z]];
+        let (x, ratio) = solve(&a, &[z, z]).unwrap();
+        assert_eq!(x, [Complex::ONE, Complex::ZERO]);
+        assert_eq!(ratio, 0.5);
+    }
+
+    #[test]
+    fn elimination_preserves_a_multiplier_when_one_reciprocal_component_underflows() {
+        let large = 2.0_f64.powi(900);
+        let small = 2.0_f64.powi(-100);
+        let pivot = Complex::new(large, small);
+        let row = Complex::real(0.5 * large);
+        let a = [[pivot, Complex::ZERO], [row, Complex::ONE]];
+        let (x, _) = solve(&a, &[Complex::real(large), row]).unwrap();
+        assert_eq!(x[1], Complex::new(0.0, 0.5 * small));
+    }
+
+    #[test]
+    fn pivoting_distinguishes_magnitudes_whose_squares_overflow() {
+        let large = Complex::real(2.0_f64.powi(900));
+        let small = Complex::real(2.0_f64.powi(600));
+        let a = [[large, large], [small, -small]];
+        let (x, ratio) = solve(&a, &[large, small]).unwrap();
+        assert_eq!(x, [Complex::ONE, Complex::ZERO]);
+        assert_eq!(ratio, 2.0_f64.powi(-299));
+    }
+
+    #[test]
+    fn a_nonfinite_step_cannot_be_successful() {
+        let z = Complex::real(f64::from_bits(1));
+        assert!(solve(&[[z]], &[Complex::ONE]).is_none());
+    }
 
     #[test]
     fn solves_complex_systems_and_reports_singularity() {
