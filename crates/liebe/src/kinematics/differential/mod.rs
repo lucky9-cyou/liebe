@@ -35,9 +35,11 @@ use qp::QpError;
 
 use super::{Chain, Kinematics};
 
+mod hierarchy;
 pub mod qp;
 mod task;
 
+pub use hierarchy::Level;
 pub use task::{Linearization, Objective, Task};
 
 /// Invalid controller inputs or a velocity problem without a reliable solution.
@@ -210,7 +212,8 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     ) -> Result<(Vector<S, N>, Report<S, M>), DifferentialError> {
         let bounds = self.bounds()?;
         let mut errors = Vector::zeros();
-        let solution = self.minimize(tasks, &bounds, |index, error| errors[index] = error)?;
+        let solution =
+            self.minimize(tasks, &bounds, &[], None, |index, error| errors[index] = error)?;
         let report = Report {
             errors,
             active_count: solution.active_count(),
@@ -267,6 +270,8 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
         &self,
         tasks: &[Objective<'_, S, N>],
         bounds: &Bounds<S, N>,
+        equalities: &[(Vector<S, N>, S)],
+        initial: Option<&Vector<S, N>>,
         mut report: impl FnMut(usize, S),
     ) -> Result<qp::Solution<S, N>, DifferentialError> {
         let mut h = Matrix::identity() * self.damping;
@@ -288,6 +293,17 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             }
             report(index, error_squared.sqrt());
         }
-        Ok(qp::solve(&h, &g, &bounds.lower, &bounds.upper, self.inequalities, &[])?)
+        if let Some(previous) = initial {
+            return Ok(qp::solve_from(
+                &h,
+                &g,
+                &bounds.lower,
+                &bounds.upper,
+                self.inequalities,
+                equalities,
+                previous,
+            )?);
+        }
+        Ok(qp::solve(&h, &g, &bounds.lower, &bounds.upper, self.inequalities, equalities)?)
     }
 }

@@ -14,6 +14,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `solve_hierarchy` preserves each priority level’s achieved task velocities while solving lower priorities under the same safety limits.
+
 - `kinematics::differential` solves velocity IK with up to 40 joints, per-task diagnostics and hard bounds. Its fixed-size active-set QP works without heap allocation or `std`.
 
 - `Constraint`, `Problem::add_constraint` and `AugmentedLagrangian` enforce equality constraints. IK exposes `constraint` and `solve_constrained` for closed grasps and other exact tasks.
