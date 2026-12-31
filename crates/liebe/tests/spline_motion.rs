@@ -1,7 +1,8 @@
 //! Control-point Jacobians of body velocity and acceleration, on `SO(3)` and `SE(3)`.
 
 use liebe::spline::Segment;
-use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Se3, So3, Vector};
+use liebe_core::numeric::central_difference;
+use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Manifold, Se3, So3, Vector};
 use proptest::prelude::*;
 
 /// A tangent vector with entries in `[-r, r]`.
@@ -39,15 +40,14 @@ where
             moved[k] = moved[k].boxplus(delta);
             Segment::from_points(moved).sample(u, step)
         };
-        let numeric = |pick: fn(&liebe::spline::Sample<G, DOF>) -> Vector<f64, DOF>| {
-            Matrix::<f64, DOF, DOF>::from_fn(|row, column| {
-                let delta = Vector::unit(column) * h;
-                (pick(&moved(delta)) - pick(&moved(-delta)))[row] * (0.5 / h)
-            })
-        };
-        worst = worst
-            .max((linear.velocity[k] - numeric(|s| s.velocity)).max_abs())
-            .max((linear.acceleration[k] - numeric(|s| s.acceleration)).max_abs());
+        let velocity = central_difference(|delta| moved(delta).velocity, h);
+        let acceleration = central_difference(|delta| moved(delta).acceleration, h);
+        for error in [linear.velocity[k] - velocity, linear.acceleration[k] - acceleration] {
+            let gap = error.max_abs();
+            if gap.is_nan() || gap > worst {
+                worst = gap;
+            }
+        }
     }
     worst
 }

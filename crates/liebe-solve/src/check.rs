@@ -1,6 +1,7 @@
 //! Finite-difference verification of analytic Jacobians.
 
-use liebe_core::Scalar;
+use liebe::numeric::central_difference;
+use liebe::{Scalar, Vector};
 
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::values::Values;
@@ -9,7 +10,11 @@ use crate::values::Values;
 ///
 /// The numeric Jacobian is the central difference on the manifold,
 /// `(r(x ⊞ h eₖ) − r(x ⊞ −h eₖ)) / 2h`, one variable at a time, so it checks the
-/// same right-perturbation convention the solver uses.
+/// same right-perturbation convention the solver uses. A NaN in either Jacobian
+/// propagates to the result.
+///
+/// # Panics
+/// If any key belongs to a different problem.
 pub fn max_jacobian_error<S, F, const R: usize>(factor: &F, x: &Values<S>, h: S) -> S
 where
     S: Scalar,
@@ -31,21 +36,22 @@ where
         let d = x.dim(key);
         let mut step = vec![S::ZERO; d];
         for col in 0..d {
-            step[col] = h;
-            perturbed.retract_one(x, key, &step);
-            let plus = factor.residual(&perturbed);
-            step[col] = -h;
-            perturbed.retract_one(x, key, &step);
-            let minus = factor.residual(&perturbed);
+            // Factor keys erase the input dimension, so differentiate one axis at a time.
+            let residual = |Vector([delta])| {
+                step[col] = delta;
+                perturbed.retract_one(x, key, &step);
+                factor.residual(&perturbed)
+            };
+            let numeric = central_difference(residual, h).column(0);
             step[col] = S::ZERO;
-            perturbed.retract_one(x, key, &step);
-
             for row in 0..R {
-                let numeric = (plus[row] - minus[row]) / (S::TWO * h);
-                let error = (analytic[offsets[k] + row * d + col] - numeric).abs();
-                worst = worst.max(error);
+                let error = (analytic[offsets[k] + row * d + col] - numeric[row]).abs();
+                if error.is_nan() || error > worst {
+                    worst = error;
+                }
             }
         }
+        perturbed.retract_one(x, key, &step);
     }
     worst
 }

@@ -7,6 +7,7 @@ mod common;
 use std::time::Instant;
 
 use common::Rng;
+use liebe::numeric::central_difference;
 use liebe::spline::Knots;
 use liebe_core::{LieGroup, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector};
 use liebe_solve::{LevenbergMarquardt, Loss, Options, SparseLdlt, SplineFitter, SplitSe3Fitter};
@@ -26,8 +27,7 @@ fn body_velocity<G: LieGroup<DOF, Scalar = f64>, const DOF: usize>(
     trajectory: impl Fn(f64) -> G,
     t: f64,
 ) -> Vector<f64, DOF> {
-    let h = 1e-5;
-    trajectory(t + h).boxminus(&trajectory(t - h)) * (0.5 / h)
+    central_difference(|Vector([dt])| trajectory(t + dt), 1e-5).column(0)
 }
 
 /// `n + 1` instants evenly covering `[0, duration]`.

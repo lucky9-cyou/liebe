@@ -4,9 +4,8 @@ mod common;
 
 use core::f64::consts::PI;
 
-use common::{
-    any_vector, assert_close, numeric_jacobian, rotation_vector, stress_angle, unit_quaternion,
-};
+use common::{any_vector, assert_close, rotation_vector, stress_angle, unit_quaternion};
+use liebe_core::numeric::central_difference;
 use liebe_core::{
     LieAlgebra, LieGroup, LieJacobian, Line, Manifold, Matrix, Plane, Point, Se3, Sim3, So3, Vec3,
     Vector,
@@ -60,6 +59,15 @@ fn any_se3() -> impl Strategy<Value = Se3<f64>> {
 
 fn any_point() -> impl Strategy<Value = Vec3<f64>> {
     any_vector::<3>(10.0)
+}
+
+/// `ad_ξ eₖ = d/dt (Ad(exp(t ξ)) eₖ)|₀`, checked on the entire basis.
+fn check_adjoint_derivative<G: LieAlgebra<D, Scalar = f64>, const D: usize>(xi: Vector<f64, D>) {
+    let ad = G::ad(xi);
+    for k in 0..D {
+        let column = |Vector([t])| G::exp(xi * t).adjoint().column(k);
+        assert_close!(ad.column(k), central_difference(column, 1e-6).column(0), 1e-8);
+    }
 }
 
 proptest! {
@@ -174,7 +182,7 @@ proptest! {
     fn right_jacobian_linearizes_exp(xi in twist(0.0..3.0)) {
         // exp(ξ + δ) ≈ exp(ξ) · exp(J_r(ξ) δ).
         let g = Se3::exp(xi);
-        let numeric = numeric_jacobian(|delta| (Se3::exp(xi + delta)).boxminus(&g), 1e-6);
+        let numeric = central_difference(|delta| (Se3::exp(xi + delta)).boxminus(&g), 1e-6);
         assert_close!(Se3::right_jacobian(xi), numeric, 1e-7);
     }
 
@@ -183,14 +191,14 @@ proptest! {
         // exp(ξ + δ) ≈ exp(J_l(ξ) δ) · exp(ξ).
         let g = Se3::exp(xi);
         prop_assume!(xi.segment::<3>(3).norm() < PI - 1e-3);
-        let numeric = numeric_jacobian(|delta| (Se3::exp(xi + delta) * g.inverse()).log(), 1e-6);
+        let numeric = central_difference(|delta| (Se3::exp(xi + delta) * g.inverse()).log(), 1e-6);
         assert_close!(Se3::left_jacobian(xi), numeric, 1e-7);
     }
 
     #[test]
     fn right_jacobian_inverse_recovers_the_increment(xi in twist(0.0..3.0)) {
         let g = Se3::exp(xi);
-        let numeric = numeric_jacobian(|delta| g.boxplus(delta).log(), 1e-6);
+        let numeric = central_difference(|delta| g.boxplus(delta).log(), 1e-6);
         assert_close!(Se3::right_jacobian_inv(xi), numeric, 1e-7);
     }
 
@@ -201,9 +209,7 @@ proptest! {
 
     #[test]
     fn ad_is_the_derivative_of_the_adjoint(xi in twist(0.0..3.0)) {
-        let h = 1e-6;
-        let numeric = (Se3::exp(xi * h).adjoint() - Se3::exp(xi * -h).adjoint()) * (0.5 / h);
-        assert_close!(Se3::ad(xi), numeric, 1e-8);
+        check_adjoint_derivative::<Se3<f64>, 6>(xi);
     }
 
     #[test]
@@ -228,9 +234,7 @@ proptest! {
 
     #[test]
     fn sim3_ad_is_the_derivative_of_its_adjoint(zeta in sim3_tangent()) {
-        let h = 1e-6;
-        let numeric = (Sim3::exp(zeta * h).adjoint() - Sim3::exp(zeta * -h).adjoint()) * (0.5 / h);
-        assert_close!(Sim3::ad(zeta), numeric, 1e-8);
+        check_adjoint_derivative::<Sim3<f64>, 7>(zeta);
     }
 
     #[test]

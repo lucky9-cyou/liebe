@@ -86,19 +86,3 @@ pub fn stress_angle() -> impl Strategy<Value = f64> {
         Just(PI),
     ]
 }
-
-/// Central finite-difference Jacobian of `f` at `x` under `x ⊞ δ` (callers pass the retraction).
-pub fn numeric_jacobian<const N: usize, const M: usize>(
-    f: impl Fn(Vector<f64, N>) -> Vector<f64, M>,
-    h: f64,
-) -> Matrix<f64, M, N> {
-    let mut j = Matrix::zeros();
-    for k in 0..N {
-        let e = Vector::unit(k) * h;
-        let column = (f(e) - f(-e)) * (0.5 / h);
-        for i in 0..M {
-            j[i][k] = column[i];
-        }
-    }
-    j
-}

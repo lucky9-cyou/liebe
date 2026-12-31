@@ -5,6 +5,7 @@ mod common;
 use core::f64::consts::PI;
 
 use common::{any_vector, assert_close, rotation_vector, stress_angle, unit_quaternion};
+use liebe_core::numeric::central_difference;
 use liebe_core::{
     LieAlgebra, LieGroup, LieJacobian, Manifold, Matrix, Se3, Sim3, So3, Vec3, Vector,
 };
@@ -213,14 +214,6 @@ fn relative(a: Mat7, b: Mat7) -> f64 {
     (a - b).max_abs() / b.max_abs().max(1.0)
 }
 
-/// `∂f/∂δ` at `δ = 0` by central differences.
-fn differentiate(f: impl Fn(Vector<f64, 7>) -> Vector<f64, 7>) -> Mat7 {
-    let h = 1e-6;
-    let columns: [Vector<f64, 7>; 7] =
-        core::array::from_fn(|k| (f(Vector::unit(k) * h) - f(Vector::unit(k) * -h)) * (0.5 / h));
-    Matrix::from_fn(|i, k| columns[k][i])
-}
-
 /// `[v; ω; σ]`.
 fn join(v: Vec3<f64>, omega: Vec3<f64>, sigma: f64) -> Vector<f64, 7> {
     let mut zeta = Vector::zeros();
@@ -243,14 +236,14 @@ proptest! {
     #[test]
     fn left_jacobian_matches_central_differences(zeta in tangent(0.0..3.0)) {
         let base = Sim3::exp(zeta).inverse();
-        let numeric = differentiate(|delta| (Sim3::exp(zeta + delta) * base).log());
+        let numeric = central_difference(|delta| (Sim3::exp(zeta + delta) * base).log(), 1e-6);
         prop_assert!(relative(Sim3::left_jacobian(zeta), numeric) < 1e-7);
     }
 
     #[test]
     fn right_jacobian_matches_central_differences(zeta in tangent(0.0..3.0)) {
         let base = Sim3::exp(zeta).inverse();
-        let numeric = differentiate(|delta| (base * Sim3::exp(zeta + delta)).log());
+        let numeric = central_difference(|delta| (base * Sim3::exp(zeta + delta)).log(), 1e-6);
         prop_assert!(relative(Sim3::right_jacobian(zeta), numeric) < 1e-7);
     }
 

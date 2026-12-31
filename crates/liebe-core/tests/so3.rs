@@ -4,9 +4,8 @@ mod common;
 
 use core::f64::consts::PI;
 
-use common::{
-    Distance, assert_close, numeric_jacobian, rotation_vector, stress_angle, unit_quaternion,
-};
+use common::{Distance, assert_close, rotation_vector, stress_angle, unit_quaternion};
+use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, LieJacobian, Manifold, Mat3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
@@ -133,7 +132,7 @@ proptest! {
     fn right_jacobian_matches_finite_differences(omega in rotation_vector(stress_angle())) {
         // exp(ω + δ) ≈ exp(ω) · exp(J_r(ω) δ)
         let base = So3::exp(omega);
-        let numeric = numeric_jacobian(|d| (base.inverse() * So3::exp(omega + d)).log(), 1e-6);
+        let numeric = central_difference(|d| (base.inverse() * So3::exp(omega + d)).log(), 1e-6);
         assert_close!(So3::right_jacobian(omega), numeric, 1e-8);
     }
 
@@ -141,7 +140,7 @@ proptest! {
     fn left_jacobian_matches_finite_differences(omega in rotation_vector(stress_angle())) {
         // exp(ω + δ) ≈ exp(J_l(ω) δ) · exp(ω)
         let base = So3::exp(omega);
-        let numeric = numeric_jacobian(|d| (So3::exp(omega + d) * base.inverse()).log(), 1e-6);
+        let numeric = central_difference(|d| (So3::exp(omega + d) * base.inverse()).log(), 1e-6);
         assert_close!(So3::left_jacobian(omega), numeric, 1e-8);
     }
 
@@ -149,7 +148,7 @@ proptest! {
     fn right_jacobian_inverse_is_derivative_of_log(omega in rotation_vector(0.0..(PI - 1e-2))) {
         // log(exp(ω) · exp(δ)) ≈ ω + J_r⁻¹(ω) δ
         let base = So3::exp(omega);
-        let numeric = numeric_jacobian(|d| (base * So3::exp(d)).log(), 1e-6);
+        let numeric = central_difference(|d| (base * So3::exp(d)).log(), 1e-6);
         assert_close!(So3::right_jacobian_inv(omega), numeric, 1e-7);
     }
 

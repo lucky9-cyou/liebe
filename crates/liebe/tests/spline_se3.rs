@@ -1,7 +1,8 @@
 //! Cumulative cubic B-splines on `SE(3)`: the coupled screw interpolant.
 
 use liebe::spline::CubicSpline;
-use liebe_core::{LieGroup, Manifold, Matrix, Se3, Vector};
+use liebe_core::numeric::central_difference;
+use liebe_core::{LieGroup, Manifold, Se3, Vector};
 use proptest::prelude::*;
 
 type Pose = Se3<f64>;
@@ -64,14 +65,14 @@ proptest! {
     #[test]
     fn velocity_matches_central_differences((spline, t) in spline_and_time(1e-3)) {
         let h = 1e-6;
-        let numeric = spline.evaluate(t + h).boxminus(&spline.evaluate(t - h)) * (0.5 / h);
+        let numeric = central_difference(|Vector([dt])| spline.evaluate(t + dt), h).column(0);
         prop_assert!(gap(spline.sample(t).velocity, numeric) < 1e-5);
     }
 
     #[test]
     fn acceleration_matches_central_differences((spline, t) in spline_and_time(1e-3)) {
         let h = 1e-5;
-        let numeric = (spline.sample(t + h).velocity - spline.sample(t - h).velocity) * (0.5 / h);
+        let numeric = central_difference(|Vector([dt])| spline.sample(t + dt).velocity, h).column(0);
         prop_assert!(gap(spline.sample(t).acceleration, numeric) < 1e-4);
     }
 
@@ -82,15 +83,11 @@ proptest! {
         for (k, jacobian) in linear.jacobians.iter().enumerate() {
             let index = linear.first + k;
             let original = spline.points()[index];
-            let moved = |delta: Vector<f64, 6>| {
+            let numeric = central_difference(|delta| {
                 let mut moved = spline.clone();
                 moved.set_point(index, original.boxplus(delta));
                 moved.evaluate(t).boxminus(&linear.pose)
-            };
-            let numeric = Matrix::<f64, 6, 6>::from_fn(|row, column| {
-                let delta = Vector::unit(column) * h;
-                (moved(delta) - moved(-delta))[row] * (0.5 / h)
-            });
+            }, h);
             prop_assert!((*jacobian - numeric).max_abs() < 1e-5, "k = {k}");
         }
     }

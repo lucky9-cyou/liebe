@@ -10,6 +10,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- The shared `liebe_core::numeric::central_difference` computes Jacobians in local coordinates. `check::max_jacobian_error` now propagates NaN.
+
 - `So3::try_from_quaternion`, `Se3::try_from_motor` and `Sim3::try_new` return `None` for invalid inputs. Quaternion normalization accepts finite nonzero values across the scalar range.
 
 - Checked spline queries: `CubicSpline::try_evaluate`/`try_sample`, `SplitSe3Spline::try_evaluate`/`try_sample` and `Knots::try_locate` return `None` outside the domain or for NaN in every build; the plain queries keep their debug-panic / release-clamp behaviour, now documented in one place in the `spline` module docs.

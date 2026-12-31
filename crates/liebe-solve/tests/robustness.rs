@@ -35,6 +35,17 @@ fn offset_problem<S: Scalar>(start: S, jacobian: S) -> (Problem<S>, VarId<Vector
     (problem, x)
 }
 
+/// A non-finite entry on either side must fail a Jacobian check.
+#[test]
+fn jacobian_check_propagates_nan() {
+    let (problem, x) = offset_problem(5.0, 1.0);
+    for (target, jacobian) in [(f64::NAN, 1.0), (1.0, f64::NAN)] {
+        let factor = Offset { x, target, jacobian };
+        let error = liebe_solve::check::max_jacobian_error(&factor, problem.values(), 1e-6);
+        assert!(error.is_nan());
+    }
+}
+
 /// A NaN Jacobian makes the gradient NaN; it used to pass the gradient test
 /// (`max` skips NaN) and report `GradientTolerance`.
 #[test]

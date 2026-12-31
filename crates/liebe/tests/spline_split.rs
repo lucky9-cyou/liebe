@@ -1,6 +1,7 @@
 //! The split `SO(3) × ℝ³` spline.
 
 use liebe::spline::{CubicSpline, SplitSe3Spline};
+use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, Manifold, Matrix, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
@@ -44,8 +45,8 @@ proptest! {
     fn position_derivatives_match_central_differences((spline, t) in spline_and_time(1e-3)) {
         let h = 1e-5;
         let at = |t: f64| spline.sample(t);
-        let velocity = (at(t + h).pose.translation() - at(t - h).pose.translation()) * (0.5 / h);
-        let acceleration = (at(t + h).velocity - at(t - h).velocity) * (0.5 / h);
+        let velocity = central_difference(|Vector([dt])| at(t + dt).pose.translation(), h).column(0);
+        let acceleration = central_difference(|Vector([dt])| at(t + dt).velocity, h).column(0);
         prop_assert!((at(t).velocity - velocity).norm() < 1e-6);
         prop_assert!((at(t).acceleration - acceleration).norm() < 1e-5);
     }
@@ -83,15 +84,10 @@ proptest! {
                 r[index] = r[index].boxplus(delta);
                 SplitSe3Spline::on(knots, r, positions.clone()).sample(t)
             };
-            let numeric = |f: &dyn Fn(Vector<f64, 3>) -> Vector<f64, 3>| {
-                Matrix::<f64, 3, 3>::from_fn(|row, column| {
-                    let delta = Vector::unit(column) * h;
-                    (f(delta) - f(-delta))[row] * (0.5 / h)
-                })
-            };
-            let attitude =
-                numeric(&|d| rotated(d).pose.rotation().boxminus(&linear.sample.pose.rotation()));
-            let gyro = numeric(&|d| rotated(d).angular_velocity);
+            let attitude = central_difference(
+                |d| rotated(d).pose.rotation().boxminus(&linear.sample.pose.rotation()), h,
+            );
+            let gyro = central_difference(|d| rotated(d).angular_velocity, h);
             prop_assert!((linear.rotation[k] - attitude).max_abs() < 1e-5);
             prop_assert!((linear.angular.velocity[k] - gyro).max_abs() < 1e-5);
 
@@ -101,10 +97,11 @@ proptest! {
                 SplitSe3Spline::on(knots, rotations.clone(), p).sample(t)
             };
             let w = linear.weights;
-            let force = numeric(&|d| moved(d).proper_acceleration(gravity));
+            let force = central_difference(|d| moved(d).proper_acceleration(gravity), h);
+            let position = central_difference(|d| moved(d).pose.translation(), h);
             let expected = linear.sample.pose.rotation().to_matrix().transpose()
                 * w.acceleration[k];
-            prop_assert!((numeric(&|d| moved(d).pose.translation()) - Matrix::identity() * w.position[k]).max_abs() < 1e-6);
+            prop_assert!((position - Matrix::identity() * w.position[k]).max_abs() < 1e-6);
             prop_assert!((force - expected).max_abs() < 1e-5);
         }
     }

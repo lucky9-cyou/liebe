@@ -2,7 +2,8 @@
 
 mod common;
 
-use common::{any_vector, assert_close, rotation_vector};
+use common::{Distance, any_vector, assert_close, nan_max, rotation_vector};
+use liebe_core::numeric::central_difference;
 use liebe_core::rot::{Rot6D, Rot9D, Svd3};
 use liebe_core::{Mat3, Matrix, Vec3, Vector};
 use proptest::prelude::*;
@@ -57,18 +58,14 @@ fn numeric_gradient<const N: usize>(
     x: Vector<f64, N>,
     h: f64,
 ) -> Vector<f64, N> {
-    Vector::from_fn(|k| {
-        let e = Vector::unit(k) * h;
-        (f(x + e) - f(x - e)) / (2.0 * h)
-    })
+    Vector(central_difference(|delta| Vector([f(x + delta)]), h)[0])
 }
 
 fn rot9d_gradient_error(m: Mat3<f64>, grad: Mat3<f64>, h: f64) -> f64 {
     let analytic = flatten(&Rot9D(m).vjp(&grad));
     let loss = |x: Vector<f64, 9>| frobenius(&grad, &Rot9D(unflatten(&x)).to_matrix());
     let numeric = numeric_gradient(loss, flatten(&m), h);
-    (analytic - numeric).map(f64::abs).iter().fold(0.0, |m: f64, &x| m.max(x))
-        / analytic.norm().max(1.0)
+    analytic.distance(&numeric) / nan_max(1.0, analytic.norm())
 }
 
 fn any_matrix(r: f64) -> impl Strategy<Value = Mat3<f64>> {

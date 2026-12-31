@@ -3,6 +3,7 @@
 use core::f64::consts::FRAC_PI_2;
 
 use liebe::kinematics::{Chain, IkOptions, JointId, Kinematics, Screw, Tree};
+use liebe_core::numeric::central_difference;
 use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
@@ -65,34 +66,15 @@ fn max_abs<const R: usize, const C: usize>(m: Matrix<f64, R, C>) -> f64 {
     m.max_abs()
 }
 
-/// Central differences of `q ↦ log(T(q)⁻¹ T(q + h e_k))` (body) or `log(T(q + h e_k) T(q)⁻¹)`.
-fn numeric_jacobian<const N: usize>(
-    chain: &Chain<f64, N>,
-    q: &Vector<f64, N>,
-    body: bool,
-) -> Matrix<f64, 6, N> {
-    let h = 1e-6;
-    let t = chain.forward(q);
-    let twist = |dq: f64, k: usize| {
-        let mut shifted = *q;
-        shifted[k] += dq;
-        let moved = chain.forward(&shifted);
-        if body { (t.inverse() * moved).log() } else { (moved * t.inverse()).log() }
-    };
-    let mut j = Matrix::zeros();
-    for k in 0..N {
-        let column = (twist(h, k) - twist(-h, k)) * (0.5 / h);
-        for i in 0..6 {
-            j[i][k] = column[i];
-        }
-    }
-    j
-}
-
 fn check_jacobians<const N: usize>(chain: &Chain<f64, N>, q: &Vector<f64, N>) {
     let k = chain.kinematics(q);
-    assert!(max_abs(k.body_jacobian - numeric_jacobian(chain, q, true)) < 1e-8);
-    assert!(max_abs(k.space_jacobian - numeric_jacobian(chain, q, false)) < 1e-8);
+    let h = 1e-6;
+    let moved = |delta| chain.forward(&(*q + delta));
+    let inverse = chain.forward(q).inverse();
+    let body = central_difference(|delta| (inverse * moved(delta)).log(), h);
+    let space = central_difference(|delta| (moved(delta) * inverse).log(), h);
+    assert!(max_abs(k.body_jacobian - body) < 1e-8);
+    assert!(max_abs(k.space_jacobian - space) < 1e-8);
     assert!(max_abs(k.pose.adjoint() * k.body_jacobian - k.space_jacobian) < 1e-12);
     assert!(max_abs(k.pose.to_matrix() - chain.forward(q).to_matrix()) < 1e-14);
 }

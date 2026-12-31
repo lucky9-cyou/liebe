@@ -1,7 +1,8 @@
 //! Cumulative cubic B-splines on `SO(3)`.
 
 use liebe::spline::CubicSpline;
-use liebe_core::{LieGroup, Manifold, Matrix, So3, Vector};
+use liebe_core::numeric::central_difference;
+use liebe_core::{LieGroup, Manifold, So3, Vector};
 use proptest::prelude::*;
 
 type Rotation = So3<f64>;
@@ -96,14 +97,14 @@ proptest! {
     #[test]
     fn velocity_matches_central_differences((spline, t) in spline_and_time(1e-3)) {
         let h = 1e-6;
-        let numeric = spline.evaluate(t + h).boxminus(&spline.evaluate(t - h)) * (0.5 / h);
+        let numeric = central_difference(|Vector([dt])| spline.evaluate(t + dt), h).column(0);
         prop_assert!(gap(spline.sample(t).velocity, numeric) < 1e-6);
     }
 
     #[test]
     fn acceleration_matches_central_differences((spline, t) in spline_and_time(1e-3)) {
         let h = 1e-6;
-        let numeric = (spline.sample(t + h).velocity - spline.sample(t - h).velocity) * (0.5 / h);
+        let numeric = central_difference(|Vector([dt])| spline.sample(t + dt).velocity, h).column(0);
         prop_assert!(gap(spline.sample(t).acceleration, numeric) < 1e-5);
     }
 
@@ -115,15 +116,11 @@ proptest! {
         for (k, jacobian) in linear.jacobians.iter().enumerate() {
             let index = linear.first + k;
             let original = spline.points()[index];
-            let numeric = Matrix::<f64, 3, 3>::from_fn(|row, column| {
-                let delta = Vector::unit(column) * h;
-                let moved = |delta: Vector<f64, 3>| {
-                    let mut moved = spline.clone();
-                    moved.set_point(index, original.boxplus(delta));
-                    moved.evaluate(t).boxminus(&linear.pose)
-                };
-                (moved(delta) - moved(-delta))[row] * (0.5 / h)
-            });
+            let numeric = central_difference(|delta| {
+                let mut moved = spline.clone();
+                moved.set_point(index, original.boxplus(delta));
+                moved.evaluate(t).boxminus(&linear.pose)
+            }, h);
             prop_assert!((*jacobian - numeric).max_abs() < 1e-6, "k = {k}: {jacobian:?} vs {numeric:?}");
         }
     }

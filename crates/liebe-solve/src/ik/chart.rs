@@ -122,6 +122,9 @@ fn clamp<S: Scalar>(q: S, lower: S, upper: S) -> S {
 
 #[cfg(test)]
 mod tests {
+    use liebe::Vector;
+    use liebe::numeric::central_difference;
+
     use super::*;
 
     const CHARTS: [Chart<f64>; 4] = [
@@ -147,7 +150,8 @@ mod tests {
         let h = 1e-6;
         for chart in CHARTS {
             for phi in [-7.3, -2.2, -0.4, 0.8, 2.6, 4.9, 9.1] {
-                let numeric = (chart.joint(phi + h) - chart.joint(phi - h)) / (2.0 * h);
+                let joint = |Vector([delta])| Vector([chart.joint(phi + delta)]);
+                let numeric = central_difference(joint, h)[0][0];
                 assert!((chart.slope(phi) - numeric).abs() < 1e-8, "{chart:?} at {phi}");
             }
         }

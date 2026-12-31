@@ -5,6 +5,7 @@
 //!   pairs, inversions, similarity versors.
 //! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
 //! - [`manifold`]: right perturbations on Lie groups and additive updates on vectors.
+//! - [`numeric`]: central differences of vector and manifold-valued functions.
 //! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
 //! - [`align`]: Kabsch/Umeyama registration of paired points and means of group elements.
 //! - [`frames`]: zero-cost compile-time coordinate frames; `FrameTree` with feature `alloc`.
@@ -33,6 +34,7 @@ pub mod lanes;
 pub mod lie;
 pub mod linalg;
 pub mod manifold;
+pub mod numeric;
 pub mod pga;
 pub mod rot;
 pub mod scalar;
