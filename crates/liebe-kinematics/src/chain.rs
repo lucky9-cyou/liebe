@@ -4,6 +4,7 @@ use liebe_core::{LieGroup, Matrix, Scalar, Se3, Vector};
 
 use crate::dense::determinant;
 use crate::screw::{Screw, transport};
+use crate::tree::{JointId, Tree};
 
 /// A serial chain `T(q) = exp(S₁q₁) ⋯ exp(S_N q_N) M` with space-frame screws and home pose `M`.
 ///
@@ -48,6 +49,28 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     /// The home pose `M = T(0)`.
     pub const fn home(&self) -> Se3<S> {
         self.home
+    }
+
+    /// The joint limits `(lower, upper)`; infinite where a joint is unlimited.
+    pub const fn limits(&self) -> (Vector<S, N>, Vector<S, N>) {
+        (self.lower, self.upper)
+    }
+
+    /// The link of the end effector when the chain is viewed as a [`Tree`].
+    pub const fn end_effector(&self) -> JointId {
+        JointId(N - 1)
+    }
+
+    /// The chain as a single-branch [`Tree`]: link `i` sits at the prefix `exp(S₁q₁)⋯exp(Sᵢqᵢ)`
+    /// and the last link at `T(q)`, so [`Chain::end_effector`] carries the home pose `M`.
+    pub fn tree(&self) -> Tree<S> {
+        let mut tree = Tree::new();
+        let mut parent = None;
+        for (i, &screw) in self.screws.iter().enumerate() {
+            let home = if i + 1 == N { self.home } else { Se3::IDENTITY };
+            parent = Some(tree.add(parent, screw, home));
+        }
+        tree
     }
 
     /// `q` clamped into the joint limits.

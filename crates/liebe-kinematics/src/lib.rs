@@ -7,6 +7,8 @@
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
 //! - [`analytic`]: closed-form IK from Paden–Kahan / IK-Geo subproblems, with up to eight
 //!   solutions for UR-type and spherical-wrist arms.
+//! - `optim` (feature `optim`): IK as manifold least squares — many goals, priors and
+//!   joint limits as reflecting charts, on Levenberg–Marquardt.
 //!
 //! No DH parameters, no Euler angles: every joint is one screw, and every query is a product
 //! of exponentials.
@@ -38,6 +40,8 @@ pub mod analytic;
 mod chain;
 mod dense;
 mod ik;
+#[cfg(feature = "optim")]
+pub mod optim;
 mod screw;
 mod tree;
 
