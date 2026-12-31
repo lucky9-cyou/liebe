@@ -1,0 +1,221 @@
+//! Equality-constrained least squares on manifolds.
+
+use liebe::{Scalar, Vector};
+
+use crate::factor::{Factor, Jacobians, Keys};
+use crate::linear::{DenseLdlt, LinearSolver};
+use crate::lm::{LevenbergMarquardt, LmSummary, LmTermination};
+use crate::{Problem, Values};
+
+/// A hard equality `c(x) = 0` with Jacobian blocks in the local tangent coordinates.
+///
+/// Use [`Problem::add_constraint`] to impose the equality and [`AugmentedLagrangian`]
+/// to solve. Each residual component gets its own Lagrange multiplier.
+pub trait Constraint<S: Scalar, const R: usize>: 'static {
+    /// The constrained variables, each listed once.
+    fn keys(&self) -> impl Keys;
+
+    /// `c(x)`, with zero denoting feasibility.
+    fn residual(&self, x: &Values<S>) -> Vector<S, R>;
+
+    /// `∂c(x ⊞ δ)/∂δ` at `δ = 0`, one block per variable.
+    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, R>);
+
+    /// Exposes the same residual as a soft factor, e.g. for [`crate::check::max_jacobian_error`].
+    fn into_factor(self) -> impl Factor<S, R>
+    where
+        Self: Sized,
+    {
+        Equality(self)
+    }
+}
+
+struct Equality<C>(C);
+
+impl<S: Scalar, C: Constraint<S, R>, const R: usize> Factor<S, R> for Equality<C> {
+    fn keys(&self) -> impl Keys {
+        self.0.keys()
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, R> {
+        self.0.residual(x)
+    }
+
+    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, R>) {
+        self.0.jacobians(x, j);
+    }
+}
+
+/// Outer-loop controls for [`AugmentedLagrangian`].
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AlmOptions<S> {
+    /// Maximum number of inner solves, at least one.
+    pub max_iterations: usize,
+    /// Feasibility threshold on `‖c(x)‖∞`, positive and finite.
+    pub constraint_tolerance: S,
+    /// First penalty `μ`, positive and finite.
+    pub initial_penalty: S,
+    /// Fraction in `(0, 1)`. Multiply `μ` by ten when violation exceeds this fraction of its previous value.
+    pub reduction_ratio: S,
+}
+
+impl<S: Scalar> Default for AlmOptions<S> {
+    fn default() -> Self {
+        Self {
+            max_iterations: 30,
+            constraint_tolerance: S::lit(1e-11).max(S::lit(64.0) * S::EPSILON),
+            initial_penalty: S::lit(10.0),
+            reduction_ratio: S::lit(0.25),
+        }
+    }
+}
+
+/// Why the augmented Lagrangian stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlmTermination {
+    /// The constraints meet the tolerance and the inner solve converged.
+    Converged,
+    /// The outer iteration budget was exhausted before feasibility.
+    MaxIterations,
+    /// The inner solve stopped without converging. See [`AlmSummary::inner`].
+    InnerFailure,
+    /// A cost, gradient, constraint, multiplier or penalty became non-finite.
+    NonFinite,
+}
+
+/// The objective and feasibility of the returned point.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AlmSummary<S> {
+    /// Original objective before the first inner solve.
+    pub initial_cost: S,
+    /// Original objective at the returned values, excluding the penalty.
+    pub final_cost: S,
+    /// Largest absolute constraint component `‖c(x)‖∞`.
+    pub violation: S,
+    /// Number of inner solves.
+    pub iterations: usize,
+    /// Last inner solve. Its costs include the shifted quadratic penalty.
+    pub inner: LmSummary<S>,
+    /// Outer stopping reason.
+    pub termination: AlmTermination,
+}
+
+impl<S> AlmSummary<S> {
+    /// Whether both feasibility and inner convergence hold.
+    pub const fn converged(&self) -> bool {
+        matches!(self.termination, AlmTermination::Converged)
+    }
+}
+
+/// `min F(x)` subject to `c(x) = 0` by the method of multipliers.
+///
+/// Each inner solve minimizes `F(x) + μ/2 ‖c(x) + λ/μ‖²`. Completing the square
+/// adds only the constant `‖λ‖²/(2μ)` to the augmented Lagrangian. The shift
+/// leaves the constraint Jacobians and the sparse block pattern unchanged.
+///
+/// A small violation measures feasibility. Accuracy along the feasible set also
+/// depends on the inner solve. For shallow objectives the default LM budget may
+/// give [`AlmTermination::InnerFailure`]. Increase `inner.options.max_iterations`
+/// or tighten `inner.options.cost_tolerance` if the objective needs more accuracy.
+///
+/// ```
+/// use liebe::{Matrix, Vector};
+/// use liebe_solve::{AugmentedLagrangian, Constraint, Jacobians, Keys, Problem, Values, VarId};
+///
+/// struct Pin(VarId<Vector<f64, 1>>);
+/// impl Constraint<f64, 1> for Pin {
+///     fn keys(&self) -> impl Keys { self.0 }
+///     fn residual(&self, x: &Values<f64>) -> Vector<f64, 1> { x[self.0] - Vector([2.0]) }
+///     fn jacobians(&self, _: &Values<f64>, j: &mut Jacobians<f64, 1>) {
+///         j.set(self.0, Matrix([[1.0]]));
+///     }
+/// }
+///
+/// let mut problem = Problem::new();
+/// let x = problem.add_variable(Vector([0.0]));
+/// problem.add_constraint(Pin(x));
+/// let summary = AugmentedLagrangian::default().solve(&mut problem);
+/// assert!(summary.converged());
+/// assert!((problem[x][0] - 2.0).abs() < 1e-10);
+/// ```
+#[derive(Clone, Debug)]
+pub struct AugmentedLagrangian<S, L = DenseLdlt<S>> {
+    /// Inner solver with its own stopping criteria and choice of linear backend.
+    pub inner: LevenbergMarquardt<S, L>,
+    /// Feasibility and penalty controls.
+    pub options: AlmOptions<S>,
+}
+
+impl<S: Scalar> Default for AugmentedLagrangian<S> {
+    fn default() -> Self {
+        Self { inner: LevenbergMarquardt::default(), options: AlmOptions::default() }
+    }
+}
+
+impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
+    /// Solves from the current variables with zero initial multipliers.
+    ///
+    /// # Panics
+    /// If the outer iteration budget is zero, the penalty or tolerance is not
+    /// positive and finite, or the reduction ratio lies outside `(0, 1)`.
+    pub fn solve(&mut self, problem: &mut Problem<S>) -> AlmSummary<S> {
+        let o = self.options;
+        assert!(o.max_iterations > 0, "at least one inner solve is required");
+        assert!(o.constraint_tolerance > S::ZERO && o.constraint_tolerance.is_finite());
+        assert!(o.initial_penalty > S::ZERO && o.initial_penalty.is_finite());
+        assert!(o.reduction_ratio > S::ZERO && o.reduction_ratio < S::ONE);
+
+        let initial_cost = problem.cost();
+        let mut lambda = vec![S::ZERO; problem.constraint_dim()];
+        let mut c = vec![S::ZERO; lambda.len()];
+        let mut mu = o.initial_penalty;
+        let mut previous = violation(problem, &mut c);
+        let mut iterations = 0;
+        loop {
+            iterations += 1;
+            let inner = self.inner.solve_augmented(problem, &lambda, mu);
+            let violation = violation(problem, &mut c);
+            let termination =
+                if !violation.is_finite() || inner.termination == LmTermination::NonFinite {
+                    AlmTermination::NonFinite
+                } else if !inner.converged() {
+                    AlmTermination::InnerFailure
+                } else if violation <= o.constraint_tolerance {
+                    AlmTermination::Converged
+                } else if iterations == o.max_iterations {
+                    AlmTermination::MaxIterations
+                } else {
+                    // λ ← λ + μ c(x). Only stalled feasibility calls for a stiffer penalty.
+                    for (multiplier, &ci) in lambda.iter_mut().zip(&c) {
+                        *multiplier = mu.mul_add(ci, *multiplier);
+                    }
+                    if violation > o.reduction_ratio * previous {
+                        mu *= S::lit(10.0);
+                    }
+                    previous = violation;
+                    if mu.is_finite() && lambda.iter().all(|x| x.is_finite()) {
+                        continue;
+                    }
+                    AlmTermination::NonFinite
+                };
+            return AlmSummary {
+                initial_cost,
+                final_cost: problem.cost(),
+                violation,
+                iterations,
+                inner,
+                termination,
+            };
+        }
+    }
+}
+
+fn violation<S: Scalar>(problem: &Problem<S>, c: &mut [S]) -> S {
+    problem.constraints(problem.values(), c);
+    c.iter().fold(S::ZERO, |worst, &ci| {
+        let magnitude = ci.abs();
+        if magnitude.is_nan() || magnitude > worst { magnitude } else { worst }
+    })
+}

@@ -16,7 +16,11 @@ use super::factors::{
     SeparationFactor, TaskFactor,
 };
 use super::goal::{Anchor, Goal, GoalResidual, Target};
-use crate::{LevenbergMarquardt, LinearSolver, LmOptions, LmSummary, Problem};
+use crate::problem::Term;
+use crate::{
+    AlmSummary, AugmentedLagrangian, LevenbergMarquardt, LinearSolver, LmOptions, LmSummary, Loss,
+    Problem,
+};
 
 /// Inverse kinematics as manifold least squares on a [`Tree`] (or a [`Chain`]).
 ///
@@ -56,11 +60,11 @@ pub struct IkProblem<S: Scalar> {
 
 /// The joint values an [`IkProblem`] found, with the solver summary and per-goal errors.
 #[derive(Clone, Debug, PartialEq)]
-pub struct IkSolution<S: Scalar> {
+pub struct IkSolution<S: Scalar, Report = LmSummary<S>> {
     /// Joint values, always inside the limits.
     pub q: Vec<S>,
-    /// The Levenberg–Marquardt summary.
-    pub summary: LmSummary<S>,
+    /// The solver summary, [`LmSummary`] or [`AlmSummary`] for a constrained solve.
+    pub summary: Report,
     /// The error of every goal, in the order they were added.
     pub errors: Vec<GoalResidual<S>>,
 }
@@ -93,6 +97,25 @@ impl<S: Scalar> IkProblem<S> {
         assert!(goal.target.links().all(|link| link.index() < self.tree.len()), "unknown link");
         self.goals.push(goal);
         self
+    }
+
+    /// Adds `goal` as a hard equality for [`solve_constrained`](Self::solve_constrained).
+    ///
+    /// Weights scale the residual components checked against the feasibility threshold.
+    /// For a rigid grasp, fix the transform between the hands with [`Goal::relative`]
+    /// and direct one hand to the desired object pose with a soft pose goal.
+    ///
+    /// # Panics
+    /// If the goal names an unknown link, uses a robust loss or has a weight
+    /// that is non-positive or non-finite.
+    #[must_use]
+    pub fn constraint(self, mut goal: Goal<S>) -> Self {
+        assert_eq!(goal.term, Term::Objective(Loss::Squared), "a constraint has no robust loss");
+        for w in [goal.translation_weight, goal.rotation_weight] {
+            assert!(w > S::ZERO && w.is_finite(), "constraint weights must be positive and finite");
+        }
+        goal.term = Term::Equality;
+        self.goal(goal)
     }
 
     /// Bring `link` to `pose`, weighting translation and rotation alike.
@@ -206,7 +229,8 @@ impl<S: Scalar> IkProblem<S> {
     /// [`solve_with`](Self::solve_with) to choose another.
     ///
     /// # Panics
-    /// If `q0` does not contain one value per joint or a goal has an invalid loss.
+    /// If `q0` has the wrong length, a robust loss is invalid or the problem contains
+    /// a hard constraint. Use [`solve_constrained`](Self::solve_constrained) in that case.
     pub fn solve(&self, q0: &[S], options: &LmOptions<S>) -> IkSolution<S> {
         self.solve_with(q0, &mut LevenbergMarquardt::new(*options))
     }
@@ -215,12 +239,37 @@ impl<S: Scalar> IkProblem<S> {
     /// kinematic trees. The solver's linear-algebra state is reused across calls.
     ///
     /// # Panics
-    /// If `q0` does not contain one value per joint or a goal has an invalid loss.
+    /// If `q0` has the wrong length, a robust loss is invalid or the problem contains
+    /// a hard constraint. Use [`solve_constrained`](Self::solve_constrained) in that case.
     pub fn solve_with<L: LinearSolver<S>>(
         &self,
         q0: &[S],
         lm: &mut LevenbergMarquardt<S, L>,
     ) -> IkSolution<S> {
+        self.optimize(q0, |problem| lm.solve(problem))
+    }
+
+    /// Minimizes the soft goals subject to [`constraint`](Self::constraint) equalities.
+    ///
+    /// The per-goal errors include constraints in their insertion order. Check
+    /// [`AlmSummary::converged`] before using the result as a feasible configuration.
+    ///
+    /// # Panics
+    /// If `q0` has the wrong length, a robust loss is invalid or the outer options
+    /// violate [`AugmentedLagrangian::solve`]'s preconditions.
+    pub fn solve_constrained<L: LinearSolver<S>>(
+        &self,
+        q0: &[S],
+        solver: &mut AugmentedLagrangian<S, L>,
+    ) -> IkSolution<S, AlmSummary<S>> {
+        self.optimize(q0, |problem| solver.solve(problem))
+    }
+
+    fn optimize<Report>(
+        &self,
+        q0: &[S],
+        solve: impl FnOnce(&mut Problem<S>) -> Report,
+    ) -> IkSolution<S, Report> {
         assert_eq!(q0.len(), self.tree.len(), "one start value per joint");
         let charts: Vec<_> =
             self.lower.iter().zip(&self.upper).map(|(&a, &b)| Chart::new(a, b)).collect();
@@ -256,7 +305,7 @@ impl<S: Scalar> IkProblem<S> {
             }
         }
 
-        let summary = lm.solve(&mut problem);
+        let summary = solve(&mut problem);
         let x = problem.values();
         let q = (0..self.tree.len()).map(|j| model.charts[j].joint(x[model.variables[j]][0]));
         let q: Vec<S> = q.collect();
@@ -304,64 +353,63 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &G
     let branch = |link| Branch::new(model.clone(), link);
     let (wt, wr) = (goal.translation_weight, goal.rotation_weight);
     match goal.target.clone() {
-        Target::Pose(link, pose) => problem.add_robust_factor(
+        Target::Pose(link, pose) => problem.add_term(
             PoseFactor {
                 branch: branch(link),
                 target_inverse: pose.inverse(),
                 weight: Vector([wt, wt, wt, wr, wr, wr]),
             },
-            goal.loss,
+            goal.term,
         ),
-        Target::Position(link, target) => problem.add_robust_factor(
-            PositionFactor { branch: branch(link), target, weight: wt },
-            goal.loss,
-        ),
-        Target::Orientation(link, r) => problem.add_robust_factor(
+        Target::Position(link, target) => {
+            problem.add_term(PositionFactor { branch: branch(link), target, weight: wt }, goal.term)
+        }
+        Target::Orientation(link, r) => problem.add_term(
             OrientationFactor { branch: branch(link), target_inverse: r.inverse(), weight: wr },
-            goal.loss,
+            goal.term,
         ),
-        Target::Axis { link, local, point, axis } => problem.add_robust_factor(
+        Target::Axis { link, local, point, axis } => problem.add_term(
             TaskFactor {
                 branch: branch(link),
                 weight: Vector([wt, wt, wt, wr, wr]),
                 task: move |pose: &Se3<S>| task::axis_with(pose, local, point, axis),
             },
-            goal.loss,
+            goal.term,
         ),
-        Target::LookAt { link, local, target } => problem.add_robust_factor(
+        Target::LookAt { link, local, target } => problem.add_term(
             TaskFactor {
                 branch: branch(link),
                 weight: Vector([wr; 2]),
                 task: move |pose: &Se3<S>| task::look_at(pose, local, target),
             },
-            goal.loss,
+            goal.term,
         ),
-        Target::OnLine(link, local, line) => problem.add_robust_factor(
+        Target::OnLine(link, local, line) => problem.add_term(
             TaskFactor {
                 branch: branch(link),
                 weight: Vector([wt; 2]),
                 task: move |pose: &Se3<S>| task::on_line(pose, local, line),
             },
-            goal.loss,
+            goal.term,
         ),
-        Target::OnPlane(link, local, plane) => problem.add_robust_factor(
+        Target::OnPlane(link, local, plane) => problem.add_term(
             TaskFactor {
                 branch: branch(link),
                 weight: Vector([wt]),
                 task: move |pose: &Se3<S>| task::on_plane(pose, local, plane),
             },
-            goal.loss,
+            goal.term,
         ),
-        Target::Relative { a, b, a_from_b } => problem.add_robust_factor(
+        Target::Relative { a, b, a_from_b } => problem.add_term(
             RelativeFactor {
                 a: branch(a),
                 b: branch(b),
                 a_from_b,
                 weight: Vector([wt, wt, wt, wr, wr, wr]),
             },
-            goal.loss,
+            goal.term,
         ),
-        Target::Separation { a, b, query, margin } => problem.add_robust_factor(
+        Target::Separation { a, b, query, margin } => problem.add_term(
             SeparationFactor {
                 a: Branch::of(model.clone(), a),
                 b: Branch::of(model.clone(), b),
@@ -369,7 +417,7 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &G
                 margin,
                 weight: wt,
             },
-            goal.loss,
+            goal.term,
         ),
     }
 }
@@ -389,7 +437,7 @@ impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
     }
 }
 
-impl<S: Scalar> IkSolution<S> {
+impl<S: Scalar, Report> IkSolution<S, Report> {
     /// The joint values as a fixed-size vector, for a [`Chain`] with `N` joints.
     ///
     /// # Panics

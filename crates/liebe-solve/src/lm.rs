@@ -151,7 +151,20 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     }
 
     /// Minimizes the cost of `problem`, leaving the best values found in it.
+    ///
+    /// # Panics
+    /// If the problem has hard constraints. Use [`crate::AugmentedLagrangian`] for those.
     pub fn solve(&mut self, problem: &mut Problem<S>) -> LmSummary<S> {
+        assert_eq!(problem.constraint_dim(), 0, "equality constraints require AugmentedLagrangian");
+        self.solve_augmented(problem, &[], S::ONE)
+    }
+
+    pub(crate) fn solve_augmented(
+        &mut self,
+        problem: &mut Problem<S>,
+        multipliers: &[S],
+        mu: S,
+    ) -> LmSummary<S> {
         let o = self.options;
         let layout = problem.layout();
         let n = layout.dim();
@@ -165,8 +178,8 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let mut delta = vec![S::ZERO; n];
         let mut trial = problem.values.clone();
 
-        let mut cost = problem.evaluate(&problem.values, &mut residuals);
-        problem.linearize(&problem.values, &residuals, &layout, &mut workspace, &mut h, &mut b);
+        let mut cost = problem.evaluate(&problem.values, &mut residuals, multipliers, mu);
+        problem.linearize(&problem.values, &residuals, mu, &layout, &mut workspace, &mut h, &mut b);
         let initial_cost = cost;
         let (mut lambda, mut nu) = (o.initial_lambda, S::TWO);
         let (mut iterations, mut successful_steps) = (0, 0);
@@ -196,7 +209,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             }
 
             trial.retract_all(&problem.values, &delta, layout.columns());
-            let trial_cost = problem.evaluate(&trial, &mut trial_residuals);
+            let trial_cost = problem.evaluate(&trial, &mut trial_residuals, multipliers, mu);
             // L(0) − L(δ) = bᵀδ − ½δᵀHδ = ½ δᵀ(b + λDδ), using (H + λD)δ = b.
             let predicted = S::HALF
                 * delta
@@ -225,6 +238,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 problem.linearize(
                     &problem.values,
                     &residuals,
+                    mu,
                     &layout,
                     &mut workspace,
                     &mut h,

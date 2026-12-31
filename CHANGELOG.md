@@ -14,6 +14,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `Constraint`, `Problem::add_constraint` and `AugmentedLagrangian` enforce equality constraints. IK exposes `constraint` and `solve_constrained` for closed grasps and other exact tasks.
+
 - `Goal::relative` controls the transform between two links. Shared ancestors cancel in the body Jacobian, including two arms on a moving base.
 
 - `Goal::axis`, `look_at`, `on_line` and `on_plane` constrain selected degrees of freedom. Angular residuals measure the projected cross product in radians, including an explicit turn at opposite directions.

@@ -1,0 +1,276 @@
+//! Constrained optima with closed forms, and failure modes of the outer solve.
+
+use liebe::{Matrix, Scalar, Vec3, Vector};
+use liebe_solve::check::max_jacobian_error;
+use liebe_solve::{
+    AlmOptions, AlmTermination, AugmentedLagrangian, Constraint, Jacobians, Keys,
+    LevenbergMarquardt, LmOptions, LmTermination, Loss, Problem, SparseLdlt, Values, VarId,
+};
+
+#[derive(Clone, Copy)]
+struct Pin<S, const N: usize>(VarId<Vector<S, N>>, Vector<S, N>);
+
+impl<S: Scalar, const N: usize> Constraint<S, N> for Pin<S, N> {
+    fn keys(&self) -> impl Keys {
+        self.0
+    }
+
+    fn residual(&self, x: &Values<S>) -> Vector<S, N> {
+        x[self.0] - self.1
+    }
+
+    fn jacobians(&self, _: &Values<S>, j: &mut Jacobians<'_, S, N>) {
+        j.set(self.0, Matrix::identity());
+    }
+}
+
+/// `c(x) = (xᵀx − 1)/2`.
+#[derive(Clone, Copy)]
+struct Sphere(VarId<Vec3<f64>>);
+
+impl Constraint<f64, 1> for Sphere {
+    fn keys(&self) -> impl Keys {
+        self.0
+    }
+
+    fn residual(&self, x: &Values<f64>) -> Vector<f64, 1> {
+        Vector([0.5 * (x[self.0].norm_squared() - 1.0)])
+    }
+
+    fn jacobians(&self, x: &Values<f64>, j: &mut Jacobians<'_, f64, 1>) {
+        j.set(self.0, Matrix([x[self.0].0]));
+    }
+}
+
+#[test]
+fn closest_point_on_the_unit_sphere_matches_radial_projection() {
+    let target = Vector([2.0, -2.0, 1.0]);
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([1.0, -1.0, 0.25]));
+    let sphere = Sphere(x);
+    let objective = Pin(x, target);
+    problem.add_factor(objective.into_factor());
+    let cost = problem.cost();
+    problem.add_constraint(sphere);
+    assert_eq!(problem.cost(), cost);
+    // Exact for quadratics up to round-off amplified by 1/h.
+    assert!(max_jacobian_error(&sphere.into_factor(), problem.values(), 1e-5) < 1e-10);
+    let summary = AugmentedLagrangian::default().solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!(summary.inner.converged());
+    assert!(summary.iterations > 1);
+    assert!(summary.violation < 1e-10);
+    assert_eq!(summary.violation, sphere.residual(problem.values())[0].abs());
+    assert_eq!(summary.initial_cost, cost);
+    assert_eq!(summary.final_cost, problem.cost());
+    assert!((summary.final_cost - 2.0).abs() < 1e-10);
+    // The squared objective loses sensitivity to tangential errors below √ε.
+    let error = (problem[x] - target.normalized()).norm();
+    assert!(error < f64::EPSILON.sqrt(), "projection error = {error:e}");
+}
+
+#[test]
+fn projecting_a_point_near_the_center_requires_tangential_accuracy() {
+    let target = Vector([0.02, -0.02, 0.01]);
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([-1.0, -1.0, 0.25]));
+    problem.add_factor(Pin(x, target).into_factor());
+    problem.add_constraint(Sphere(x));
+
+    // The tangential curvature is ‖target‖. Near the center this makes
+    // Gauss–Newton slow even when feasibility improves at every outer step.
+    let mut solver = AugmentedLagrangian::default();
+    solver.inner.options.max_iterations = 1000;
+    solver.inner.options.gradient_tolerance = 1e-12;
+    solver.inner.options.cost_tolerance = 4.0 * f64::EPSILON;
+    let summary = solver.solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!(summary.violation < 1e-10);
+    let expected = 0.5 * (1.0 - target.norm()).powi(2);
+    assert!((summary.final_cost - expected).abs() < 1e-10);
+    let error = (problem[x] - target.normalized()).norm();
+    assert!(error < 1e-6, "projection error = {error:e}");
+}
+
+#[test]
+fn finite_soft_weight_leaves_a_sphere_violation() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([1.0, -1.0, 0.25]));
+    let sphere = Sphere(x);
+    problem.add_factor(Pin(x, Vector([2.0, -2.0, 1.0])).into_factor());
+    problem.add_factor(sphere.into_factor());
+    let summary = LevenbergMarquardt::default().solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!(sphere.residual(problem.values())[0].abs() > 0.1);
+}
+
+type Point = VarId<Vector<f64, 2>>;
+
+struct Coincident(Point, Point);
+
+impl Constraint<f64, 2> for Coincident {
+    fn keys(&self) -> impl Keys {
+        (self.0, self.1)
+    }
+
+    fn residual(&self, x: &Values<f64>) -> Vector<f64, 2> {
+        x[self.0] - x[self.1]
+    }
+
+    fn jacobians(&self, _: &Values<f64>, j: &mut Jacobians<'_, f64, 2>) {
+        j.set(self.0, Matrix::identity());
+        j.set(self.1, -Matrix::identity());
+    }
+}
+
+struct Abscissa(Point, VarId<Vector<f64, 1>>);
+
+impl Constraint<f64, 1> for Abscissa {
+    fn keys(&self) -> impl Keys {
+        (self.0, self.1)
+    }
+
+    fn residual(&self, x: &Values<f64>) -> Vector<f64, 1> {
+        Vector([x[self.0][0] - x[self.1][0]])
+    }
+
+    fn jacobians(&self, _: &Values<f64>, j: &mut Jacobians<'_, f64, 1>) {
+        j.set(self.0, Matrix([[1.0, 0.0]]));
+        j.set(self.1, Matrix([[-1.0]]));
+    }
+}
+
+#[test]
+fn interleaved_constraints_couple_sparse_blocks_and_respect_fixed_variables() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0, 0.0]));
+    let y = problem.add_variable(Vector([4.0, -2.0]));
+    let fixed = problem.add_variable(Vector([1.0]));
+    problem.fix(fixed);
+    problem.add_factor(Pin(x, Vector([0.0, 0.0])).into_factor());
+    problem.add_constraint(Coincident(y, x));
+    problem.add_robust_factor(Pin(y, Vector([4.0, -2.0])).into_factor(), Loss::Huber(5.0));
+    problem.add_constraint(Abscissa(x, fixed));
+    assert_eq!(problem.constraint_dim(), 3);
+    assert_eq!(problem.pattern().above(1), &[0]);
+
+    let mut solver = AugmentedLagrangian {
+        inner: LevenbergMarquardt::with_solver(LmOptions::default(), SparseLdlt::default()),
+        options: AlmOptions::default(),
+    };
+    let summary = solver.solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!(summary.violation < 1e-10);
+    assert_eq!(problem[fixed][0], 1.0);
+    for p in [x, y] {
+        assert!((problem[p] - Vector([1.0, -1.0])).norm() < 1e-10, "{:?}", problem[p]);
+    }
+}
+
+#[test]
+fn single_precision_tolerances_are_reachable() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0f32]));
+    problem.add_factor(Pin(x, Vector([1.0])).into_factor());
+    problem.add_constraint(Pin(x, Vector([2.0])));
+    let mut solver = AugmentedLagrangian::default();
+    let summary = solver.solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!((problem[x][0] - 2.0).abs() <= solver.options.constraint_tolerance);
+}
+
+#[test]
+fn a_feasible_point_still_requires_inner_convergence() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0f64]));
+    problem.add_factor(Pin(x, Vector([1.0])).into_factor());
+    problem.add_constraint(Pin(x, Vector([0.0])));
+    let mut solver = AugmentedLagrangian::default();
+    solver.inner.options.max_iterations = 0;
+    let summary = solver.solve(&mut problem);
+    assert_eq!(summary.violation, 0.0);
+    assert_eq!(summary.termination, AlmTermination::InnerFailure);
+    assert_eq!(summary.inner.termination, LmTermination::MaxIterations);
+    assert!(!summary.converged());
+}
+
+#[test]
+fn infeasibility_exhausts_the_outer_budget() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0f64]));
+    problem.fix(x);
+    problem.add_constraint(Pin(x, Vector([1.0])));
+    let mut solver = AugmentedLagrangian::default();
+    solver.options.max_iterations = 3;
+    let summary = solver.solve(&mut problem);
+    assert!(!summary.converged());
+    assert!(summary.inner.converged());
+    assert_eq!(summary.iterations, 3);
+    assert_eq!(summary.violation, 1.0);
+    assert_eq!(summary.termination, AlmTermination::MaxIterations);
+}
+
+#[test]
+fn penalty_overflow_stops_before_an_invalid_inner_solve() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0f64]));
+    problem.fix(x);
+    problem.add_constraint(Pin(x, Vector([0.5])));
+    let mut solver = AugmentedLagrangian::default();
+    solver.options.initial_penalty = f64::MAX;
+    let summary = solver.solve(&mut problem);
+    assert_eq!(summary.iterations, 1);
+    assert_eq!(summary.termination, AlmTermination::NonFinite);
+}
+
+#[test]
+fn non_finite_constraint_is_visible_in_the_outer_report() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([1.0f64, 0.0, 0.0]));
+    problem.add_constraint(Pin(x, Vector([0.0, f64::NAN, 2.0])));
+    let summary = AugmentedLagrangian::default().solve(&mut problem);
+    assert_eq!(summary.termination, AlmTermination::NonFinite);
+    assert!(summary.violation.is_nan());
+    assert!(!summary.converged());
+}
+
+#[test]
+#[should_panic(expected = "equality constraints require AugmentedLagrangian")]
+fn plain_lm_cannot_silently_ignore_an_equality() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([1.0f64]));
+    problem.add_constraint(Pin(x, Vector([0.0])));
+    let _ = LevenbergMarquardt::default().solve(&mut problem);
+}
+
+#[test]
+fn a_solve_without_constraints_matches_plain_lm() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0f64]));
+    problem.add_factor(Pin(x, Vector([2.0])).into_factor());
+    let lm = LevenbergMarquardt::default().solve(&mut problem);
+    let expected = problem[x];
+    problem[x] = Vector([0.0]);
+    let summary = AugmentedLagrangian::default().solve(&mut problem);
+    assert!(summary.converged());
+    assert_eq!(summary.iterations, 1);
+    assert_eq!(summary.inner, lm);
+    assert_eq!(problem[x], expected);
+}
+
+proptest::proptest! {
+    #[test]
+    fn a_hard_pin_survives_a_conflicting_objective(
+        start in -5.0f64..5.0,
+        target in -5.0f64..5.0,
+        prior in -5.0f64..5.0,
+    ) {
+        let mut problem = Problem::new();
+        let x = problem.add_variable(Vector([start]));
+        problem.add_factor(Pin(x, Vector([prior])).into_factor());
+        problem.add_constraint(Pin(x, Vector([target])));
+        let summary = AugmentedLagrangian::default().solve(&mut problem);
+        proptest::prop_assert!(summary.converged(), "{summary:?}");
+        proptest::prop_assert!((problem[x][0] - target).abs() < 1e-10);
+    }
+}

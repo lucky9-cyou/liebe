@@ -9,6 +9,7 @@
 //!   [`DenseLdlt`] (default, small problems), [`SparseLdlt`] (block-sparse,
 //!   no dependencies) or, with the `faer` feature, `FaerCholesky` (AMD
 //!   ordering). The block [`Pattern`] of `H` is computed once per solve.
+//! - [`AugmentedLagrangian`]: equality [`Constraint`]s on the same manifold variables.
 //! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
 //! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits,
 //!   clearances. The default `rayon` feature solves independent starts in parallel.
@@ -24,6 +25,7 @@
 //! | Feature | Effect |
 //! | --- | --- |
 //! | Base | Dense and sparse LDLᵀ, spline fitting, IK, continuation and rotation averaging |
+//! | `rayon` (default) | Solve independent IK starts in parallel with deterministic selection |
 //! | `faer` | Sparse Cholesky with approximate minimum degree ordering |
 //! | `parry` | Distance queries for `parry3d-f64` shapes |
 //!
@@ -57,6 +59,7 @@
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+mod alm;
 pub mod check;
 mod factor;
 #[cfg(feature = "faer")]
@@ -76,6 +79,7 @@ mod problem;
 mod sparse;
 mod values;
 
+pub use alm::{AlmOptions, AlmSummary, AlmTermination, AugmentedLagrangian, Constraint};
 pub use factor::{Factor, Jacobians, Keys};
 #[cfg(feature = "faer")]
 pub use faer_cholesky::FaerCholesky;

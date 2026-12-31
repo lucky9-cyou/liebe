@@ -8,6 +8,7 @@ use liebe::kinematics::{JointId, task};
 use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 
 use crate::Loss;
+use crate::problem::Term;
 
 /// A goal, with weights and a robust loss.
 ///
@@ -21,7 +22,7 @@ pub struct Goal<S: Scalar> {
     pub(crate) target: Target<S>,
     pub(crate) translation_weight: S,
     pub(crate) rotation_weight: S,
-    pub(crate) loss: Loss<S>,
+    pub(crate) term: Term<S>,
 }
 
 /// A body a separation goal measures from: a link of the tree, or the fixed world.
@@ -171,11 +172,16 @@ impl<S: Scalar> Goal<S> {
     /// The same goal under a robust loss, e.g. `Loss::Huber(0.01)` for a target that may be
     /// unreachable or an outlier.
     pub fn loss(self, loss: Loss<S>) -> Self {
-        Self { loss, ..self }
+        Self { term: Term::Objective(loss), ..self }
     }
 
     const fn new(target: Target<S>) -> Self {
-        Self { target, translation_weight: S::ONE, rotation_weight: S::ONE, loss: Loss::Squared }
+        Self {
+            target,
+            translation_weight: S::ONE,
+            rotation_weight: S::ONE,
+            term: Term::Objective(Loss::Squared),
+        }
     }
 }
 

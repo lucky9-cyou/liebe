@@ -9,13 +9,21 @@ use std::ops::{Index, IndexMut, Range};
 
 use liebe::{Manifold, Scalar};
 
+use crate::alm::Constraint;
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::linear::{Block, NormalMatrix};
 use crate::loss::Loss;
 use crate::pattern::Pattern;
 use crate::values::{Key, Values, VarId};
 
-/// Variables, factors and robust kernels.
+/// The role of a residual in the optimization problem.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Term<S> {
+    Objective(Loss<S>),
+    Equality,
+}
+
+/// Variables, robust objectives and equality constraints.
 ///
 /// A variable contributes one block to the normal matrix until it is fixed.
 ///
@@ -35,7 +43,9 @@ pub struct Problem<S: Scalar> {
     pub(crate) values: Values<S>,
     fixed: HashSet<Key>,
     factors: Vec<Entry<S>>,
-    residual_dim: usize,
+    constraints: Vec<Entry<S>>,
+    objective_dim: usize,
+    constraint_dim: usize,
 }
 
 /// One factor with its keys, block layout and slice of the residual buffer.
@@ -115,7 +125,14 @@ pub(crate) struct Workspace<S> {
 impl<S: Scalar> Problem<S> {
     /// An empty problem.
     pub fn new() -> Self {
-        Self { values: Values::new(), fixed: HashSet::new(), factors: Vec::new(), residual_dim: 0 }
+        Self {
+            values: Values::new(),
+            fixed: HashSet::new(),
+            factors: Vec::new(),
+            constraints: Vec::new(),
+            objective_dim: 0,
+            constraint_dim: 0,
+        }
     }
 
     /// Adds a variable with initial value `value`.
@@ -132,6 +149,14 @@ impl<S: Scalar> Problem<S> {
         self.fixed.insert(id.key());
     }
 
+    /// Imposes `c(x) = 0` in an [`AugmentedLagrangian`](crate::AugmentedLagrangian) solve.
+    ///
+    /// # Panics
+    /// If the residual is empty, a variable is listed twice or it belongs to another problem.
+    pub fn add_constraint<C: Constraint<S, R>, const R: usize>(&mut self, constraint: C) {
+        self.add_term(constraint.into_factor(), Term::Equality);
+    }
+
     /// Adds a factor with the squared loss.
     ///
     /// # Panics
@@ -146,7 +171,20 @@ impl<S: Scalar> Problem<S> {
     /// If the factor lists a variable twice or one from a different problem, or if the loss
     /// scale `k` is not positive and finite (see [`Loss::is_valid`]).
     pub fn add_robust_factor<F: Factor<S, R>, const R: usize>(&mut self, factor: F, loss: Loss<S>) {
-        assert!(loss.is_valid(), "robust loss scale must be positive and finite: {loss:?}");
+        self.add_term(factor, Term::Objective(loss));
+    }
+
+    pub(crate) fn add_term<F: Factor<S, R>, const R: usize>(&mut self, factor: F, term: Term<S>) {
+        let (entries, dim, loss) = match term {
+            Term::Objective(loss) => {
+                assert!(loss.is_valid(), "robust loss scale must be positive and finite: {loss:?}");
+                (&mut self.factors, &mut self.objective_dim, loss)
+            }
+            Term::Equality => {
+                assert!(R > 0, "a constraint needs at least one residual");
+                (&mut self.constraints, &mut self.constraint_dim, Loss::Squared)
+            }
+        };
         let mut keys = Vec::new();
         factor.keys().for_each_key(|key| keys.push(key));
         let unique: HashSet<_> = keys.iter().collect();
@@ -158,9 +196,9 @@ impl<S: Scalar> Problem<S> {
                 Some(*end)
             }))
             .collect();
-        let residual = self.residual_dim..self.residual_dim + R;
-        self.residual_dim = residual.end;
-        self.factors.push(Entry {
+        let residual = *dim..*dim + R;
+        *dim = residual.end;
+        entries.push(Entry {
             factor: Box::new(Erased::<F, R>(factor)),
             keys: keys.into(),
             offsets,
@@ -175,24 +213,33 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// The block structure of the normal matrix `H` for the current variables,
-    /// fixed variables excluded. It depends on the factor keys only.
+    /// fixed variables excluded. Both factors and constraints contribute couplings.
     pub fn pattern(&self) -> Pattern {
         self.pattern_for(&self.layout())
     }
 
-    /// The total cost `½ Σᵢ ρᵢ(‖rᵢ‖²)` at the current values.
+    /// The objective `½ Σᵢ ρᵢ(‖rᵢ‖²)` at the current values, excluding constraints.
     pub fn cost(&self) -> S {
-        self.evaluate(&self.values, &mut vec![S::ZERO; self.residual_dim])
+        self.objective(&self.values, &mut vec![S::ZERO; self.objective_dim])
+    }
+
+    /// Number of scalar equality constraints.
+    pub const fn constraint_dim(&self) -> usize {
+        self.constraint_dim
+    }
+
+    fn entries(&self) -> impl Iterator<Item = &Entry<S>> {
+        self.factors.iter().chain(&self.constraints)
     }
 
     /// Stacked residual dimension.
     pub(crate) const fn residual_dim(&self) -> usize {
-        self.residual_dim
+        self.objective_dim + self.constraint_dim
     }
 
     /// Buffers large enough for every factor's linearization.
     pub(crate) fn workspace(&self) -> Workspace<S> {
-        let jacobians = self.factors.iter().map(|e| e.offsets[e.offsets.len() - 1]).max();
+        let jacobians = self.entries().map(|e| e.offsets[e.offsets.len() - 1]).max();
         let width = self.values.buckets().map(|(_, width)| width).max();
         Workspace {
             jacobians: vec![S::ZERO; jacobians.unwrap_or(0)],
@@ -204,7 +251,7 @@ impl<S: Scalar> Problem<S> {
     pub(crate) fn pattern_for(&self, layout: &Layout) -> Pattern {
         let mut couplings = Vec::new();
         let mut blocks = Vec::new();
-        for e in &self.factors {
+        for e in self.entries() {
             blocks.clear();
             blocks.extend(
                 e.keys.iter().filter_map(|&key| layout.column(key)).map(|c| layout.block(c)),
@@ -240,8 +287,25 @@ impl<S: Scalar> Problem<S> {
         Layout { columns, starts }
     }
 
-    /// Writes every residual of `x` into `residuals` and returns the cost.
-    pub(crate) fn evaluate(&self, x: &Values<S>, residuals: &mut [S]) -> S {
+    /// Stacks `c(x)` in constraint insertion order.
+    pub(crate) fn constraints(&self, x: &Values<S>, c: &mut [S]) {
+        for e in &self.constraints {
+            e.factor.residual(x, &mut c[e.residual.clone()]);
+        }
+    }
+
+    /// `F(x) + μ/2 ‖c(x) + λ/μ‖²`, with the shifted constraints after the objective residuals.
+    pub(crate) fn evaluate(&self, x: &Values<S>, residuals: &mut [S], lambda: &[S], mu: S) -> S {
+        let (r, c) = residuals.split_at_mut(self.objective_dim);
+        let cost = self.objective(x, r);
+        self.constraints(x, c);
+        for (ci, &multiplier) in c.iter_mut().zip(lambda) {
+            *ci += multiplier / mu;
+        }
+        cost + S::HALF * mu * dot(c, c)
+    }
+
+    fn objective(&self, x: &Values<S>, residuals: &mut [S]) -> S {
         let mut cost = S::ZERO;
         for e in &self.factors {
             let r = &mut residuals[e.residual.clone()];
@@ -260,6 +324,7 @@ impl<S: Scalar> Problem<S> {
         &self,
         x: &Values<S>,
         residuals: &[S],
+        mu: S,
         layout: &Layout,
         workspace: &mut Workspace<S>,
         h: &mut H,
@@ -267,13 +332,17 @@ impl<S: Scalar> Problem<S> {
     ) {
         h.fill_zero();
         b.fill(S::ZERO);
-        for e in &self.factors {
+        let (r, c) = residuals.split_at(self.objective_dim);
+        let objective = self.factors.iter().map(|e| {
+            let r = &r[e.residual.clone()];
+            (e, r, e.loss.weight(dot(r, r)))
+        });
+        let equalities = self.constraints.iter().map(|e| (e, &c[e.residual.clone()], mu));
+        for (e, r, w) in objective.chain(equalities) {
             let jacobians = &mut workspace.jacobians[..e.offsets[e.offsets.len() - 1]];
             jacobians.fill(S::ZERO);
             e.factor.jacobians(x, &e.keys, &e.offsets, jacobians);
 
-            let r = &residuals[e.residual.clone()];
-            let w = e.loss.weight(dot(r, r));
             let block = |k: usize| &jacobians[e.offsets[k]..e.offsets[k + 1]];
 
             for (a, &key_a) in e.keys.iter().enumerate() {

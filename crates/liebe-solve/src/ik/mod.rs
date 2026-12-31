@@ -12,6 +12,8 @@
 //! - [`Goal::separation`]: clearances between links and obstacles through any
 //!   [`DistanceQuery`](liebe::kinematics::proximity::DistanceQuery) — the built-in
 //!   spheres and capsules, or a collision library such as `parry` (feature `parry`);
+//! - [`IkProblem::constraint`] and [`IkProblem::solve_constrained`] impose hard equalities
+//!   with the augmented Lagrangian, including rigid grasps between two hands.
 //! - a joint prior towards a rest pose, which resolves redundancy;
 //! - joint limits as reflecting charts: the joint value is the solver's coordinate mirrored
 //!   off the limits, so iterates never leave them and nothing is clamped;
