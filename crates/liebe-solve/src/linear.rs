@@ -9,7 +9,7 @@
 use core::fmt;
 use core::ops::{Index, IndexMut};
 
-use liebe::Scalar;
+use liebe::{Matrix, Scalar, Vector};
 
 use crate::pattern::Pattern;
 
@@ -319,6 +319,27 @@ impl<S: Scalar> DenseLdlt<S> {
     pub const fn new() -> Self {
         Self { l: Vec::new(), pivots: Vec::new(), ld: Vec::new(), numeric: 0 }
     }
+
+    /// `A x = b` on the leading `n × n` block, leaving the rest of `b` unchanged.
+    pub(crate) fn solve_leading<const N: usize>(
+        a: &Matrix<S, N, N>,
+        n: usize,
+        mut b: Vector<S, N>,
+    ) -> Result<Vector<S, N>, NotPositiveDefinite> {
+        let rows = a[..n].iter().map(|row| (&row[..n], S::ZERO));
+        // Pack the leading block with stride n, as in the runtime-size solver.
+        let mut l = [[S::ZERO; N]; N];
+        let mut pivots = [S::ZERO; N];
+        let mut ld = [S::ZERO; N];
+        let mut factor = DenseFactors::factorize(
+            rows,
+            &mut l.as_flattened_mut()[..n * n],
+            &mut pivots[..n],
+            &mut ld,
+        )?;
+        factor.solve_in_place(&mut b[..n]);
+        Ok(b)
+    }
 }
 
 impl<S: Scalar> ReusableLinearSolver<S> for DenseLdlt<S> {
@@ -336,22 +357,8 @@ impl<S: Scalar> ReusableLinearSolver<S> for DenseLdlt<S> {
         self.pivots.resize(n, S::ZERO);
         self.ld.resize(n, S::ZERO);
 
-        // Storing row i of L D lets both sums use the same dot product.
-        // Lᵢⱼ = (Aᵢⱼ − Σₖ Lᵢₖ Dₖ Lⱼₖ) / Dⱼ and Dᵢ = Aᵢᵢ − Σₖ Lᵢₖ Dₖ Lᵢₖ.
-        for i in 0..n {
-            let a = h.row(i);
-            for j in 0..i {
-                let lj = &self.l[j * n..j * n + j];
-                let s = a[j] - dot(&self.ld[..j], lj);
-                self.ld[j] = s;
-                self.l[i * n + j] = s / self.pivots[j];
-            }
-            let li = &self.l[i * n..i * n + i];
-            let pivot = a[i] + d[i] - dot(&self.ld[..i], li);
-            check_pivot(pivot, a[i] + d[i], n)?;
-            self.pivots[i] = pivot;
-        }
-        Ok(DenseFactors(self))
+        let rows = d.iter().enumerate().map(|(i, &shift)| (h.row(i), shift));
+        DenseFactors::factorize(rows, &mut self.l, &mut self.pivots, &mut self.ld)
     }
 }
 
@@ -379,29 +386,60 @@ impl<S: Scalar> LinearSolver<S> for DenseLdlt<S> {
 
 /// The `L D Lᵀ` factors of a dense matrix.
 #[must_use]
-pub struct DenseFactors<'a, S>(&'a DenseLdlt<S>);
+pub struct DenseFactors<'a, S> {
+    l: &'a [S],
+    pivots: &'a [S],
+}
+
+impl<'a, S: Scalar> DenseFactors<'a, S> {
+    /// `A + diag(d) = L D Lᵀ` with one diagonal shift alongside each input row.
+    fn factorize<'m>(
+        rows: impl Iterator<Item = (&'m [S], S)>,
+        l: &'a mut [S],
+        pivots: &'a mut [S],
+        ld: &mut [S],
+    ) -> Result<Self, NotPositiveDefinite> {
+        let n = pivots.len();
+        // Storing row i of L D lets both sums use the same dot product.
+        // Lᵢⱼ = (Aᵢⱼ − Σₖ Lᵢₖ Dₖ Lⱼₖ) / Dⱼ and Dᵢ = Aᵢᵢ + dᵢ − Σₖ Lᵢₖ Dₖ Lᵢₖ.
+        for (i, (a, shift)) in rows.enumerate() {
+            let (previous, rest) = l.split_at_mut(i * n);
+            let li = &mut rest[..i];
+            for (j, lj) in previous.chunks_exact(n).enumerate() {
+                let s = a[j] - dot(&ld[..j], &lj[..j]);
+                ld[j] = s;
+                li[j] = s / pivots[j];
+            }
+            let diagonal = a[i] + shift;
+            let pivot = diagonal - dot(&ld[..i], li);
+            check_pivot(pivot, diagonal, n)?;
+            pivots[i] = pivot;
+        }
+        Ok(Self { l, pivots })
+    }
+}
 
 impl<S: Scalar> Factorization<S> for DenseFactors<'_, S> {
     fn dim(&self) -> usize {
-        self.0.pivots.len()
+        self.pivots.len()
     }
 
     fn solve_in_place(&mut self, x: &mut [S]) {
         let n = self.dim();
-        let DenseLdlt { l, pivots, .. } = self.0;
         // L y = b, then Lᵀ x = D⁻¹ y.
         for column in rhs_columns(x, n) {
-            for i in 0..n {
-                let s = dot(&l[i * n..i * n + i], &column[..i]);
+            let rows = self.l.chunks_exact(n).enumerate();
+            for (i, row) in rows.clone() {
+                let s = dot(&row[..i], &column[..i]);
                 column[i] -= s;
             }
-            for i in 0..n {
-                column[i] /= pivots[i];
+            for (xi, &pivot) in column.iter_mut().zip(self.pivots) {
+                *xi /= pivot;
             }
-            for i in (0..n).rev() {
+            for (i, row) in rows.rev() {
                 let xi = column[i];
                 for k in 0..i {
-                    column[k] -= l[i * n + k] * xi;
+                    column[k] -= row[k] * xi;
                 }
             }
         }
@@ -424,4 +462,24 @@ pub(crate) fn check_pivot<S: Scalar>(pivot: S, a: S, n: usize) -> Result<(), Not
 #[inline(always)]
 fn dot<S: Scalar>(a: &[S], b: &[S]) -> S {
     a.iter().zip(b).fold(S::ZERO, |acc, (&x, &y)| x.mul_add(y, acc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_ldlt_uses_the_leading_dimension_for_the_pivot_threshold() {
+        // The second pivot is 3ε, resolvable for the 2 × 2 system but below
+        // a threshold incorrectly computed from the full storage dimension.
+        let mut a = Matrix([[f64::NAN; 4]; 4]);
+        let d = 3.0 * f64::EPSILON;
+        a[0][0] = 1.0;
+        a[1][0] = 1.0;
+        a[1][1] = 1.0 + d;
+        let b = Vector([0.0, d, 3.0, 4.0]);
+        assert_eq!(DenseLdlt::solve_leading(&a, 2, b), Ok(Vector([-1.0, 1.0, 3.0, 4.0])));
+        a[1][1] = 1.0 + f64::EPSILON;
+        assert_eq!(DenseLdlt::solve_leading(&a, 2, b), Err(NotPositiveDefinite));
+    }
 }

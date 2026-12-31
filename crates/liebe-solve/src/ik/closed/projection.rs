@@ -7,12 +7,16 @@ use liebe::{Matrix, Scalar, Vector};
 use super::{ClosureError, Equation};
 
 /// Orthonormal rows spanning `C` and the minimum-norm solution of `C q̈ = −Ċ q̇`.
+#[derive(Debug)]
 pub(super) struct Basis<S, const N: usize> {
     normals: Vec<Vector<S, N>>,
+    remaining: Vec<Row<S, N>>,
+    slides: [bool; N],
     pub(super) particular: Vector<S, N>,
 }
 
 /// A row in joint coordinates, with separate column weights for the rank test.
+#[derive(Debug)]
 struct Row<S, const N: usize> {
     jacobian: Vector<S, N>,
     rhs: S,
@@ -66,28 +70,46 @@ impl<S: Scalar, const N: usize> Row<S, N> {
 }
 
 impl<S: Scalar, const N: usize> Basis<S, N> {
-    pub(super) fn new(tree: &Tree<S>, rows: &[Equation<S, N>]) -> Result<Self, ClosureError> {
-        let mut basis = Self { normals: Vec::with_capacity(N), particular: Vector::zeros() };
-        // The local geometry must be evaluated on the constraint manifold.
-        if rows.iter().any(|row| row.residual.abs() > S::EPSILON.sqrt() * row.scale) {
-            return Err(ClosureError::OpenLoop);
-        }
+    pub(super) fn with_capacity(tree: &Tree<S>, equations: usize) -> Self {
         let mut slides = [false; N];
         for j in tree.joints() {
             slides[j.index()] = tree.screw(j).omega().max_abs() == S::ZERO;
         }
-        let mut remaining = Vec::with_capacity(rows.len());
+        Self {
+            normals: Vec::with_capacity(N),
+            remaining: Vec::with_capacity(equations),
+            slides,
+            particular: Vector::zeros(),
+        }
+    }
+
+    pub(super) fn new(tree: &Tree<S>, rows: &[Equation<S, N>]) -> Result<Self, ClosureError> {
+        let mut basis = Self::with_capacity(tree, rows.len());
+        basis.update(rows)?;
+        Ok(basis)
+    }
+
+    /// Rebuild the row space and particular acceleration for the new state.
+    pub(super) fn update(&mut self, rows: &[Equation<S, N>]) -> Result<(), ClosureError> {
+        let Self { normals, remaining, slides, particular } = self;
+        normals.clear();
+        remaining.clear();
+        *particular = Vector::zeros();
+        // The local geometry must be evaluated on the constraint manifold.
+        if rows.iter().any(|row| row.residual.abs() > S::EPSILON.sqrt() * row.scale) {
+            return Err(ClosureError::OpenLoop);
+        }
         for block in rows.split_inclusive(|row| row.ends_loop) {
-            Row::append_loop(block, &slides, &mut remaining)?;
+            Row::append_loop(block, slides, remaining)?;
         }
 
         // Pivot on the largest remaining row. An exact planar ball joint, for
         // instance, contributes two independent equations instead of three.
-        while basis.normals.len() < N {
+        while normals.len() < N {
             let mut pivot = None;
             let mut largest = S::EPSILON.sqrt();
             for (i, row) in remaining.iter().enumerate() {
-                let size = row.relative_norm(&slides);
+                let size = row.relative_norm(slides);
                 if !size.is_finite() {
                     return Err(ClosureError::NonFinite);
                 }
@@ -104,9 +126,9 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
             if !target.is_finite() {
                 return Err(ClosureError::NonFinite);
             }
-            basis.normals.push(normal);
-            basis.particular += normal * target;
-            for other in &mut remaining {
+            normals.push(normal);
+            *particular += normal * target;
+            for other in remaining.iter_mut() {
                 // Reorthogonalization keeps redundant near-parallel rows harmless.
                 for _ in 0..2 {
                     let weight = other.jacobian.dot(&normal);
@@ -115,7 +137,7 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
                 }
             }
         }
-        Ok(basis)
+        Ok(())
     }
 
     /// `P = I − Σ uᵢ uᵢᵀ`, independent of the row ordering.
@@ -142,7 +164,7 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
     }
 
     /// Completes an orthonormal basis with vectors spanning `ker C`.
-    pub(super) fn tangent(mut self) -> Vec<Vector<S, N>> {
+    pub(super) fn tangent(&mut self) -> &[Vector<S, N>] {
         let rank = self.normals.len();
         for j in 0..N {
             if self.normals.len() == N {
@@ -152,7 +174,7 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
                 self.normals.push(direction);
             }
         }
-        self.normals.split_off(rank)
+        &self.normals[rank..]
     }
 
     /// Enforce each actuator row of `T` along a direction orthogonal to all earlier rows.

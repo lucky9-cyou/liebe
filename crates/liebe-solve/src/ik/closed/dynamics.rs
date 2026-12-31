@@ -1,17 +1,31 @@
 //! Constrained dynamics in the tangent space of a closed mechanism.
 
-use liebe::dynamics::multibody::{Multibody, SpatialInertia};
+use liebe::dynamics::multibody::{Multibody, SpatialInertia, Workspace};
 use liebe::{Matrix, Scalar, Vec3, Vector};
 
 use super::{Basis, ClosedChain, ClosureError, Equation};
-use crate::{DenseLdlt, LinearSolver, SymmetricMatrix};
+use crate::DenseLdlt;
 
 /// The dynamics of a closed mechanism under a uniform gravitational field.
+///
+/// Reuse a mutable instance across time steps. Construction allocates the
+/// scratch buffers once. Clones have independent buffers for parallel solves.
 #[must_use]
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ClosedDynamics<'a, S: Scalar, const N: usize> {
     mechanism: &'a ClosedChain<S, N>,
     bodies: Multibody<S>,
+    workspace: Workspace<S>,
+    rows: Vec<Equation<S, N>>,
+    basis: Basis<S, N>,
+}
+
+impl<S: Scalar, const N: usize> Clone for ClosedDynamics<'_, S, N> {
+    fn clone(&self) -> Self {
+        // A freshly constructed instance has empty buffers. Cloning those
+        // vectors directly would lose their capacity on the first step.
+        Self::new(self.mechanism, self.bodies.clone())
+    }
 }
 
 /// A constrained acceleration and the generalized reaction `Cᵀλ`.
@@ -41,67 +55,98 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         inertias: &[SpatialInertia<S>; N],
         gravity: Vec3<S>,
     ) -> ClosedDynamics<'_, S, N> {
-        ClosedDynamics { mechanism: self, bodies: Multibody::new(&self.tree, inertias, gravity) }
+        ClosedDynamics::new(self, Multibody::new(&self.tree, inertias, gravity))
     }
 }
 
-impl<S: Scalar, const N: usize> ClosedDynamics<'_, S, N> {
+impl<'a, S: Scalar, const N: usize> ClosedDynamics<'a, S, N> {
+    fn new(mechanism: &'a ClosedChain<S, N>, bodies: Multibody<S>) -> Self {
+        // A weld has six scalar rows, the most of any closure.
+        let capacity = 6 * mechanism.loops.len();
+        Self {
+            mechanism,
+            workspace: bodies.workspace(),
+            bodies,
+            rows: Vec::with_capacity(capacity),
+            basis: Basis::with_capacity(&mechanism.tree, capacity),
+        }
+    }
+
     /// `M q̈ + h = τ + Cᵀλ` and `C q̈ = −Ċ q̇` for an assembled configuration.
     ///
     /// With `q̈ = a₀ + Z z` and `Z` spanning `ker C`, solve
     /// `(Zᵀ M Z) z = Zᵀ(τ − h − M a₀)`. This keeps redundant closures and allows
     /// links with zero inertia if the mechanism still has positive inertia on
     /// every free motion. Joint stops and impacts are outside this bilateral model.
+    /// The solve uses fixed-size matrices and reuses the workspace without allocation.
     ///
     /// # Errors
     /// An open or non-finite state, a velocity or acceleration inconsistent with
     /// closure, or a singular reduced mass matrix.
     pub fn forward_dynamics(
-        &self,
+        &mut self,
         q: &Vector<S, N>,
         velocity: &Vector<S, N>,
         torque: &Vector<S, N>,
     ) -> Result<ConstrainedAcceleration<S, N>, ClosureError> {
-        let rows = self.mechanism.equations(q, velocity)?;
-        let basis = Basis::new(&self.mechanism.tree, &rows)?;
-        for row in &rows {
+        self.mechanism.equations_into(q, velocity, &mut self.rows)?;
+        self.basis.update(&self.rows)?;
+        for row in &self.rows {
             row.check_rate(velocity, S::ZERO)?;
         }
-        let entries = self.bodies.mass_matrix(&q.0);
-        let mass = Matrix::<S, N, N>::from_fn(|i, j| entries[i * N + j]);
-        let bias = self.bodies.bias_forces(&q.0, &velocity.0);
-        let applied = *torque - Vector::from_fn(|j| bias[j]);
+
+        let mut mass = Matrix::zeros();
+        let mut bias = Vector::zeros();
+        self.bodies.mass_matrix_into(&mut self.workspace, q.as_slice(), mass.as_flattened_mut());
+        self.bodies.inverse_dynamics_into(
+            &mut self.workspace,
+            q.as_slice(),
+            velocity.as_slice(),
+            &[S::ZERO; N],
+            None,
+            bias.as_mut_slice(),
+        );
+        let applied = *torque - bias;
         if !mass.max_abs().is_finite() || !applied.is_finite() {
             return Err(ClosureError::NonFinite);
         }
-        let particular = basis.particular;
-        let tangent = basis.tangent();
-        let free = tangent.len();
-        let mut reduced = SymmetricMatrix::zeros(free);
-        let rhs = applied - mass * particular;
-        let mut forces = Vec::with_capacity(free);
-        for (j, z) in tangent.iter().enumerate() {
-            let momentum = mass * *z;
-            forces.push(z.dot(&rhs));
-            for (i, axis) in tangent.iter().enumerate() {
-                reduced[(i, j)] = axis.dot(&momentum);
-            }
-        }
-        let mut rates = vec![S::ZERO; free];
-        DenseLdlt::new()
-            .solve(&reduced, &vec![S::ZERO; free], &forces, &mut rates)
-            .map_err(|_| ClosureError::SingularInertia)?;
-        let acceleration = tangent.iter().zip(rates).fold(particular, |a, (&z, rate)| a + z * rate);
+        let acceleration = self.basis.acceleration(&mass, applied)?;
         let reaction = mass * acceleration - applied;
         if !acceleration.is_finite() || !reaction.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         // At a singular configuration a dropped row can still forbid a motion
         // at second order, such as rotation through a dead-centre linkage.
-        for row in &rows {
+        for row in &self.rows {
             row.check_rate(&acceleration, row.curvature)?;
         }
         Ok(ConstrainedAcceleration { acceleration, reaction })
+    }
+}
+
+impl<S: Scalar, const N: usize> Basis<S, N> {
+    /// `q̈ = a₀ + Z (Zᵀ M Z)⁻¹ Zᵀ (τ − h − M a₀)`.
+    fn acceleration(
+        &mut self,
+        mass: &Matrix<S, N, N>,
+        applied: Vector<S, N>,
+    ) -> Result<Vector<S, N>, ClosureError> {
+        let particular = self.particular;
+        let tangent = self.tangent();
+        let rhs = applied - *mass * particular;
+        let mut reduced = Matrix::<S, N, N>::zeros();
+        let mut forces = Vector::zeros();
+        for (j, &z) in tangent.iter().enumerate() {
+            let momentum = *mass * z;
+            forces[j] = z.dot(&rhs);
+            // LDLᵀ reads only the lower triangle of the free block.
+            for (i, axis) in tangent.iter().enumerate().skip(j) {
+                reduced[i][j] = axis.dot(&momentum);
+            }
+        }
+        let rates = DenseLdlt::solve_leading(&reduced, tangent.len(), forces)
+            .map_err(|_| ClosureError::SingularInertia)?;
+        Ok(tangent.iter().zip(rates.iter()).fold(particular, |a, (&z, &rate)| a + z * rate))
     }
 }
 

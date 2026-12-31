@@ -287,8 +287,12 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     /// [`Self::assemble`] with a caller-supplied solver and its reusable workspace.
     ///
     /// The solver checks translation residuals in units of each loop's
-    /// characteristic length and rotation residuals in radians. Projection
-    /// independently requires both to be within `√ε`.
+    /// characteristic length `L` and rotation residuals in radians. A large
+    /// common world offset `D` can introduce errors of order `ε D / L` in the
+    /// scaled translation residuals. Prefer an origin near the mechanism.
+    /// If that error is acceptable, account for it in
+    /// `solver.options.constraint_tolerance`. Projection and dynamics still
+    /// require both kinds of residual to be within `√ε`.
     ///
     /// # Errors
     /// Invalid commands or failure to close the mechanism to the solver tolerance.
@@ -328,7 +332,9 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     /// # Errors
     /// A non-finite input, residual or derivative.
     pub fn linearize(&self, q: &Vector<S, N>) -> Result<Vec<Equation<S, N>>, ClosureError> {
-        self.equations(q, &Vector::zeros())
+        let mut rows = Vec::new();
+        self.equations_into(q, &Vector::zeros(), &mut rows)?;
+        Ok(rows)
     }
 
     /// `P = I − C⁺C`, the orthogonal projector onto velocities that preserve closure.
@@ -365,7 +371,8 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
     /// Use `J_body T` to map actuator rates to an end-effector twist.
     ///
     /// # Errors
-    /// Unknown drives, open configuration or an actuator set that is not a local chart.
+    /// Unknown drives, an open configuration or an actuator set that is not a local chart.
+    /// Returns [`ClosureError::NonFinite`] for a non-finite input or computed map.
     pub fn actuation<const A: usize>(
         &self,
         q: &Vector<S, N>,
@@ -374,25 +381,26 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         Basis::new(&self.tree, &self.linearize(q)?)?.actuation(driven)
     }
 
-    fn equations(
+    fn equations_into(
         &self,
         q: &Vector<S, N>,
         velocity: &Vector<S, N>,
-    ) -> Result<Vec<Equation<S, N>>, ClosureError> {
+        rows: &mut Vec<Equation<S, N>>,
+    ) -> Result<(), ClosureError> {
         if !q.is_finite() || !velocity.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         let link = |id| Link::new(&self.tree, id, q, velocity);
-        let mut rows = Vec::new();
+        rows.clear();
         for &Loop { a, b, closure, length } in &self.loops {
-            closure.append(&link(a), &link(b), length, &mut rows);
+            closure.append(&link(a), &link(b), length, rows);
         }
-        for row in &rows {
+        for row in rows {
             if !row.residual.is_finite() || !row.curvature.is_finite() || !row.jacobian.is_finite()
             {
                 return Err(ClosureError::NonFinite);
             }
         }
-        Ok(rows)
+        Ok(())
     }
 }

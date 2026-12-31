@@ -104,7 +104,7 @@ fn four_bar_obeys_the_single_coordinate_lagrange_equation() {
     // L = m ṫ²/2 − m g cos(t), so m ẗ = m g sin(t) + τᵀ dq/dt.
     let mass = 1.3 + 1.9 + 1.7;
     let gravity = 9.81;
-    let dynamics = linkage.dynamics(&inertias, Y * -gravity);
+    let mut dynamics = linkage.dynamics(&inertias, Y * -gravity);
     let torque = Vector([2.4, 0.5, -0.2]);
     for t in [-0.7, -0.1, 0.3, 0.9] {
         let q = DRIVE * t;
@@ -122,7 +122,7 @@ fn dead_centre_exposes_rank_loss_and_second_order_incompatibility() {
     let q = DRIVE * core::f64::consts::FRAC_PI_2;
     assert_eq!(linkage.actuation(&q, [crank]), Err(ClosureError::SingularActuation));
     let inertias = [SpatialInertia::new(1.0, Vec3::zeros(), Mat3::identity()); 3];
-    let dynamics = linkage.dynamics(&inertias, Vec3::zeros());
+    let mut dynamics = linkage.dynamics(&inertias, Vec3::zeros());
     // This motion preserves both first derivatives at the toggle but violates ẍ.
     let velocity = Vector([1.0, 0.0, -1.0]);
     assert!((linkage.projector(&q).unwrap() * velocity - velocity).norm() < 1e-14);
@@ -143,7 +143,7 @@ fn invalid_commands_and_open_loops_return_errors() {
     let open = Vector([0.4, 0.1, 0.2]);
     assert_eq!(linkage.projector(&open), Err(ClosureError::OpenLoop));
     assert_eq!(linkage.assemble(&open, [crank, coupler, rocker]), Err(ClosureError::OpenLoop));
-    let dynamics = linkage.dynamics(&[SpatialInertia::ZERO; 3], Vec3::zeros());
+    let mut dynamics = linkage.dynamics(&[SpatialInertia::ZERO; 3], Vec3::zeros());
     let zero = Vec3::zeros();
     assert_eq!(dynamics.forward_dynamics(&zero, &zero, &zero), Err(ClosureError::SingularInertia));
     assert_eq!(dynamics.forward_dynamics(&zero, &Y, &zero), Err(ClosureError::InconsistentMotion));
@@ -345,7 +345,7 @@ fn each_rod_transmits_its_driven_rate_at_different_scales() {
 fn each_rod_shares_its_load_between_equal_masses_at_different_scales() {
     let (chain, _) = coupled_slides(1e4);
     let inertias = [SpatialInertia::point(1.0, Vec3::zeros()); 4];
-    let dynamics = chain.dynamics(&inertias, Vec3::zeros());
+    let mut dynamics = chain.dynamics(&inertias, Vec3::zeros());
     let forces = Vector([0.0, 2.0, 0.0, -2.0]);
     let response = dynamics.forward_dynamics(&Vector::zeros(), &Vector::zeros(), &forces).unwrap();
     // The two-dimensional reduced mass is the identity up to roundoff in
@@ -465,7 +465,7 @@ fn rod_curvature_scales_linearly_at_fixed_angular_rate() {
     let inertias = [SpatialInertia::point(1.0, Vec3::zeros()); 2];
     for length in [1e200, 1e-200] {
         let mechanism = perpendicular_slides(length);
-        let dynamics = mechanism.dynamics(&inertias, Vec3::zeros());
+        let mut dynamics = mechanism.dynamics(&inertias, Vec3::zeros());
         // d = [ℓ − a, b, 0]. At a = b = ȧ = 0 and ḃ = ℓ, ä = ḃ² / ℓ = ℓ.
         let response = dynamics
             .forward_dynamics(&Vector::zeros(), &Vector([0.0, length]), &Vector::zeros())
@@ -565,6 +565,34 @@ fn a_weld_keeps_its_angular_constraint_on_large_mechanisms() {
 }
 
 #[test]
+fn assembly_tolerance_can_account_for_rounding_at_a_distant_world_origin() {
+    // The weld length includes a quarter of one ulp at the common offset.
+    // Both home origins round to integers, so their difference loses this part.
+    let offset = 2.0_f64.powi(20);
+    let spacing = f64::EPSILON * offset;
+    let length = 1.0 + 0.25 * spacing;
+    let mut tree = Tree::new();
+    let slide = Screw::prismatic(Z);
+    let a = tree.add(None, slide, translated(X * offset)).unwrap();
+    let b = tree.add(None, slide, translated(X * (offset + length))).unwrap();
+    let mut mechanism = ClosedChain::<_, 2>::new(&tree);
+    mechanism.add_weld(a, b, translated(X * length)).unwrap();
+
+    let q = Vector::zeros();
+    assert_eq!(mechanism.assemble(&q, [a, b]), Err(ClosureError::OpenLoop));
+    let mut solver = AugmentedLagrangian::default();
+    solver.options.constraint_tolerance = 0.5 * spacing / length;
+    assert_eq!(mechanism.assemble_with(&q, [a, b], &mut solver), Ok(q));
+}
+
+#[test]
+fn actuation_rejects_a_non_finite_configuration() {
+    let (mechanism, [crank, _, _]) = four_bar();
+    let q = Vector([0.0, f64::NAN, 0.0]);
+    assert_eq!(mechanism.actuation(&q, [crank]), Err(ClosureError::NonFinite));
+}
+
+#[test]
 fn assembly_respects_a_caller_supplied_iteration_budget() {
     let (linkage, [crank, _, _]) = four_bar();
     let start = Vector([0.43, -0.2, 0.6]);
@@ -577,7 +605,7 @@ fn assembly_respects_a_caller_supplied_iteration_budget() {
 fn a_scaled_rod_recovers_a_large_finite_normal_acceleration() {
     let length = 1e-200;
     let mechanism = perpendicular_slides(length);
-    let dynamics =
+    let mut dynamics =
         mechanism.dynamics(&[SpatialInertia::point(1.0, Vec3::zeros()); 2], Vec3::zeros());
     // ä = ḃ² / ℓ is representable even when the scaled curvature ḃ² / ℓ² is not.
     let response =
@@ -609,4 +637,38 @@ fn a_small_gradient_does_not_hide_a_dead_centre_gap_in_constrained_ik() {
         linkage.ik().limit(crank, t, t).solve_constrained(&[t, -t + 0.05, t + 0.05], &mut solver);
     assert!(solution.summary.converged(), "{:?}", solution.summary);
     assert!(solution.summary.violation <= solver.options.constraint_tolerance);
+}
+
+#[test]
+fn a_fully_locked_mechanism_needs_no_free_inertia() {
+    let mut tree = Tree::new();
+    let a = tree.add(None, Screw::prismatic(X), Se3::IDENTITY).unwrap();
+    let b = tree.add(None, Screw::prismatic(Y), Se3::IDENTITY).unwrap();
+    let mut mechanism = ClosedChain::<_, 2>::new(&tree);
+    mechanism.add_weld(a, b, Se3::IDENTITY).unwrap();
+    let mut dynamics = mechanism.dynamics(&[SpatialInertia::ZERO; 2], Vec3::zeros());
+    let torque = Vector([2.0, -3.0]);
+    let response = dynamics.forward_dynamics(&Vector::zeros(), &Vector::zeros(), &torque).unwrap();
+    assert_eq!(response.acceleration(), Vector::zeros());
+    assert_eq!(response.reaction(), -torque);
+}
+
+#[test]
+fn dynamics_clones_reuse_independent_workspaces_after_an_open_loop() {
+    let mechanism = perpendicular_slides(2.0);
+    let inertias = [SpatialInertia::point(1.0, Vec3::zeros()); 2];
+    let mut dynamics = mechanism.dynamics(&inertias, Vec3::zeros());
+    let mut parallel = dynamics.clone();
+    let zero = Vector::zeros();
+    let velocity = Vector([0.0, 4.0]);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(move || parallel.forward_dynamics(&zero, &velocity, &zero));
+        let moving = dynamics.forward_dynamics(&zero, &velocity, &zero).unwrap();
+        assert_eq!(moving.acceleration(), Vector([8.0, 0.0]));
+        let open = Vector([1.0, 0.0]);
+        assert_eq!(dynamics.forward_dynamics(&open, &zero, &zero), Err(ClosureError::OpenLoop));
+        let resting = dynamics.forward_dynamics(&zero, &zero, &zero).unwrap();
+        assert_eq!(resting.acceleration(), zero);
+        assert_eq!(worker.join().unwrap(), Ok(moving));
+    });
 }
