@@ -314,7 +314,23 @@ def test_sp3_and_sp4_hit_the_circle_at_the_prescribed_distance_and_height():
         assert abs(np.linalg.norm(rotate(Z, theta, X) - Y) - 0.75) < 8 * EPS
     tangent = kin.rotate_into_plane(2 * X, Z, X, 2.0)
     assert tangent.fit is kin.Fit.EXACT and tangent.angles.shape == (1, 1)
+    np.testing.assert_array_equal(tangent.angles, [[0.0]])
     assert kin.rotate_into_plane(X, Z, X, 1.5).fit is kin.Fit.LEAST_SQUARES
+
+
+@pytest.mark.parametrize("radius", [1.0, 1e-4, 1e-200, 1e200])
+def test_sp3_diameter_is_a_half_turn_at_any_scale(radius):
+    roots = kin.rotate_to_distance(Z, radius * X, radius * X, 2 * radius)
+    assert roots.fit is kin.Fit.EXACT
+    np.testing.assert_array_equal(roots.angles, [[np.pi]])
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-8, 1e-200, 1e200])
+def test_sp4_scaled_plane_has_the_same_two_crossings(scale):
+    roots = kin.rotate_into_plane(scale * X, Z, X, 0.0)
+    assert roots.fit is kin.Fit.EXACT
+    np.testing.assert_array_equal(np.sort(roots.angles[:, 0]), [-np.pi / 2, np.pi / 2])
+    assert kin.rotate_into_plane(scale * X, Z, X, 1.5 * scale).fit is kin.Fit.LEAST_SQUARES
 
 
 def test_sp5_closes_all_three_rotations():
@@ -345,6 +361,20 @@ def test_sp6_pairs_rows_into_two_equations(rng):
         np.testing.assert_allclose(projections(a, b), d, atol=1e-12, rtol=0)
     degenerate = kin.rotate_pairs_into_planes([Z] * 4, [Z] * 4, p, [0, 0])
     assert degenerate.angles.shape == (0, 2)
+
+
+@pytest.mark.parametrize("d", [1e-3, 1e-4, 1e-5])
+def test_sp6_small_circle_keeps_both_intersections(d):
+    roots = kin.rotate_pairs_into_planes([X] * 4, [Z] * 4, [X, d * X, X, -d * Y], [d, 0])
+    assert roots.fit is kin.Fit.EXACT and roots.angles.shape == (4, 2)
+    for theta, phi in roots:
+        row1 = np.cos(theta) + d * np.cos(phi)
+        row2 = np.cos(theta) + d * np.sin(phi)
+        np.testing.assert_allclose([row1, row2], [d, 0], rtol=0, atol=32 * EPS)
+    for theta, phi in [(np.pi / 2, 0), (np.arccos(d), -np.pi / 2)]:
+        for sign in (-1, 1):
+            gap = np.abs(roots.angles - [sign * theta, phi])
+            assert np.any(np.all(gap <= 32 * EPS, axis=1))
 
 
 @pytest.mark.parametrize(

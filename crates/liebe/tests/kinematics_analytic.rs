@@ -12,7 +12,7 @@ use liebe::kinematics::analytic::{
     rotate_to_distance,
 };
 use liebe::kinematics::{Chain, IkOptions, Screw};
-use liebe_core::{Matrix, Se3, So3, Vec3, Vector};
+use liebe_core::{Matrix, Scalar, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 use robots::{industrial, ur5};
 
@@ -129,6 +129,57 @@ proptest! {
         }
         prop_assert!(solutions.iter().any(|t| angle_gap(t, theta) < 1e-6));
     }
+}
+
+#[test]
+fn sp3_changing_length_units_keeps_the_farthest_point() {
+    fn check<S: Scalar>() {
+        let (x, z) = (Vec3::<S>::unit(0), Vec3::unit(2));
+        for radius in [S::lit(1e-4), S::ONE, S::MIN_POSITIVE, S::MAX * S::HALF] {
+            let p = x * radius;
+            let far = rotate_to_distance(z, p, p, S::TWO * radius);
+            assert_eq!((far.fit(), far.get(0), far.len()), (Fit::Exact, Some(S::PI), 1));
+        }
+        // A common height does not affect the distance between the points.
+        let radius = S::lit(1e-8);
+        let p = z + x * radius;
+        let far = rotate_to_distance(z, p, p, S::TWO * radius);
+        assert_eq!((far.fit(), far.get(0), far.len()), (Fit::Exact, Some(S::PI), 1));
+        let beyond = rotate_to_distance(z, p, p, S::lit(3.0) * radius);
+        assert_eq!((beyond.fit(), beyond.get(0)), (Fit::LeastSquares, Some(S::PI)));
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
+fn sp3_a_fixed_point_allows_rounding_in_the_distance() {
+    let (x, z) = (Vec3::<f64>::unit(0), Vec3::unit(2));
+    for length in [1.0, 1e-200, 1e200] {
+        let roots = rotate_to_distance(z, z * length, x * length, 2.0_f64.sqrt() * length);
+        assert_eq!((roots.fit(), roots.get(0), roots.len()), (Fit::Exact, Some(0.0), 1));
+    }
+}
+
+#[test]
+fn sp4_scaling_the_plane_keeps_both_crossings_and_the_closest_angle() {
+    fn check<S: Scalar>() {
+        let (x, z) = (Vec3::<S>::unit(0), Vec3::unit(2));
+        for scale in [S::lit(1e-8), S::ONE, S::MIN_POSITIVE, S::MAX * S::HALF] {
+            let h = x * scale;
+            let roots = rotate_into_plane(h, z, x, S::ZERO);
+            assert_eq!((roots.fit(), roots.len()), (Fit::Exact, 2));
+            for angle in [-S::HALF * S::PI, S::HALF * S::PI] {
+                assert!(roots.iter().any(|theta| theta == angle));
+            }
+            let beyond = rotate_into_plane(h, z, x, -S::TWO * scale);
+            assert_eq!((beyond.fit(), beyond.get(0)), (Fit::LeastSquares, Some(S::PI)));
+            let axial = rotate_into_plane(h, z, z, scale);
+            assert_eq!((axial.fit(), axial.get(0)), (Fit::LeastSquares, Some(S::ZERO)));
+        }
+    }
+    check::<f64>();
+    check::<f32>();
 }
 
 #[test]
@@ -483,6 +534,74 @@ fn sp5_out_of_reach_returns_the_closest_configuration() {
     assert_eq!(solutions.fit(), Fit::LeastSquares);
     assert_eq!(solutions.len(), 1);
     assert!(solutions.iter().all(|t| t.iter().all(|a| a.is_finite())));
+}
+
+#[test]
+fn sp6_a_small_circle_still_meets_the_segment_twice() {
+    fn check<S: Scalar>() {
+        let (x, y, z) = (Vec3::<S>::unit(0), Vec3::unit(1), Vec3::unit(2));
+        // cos θ + d cos φ = d and cos θ + d sin φ = 0 give φ = 0 or −π/2.
+        let d = S::lit(1e-4);
+        let roots = rotate_pairs_into_planes([x; 4], [z; 4], [x, x * d, x, -y * d], [d, S::ZERO]);
+        assert_eq!((roots.fit(), roots.len()), (Fit::Exact, 4));
+        // The pair of harmonic solves and evaluation cost a few ulps each.
+        let budget = S::lit(32.0) * S::EPSILON;
+        for (theta, phi) in roots {
+            assert!((theta.cos() + d * phi.cos() - d).abs() <= budget);
+            assert!((theta.cos() + d * phi.sin()).abs() <= budget);
+        }
+        for phi in [S::ZERO, -S::HALF * S::PI] {
+            for sign in [-S::ONE, S::ONE] {
+                assert!(roots.iter().any(|(t, p)| t * sign > S::ZERO && (p - phi).abs() <= budget));
+            }
+        }
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+#[test]
+fn sp6_subtracting_near_parallel_planes_recovers_the_sine() {
+    let (x, y, z) = (Vec3::<f64>::unit(0), Vec3::unit(1), Vec3::unit(2));
+    let delta = 2.0_f64.powi(-25);
+    let solve = |s| {
+        rotate_pairs_into_planes([x, x, x, x + y * delta], [z; 4], [x; 4], [1., 1. + delta * s])
+    };
+    // The rows differ only by δ sin φ = δ s, with exact binary coefficients.
+    for s in [0.0, 0.5] {
+        let roots = solve(s);
+        assert_eq!((roots.fit(), roots.len()), (Fit::Exact, 2));
+        for (theta, phi) in roots {
+            assert!((theta.cos() + phi.cos() - 1.0).abs() <= 16.0 * f64::EPSILON);
+            assert!((phi.sin() - s).abs() <= 16.0 * f64::EPSILON);
+        }
+    }
+    assert_eq!(solve(1.0).fit(), Fit::Exact);
+    assert_eq!(solve(1.5).fit(), Fit::LeastSquares);
+}
+
+#[test]
+fn sp6_checks_both_planes_after_ellipse_elimination() {
+    let (x, y, z) = (Vec3::<f64>::unit(0), Vec3::unit(1), Vec3::unit(2));
+    let (t, p) = (0.72_f64, -0.3_f64);
+    // The larger ellipse changes sides as d² crosses e.
+    let e = 1e-10;
+    for d in [1e-4, 1e-8] {
+        let heights = |a: f64, b: f64| [a.cos() + d * b.cos(), a.cos() + e * a.sin() + d * b.sin()];
+        let target = heights(t, p);
+        let roots = rotate_pairs_into_planes([x; 4], [z; 4], [x, x * d, x - y * e, -y * d], target);
+        assert_eq!((roots.fit(), roots.len()), (Fit::Exact, 4));
+        for (theta, phi) in roots {
+            for (actual, expected) in heights(theta, phi).into_iter().zip(target) {
+                // Residual in the original planes after correcting the quartic roots.
+                assert!((actual - expected).abs() <= 64.0 * f64::EPSILON);
+            }
+        }
+        // One ulp on the target perturbs φ by order ε/d.
+        assert!(
+            roots.iter().any(|(a, b)| angle_gap(t, a) + angle_gap(p, b) <= 32.0 * f64::EPSILON / d)
+        );
+    }
 }
 
 #[test]

@@ -86,9 +86,9 @@ pub fn rotate_both_onto<S: Scalar>(
 
 /// SP3: the angles `θ` with `‖R(k, θ) p₁ − p₂‖ = d`.
 ///
-/// Squaring turns the distance into a dot product, `p₂ᵀ R(k, θ) p₁ = (‖p₁‖² + ‖p₂‖² − d²)/2`,
-/// which is [`rotate_into_plane`]. Out of reach, the least-squares answer is the angle whose
-/// distance comes closest to `d`.
+/// With `u = k × p₁` and `v = k × p₂`, squaring gives
+/// `2 vᵀ R(k, θ) u = ‖u‖² + ‖v‖² + (k·(p₁ − p₂))² − d²`. A common height cancels
+/// before squaring. Out of reach, the returned angle gets closest to `d`.
 #[inline]
 pub fn rotate_to_distance<S: Scalar>(
     k: Vec3<S>,
@@ -96,7 +96,17 @@ pub fn rotate_to_distance<S: Scalar>(
     p2: Vec3<S>,
     d: S,
 ) -> Solutions<S, 2> {
-    rotate_into_plane(p2, k, p1, S::HALF * (p1.norm_squared() + p2.norm_squared() - d.squared()))
+    // Work in a common length unit before forming squares.
+    let scale = Matrix([p1.0, p2.0]).max_abs();
+    if scale == S::ZERO {
+        return harmonic(S::ZERO, S::ZERO, d, S::ZERO);
+    }
+    let (p1, p2, d) = (p1.map(|x| x / scale), p2.map(|x| x / scale), d / scale);
+    let (u, v) = (k.cross(&p1), k.cross(&p2));
+    let height = k.dot(&(p1 - p2));
+    let radii = S::HALF * (u.norm_squared() + v.norm_squared());
+    let transverse = S::HALF * (d - height) * (d + height);
+    harmonic(u.dot(&v), k.dot(&u.cross(&v)), radii, transverse)
 }
 
 /// SP4: the angles `θ` with `hᵀ R(k, θ) p = d`: rotating `p` about `k` until it reaches the
@@ -107,10 +117,17 @@ pub fn rotate_to_distance<S: Scalar>(
 /// least-squares angle, the one that gets closest.
 #[inline]
 pub fn rotate_into_plane<S: Scalar>(h: Vec3<S>, k: Vec3<S>, p: Vec3<S>, d: S) -> Solutions<S, 2> {
-    let along = k.dot(&p);
-    let a = h.dot(&p) - h.dot(&k) * along;
-    let b = h.dot(&k.cross(&p));
-    harmonic(a, b, d - h.dot(&k) * along)
+    // Scale the two factors independently. If their product is outside the
+    // normal range, successive divisions keep the offset in the same units.
+    let (sh, sp) = (Matrix([h.0]).max_abs(), Matrix([p.0]).max_abs());
+    if sh == S::ZERO || sp == S::ZERO {
+        return harmonic(S::ZERO, S::ZERO, d, S::ZERO);
+    }
+    let scale = sh * sp;
+    let d = if scale.is_finite() && scale >= S::MIN_POSITIVE { d / scale } else { d / sh / sp };
+    let (h, p) = (h.map(|x| x / sh), p.map(|x| x / sp));
+    let (u, v) = (k.cross(&p), k.cross(&h));
+    harmonic(u.dot(&v), k.dot(&u.cross(&v)), d, h.dot(&k) * k.dot(&p))
 }
 
 /// SP5: the angle triples `[θ₁, θ₂, θ₃]` with
@@ -256,59 +273,112 @@ pub(super) fn polish_pair<S: Scalar>(
 
 /// The angle pairs `(θ, φ)` with `L (1, cos θ, sin θ) = R (1, cos φ, sin φ)`.
 ///
-/// Eliminate the larger area ellipse. The two determinants must use the same
-/// scale for each equation. Normalizing each side independently can turn a
-/// roundoff-sized row into an apparently well-conditioned elimination pivot.
+/// Scale both sides of each equation together. The second pivot measures
+/// transverse extent, whereas the determinant shrinks quadratically even for
+/// a well-conditioned small circle.
 fn circle_pair<S: Scalar>(mut l: [[S; 3]; 2], mut r: [[S; 3]; 2]) -> Solutions<(S, S), 4> {
     for (left, right) in l.iter_mut().zip(&mut r) {
-        let [_, a, b] = *left;
-        let [_, c, d] = *right;
-        let scale = a.abs() + b.abs() + c.abs() + d.abs();
+        let [x, a, b] = *left;
+        let [y, c, d] = *right;
+        let scale = Matrix([[a, b], [c, d]]).max_abs();
         if scale == S::ZERO || !scale.is_finite() {
             return Solutions::new(Fit::LeastSquares);
         }
-        *left = left.map(|x| x / scale);
-        *right = right.map(|x| x / scale);
+        *left = [(x - y) / scale, a / scale, b / scale];
+        *right = [S::ZERO, c / scale, d / scale];
     }
-    let det = |[[_, a, b], [_, c, d]]: [[S; 3]; 2]| (a * d - b * c).abs();
-    let (dl, dr) = (det(l), det(r));
-    if dl <= tolerance::<S>() && dr <= tolerance::<S>() {
-        return segments(Matrix(l), Matrix(r));
-    }
-    if dr >= dl {
-        eliminate(l, r)
+
+    // When both ellipses have full rank, eliminate the larger area so
+    // the linear map in the quartic has determinant of magnitude at most one.
+    let area = |[[_, a, b], [_, c, d]]: [[S; 3]; 2]| {
+        let scale = Matrix([[a, b], [c, d]]).max_abs();
+        let det = (a * d - b * c).abs();
+        if det <= roundoff::<S>() * scale { S::ZERO } else { det }
+    };
+    let solve = |left, right, dl, dr| {
+        if dl == S::ZERO {
+            let pairs = segment(Matrix(left), Matrix(right));
+            // If the segment misses an ellipse, its closest point still
+            // comes from a stationary value of the quartic.
+            if pairs.fit() == Fit::Exact || dr == S::ZERO {
+                return pairs;
+            }
+        }
+        eliminate(left, right)
+    };
+    let (dl, dr) = (area(l), area(r));
+    let pairs = if dl <= dr {
+        solve(l, r, dl, dr)
     } else {
-        let swapped = eliminate(r, l);
-        let mut solutions = Solutions::new(swapped.fit());
-        swapped.iter().for_each(|(phi, theta)| solutions.push((theta, phi)));
-        solutions
+        let swapped = solve(r, l, dr, dl);
+        let mut pairs = Solutions::new(swapped.fit());
+        swapped.iter().for_each(|(phi, theta)| pairs.push((theta, phi)));
+        pairs
+    };
+    if pairs.fit() == Fit::LeastSquares {
+        return pairs;
     }
+
+    // Recover both constraints after projecting or eliminating an angle.
+    let gap = |t, p| plane_gap(Matrix(l), Matrix(r), t, p);
+    let mut exact = Solutions::new(Fit::Exact);
+    let mut closest = Solutions::new(Fit::LeastSquares);
+    for (t, p) in pairs {
+        let (theta, phi) = polish_pair(t, p, gap);
+        let (residual, _) = gap(theta, phi);
+        if residual.iter().all(|x| x.abs() <= roundoff::<S>()) {
+            exact.push((theta, phi));
+        } else {
+            closest.push((theta, phi));
+        }
+    }
+    if exact.is_empty() { closest } else { exact }
 }
 
-/// Two rank-one ellipses trace line segments. Projecting perpendicular to
-/// either segment eliminates that angle, leaving an SP4 for the other.
-fn segments<S: Scalar>(l: Matrix<S, 2, 3>, r: Matrix<S, 2, 3>) -> Solutions<(S, S), 4> {
-    let normal = |m: Matrix<S, 2, 3>| {
+/// `L (1, cos θ, sin θ) − R (1, cos φ, sin φ)` and its two angle derivatives.
+fn plane_gap<S: Scalar>(
+    l: Matrix<S, 2, 3>,
+    r: Matrix<S, 2, 3>,
+    theta: S,
+    phi: S,
+) -> (Vector<S, 2>, Matrix<S, 2, 2>) {
+    let at = |m: Matrix<S, 2, 3>, angle: S| {
+        let (sin, cos) = angle.sin_cos();
         let (u, v) = (m.column(1), m.column(2));
-        let [x, y] = if u.norm_squared() > v.norm_squared() { u.0 } else { v.0 };
-        Vector([-y, x])
+        (m.column(0) + u * cos + v * sin, v * cos - u * sin)
     };
-    let (n, m) = (normal(l), normal(r));
-    let ([nx, ny], [mx, my]) = (n.0, m.0);
-    let area = nx * my - ny * mx;
-    if area.abs() <= tolerance::<S>() * n.norm() * m.norm() {
+    let ((x, dx), (y, dy)) = (at(l, theta), at(r, phi));
+    (x - y, Matrix([dx.0, (-dy).0]).transpose())
+}
+
+/// A rank-one left block traces a segment. Project normal to it for φ,
+/// then along it for θ at each distinct intersection with the right ellipse.
+fn segment<S: Scalar>(l: Matrix<S, 2, 3>, r: Matrix<S, 2, 3>) -> Solutions<(S, S), 4> {
+    let (u, v) = (l.column(1), l.column(2));
+    let along = if u.norm_squared() > v.norm_squared() { u } else { v };
+    let [x, y] = along.0;
+    let normal = Vector([-y, x]);
+    let (a, b) = (r.column(1), r.column(2));
+    let (na, nb) = (normal.dot(&a), normal.dot(&b));
+    // Parallel segments or a free angle have no isolated crossings.
+    if na.abs() + nb.abs() <= roundoff::<S>() * along.norm() * (a.norm() + b.norm()) {
         return Solutions::new(Fit::LeastSquares);
     }
     let offset = r.column(0) - l.column(0);
-    let theta = harmonic(m.dot(&l.column(1)), m.dot(&l.column(2)), m.dot(&offset));
-    let phi = harmonic(n.dot(&r.column(1)), n.dot(&r.column(2)), -n.dot(&offset));
-    let mut pairs = Solutions::new(theta.fit().and(phi.fit()));
-    for t in theta {
-        for p in phi {
-            pairs.push((t, p));
+    let angles = harmonic(na, nb, -normal.dot(&offset), S::ZERO);
+    let mut exact = Solutions::new(Fit::Exact);
+    let mut closest = Solutions::new(Fit::LeastSquares);
+    for phi in angles {
+        let (sin, cos) = phi.sin_cos();
+        let height = along.dot(&(offset + a * cos + b * sin));
+        let turns = harmonic(along.dot(&u), along.dot(&v), height, S::ZERO);
+        let pairs =
+            if angles.fit().and(turns.fit()) == Fit::Exact { &mut exact } else { &mut closest };
+        for theta in turns {
+            pairs.push((theta, phi));
         }
     }
-    pairs
+    if exact.is_empty() { closest } else { exact }
 }
 
 /// [`circle_pair`] with `R`'s block invertible: `(cos φ, sin φ) = w(θ) = W (1, cos θ, sin θ)`,
@@ -352,19 +422,23 @@ fn eliminate<S: Scalar>(l: [[S; 3]; 2], r: [[S; 3]; 2]) -> Solutions<(S, S), 4> 
     Solutions::one(phi(closest.0), Fit::LeastSquares)
 }
 
-/// The angles `θ` with `a cos θ + b sin θ = c`, i.e. `ρ cos(θ − φ) = c` with
-/// `ρ e^{iφ} = a + i b`.
+/// The angles `θ` with `a cos θ + b sin θ = d − offset`.
+///
+/// Retain the offset to estimate cancellation in a constant equation.
 #[inline]
-fn harmonic<S: Scalar>(a: S, b: S, c: S) -> Solutions<S, 2> {
-    let rho = (a.squared() + b.squared()).sqrt();
-    let phi = b.atan2(a);
-    let scale = S::ONE + Vector([rho, c]).max_abs();
-    if rho <= tolerance::<S>() * scale {
-        // The circle degenerates to a point: every angle gives the same value.
-        let fit = if c.abs() <= tolerance::<S>() * scale { Fit::Exact } else { Fit::LeastSquares };
-        return Solutions::one(S::ZERO, fit);
+fn harmonic<S: Scalar>(a: S, b: S, d: S, offset: S) -> Solutions<S, 2> {
+    let c = d - offset;
+    // The units of the coefficients are arbitrary. Only a constant equation
+    // leaves the angle free, and scaling before squaring preserves tiny circles.
+    let scale = Vector([a, b]).max_abs();
+    if scale == S::ZERO {
+        let exact = c.is_finite() && c.abs() <= tolerance::<S>() * offset.abs();
+        let fit = if exact { Fit::Exact } else { Fit::LeastSquares };
+        return Solutions::one(if c.is_nan() { c } else { S::ZERO }, fit);
     }
-    let ratio = c / rho;
+    let (a, b) = (a / scale, b / scale);
+    let phi = b.atan2(a);
+    let ratio = (c / scale) / (a.squared() + b.squared()).sqrt();
     let fit = if ratio.abs() <= S::ONE + tolerance::<S>() { Fit::Exact } else { Fit::LeastSquares };
     let ratio = if ratio.abs() > S::ONE { S::ONE.copysign(ratio) } else { ratio };
     let spread = (S::ONE - ratio.squared()).sqrt().atan2(ratio);
@@ -431,8 +505,19 @@ mod tests {
 
     #[test]
     fn a_nan_harmonic_target_cannot_generate_a_finite_angle() {
-        let angles = super::harmonic(1.0, 0.0, f64::NAN);
+        let angles = super::harmonic(1.0, 0.0, f64::NAN, 0.0);
         assert!(!angles.is_empty() && angles.iter().all(|angle| angle.is_nan()));
+    }
+
+    #[test]
+    fn sp6_plane_jacobian_matches_central_differences() {
+        let l = Matrix([[0.1, -0.7, 0.3], [0.2, 0.4, -1.0]]);
+        let r = Matrix([[0.0, 0.4, -0.2], [0.0, -0.1, 0.6]]);
+        let q = Vector([0.7_f64, -0.3]);
+        let gap = |Vector([t, p])| plane_gap(l, r, t, p);
+        // O(h² + ε/h) for each smooth projection.
+        let numeric = central_difference(|delta| gap(q + delta).0, 1e-5);
+        assert!((numeric - gap(q).1).max_abs() < 1e-9);
     }
 
     #[test]
