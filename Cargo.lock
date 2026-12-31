@@ -767,7 +767,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "liebe"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "liebe-core",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "liebe-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "glam 0.33.12",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "liebe-py"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "liebe-core",
  "numpy",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "liebe-solve"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "faer",
  "liebe",
