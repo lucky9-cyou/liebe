@@ -73,3 +73,20 @@ proptest! {
         prop_assert!(a >= b && b >= c && c >= 0.0, "σ = {:?}", [a, b, c]);
     }
 }
+
+#[test]
+fn jacobi_ratio_overflow_keeps_the_resolved_singular_values() {
+    fn check<S: liebe_core::Scalar>(small: S) {
+        let second = S::lit(0.1);
+        let matrix =
+            Matrix([[S::ONE, S::ZERO, S::ZERO], [S::ZERO, second, small], [S::ZERO, small, small]]);
+        let svd = matrix.svd();
+        let recovered = svd.u * Matrix::diagonal(&svd.sigma) * svd.v.transpose();
+        assert!((recovered - matrix).max_abs() <= S::EPSILON);
+        assert_eq!(svd.sigma[0], S::ONE);
+        assert!((svd.sigma[1] - second).abs() <= S::EPSILON);
+        assert!(svd.sigma[2] <= S::EPSILON);
+    }
+    check(1e-311_f64);
+    check(1e-42_f32);
+}

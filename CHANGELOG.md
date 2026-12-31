@@ -37,6 +37,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- The 3×3 SVD handles subnormal column products without introducing NaNs into the resolved singular values.
 - CGA positions, centers, distances, radii and point powers remain finite for representable geometry with subnormal homogeneous weights.
 - The oracle now bounds the small-angle remainders and derives the f32 error budget from the actual series branch. Twelve additional samples cover branch boundaries. CI rejects duplicate inputs for the same operation.
 - The symmetric eigensolver preserves tiny diagonal entries even when another entry is hundreds of decimal orders larger.
