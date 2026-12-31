@@ -6,6 +6,7 @@
 //! `liebe.spline` evaluates trajectories and differentiates them with respect to their controls.
 //! `liebe.kinematics` exposes space-frame screw models, Jacobians and inverse kinematics.
 //! `liebe.fit` fits trajectories to poses, velocities and inertial measurements.
+//! `liebe.ik` solves weighted and constrained tasks on a `liebe.kinematics` model.
 //! The [Python guide](https://github.com/lucky9-cyou/liebe/blob/main/bindings/liebe-py/README.md)
 //! also covers automatic differentiation with `liebe.torch`.
 //!
@@ -15,7 +16,7 @@
 //! | --- | --- |
 //! | `liebe-core/std` | Always on. Enables the Rust batch kernels. |
 //! | `liebe/std` | Always on. Enables continuous-time splines and robot kinematics. |
-//! | `liebe-solve` | The wheel uses sparse LDLᵀ for trajectory fitting. |
+//! | `liebe-solve` | The wheel uses sparse LDLᵀ for fitting, dense IK and serial multistart. |
 //! | `pyo3/abi3-py310` | One extension for CPython 3.10 and later. |
 //! | `pyo3/extension-module` | Enabled by maturin when building wheels. |
 //!
@@ -48,6 +49,7 @@
 mod batch;
 mod fit;
 mod frames;
+mod ik;
 mod kinematics;
 mod knots;
 mod lm;
@@ -262,6 +264,7 @@ fn _liebe(module: &Bound<'_, PyModule>) -> PyResult<()> {
     submodule(module, "_fit", fit::register)?;
     submodule(module, "_frames", frames::register)?;
     submodule(module, "_kinematics", kinematics::register)?;
+    submodule(module, "_ik", ik::register)?;
     submodule(module, "_spline", spline::register)
 }
 

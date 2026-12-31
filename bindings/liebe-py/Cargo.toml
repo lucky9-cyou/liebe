@@ -1,6 +1,6 @@
 [package]
 name = "liebe-py"
-description = "Python bindings for liebe: batched NumPy kernels and PyTorch autograd functions"
+description = "Python bindings for liebe geometry, splines, kinematics and optimization"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

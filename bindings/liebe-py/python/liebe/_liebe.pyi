@@ -1,4 +1,6 @@
-"""Native kernels. Inputs must be C-contiguous float32/float64 arrays with matching batch shapes.
+"""Native geometry kernels and private modules for frames, trajectories and robots.
+
+The batched kernels below expect C-contiguous float32/float64 arrays with matching batch shapes.
 
 Use the wrappers in :mod:`liebe.so3`, :mod:`liebe.se3`, :mod:`liebe.sim3`, :mod:`liebe.rot` and :mod:`liebe.pga`,
 which promote, broadcast and copy as needed.
@@ -11,6 +13,7 @@ from numpy.typing import NDArray
 
 from . import _fit_native as _fit
 from . import _frames_native as _frames
+from . import _ik_native as _ik
 from . import _kinematics_native as _kinematics
 from . import _spline_native as _spline
 

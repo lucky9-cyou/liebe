@@ -4,8 +4,9 @@ NumPy kernels for rotations, rigid motions, similarities, projective geometry an
 continuous rotation representations. A frame tree connects named coordinate
 systems. Cubic splines describe continuous trajectories with analytic
 derivatives. Kinematic chains and trees support forward and inverse
-kinematics. Fit a trajectory to pose and inertial measurements with sparse
-Levenberg–Marquardt. PyTorch wrappers provide first-order gradients.
+kinematics. Fit a trajectory to pose and inertial measurements or solve for
+joint coordinates with weighted targets and hard constraints. PyTorch wrappers
+provide first-order gradients.
 
 ## Move points
 
@@ -250,6 +251,55 @@ square matrix of the residual dimension or a stack of `m` matrices. Streams
 are copied when added. Fitting uses `float32` only when all supplied observation
 arrays, including times and weights, are `float32`. Invalid shapes, nonfinite
 observations or timestamps outside the knot domain raise `ValueError`.
+
+## Solve for two links with a fixed separation
+
+Slider A aims for x = 1 and slider B for x = 0. A rigid bar requires B
+to stay 0.75 m ahead of A. First try a weighted spacing goal, then enforce
+the bar length as a hard constraint. Both problems use the same joint limits.
+
+```python
+import numpy as np
+from liebe import ik
+from liebe.kinematics import Screw, Tree
+
+tree = Tree()
+home = [1, 0, 0, 0, 0, 0, 0]
+slide = Screw.prismatic([1, 0, 0])
+a = tree.add(None, slide, home)
+b = tree.add(None, slide, home)
+tree.set_limits(a, 0, 1)
+tree.set_limits(b, 0, 1)
+
+problem = ik.IkProblem(tree).position(a, [1, 0, 0]).position(b, [0, 0, 0])
+spacing = ik.Goal.relative(a, b, [1, 0, 0, 0, 0.75, 0, 0])
+soft = problem.goal(spacing.weight(3)).prior([0.5, 0.5], 0.1)
+best = soft.solve_multistart([[0, 1], [1, 0]])
+assert best.summary.converged()
+assert best.errors[2].translation > 0.09
+
+rigid = problem.constraint(spacing).solve_constrained([0.25, 0.75])
+assert rigid.summary.converged()
+assert rigid.summary.violation <= ik.AlmOptions().constraint_tolerance
+np.testing.assert_allclose(rigid.q, [0.125, 0.875], atol=1e-10, rtol=0)
+```
+
+`IkProblem` snapshots a `Chain` or `Tree`. Each builder call returns a new
+problem. `limit(joint, lower, upper)` overrides one interval, with equal ends
+fixing a joint. Coordinates use `float64`. Use `solve(q0)` for one `(n,)`
+start or `solve_multistart(starts)` for a nonempty `(k, n)` array. The wheel
+tries rows in sequence, preferring the earliest among equal minimum costs.
+`AnalyticSeeds.starts` and `General6R.solve` supply starts for six-axis arms.
+
+`Goal` covers poses, positions, orientations, relative transforms, axis
+alignment, look-at targets and local points on PGA lines or planes.
+`Goal.separation` penalizes insufficient clearance between spheres or
+capsules. Use `None` for the world anchor. A soft goal accepts
+`.weights(translation, rotation)` and `.loss(("huber", scale))` or
+`.loss(("cauchy", scale))`. Weights multiply residuals before the loss.
+Hard goals require positive weights and squared loss. `solution.errors`
+lists unweighted measurements in insertion order. Check those values even
+when `solution.summary.converged()` is true, as goals may conflict.
 
 ## Differentiate a rotation loss
 
