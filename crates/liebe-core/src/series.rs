@@ -116,6 +116,42 @@ pub fn sim3_w<S: Scalar>(sigma: S, theta: S) -> (S, S, S) {
     (a, b, c)
 }
 
+/// The coefficients `(c₂, c₃, c₄)` of Barfoot's `Q(v, ω)` in the `SE(3)` left Jacobian:
+///
+/// `c₂ = (θ − sin θ)/θ³`, `c₃ = (θ² + 2 cos θ − 2)/(2θ⁴)`, `c₄ = (2θ − 3 sin θ + θ cos θ)/(2θ⁵)`.
+///
+/// `c₃` and `c₄` cancel like `ε/θ⁴` in closed form, so inside the unit interval they are summed
+/// from their power series `c₃ = Σ (−θ²)ⁿ/(2n + 4)!` and `c₄ = Σ (n + 1)(−θ²)ⁿ/(2n + 5)!`,
+/// which reach machine precision in eight terms at `θ = 1`. Outside it the closed forms lose
+/// at most `~80ε`.
+#[inline]
+pub fn se3_q<S: Scalar>(theta: S) -> (S, S, S) {
+    let c2 = theta_minus_sin_over_cube(theta);
+    let theta_sq = theta.squared();
+    let (c3, c4) = if theta_sq < S::ONE {
+        se3_q_series(theta_sq)
+    } else {
+        let (sin, cos) = theta.sin_cos();
+        let c3 = (theta_sq + S::TWO * (cos - S::ONE)) / (S::TWO * theta_sq.squared());
+        let c4 = (S::TWO * theta - S::lit(3.0) * sin + theta * cos)
+            / (S::TWO * theta_sq.squared() * theta);
+        (c3, c4)
+    };
+    (c2, c3, c4)
+}
+
+/// The power series of `(c₃, c₄)` in [`se3_q`], summed over `n = 0..8`.
+#[inline(always)]
+fn se3_q_series<S: Scalar>(theta_sq: S) -> (S, S) {
+    let (mut c3, mut c4, mut power) = (S::ZERO, S::ZERO, S::ONE);
+    for n in 0..8 {
+        c3 = power.mul_add(S::lit(INV_FACTORIAL[2 * n + 4]), c3);
+        c4 = power.mul_add(S::lit((n + 1) as f64 * INV_FACTORIAL[2 * n + 5]), c4);
+        power *= -theta_sq;
+    }
+    (c3, c4)
+}
+
 /// `B = Σ bₙ/(n+1)!` and `C = Σ cₙ/(n+1)!` for `n ≥ 1`, where `zⁿ = aₙ + iθ bₙ` and
 /// `cₙ = (σⁿ − aₙ)/θ²`. Multiplying by `z = σ + iθ` gives a recurrence free of divisions:
 /// `aₙ₊₁ = σaₙ − θ²bₙ`, `bₙ₊₁ = aₙ + σbₙ`, `cₙ₊₁ = σcₙ + bₙ`.
@@ -242,6 +278,51 @@ mod tests {
         }
         let (a, b, c) = sim3_w(0.0, 0.0);
         assert_eq!((a, b, c), (1.0, 0.5, 1.0 / 6.0));
+    }
+
+    #[test]
+    fn se3_q_is_continuous_at_the_unit_switch() {
+        let ((_, c3_lo, c4_lo), (_, c3_hi, c4_hi)) =
+            (se3_q(1.0 - f64::EPSILON), se3_q(1.0 + f64::EPSILON));
+        assert!((c3_lo - c3_hi).abs() / c3_hi < 1e-14);
+        assert!((c4_lo - c4_hi).abs() / c4_hi < 1e-13);
+        assert_eq!(se3_q(0.0), (1.0 / 6.0, 1.0 / 24.0, 1.0 / 120.0));
+    }
+
+    #[test]
+    fn se3_q_series_matches_high_precision_values() {
+        // Evaluated with 60-digit decimal arithmetic.
+        let reference = [
+            (1e-3, 0.0416666652777778, 0.008333332936507945),
+            (0.1, 0.041652780257660955, 0.008329365905984456),
+            (0.5, 0.04132099024596346, 0.008234642121237716),
+            (0.9, 0.040557793431892177, 0.008017275958227781),
+        ];
+        for (theta, c3_ref, c4_ref) in reference {
+            let (_, c3, c4) = se3_q(theta);
+            assert!((c3 - c3_ref).abs() / c3_ref < 4.0 * f64::EPSILON, "c₃ at θ = {theta}");
+            assert!((c4 - c4_ref).abs() / c4_ref < 4.0 * f64::EPSILON, "c₄ at θ = {theta}");
+        }
+    }
+
+    #[test]
+    fn se3_q_matches_closed_forms_far_from_zero() {
+        for theta in [1.5, 2.0, core::f64::consts::PI, 5.0] {
+            let (sin, cos) = (f64::sin(theta), f64::cos(theta));
+            let (c2, c3, c4) = se3_q(theta);
+            assert_eq!(c2, theta_minus_sin_over_cube(theta));
+            assert!((c3 - (theta * theta + 2.0 * cos - 2.0) / (2.0 * theta.powi(4))).abs() < 1e-16);
+            let c4_ref = (2.0 * theta - 3.0 * sin + theta * cos) / (2.0 * theta.powi(5));
+            assert!((c4 - c4_ref).abs() < 1e-16);
+        }
+    }
+
+    #[test]
+    fn f32_se3_q_is_continuous() {
+        let ((_, c3_lo, c4_lo), (_, c3_hi, c4_hi)) =
+            (se3_q(1.0f32 - f32::EPSILON), se3_q(1.0f32 + f32::EPSILON));
+        assert!((c3_lo - c3_hi).abs() / c3_hi < 1e-5);
+        assert!((c4_lo - c4_hi).abs() / c4_hi < 1e-4);
     }
 
     #[test]
