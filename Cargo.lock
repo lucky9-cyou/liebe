@@ -972,6 +972,7 @@ dependencies = [
 name = "liebe-py"
 version = "0.1.0"
 dependencies = [
+ "liebe",
  "liebe-core",
  "numpy",
  "pyo3",

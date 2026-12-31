@@ -2,7 +2,8 @@
 
 NumPy kernels for rotations, rigid motions, similarities, projective geometry and
 continuous rotation representations. A frame tree connects named coordinate
-systems. PyTorch wrappers provide first-order gradients.
+systems. Cubic splines describe continuous trajectories with analytic
+derivatives. PyTorch wrappers provide first-order gradients.
 
 ## Move points
 
@@ -62,6 +63,58 @@ IDs start at zero in insertion order and are local to one `FrameTree`.
 `find` returns the first matching ID or `None`. A root has no parent.
 Unknown IDs, queries between separate roots and updates to a root raise
 `ValueError`.
+
+## Sample a trajectory
+
+Four controls one metre apart at half-second intervals give a single cubic
+segment. Its position starts at one metre and its speed is 2 m/s.
+
+```python
+import numpy as np
+from liebe import se3, spline
+
+points = se3.new([1, 0, 0, 0], np.arange(4)[:, None] * [1, 0, 0])
+path = spline.Se3Spline(points, start=1.0, step=0.5)
+motion = path.sample([path.start, 1.25, path.end])
+assert np.allclose(se3.translation(motion.pose)[:, 0], [1, 1.5, 2])
+assert np.allclose(motion.velocity, [2, 0, 0, 0, 0, 0])
+assert np.allclose(motion.acceleration, 0)
+
+pose = path.linearize(1.25)
+assert pose.first == 0 and pose.pose_jacobians.shape == (4, 6, 6)
+imu = spline.SplitSe3Spline(points, start=1.0, step=0.5)
+assert np.allclose(imu.sample(1.25).specific_force([0, 0, -9.81]), [0, 0, 9.81])
+```
+
+All four constructors take `points` and keyword arguments `start=0.0` and
+`step=1.0`. Use at least four controls and keep adjacent rotations less than
+a half turn apart. Rust caches the relative logarithms at construction.
+The controls fix the precision for the trajectory, including its time axis.
+Use `float32` controls for single precision. All other real inputs use `float64`.
+
+| Class | Controls | Derivatives in `sample(t)` |
+| --- | --- | --- |
+| `So3Spline` | `(n, 4)` quaternions | Body angular velocity and acceleration |
+| `Se3Spline` | `(n, 7)` rigid poses | Body twist `[v, ω]` and its time derivative |
+| `Sim3Spline` | `(n, 8)` similarities | Body velocity `[v, ω, σ]` and its time derivative |
+| `SplitSe3Spline` | `(n, 7)` rigid poses | Body angular velocity and acceleration, world linear velocity and acceleration |
+
+`evaluate(t)` returns the pose. Every result has the shape of the query times
+followed by the field's dimensions. The `n - 3` segments span the closed
+interval `[start, start + (n - 3) * step]`. Nonfinite times or any time outside
+this interval raise `ValueError` for the whole batch. Knot times must be finite
+and strictly increasing. The step must be positive and `1 / step²` must be finite
+in the control precision.
+
+For the three cumulative splines, `linearize(t)` returns pose Jacobians and
+`linearize_motion(t)` returns velocity and acceleration Jacobians. Each has
+shape `(..., 4, D, D)`, with tangent dimension `D` equal to 3, 6 or 7.
+Block `k` differentiates with respect to `T[first + k] exp(δ)`. The pose
+increment is also on the right. For the split spline, `linearize(t)` includes
+`rotation_jacobians`, `angular.velocity_jacobians` and
+`angular.acceleration_jacobians`. Each of `weights.position`, `weights.velocity`
+and `weights.acceleration` contains four coefficients. Multiplying a coefficient
+by `I₃` gives the corresponding world position Jacobian.
 
 ## Differentiate a rotation loss
 

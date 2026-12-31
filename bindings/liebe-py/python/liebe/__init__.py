@@ -8,6 +8,7 @@ Geometry, coordinate frames and derivatives backed by Rust.
 - :mod:`liebe.rot`: 6D and 9D rotation representations with VJPs.
 - :mod:`liebe.pga`: planes, points, lines and motors in ``R(3,0,1)``.
 - :mod:`liebe.frames`: rigid transforms between named coordinate frames.
+- :mod:`liebe.spline`: continuous trajectories with analytic control-point Jacobians.
 - :mod:`liebe.torch`: autograd functions (imported on demand, needs PyTorch).
 
 >>> import numpy as np, liebe
@@ -16,6 +17,6 @@ Geometry, coordinate frames and derivatives backed by Rust.
 array([0., 1., 0.])
 """
 
-from . import frames, pga, rot, se3, sim3, so3
+from . import frames, pga, rot, se3, sim3, so3, spline
 
-__all__ = ["frames", "pga", "rot", "se3", "sim3", "so3"]
+__all__ = ["frames", "pga", "rot", "se3", "sim3", "so3", "spline"]

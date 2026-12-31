@@ -52,3 +52,10 @@ def _split(a: np.ndarray, k: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
     if a.ndim < k:
         raise ValueError(f"expected at least {k} dims, got shape {a.shape}")
     return a.shape[: a.ndim - k], a.shape[a.ndim - k :]
+
+
+def scalar(value: float, name: str) -> float:
+    """Check scalar shape and reject complex inputs before conversion to float."""
+    if np.ndim(value) or np.iscomplexobj(value):
+        raise ValueError(f"{name} must be a real scalar")
+    return float(value)

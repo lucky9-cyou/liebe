@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Python `liebe.spline` evaluates cumulative Lie group and split SE(3) splines in the control dtype with batched values and derivatives.
 - Python `liebe.frames.FrameTree` stores named transforms, updates edges and transforms point batches between connected frames. IDs are tree-local integers and poses use float64.
 - Optional `nalgebra` and `glam` features add checked conversions for all four Lie groups and allocation-free vector and matrix conversions. Quaternion storage order is handled explicitly.
 - Optional `serde` support preserves fixed-size geometry and static frame names without allocation. Encoding and decoding validate invariants. Raw coefficients outside the absolute Study tolerance are rejected on write.

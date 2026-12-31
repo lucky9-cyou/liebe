@@ -3,6 +3,7 @@
 //! The public Python modules `liebe.so3`, `liebe.se3`, `liebe.sim3`, `liebe.rot` and
 //! `liebe.pga` broadcast batch dimensions, promote dtypes and copy to C order as needed.
 //! `liebe.frames.FrameTree` stores relative rigid motions in double precision.
+//! `liebe.spline` evaluates trajectories and differentiates them with respect to their controls.
 //! The [Python guide](https://github.com/lucky9-cyou/liebe/blob/main/bindings/liebe-py/README.md)
 //! also covers automatic differentiation with `liebe.torch`.
 //!
@@ -11,6 +12,7 @@
 //! | Build setting | Effect |
 //! | --- | --- |
 //! | `liebe-core/std` | Always on. Enables the Rust batch kernels. |
+//! | `liebe/std` | Always on. Enables continuous-time splines. |
 //! | `pyo3/abi3-py310` | One extension for CPython 3.10 and later. |
 //! | `pyo3/extension-module` | Enabled by maturin when building wheels. |
 //!
@@ -42,6 +44,8 @@
 
 mod batch;
 mod frames;
+mod knots;
+mod spline;
 
 use batch::{
     Floats, InputResult, MAT3, MAT4, MAT6, MOTOR, PGA4, PGA6, QUAT, SE3, SIM3, VEC3, VEC6, VEC7,
@@ -249,8 +253,21 @@ kernels! {
 #[pymodule]
 fn _liebe(module: &Bound<'_, PyModule>) -> PyResult<()> {
     register(module)?;
-    let child = PyModule::new(module.py(), "_frames")?;
-    frames::register(&child)?;
+    submodule(module, "_frames", frames::register)?;
+    submodule(module, "_spline", spline::register)
+}
+
+/// Populate a private module before exposing it to Python.
+///
+/// # Errors
+/// Propagates Python errors while creating or registering the module.
+fn submodule(
+    module: &Bound<'_, PyModule>,
+    name: &str,
+    register: fn(&Bound<'_, PyModule>) -> PyResult<()>,
+) -> PyResult<()> {
+    let child = PyModule::new(module.py(), name)?;
+    register(&child)?;
     module.add_submodule(&child)
 }
 
@@ -267,13 +284,22 @@ fn so3<S: Scalar>(q: [S; 4]) -> InputResult<So3<S>> {
 
 /// `[w, x, y, z, tx, ty, tz]` as a rigid motion; the quaternion is normalized.
 #[inline]
-fn se3<S: Scalar>([w, x, y, z, tx, ty, tz]: [S; 7]) -> InputResult<Se3<S>> {
+fn se3<S: Scalar>(row: [S; 7]) -> InputResult<Se3<S>> {
+    let (rotation, translation) = rigid_components(row)?;
+    Ok(Se3::new(rotation, translation))
+}
+
+/// Keep a split spline's position in world coordinates without a round trip through a motor.
+#[inline]
+fn rigid_components<S: Scalar>(
+    [w, x, y, z, tx, ty, tz]: [S; 7],
+) -> InputResult<(So3<S>, Vector<S, 3>)> {
     let rotation = so3([w, x, y, z])?;
     let t = [tx, ty, tz];
     if !t.into_iter().all(S::is_finite) {
         return Err("translation must be finite");
     }
-    Ok(Se3::new(rotation, Vector(t)))
+    Ok((rotation, Vector(t)))
 }
 
 /// A rigid motion as `[w, x, y, z, tx, ty, tz]`.

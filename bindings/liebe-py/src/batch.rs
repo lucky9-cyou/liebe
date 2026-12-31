@@ -153,12 +153,23 @@ fn tabulate<S: Send, const M: usize>(
     len: usize,
     f: impl Fn(usize) -> InputResult<[S; M]> + Send + Sync,
 ) -> InputResult<Vec<S>> {
-    let out: InputResult<Vec<[S; M]>> = if len >= PARALLEL_THRESHOLD {
+    map_rows(len, f).map(Vec::into_flattened)
+}
+
+/// Evaluate each row in input order, including rows with several output fields.
+///
+/// # Errors
+///
+/// Propagates a kernel error if any input row is invalid.
+pub(super) fn map_rows<T: Send>(
+    len: usize,
+    f: impl Fn(usize) -> InputResult<T> + Send + Sync,
+) -> InputResult<Vec<T>> {
+    if len >= PARALLEL_THRESHOLD {
         (0..len).into_par_iter().map(f).collect()
     } else {
         (0..len).map(f).collect()
-    };
-    out.map(Vec::into_flattened)
+    }
 }
 
 /// The leading dims of `x` once `tail` is stripped.
@@ -191,7 +202,11 @@ fn check_batch<S: Element>(
 }
 
 /// NumPy accepts both Fortran and C order in `as_slice`, but only C order groups components.
-fn contiguous<'a, S: Element>(x: &'a PyReadonlyArrayDyn<'_, S>) -> PyResult<&'a [S]> {
+///
+/// # Errors
+///
+/// Raises `TypeError` for non-C-contiguous or unaligned input.
+pub(super) fn contiguous<'a, S: Element>(x: &'a PyReadonlyArrayDyn<'_, S>) -> PyResult<&'a [S]> {
     if !x.is_c_contiguous() {
         return Err(PyTypeError::new_err("expected a C-contiguous array"));
     }
@@ -199,7 +214,15 @@ fn contiguous<'a, S: Element>(x: &'a PyReadonlyArrayDyn<'_, S>) -> PyResult<&'a 
 }
 
 /// The elements of a C-contiguous `x`, as `[S; N]` blocks.
-fn blocks<'a, S: Element, const N: usize>(
+///
+/// # Errors
+///
+/// Propagates storage errors from [`contiguous`].
+///
+/// # Panics
+///
+/// If `N` is zero or, in debug builds, the element count is not a multiple of `N`.
+pub(super) fn blocks<'a, S: Element, const N: usize>(
     x: &'a PyReadonlyArrayDyn<'_, S>,
 ) -> PyResult<&'a [[S; N]]> {
     let flat = contiguous(x)?;
@@ -209,7 +232,11 @@ fn blocks<'a, S: Element, const N: usize>(
 }
 
 /// Wraps `data` as an array of shape `[*batch, *tail]`.
-fn into_array<'py, S: Element>(
+///
+/// # Errors
+///
+/// Propagates NumPy errors if the requested shape is invalid.
+pub(super) fn into_array<'py, S: Element>(
     py: Python<'py>,
     data: Vec<S>,
     batch: &[usize],

@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 liebe-core = { workspace = true, features = ["std"] }
+liebe = { workspace = true, features = ["std"] }
 numpy = "=0.30.0"
 pyo3 = { version = "=0.30.1", features = ["abi3-py310"] }
 rayon = "=1.12.0"
