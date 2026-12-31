@@ -30,7 +30,15 @@ pub struct Kinematics<S: Scalar, const N: usize> {
 
 impl<S: Scalar, const N: usize> Chain<S, N> {
     /// A chain with the given joint screws (base to tip) and home pose, without joint limits.
+    ///
+    /// A chain needs at least one joint; `N = 0` is rejected at compile time:
+    ///
+    /// ```compile_fail
+    /// # use liebe::{Se3, kinematics::Chain};
+    /// let chain = Chain::<f64, 0>::new([], Se3::IDENTITY);
+    /// ```
     pub fn new(screws: [Screw<S>; N], home: Se3<S>) -> Self {
+        const { assert!(N > 0, "a chain needs at least one joint") };
         let infinity = S::lit(f64::INFINITY);
         Self { screws, home, lower: Vector([-infinity; N]), upper: Vector([infinity; N]) }
     }
@@ -66,14 +74,17 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         JointId(N - 1)
     }
 
-    /// The chain as a single-branch [`Tree`]: link `i` sits at the prefix `exp(S₁q₁)⋯exp(Sᵢqᵢ)`
-    /// and the last link at `T(q)`, so [`Chain::end_effector`] carries the home pose `M`.
+    /// The chain as a single-branch [`Tree`] with the same joint limits: link `i` sits at the
+    /// prefix `exp(S₁q₁)⋯exp(Sᵢqᵢ)` and the last link at `T(q)`, so [`Chain::end_effector`]
+    /// carries the home pose `M`.
     pub fn tree(&self) -> Tree<S> {
         let mut tree = Tree::new();
         let mut parent = None;
         for (i, &screw) in self.screws.iter().enumerate() {
             let home = if i + 1 == N { self.home } else { Se3::IDENTITY };
-            parent = Some(tree.add(parent, screw, home));
+            let joint = tree.add(parent, screw, home);
+            tree.set_limits(joint, self.lower[i], self.upper[i]);
+            parent = Some(joint);
         }
         tree
     }

@@ -58,16 +58,10 @@ pub struct IkSolution<S: Scalar> {
 }
 
 impl<S: Scalar> IkProblem<S> {
-    /// A problem on `tree` with no limits, goals or prior.
+    /// A problem on `tree` with the tree's joint limits and no goals or prior.
     pub fn new(tree: &Tree<S>) -> Self {
-        let infinity = S::lit(f64::INFINITY);
-        Self {
-            tree: tree.clone(),
-            lower: std::vec![-infinity; tree.len()],
-            upper: std::vec![infinity; tree.len()],
-            goals: Vec::new(),
-            prior: None,
-        }
+        let (lower, upper) = (0..tree.len()).map(|j| tree.limits(JointId(j))).unzip();
+        Self { tree: tree.clone(), lower, upper, goals: Vec::new(), prior: None }
     }
 
     /// Limits `lower ≤ q ≤ upper` on one joint; an infinite bound means none.
@@ -223,8 +217,7 @@ impl<S: Scalar, const N: usize> From<&Chain<S, N>> for IkProblem<S> {
     /// The chain as a single-branch tree with its joint limits; goals for the end effector
     /// use [`Chain::end_effector`].
     fn from(chain: &Chain<S, N>) -> Self {
-        let (lower, upper) = chain.limits();
-        Self { lower: lower.0.into(), upper: upper.0.into(), ..Self::new(&chain.tree()) }
+        Self::new(&chain.tree())
     }
 }
 

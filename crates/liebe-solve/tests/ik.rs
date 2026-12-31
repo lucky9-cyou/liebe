@@ -391,3 +391,17 @@ fn chains_reject_nan_limits() {
 fn nan_max(m: f64, x: f64) -> f64 {
     if x.is_nan() || x > m { x } else { m }
 }
+
+/// Building the problem from `chain.tree()` used to drop the chain's limits, so the elbow
+/// went past them; the tree now carries them.
+#[test]
+fn a_problem_built_from_the_chain_tree_keeps_the_limits() {
+    let arm = ur5().with_limits(Vector([-3.0, -3.0, -0.5, -3.0, -3.0, -3.0]), Vector([3.0; 6]));
+    let mut q = [0.2, -0.3, -1.5, 0.4, 0.5, 0.6];
+    let target = arm.forward(&Vector(q));
+    q[2] = 0.0;
+    let solution = IkProblem::new(&arm.tree())
+        .position(arm.end_effector(), target.translation(), 1.0)
+        .solve(&q, &options());
+    assert!(solution.q[2] >= -0.5, "elbow at {}", solution.q[2]);
+}
