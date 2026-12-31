@@ -50,6 +50,9 @@ impl<S: Scalar> So3<S> {
 
     /// `q / ‖q‖` for a finite, nonzero quaternion `[w, x, y, z]`, otherwise `None`.
     ///
+    /// Matches [`Self::from_quaternion`] bit for bit when `q · q` is normal.
+    /// Rescales the input if squaring overflows or underflows.
+    ///
     /// ```
     /// use liebe_core::So3;
     ///
@@ -59,6 +62,9 @@ impl<S: Scalar> So3<S> {
     /// ```
     #[inline]
     pub fn try_from_quaternion(q: [S; 4]) -> Option<Self> {
+        if (S::MIN_POSITIVE..=S::MAX).contains(&Vector(q).norm_squared()) {
+            return Some(Self::from_quaternion(q));
+        }
         if !q.into_iter().all(S::is_finite) {
             return None;
         }

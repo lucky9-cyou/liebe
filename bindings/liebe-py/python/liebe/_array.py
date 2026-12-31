@@ -15,16 +15,36 @@ def call(kernel: Callable[..., Floats], *args: tuple[ArrayLike, int]) -> Floats:
 
     The arrays are promoted to one float dtype (``float32`` only when every
     input already is), their batch dims are broadcast against each other, and
-    each is made C-contiguous, copying only when needed.
+    each is made C-contiguous and scalar-aligned, copying only when needed.
     """
     arrays = [np.asarray(a) for a, _ in args]
-    dtype = np.float32 if all(a.dtype == np.float32 for a in arrays) else np.float64
+    dtype = _dtype(arrays)
     batch = np.broadcast_shapes(*(_split(a, k)[0] for a, (_, k) in zip(arrays, args)))
     ready = [
-        np.ascontiguousarray(np.broadcast_to(a, batch + _split(a, k)[1]), dtype=dtype)
+        np.require(np.broadcast_to(a, batch + _split(a, k)[1]), dtype=dtype, requirements=["C", "A"])
         for a, (_, k) in zip(arrays, args)
     ]
     return kernel(*ready)
+
+
+def vector(value: ArrayLike, width: int) -> Floats:
+    """Check the trailing width before broadcasting leading dimensions."""
+    a = np.asarray(value)
+    if a.shape[-1:] != (width,):
+        raise ValueError(f"expected an array of shape (..., {width}), got {a.shape}")
+    return np.asarray(a, dtype=_dtype([a]))
+
+
+def pack(*fields: tuple[ArrayLike, int]) -> Floats:
+    """Broadcast vector fields and concatenate them after checking each width."""
+    arrays = [vector(value, width) for value, width in fields]
+    batch = np.broadcast_shapes(*(a.shape[:-1] for a in arrays))
+    parts = [np.broadcast_to(a, batch + a.shape[-1:]) for a in arrays]
+    return np.concatenate(parts, axis=-1)
+
+
+def _dtype(arrays: list[np.ndarray]) -> type[np.float32] | type[np.float64]:
+    return np.float32 if all(a.dtype == np.float32 for a in arrays) else np.float64
 
 
 def _split(a: np.ndarray, k: int) -> tuple[tuple[int, ...], tuple[int, ...]]:

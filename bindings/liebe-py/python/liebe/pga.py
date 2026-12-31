@@ -19,35 +19,32 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from . import _liebe
-from ._array import Floats, call
+from ._array import Floats, call, pack, vector
 
 # ---- Building and reading elements -----------------------------------------------------
 
 
 def point(xyz: ArrayLike) -> Floats:
     """Euclidean points ``[..., 3]`` → homogeneous ``[..., 4]`` with ``w = 1``."""
-    xyz = np.asarray(xyz, dtype=_float(xyz))
+    xyz = vector(xyz, 3)
     return np.concatenate([xyz, np.ones_like(xyz[..., :1])], axis=-1)
 
 
 def xyz(x: ArrayLike) -> Floats:
-    """Homogeneous points ``[..., 4]`` → Euclidean ``[..., 3]``; ideal points give ``inf``."""
-    x = np.asarray(x)
+    """Homogeneous points ``[..., 4]`` → Euclidean ``[..., 3]``. Ideal points give infinities or NaNs."""
+    x = vector(x, 4)
     with np.errstate(divide="ignore", invalid="ignore"):
         return x[..., :3] / x[..., 3:]
 
 
 def plane(normal: ArrayLike, offset: ArrayLike) -> Floats:
     """The plane ``normal · p + offset = 0`` as ``[..., 4]``."""
-    normal, offset = np.asarray(normal), np.asarray(offset)[..., None]
-    batch = np.broadcast_shapes(normal.shape[:-1], offset.shape[:-1])
-    parts = [np.broadcast_to(offset, batch + (1,)), np.broadcast_to(normal, batch + (3,))]
-    return np.concatenate(parts, axis=-1)
+    return pack((np.asarray(offset)[..., None], 1), (normal, 3))
 
 
 def line(through: ArrayLike, direction: ArrayLike) -> Floats:
     """The line through points ``[..., 3]`` along directions ``[..., 3]``, as ``[..., 6]``."""
-    p, u = np.broadcast_arrays(np.asarray(through), np.asarray(direction))
+    p, u = np.broadcast_arrays(vector(through, 3), vector(direction, 3))
     return np.concatenate([u, np.cross(p, u)], axis=-1)
 
 
@@ -84,9 +81,9 @@ def log(m: ArrayLike) -> Floats:
     return call(_liebe.pga_log, (m, 1))
 
 
-def from_rotation_translation(q: ArrayLike, t: ArrayLike) -> Floats:
+def motor_new(q: ArrayLike, t: ArrayLike) -> Floats:
     """The motor of ``p ↦ R(q) p + t`` from quaternions ``[w, x, y, z]`` and translations."""
-    return call(_liebe.pga_from_rotation_translation, (q, 1), (t, 1))
+    return call(_liebe.pga_motor_new, (q, 1), (t, 1))
 
 
 def rotation(m: ArrayLike) -> Floats:
@@ -99,19 +96,19 @@ def translation(m: ArrayLike) -> Floats:
     return call(_liebe.pga_translation, (m, 1))
 
 
-def transform_point(m: ArrayLike, x: ArrayLike) -> Floats:
+def act_point(m: ArrayLike, x: ArrayLike) -> Floats:
     """Moves points by motors: ``M X M̃``."""
-    return call(_liebe.pga_transform_point, (m, 1), (x, 1))
+    return call(_liebe.pga_act_point, (m, 1), (x, 1))
 
 
-def transform_plane(m: ArrayLike, p: ArrayLike) -> Floats:
+def act_plane(m: ArrayLike, p: ArrayLike) -> Floats:
     """Moves planes by motors: ``M P M̃``."""
-    return call(_liebe.pga_transform_plane, (m, 1), (p, 1))
+    return call(_liebe.pga_act_plane, (m, 1), (p, 1))
 
 
-def transform_line(m: ArrayLike, line: ArrayLike) -> Floats:
+def act_line(m: ArrayLike, line: ArrayLike) -> Floats:
     """Moves lines by motors: ``M L M̃``."""
-    return call(_liebe.pga_transform_line, (m, 1), (_simple(line), 1))
+    return call(_liebe.pga_act_line, (m, 1), (_simple(line), 1))
 
 
 # ---- Incidence -------------------------------------------------------------------------
@@ -155,18 +152,21 @@ def reflect_line(p: ArrayLike, line: ArrayLike) -> Floats:
     return call(_liebe.pga_reflect_line, (p, 1), (_simple(line), 1))
 
 
-def _simple(line: ArrayLike) -> np.ndarray:
-    """``line`` as an array, after checking ``|d · m| ≤ √ε ‖d‖ ‖m‖`` (a line, not a screw)."""
-    line = np.asarray(line)
-    if line.shape[-1:] == (6,):
-        d, m = line[..., :3], line[..., 3:]
-        tol = np.sqrt(np.finfo(_float(line)).eps)
-        bound = tol * np.linalg.norm(d, axis=-1) * np.linalg.norm(m, axis=-1)
-        if not np.all(np.abs(np.sum(d * m, axis=-1)) <= bound):
-            raise ValueError("not a line: need direction · moment = 0 (Plücker condition)")
+def _simple(line: ArrayLike) -> Floats:
+    """Require finite Plücker coordinates with ``|d · m| ≤ √ε ‖d‖ ‖m‖``."""
+    line = vector(line, 6)
+    if not np.all(np.isfinite(line)):
+        raise ValueError("Plücker coordinates must be finite")
+
+    # Scaling each triple by an exact power of two preserves incidence even
+    # when its squared norm would overflow or underflow.
+    def scaled(v: Floats) -> Floats:
+        _, exponent = np.frexp(np.max(np.abs(v), axis=-1, keepdims=True))
+        return np.ldexp(v, -exponent)
+
+    d, m = scaled(line[..., :3]), scaled(line[..., 3:])
+    tol = np.sqrt(np.finfo(line.dtype).eps)
+    bound = tol * np.linalg.norm(d, axis=-1) * np.linalg.norm(m, axis=-1)
+    if not np.all(np.abs(np.sum(d * m, axis=-1)) <= bound):
+        raise ValueError("not a line: need direction · moment = 0 (Plücker condition)")
     return line
-
-
-def _float(a: ArrayLike) -> type[np.floating]:
-    """``float32`` for ``float32`` input, ``float64`` otherwise (matching the kernels)."""
-    return np.float32 if np.asarray(a).dtype == np.float32 else np.float64

@@ -12,7 +12,7 @@ from liebe import pga, so3
 def random_motors(rng: np.random.Generator, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``n`` unit motors with their rotation matrices and translations."""
     q, t = unit_quaternions(rng, n), rng.normal(size=(n, 3))
-    return pga.from_rotation_translation(q, t), so3.to_matrix(q), t
+    return pga.motor_new(q, t), so3.to_matrix(q), t
 
 
 def random_planes(rng: np.random.Generator, n: int) -> np.ndarray:
@@ -45,21 +45,21 @@ def parallel(a: np.ndarray, b: np.ndarray, atol: float = 1e-10) -> bool:
 def test_points_move_by_rotation_then_translation(rng):
     m, r, t = random_motors(rng, 128)
     p = rng.normal(size=(128, 3))
-    moved = pga.xyz(pga.transform_point(m, pga.point(p)))
+    moved = pga.xyz(pga.act_point(m, pga.point(p)))
     assert np.allclose(moved, np.einsum("nij,nj->ni", r, p) + t, atol=1e-12)
 
 
 def test_directions_only_rotate(rng):
     m, r, _ = random_motors(rng, 64)
     u = np.concatenate([rng.normal(size=(64, 3)), np.zeros((64, 1))], -1)
-    moved = pga.transform_point(m, u)
+    moved = pga.act_point(m, u)
     assert np.allclose(moved[..., :3], np.einsum("nij,nj->ni", r, u[..., :3]), atol=1e-12)
     assert np.all(moved[..., 3] == 0)
 
 
 def test_rotation_translation_round_trip(rng):
     q, t = unit_quaternions(rng, 64), rng.normal(size=(64, 3))
-    m = pga.from_rotation_translation(q, t)
+    m = pga.motor_new(q, t)
     assert same_rotation(pga.rotation(m), q)
     assert np.allclose(pga.translation(m), t, atol=1e-12)
 
@@ -67,8 +67,8 @@ def test_rotation_translation_round_trip(rng):
 def test_compose_applies_the_right_factor_first(rng):
     (a, _, _), (b, _, _) = random_motors(rng, 64), random_motors(rng, 64)
     x = pga.point(rng.normal(size=(64, 3)))
-    once = pga.transform_point(pga.compose(a, b), x)
-    twice = pga.transform_point(a, pga.transform_point(b, x))
+    once = pga.act_point(pga.compose(a, b), x)
+    twice = pga.act_point(a, pga.act_point(b, x))
     assert np.allclose(pga.xyz(once), pga.xyz(twice), atol=1e-10)
 
 
@@ -122,16 +122,16 @@ def test_moved_planes_contain_moved_points(rng):
     m, _, _ = random_motors(rng, 64)
     p, q, r = (pga.point(rng.normal(size=(64, 3))) for _ in range(3))
     plane = pga.join_point_line(p, pga.join_points(q, r))
-    moved = pga.transform_plane(m, plane)
-    assert all(on_plane(moved, pga.transform_point(m, x)) for x in (p, q, r))
+    moved = pga.act_plane(m, plane)
+    assert all(on_plane(moved, pga.act_point(m, x)) for x in (p, q, r))
 
 
 def test_moved_lines_contain_moved_points(rng):
     m, _, _ = random_motors(rng, 64)
     p, q = (pga.point(rng.normal(size=(64, 3))) for _ in range(2))
-    moved = pga.transform_line(m, pga.join_points(p, q))
-    assert on_line(moved, pga.transform_point(m, p))
-    assert on_line(moved, pga.transform_point(m, q))
+    moved = pga.act_line(m, pga.join_points(p, q))
+    assert on_line(moved, pga.act_point(m, p))
+    assert on_line(moved, pga.act_point(m, q))
 
 
 # ---- Incidence -------------------------------------------------------------------------
@@ -220,16 +220,60 @@ def test_reflect_line_contains_mirrored_points(rng):
 
 def test_screws_are_not_lines():
     with pytest.raises(ValueError, match="Plücker"):
-        pga.transform_line(np.eye(8)[0], [1.0, 0, 0, 1.0, 0, 0])
+        pga.act_line(np.eye(8)[0], [1.0, 0, 0, 1.0, 0, 0])
 
 
 def test_lines_through_the_origin_pass_validation():
-    assert np.allclose(pga.transform_line(np.eye(8)[0], [0.0, 0, 1, 0, 0, 0]), [0, 0, 1, 0, 0, 0])
+    assert np.allclose(pga.act_line(np.eye(8)[0], [0.0, 0, 1, 0, 0, 0]), [0, 0, 1, 0, 0, 0])
 
 
 def test_float32_geometry(rng):
     m, r, t = random_motors(rng, 32)
     p = rng.normal(size=(32, 3))
-    moved = pga.xyz(pga.transform_point(m.astype(np.float32), pga.point(p.astype(np.float32))))
+    moved = pga.xyz(pga.act_point(m.astype(np.float32), pga.point(p.astype(np.float32))))
     assert moved.dtype == np.float32
     assert np.allclose(moved, np.einsum("nij,nj->ni", r, p) + t, atol=1e-5)
+
+
+def test_nonunit_motor_preserves_homogeneous_weight_factor():
+    m = 2 * pga.motor_new([1, 0, 0, 0], [1, 2, 3])
+    points = np.array([[1, 2, 3, 0], [1, 2, 3, -2], [1, 2, 3, 1]])
+    moved = pga.act_point(m, points)
+    np.testing.assert_array_equal(moved, [[4, 8, 12, 0], [-4, -8, -12, -8], [8, 16, 24, 4]])
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_plucker_validation_handles_extreme_scales(dtype):
+    scales = [np.finfo(dtype).smallest_subnormal, np.finfo(dtype).max]
+    identity = np.eye(8, dtype=dtype)[0]
+    for scale in scales:
+        d = np.array([scale, 0, 0], dtype=dtype)
+        m = np.array([0, scale, 0], dtype=dtype)
+        with pytest.raises(ValueError, match="Plücker"):
+            pga.act_line(identity, np.concatenate((d, d)))
+        valid = np.concatenate((d, m))
+        np.testing.assert_array_equal(pga.act_line(identity, valid), valid)
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.float16, np.float32, np.float64])
+def test_geometry_constructors_broadcast_and_promote(dtype):
+    p = np.array([1, 2, 3], dtype=dtype)
+    u = np.array([[1, 0, 0], [0, 1, 0]], dtype=dtype)
+    d = np.array([-1, -2], dtype=dtype)
+    expected = np.float32 if dtype is np.float32 else np.float64
+    lines = pga.line(p, u)
+    planes = pga.plane(u, d)
+    assert lines.dtype == planes.dtype == pga.point(p).dtype == expected
+    np.testing.assert_array_equal(lines, [[1, 0, 0, 0, 3, -2], [0, 1, 0, -3, 0, 1]])
+    np.testing.assert_array_equal(planes, [[-1, 1, 0, 0], [-2, 0, 1, 0]])
+
+
+def test_pga_element_widths_are_not_broadcast_dimensions():
+    with pytest.raises(ValueError, match=r"\.\.\., 3"):
+        pga.point([1, 2])
+    with pytest.raises(ValueError, match=r"\.\.\., 4"):
+        pga.xyz([1, 2, 3])
+    with pytest.raises(ValueError, match=r"\.\.\., 3"):
+        pga.plane([1], 3)
+    with pytest.raises(ValueError, match=r"\.\.\., 3"):
+        pga.line([1, 2, 3], [0])

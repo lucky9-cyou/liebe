@@ -30,13 +30,13 @@ def test_rot9d_gradcheck():
     assert torch.autograd.gradcheck(lt.rot9d_to_matrix, (double(4, 3, 3),))
 
 
-def test_so3_exp_gradcheck():
-    assert torch.autograd.gradcheck(lt.so3_exp, (double(4, 3),))
+def test_so3_exp_matrix_gradcheck():
+    assert torch.autograd.gradcheck(lt.so3_exp_matrix, (double(4, 3),))
 
 
-def test_so3_log_gradcheck_on_the_group():
-    """``so3_log``'s gradient is defined along ``SO(3)``, so perturb through a 6D chart."""
-    assert torch.autograd.gradcheck(lambda a: lt.so3_log(lt.rot6d_to_matrix(a)), (double(4, 6),))
+def test_so3_log_matrix_gradcheck_on_the_group():
+    """``so3_log_matrix``'s gradient is defined along ``SO(3)``, so perturb through a 6D chart."""
+    assert torch.autograd.gradcheck(lambda a: lt.so3_log_matrix(lt.rot6d_to_matrix(a)), (double(4, 6),))
 
 
 def test_se3_exp_gradcheck():
@@ -66,7 +66,7 @@ def test_se3_forward_matches_numpy():
 def test_forward_matches_numpy():
     omega = double(8, 3)
     expected = so3.to_matrix(so3.exp(omega.detach().numpy()))
-    assert np.allclose(lt.so3_exp(omega).detach().numpy(), expected)
+    assert np.allclose(lt.so3_exp_matrix(omega).detach().numpy(), expected)
 
 
 def test_float32_stays_float32():
@@ -78,12 +78,12 @@ def test_float32_stays_float32():
 
 def test_trains_toward_a_target_rotation():
     """A few steps of gradient descent on a 6D parameter reach a target rotation."""
-    target = lt.so3_exp(torch.tensor([0.3, -2.0, 1.1], dtype=torch.float64)).detach()
+    target = lt.so3_exp_matrix(torch.tensor([0.3, -2.0, 1.1], dtype=torch.float64)).detach()
     a = torch.tensor([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], dtype=torch.float64, requires_grad=True)
     optimizer = torch.optim.Adam([a], lr=0.05)
     for _ in range(400):
         optimizer.zero_grad()
-        loss = lt.so3_log(lt.rot6d_to_matrix(a).mT @ target).square().sum()
+        loss = lt.so3_log_matrix(lt.rot6d_to_matrix(a).mT @ target).square().sum()
         loss.backward()
         optimizer.step()
     assert loss.item() < 1e-6

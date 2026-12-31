@@ -10,12 +10,12 @@ from liebe import sim3, so3
 
 
 def random_sim3(rng: np.random.Generator, n: int) -> np.ndarray:
-    return sim3.from_parts(unit_quaternions(rng, n), rng.normal(size=(n, 3)), rng.uniform(0.1, 10, n))
+    return sim3.new(unit_quaternions(rng, n), rng.normal(size=(n, 3)), rng.uniform(0.1, 10, n))
 
 
 def test_parts_round_trip(rng):
     q, t, s = unit_quaternions(rng, 8), rng.normal(size=(8, 3)), rng.uniform(0.1, 10, 8)
-    g = sim3.from_parts(q, t, s)
+    g = sim3.new(q, t, s)
     assert g.shape == (8, 8)
     assert np.array_equal(sim3.rotation(g), q)
     assert np.array_equal(sim3.translation(g), t)

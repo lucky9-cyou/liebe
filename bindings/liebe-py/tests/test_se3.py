@@ -12,7 +12,7 @@ scipy_linalg = pytest.importorskip("scipy.linalg")
 
 
 def random_se3(rng: np.random.Generator, n: int) -> np.ndarray:
-    return se3.from_parts(unit_quaternions(rng, n), rng.normal(size=(n, 3)))
+    return se3.new(unit_quaternions(rng, n), rng.normal(size=(n, 3)))
 
 
 def twists(rng: np.random.Generator, n: int, max_angle: float = 3.0) -> np.ndarray:
@@ -35,7 +35,7 @@ def same_motion(a: np.ndarray, b: np.ndarray, atol: float = 1e-12) -> bool:
 
 def test_parts_round_trip(rng):
     q, t = unit_quaternions(rng, 8), rng.normal(size=(8, 3))
-    g = se3.from_parts(q, t)
+    g = se3.new(q, t)
     assert g.shape == (8, 7)
     assert np.array_equal(se3.rotation(g), q)
     assert np.array_equal(se3.translation(g), t)
@@ -83,7 +83,7 @@ def test_matrix_round_trip(rng):
 def test_motor_bridge_agrees_with_pga(rng):
     g, p = random_se3(rng, 64), rng.normal(size=(64, 3))
     m = se3.to_motor(g)
-    assert np.allclose(pga.xyz(pga.transform_point(m, pga.point(p))), se3.act(g, p), atol=1e-12)
+    assert np.allclose(pga.xyz(pga.act_point(m, pga.point(p))), se3.act(g, p), atol=1e-12)
     assert same_motion(se3.from_motor(m), g)
 
 

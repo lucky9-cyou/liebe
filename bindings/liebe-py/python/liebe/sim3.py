@@ -10,7 +10,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from . import _liebe
-from ._array import Floats, call
+from ._array import Floats, call, pack, vector
 
 
 def exp(zeta: ArrayLike) -> Floats:
@@ -43,34 +43,30 @@ def to_matrix(g: ArrayLike) -> Floats:
     return call(_liebe.sim3_to_matrix, (_checked(g), 1))
 
 
-def from_parts(q: ArrayLike, t: ArrayLike, s: ArrayLike) -> Floats:
+def new(q: ArrayLike, t: ArrayLike, s: ArrayLike) -> Floats:
     """Packs quaternions ``[..., 4]``, translations ``[..., 3]`` and scales ``[...]``."""
-    q, t, s = np.asarray(q), np.asarray(t), np.asarray(s)[..., None]
-    batch = np.broadcast_shapes(q.shape[:-1], t.shape[:-1], s.shape[:-1])
-    parts = [np.broadcast_to(x, batch + x.shape[-1:]) for x in (q, t, s)]
-    return _checked(np.concatenate(parts, axis=-1))
+    return _checked(pack((q, 4), (t, 3), (np.asarray(s)[..., None], 1)))
 
 
 def rotation(g: ArrayLike) -> Floats:
     """The quaternions ``[..., 4]`` of ``g`` (a view)."""
-    return np.asarray(g)[..., :4]
+    return _checked(g)[..., :4]
 
 
 def translation(g: ArrayLike) -> Floats:
     """The translations ``[..., 3]`` of ``g`` (a view)."""
-    return np.asarray(g)[..., 4:7]
+    return _checked(g)[..., 4:7]
 
 
 def scale(g: ArrayLike) -> Floats:
     """The scales ``[...]`` of ``g`` (a view)."""
-    return np.asarray(g)[..., 7]
+    return _checked(g)[..., 7]
 
 
-def _checked(g: ArrayLike) -> np.ndarray:
-    """``g`` as an array, after checking every scale is positive and finite."""
-    g = np.asarray(g)
-    if g.shape[-1:] == (8,):
-        s = g[..., 7]
-        if not np.all(np.isfinite(s) & (s > 0)):
-            raise ValueError("Sim(3) scale must be positive and finite")
+def _checked(g: ArrayLike) -> Floats:
+    """Check the scale in the precision used by the native kernels."""
+    g = vector(g, 8)
+    s = g[..., 7]
+    if not np.all(np.isfinite(s) & (s > 0)):
+        raise ValueError("Sim(3) scale must be positive and finite")
     return g

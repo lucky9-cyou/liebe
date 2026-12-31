@@ -29,12 +29,12 @@ def rot9d_to_matrix(m: torch.Tensor) -> torch.Tensor:
     return _Rot9D.apply(m)
 
 
-def so3_exp(omega: torch.Tensor) -> torch.Tensor:
+def so3_exp_matrix(omega: torch.Tensor) -> torch.Tensor:
     """``[..., 3]`` rotation vectors → ``[..., 3, 3]`` rotation matrices."""
     return _So3Exp.apply(omega)
 
 
-def so3_log(r: torch.Tensor) -> torch.Tensor:
+def so3_log_matrix(r: torch.Tensor) -> torch.Tensor:
     """``[..., 3, 3]`` rotation matrices → ``[..., 3]`` rotation vectors.
 
     The gradient treats ``r`` as a point on ``SO(3)``: only perturbations

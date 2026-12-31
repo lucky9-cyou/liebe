@@ -32,12 +32,12 @@ def test_rot6d_gives_rotations(rng):
 
 def test_rot6d_round_trips_through_matrices(rng):
     r = so3.to_matrix(unit_quaternions(rng, 64))
-    assert np.allclose(rot.rot6d_to_matrix(rot.matrix_to_rot6d(r)), r, atol=1e-12)
+    assert np.allclose(rot.rot6d_to_matrix(rot.rot6d_from_matrix(r)), r, atol=1e-12)
 
 
 def test_rot6d_uses_the_first_two_columns(rng):
     r = so3.to_matrix(unit_quaternions(rng, 8))
-    a = rot.matrix_to_rot6d(r)
+    a = rot.rot6d_from_matrix(r)
     assert np.allclose(a[..., :3], r[..., :, 0]) and np.allclose(a[..., 3:], r[..., :, 1])
 
 

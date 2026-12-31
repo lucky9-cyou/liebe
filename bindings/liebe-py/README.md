@@ -1,23 +1,49 @@
 # liebe (Python)
 
-Batched, multithreaded NumPy kernels for `SO(3)`, `Sim(3)`, projective geometric algebra
-and continuous rotation representations, backed by the Rust crate `liebe-core`, plus PyTorch autograd functions.
+NumPy kernels for rotations, rigid motions, similarities, projective geometry and
+continuous rotation representations. PyTorch wrappers provide first-order gradients.
+
+## Move points
 
 ```python
 import numpy as np
-import liebe
+from liebe import pga, rot, se3, sim3, so3
 
-q = liebe.so3.exp(np.random.randn(1024, 3))     # [1024, 4] quaternions [w, x, y, z]
-r = liebe.so3.to_matrix(q)                       # [1024, 3, 3]
-p = liebe.so3.act(q[:, None], np.zeros((8, 3)))  # batch dims broadcast: [1024, 8, 3]
+q = so3.exp([[0, 0, 0], [0, 0, np.pi / 2]])
+t = [1, 2, 3]
+points = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+poses = se3.new(q, t)
+moved = se3.act(poses[:, None], points)
+assert moved.shape == (2, 3, 3)
+assert np.allclose(moved[1, 0], [1, 3, 3])
 
+motors = pga.motor_new(q, t)
+homogeneous = pga.act_point(motors[:, None], pga.point(points))
+assert np.allclose(pga.xyz(homogeneous), moved)
+assert np.allclose(sim3.act(sim3.new(q, t, 2)[:, None], points), 2 * moved - t)
+features = rot.rot6d_from_matrix(so3.to_matrix(q))
+assert np.allclose(rot.rot6d_to_matrix(features), so3.to_matrix(q))
+```
+
+Use `pga.act_plane` and `pga.act_line` for planes and Plücker lines. PGA motors retain
+their input scale. Use `pga.normalize` for the Study projection.
+
+## Differentiate a rotation loss
+
+```python
 import torch
 import liebe.torch as lt
 
-a = torch.randn(32, 6, requires_grad=True)       # network output
-loss = lt.so3_log(lt.rot6d_to_matrix(a).mT @ target).square().sum()
-loss.backward()                                  # gradients from the Rust VJPs
+target = lt.so3_exp_matrix(torch.tensor([0.1, -0.2, 0.3]))
+a = torch.tensor([1., 0., 0., 0., 1., 0.], requires_grad=True)
+error = lt.so3_log_matrix(lt.rot6d_to_matrix(a).mT @ target)
+error.square().sum().backward()
+assert torch.isfinite(a.grad).all()
 ```
+
+`lt.so3_exp_matrix` and `lt.so3_log_matrix` use 3 × 3 matrices.
+`lt.se3_exp` and `lt.se3_log` use 4 × 4 matrices. Kernels run on the CPU and copy
+results back to the input device.
 
 ## Layouts
 
@@ -38,9 +64,14 @@ loss.backward()                                  # gradients from the Rust VJPs
 | Twist | `[..., 6]` | `[v; ω]`; `se3.exp` and `pga.exp` give the motion of `exp([ξ]^)` |
 | `se3` Jacobian, adjoint | `[..., 6, 6]` | row-major on `[v; ω]`, right perturbation |
 
-Inputs of any float dtype are accepted: `float32` stays `float32`, everything else
-computes in `float64`. Non-contiguous inputs are copied once. Kernels release the GIL
-and split batches of 4096 elements or more across threads.
+NumPy kernels broadcast leading dimensions and compute in `float32` when every input
+is `float32`, otherwise in `float64`. The wrappers copy strided or unaligned arrays
+as needed. Native kernels release the GIL and split batches of 4096 elements or more
+across threads. SO(3) exp, log, composition, inverse, rotation of vectors and SE(3)
+point transforms use [the Rust batch kernels](../../crates/liebe-core/src/batch).
+`se3.act(g, p)` returns the first three coordinates of
+`pga.act_point(se3.to_motor(g), pga.point(p))`. The scalar `Se3 * Vec3` formula
+can round differently.
 
 ## Develop
 
@@ -52,8 +83,8 @@ bindings/liebe-py/.venv/bin/pip install maturin numpy pytest scipy
 bindings/liebe-py/.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 VIRTUAL_ENV=$PWD/bindings/liebe-py/.venv \
   bindings/liebe-py/.venv/bin/maturin develop --release -m bindings/liebe-py/Cargo.toml
-bindings/liebe-py/.venv/bin/python -m pytest bindings/liebe-py/tests
+LIEBE_REQUIRE_TORCH=1 bindings/liebe-py/.venv/bin/python -m pytest bindings/liebe-py/tests
 ```
 
-`maturin build --release -m bindings/liebe-py/Cargo.toml` produces one `abi3` wheel
-for every CPython ≥ 3.10.
+`maturin build --release -m bindings/liebe-py/Cargo.toml` produces an `abi3` wheel
+that supports CPython 3.10 and later on the same platform.

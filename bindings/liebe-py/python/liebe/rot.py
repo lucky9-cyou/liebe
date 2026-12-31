@@ -30,9 +30,9 @@ def rot6d_vjp(a: ArrayLike, grad: ArrayLike) -> Floats:
     return call(_liebe.rot6d_vjp, (a, 1), (grad, 2))
 
 
-def matrix_to_rot6d(r: ArrayLike) -> Floats:
+def rot6d_from_matrix(r: ArrayLike) -> Floats:
     """The first two columns of ``[..., 3, 3]`` rotation matrices, as ``[..., 6]``."""
-    return call(_liebe.matrix_to_rot6d, (r, 2))
+    return call(_liebe.rot6d_from_matrix, (r, 2))
 
 
 def rot9d_to_matrix(m: ArrayLike) -> Floats:

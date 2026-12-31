@@ -76,6 +76,42 @@ macro_rules! dispatch {
 }
 pub(crate) use dispatch;
 
+/// Converts NumPy rows to columns in bounded chunks while the GIL is released.
+/// The row index is shared across inputs, even when their element sizes differ.
+pub fn columns<'py, S: Element + Send + Sync, const N: usize>(
+    inputs: [(&PyReadonlyArrayDyn<'py, S>, Tail); N],
+    out_tail: Tail,
+    kernel: impl Fn([&[S]; N]) -> Vec<S> + Send + Sync,
+) -> PyResult<Bound<'py, PyArrayDyn<S>>> {
+    let (first, tail) = inputs[0];
+    let batch = batch_shape(first, tail)?;
+    let mut slices = [&[][..]; N];
+    let mut widths = [0; N];
+    for (i, (x, element)) in inputs.into_iter().enumerate() {
+        if i > 0 {
+            check_batch(first, &batch, x, element)?;
+        }
+        slices[i] = contiguous(x)?;
+        widths[i] = element.iter().product::<usize>();
+    }
+    let len = batch.iter().product::<usize>();
+    let out = first.py().detach(|| {
+        if len < PARALLEL_THRESHOLD {
+            return kernel(slices);
+        }
+        const CHUNK: usize = PARALLEL_THRESHOLD / 2;
+        (0..len)
+            .into_par_iter()
+            .step_by(CHUNK)
+            .flat_map_iter(|start| {
+                let end = (start + CHUNK).min(len);
+                kernel(core::array::from_fn(|i| &slices[i][start * widths[i]..end * widths[i]]))
+            })
+            .collect()
+    });
+    into_array(first.py(), out, &batch, out_tail)
+}
+
 /// Maps `f` over every `[S; N]` element of `x`, which has shape `[..., *tail]`.
 pub fn unary<'py, S, const N: usize, const M: usize>(
     x: &PyReadonlyArrayDyn<'py, S>,
@@ -102,13 +138,7 @@ where
     S: Element + Copy + Send + Sync,
 {
     let batch = batch_shape(x, x_tail)?;
-    if batch_shape(y, y_tail)? != batch {
-        return Err(PyValueError::new_err(format!(
-            "batch shapes differ: {:?} and {:?} (broadcast them first)",
-            x.shape(),
-            y.shape(),
-        )));
-    }
+    check_batch(x, &batch, y, y_tail)?;
     let (xs, ys) = (blocks::<S, N>(x)?, blocks::<S, K>(y)?);
     let out = x.py().detach(|| tabulate(xs.len(), |i| f(xs[i], ys[i])));
     into_array(x.py(), out, &batch, out_tail)
@@ -139,11 +169,36 @@ fn batch_shape<S: Element>(x: &PyReadonlyArrayDyn<'_, S>, tail: Tail) -> PyResul
     }
 }
 
+/// The public wrappers broadcast first. Native kernels can then zip rows by index.
+fn check_batch<S: Element>(
+    x: &PyReadonlyArrayDyn<'_, S>,
+    batch: &[usize],
+    y: &PyReadonlyArrayDyn<'_, S>,
+    y_tail: Tail,
+) -> PyResult<()> {
+    if batch_shape(y, y_tail)? != batch {
+        return Err(PyValueError::new_err(format!(
+            "batch shapes differ: {:?} and {:?} (broadcast them first)",
+            x.shape(),
+            y.shape(),
+        )));
+    }
+    Ok(())
+}
+
+/// NumPy accepts both Fortran and C order in `as_slice`, but only C order groups components.
+fn contiguous<'a, S: Element>(x: &'a PyReadonlyArrayDyn<'_, S>) -> PyResult<&'a [S]> {
+    if !x.is_c_contiguous() {
+        return Err(PyTypeError::new_err("expected a C-contiguous array"));
+    }
+    x.as_slice().map_err(|_| PyTypeError::new_err("expected a scalar-aligned array"))
+}
+
 /// The elements of a C-contiguous `x`, as `[S; N]` blocks.
 fn blocks<'a, S: Element, const N: usize>(
     x: &'a PyReadonlyArrayDyn<'_, S>,
 ) -> PyResult<&'a [[S; N]]> {
-    let flat = x.as_slice().map_err(|_| PyTypeError::new_err("expected a C-contiguous array"))?;
+    let flat = contiguous(x)?;
     let (blocks, rest) = flat.as_chunks::<N>();
     debug_assert!(rest.is_empty(), "the shape check guarantees whole elements");
     Ok(blocks)

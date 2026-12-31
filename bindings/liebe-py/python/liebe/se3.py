@@ -7,11 +7,10 @@ The layout is :mod:`liebe.sim3` without the scale. Tangent vectors are twists
 
 from __future__ import annotations
 
-import numpy as np
 from numpy.typing import ArrayLike
 
 from . import _liebe
-from ._array import Floats, call
+from ._array import Floats, call, pack, vector
 
 
 def exp(xi: ArrayLike) -> Floats:
@@ -89,18 +88,16 @@ def right_jacobian_inv(xi: ArrayLike) -> Floats:
     return call(_liebe.se3_right_jacobian_inv, (xi, 1))
 
 
-def from_parts(q: ArrayLike, t: ArrayLike) -> Floats:
+def new(q: ArrayLike, t: ArrayLike) -> Floats:
     """Packs quaternions ``[..., 4]`` and translations ``[..., 3]``."""
-    q, t = np.asarray(q), np.asarray(t)
-    batch = np.broadcast_shapes(q.shape[:-1], t.shape[:-1])
-    return np.concatenate([np.broadcast_to(x, batch + x.shape[-1:]) for x in (q, t)], axis=-1)
+    return pack((q, 4), (t, 3))
 
 
 def rotation(g: ArrayLike) -> Floats:
     """The quaternions ``[..., 4]`` of ``g`` (a view)."""
-    return np.asarray(g)[..., :4]
+    return vector(g, 7)[..., :4]
 
 
 def translation(g: ArrayLike) -> Floats:
     """The translations ``[..., 3]`` of ``g`` (a view)."""
-    return np.asarray(g)[..., 4:]
+    return vector(g, 7)[..., 4:]

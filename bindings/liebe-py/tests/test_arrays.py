@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+from importlib.resources import files
+
 import numpy as np
 import pytest
 from conftest import rotation_vectors, unit_quaternions
 
-from liebe import _liebe, rot, so3
+from liebe import _liebe, pga, rot, se3, sim3, so3
 
 
 def test_batch_dims_broadcast(rng):
@@ -80,9 +84,144 @@ def test_native_kernels_are_strict():
         _liebe.so3_compose(np.zeros((2, 4)), np.zeros((3, 4)))
 
 
+def test_wheel_stubs_match_native_kernels():
+    stub = ast.parse(files("liebe").joinpath("_liebe.pyi").read_text(encoding="utf-8"))
+    declared = {node.name: node for node in stub.body if isinstance(node, ast.FunctionDef)}
+    assert set(declared) == {name for name in dir(_liebe) if not name.startswith("_")}
+    for name, node in declared.items():
+        native = inspect.signature(getattr(_liebe, name))
+        assert list(native.parameters) == [arg.arg for arg in node.args.posonlyargs]
+
+
 def test_parallel_path_matches_serial(rng):
     """Batches above the threading threshold give the same answers element by element."""
     omega = rotation_vectors(rng, 50_000)
     whole = so3.exp(omega)
     pieces = np.concatenate([so3.exp(chunk) for chunk in np.array_split(omega, 100)])
     assert np.array_equal(whole, pieces)
+
+
+@pytest.mark.parametrize("kernel", [_liebe.so3_log, _liebe.so3_to_matrix])
+def test_native_kernels_reject_fortran_storage(kernel):
+    """A column-major buffer is contiguous but its adjacent entries are different quaternions."""
+    q = np.asfortranarray(np.arange(20.0).reshape(5, 4))
+    with pytest.raises(TypeError, match="C-contiguous"):
+        kernel(q)
+
+
+def test_unaligned_arrays_are_copied():
+    q = np.ndarray((3, 4), dtype=np.float64, buffer=bytearray(97), offset=1)
+    q[:] = np.arange(12.0).reshape(3, 4)
+    assert not q.flags.aligned
+    assert np.array_equal(so3.log(q), so3.log(q.copy()))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_parallel_kernels_preserve_row_order_and_bits(rng, dtype):
+    """Strided arrays and a short tail exercise both branches of the batch dispatch."""
+    n = 4099
+    omega = rotation_vectors(rng, n).astype(dtype)[::-1]
+    q = unit_quaternions(rng, n).astype(dtype)
+    q[:3] = [[1, 0, 0, 0], [0, -3, 0, 0], [0, 0, 0, 7]]
+    v = rng.normal(size=(n, 6)).astype(dtype)[:, ::2]
+    g = se3.new(q, v)
+    for kernel, args in (
+        (so3.exp, (omega,)),
+        (so3.log, (q,)),
+        (so3.inverse, (q,)),
+        (so3.compose, (q, q[::-1])),
+        (so3.act, (q, v)),
+        (se3.act, (g, v)),
+    ):
+        whole = kernel(*args)
+        assert whole.dtype == dtype
+        pieces = [kernel(*(x[rows] for x in args)) for rows in (slice(0, 17), slice(17, None))]
+        assert whole.tobytes() == np.concatenate(pieces).tobytes()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_rigid_batch_matches_motor_sandwich(rng, dtype):
+    g = rng.normal(size=(4101, 7)).astype(dtype)
+    p = rng.normal(size=(4101, 3)).astype(dtype)
+    moved = pga.act_point(se3.to_motor(g), pga.point(p))
+    assert se3.act(g, p).tobytes() == moved[..., :3].tobytes()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_constructors_broadcast_and_preserve_precision(dtype):
+    q = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], dtype=dtype)[:, None]
+    t = np.arange(9, dtype=dtype).reshape(3, 3)
+    s = np.array([1, 2, 4], dtype=dtype)
+    rigid = se3.new(q, t)
+    similarity = sim3.new(q, t, s)
+    motors = pga.motor_new(q, t)
+    assert rigid.dtype == similarity.dtype == motors.dtype == dtype
+    assert rigid.shape == (2, 3, 7)
+    assert similarity.shape == motors.shape == (2, 3, 8)
+    np.testing.assert_array_equal(similarity[..., :7], rigid)
+    np.testing.assert_array_equal(se3.to_motor(rigid), motors)
+
+
+def test_constructors_check_the_individual_field_sizes():
+    with pytest.raises(ValueError, match=r"\.\.\., 4"):
+        se3.new([1, 0, 0], [0, 0, 0, 0])
+    with pytest.raises(ValueError, match=r"\.\.\., 3"):
+        sim3.new([1, 0, 0, 0], [0, 0], 1)
+    with pytest.raises(ValueError, match="scale"):
+        sim3.new([1, 0, 0, 0], [0, 0, 0], [1, np.nan])
+    assert se3.new([1, 0, 0, 0], [0, 0, 0]).dtype == np.float64
+
+
+def test_empty_batch_with_broadcast():
+    q = np.empty((2, 0, 4))
+    v = np.ones((1, 3))
+    assert so3.act(q, v).shape == (2, 0, 3)
+    assert se3.act(se3.new(q, v), v).shape == (2, 0, 3)
+
+
+@pytest.mark.parametrize(
+    ("accessor", "width"),
+    [
+        (se3.rotation, 7),
+        (se3.translation, 7),
+        (sim3.rotation, 8),
+        (sim3.translation, 8),
+        (sim3.scale, 8),
+    ],
+)
+def test_pose_accessors_check_width_before_slicing(accessor, width):
+    with pytest.raises(ValueError, match=rf"\.\.\., {width}"):
+        accessor(np.ones((3, width + 1)))
+    values = np.ones((2, width), dtype=np.float32)
+    assert np.shares_memory(accessor(values), values)
+
+
+@pytest.mark.parametrize("accessor", [sim3.rotation, sim3.translation, sim3.scale])
+def test_similarity_accessors_reject_invalid_scales(accessor):
+    with pytest.raises(ValueError, match="scale"):
+        accessor(np.zeros(8))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_extreme_quaternions_normalize_in_all_representations(dtype):
+    q = np.array([[0, 1, 0, 0], [0, 0, -1, 0]], dtype=dtype)
+    scales = np.array([np.finfo(dtype).max, np.finfo(dtype).smallest_subnormal], dtype=dtype)
+    scaled = q * scales[:, None]
+    p = np.array([1, 2, 4], dtype=dtype)
+    for act in [
+        so3.to_matrix,
+        so3.log,
+        so3.inverse,
+        lambda r: so3.compose(r, q),
+        lambda r: so3.act(r, p),
+        lambda r: se3.act(se3.new(r, p), p),
+        lambda r: sim3.to_matrix(sim3.new(r, p, dtype(2))),
+        lambda r: pga.motor_new(r, p),
+    ]:
+        np.testing.assert_array_equal(act(scaled), act(q))
+
+
+def test_invalid_quaternions_propagate_nan():
+    q = np.array([[0, 0, 0, 0], [1, np.inf, 0, 0], [np.nan, 0, 0, 0]])
+    assert np.isnan(so3.log(q)).all()
+    assert np.isnan(so3.to_matrix(q)).all()

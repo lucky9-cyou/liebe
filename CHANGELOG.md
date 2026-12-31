@@ -39,6 +39,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Python `rot.matrix_to_rot6d` → `rot.rot6d_from_matrix`, `pga.transform_*` → `pga.act_*`, `sim3.from_parts` / `se3.from_parts` → `new`, `pga.from_rotation_translation` → `pga.motor_new`, PyTorch `so3_exp` / `so3_log` → `so3_exp_matrix` / `so3_log_matrix`. NumPy SO(3) operations and `se3.act` use Rust batch kernels. `se3.act` now follows PGA rounding. Strided input and extreme quaternion scales are handled explicitly.
+
 - `Options` / `Summary` / `Termination` → `LmOptions` / `LmSummary` / `LmTermination`. Import `Loss` and LM options from `liebe_solve`, fitters from `fit`. `sparsity` → `pattern`, `GoalError` → `GoalResidual`, `IkProblem::target` → `pose`, `PositiveScalar::get` → `value`, `S2::get` → `direction`. `LinearSolver::factorizations` now includes dense solves. The solver uses `liebe` for all core types.
 
 - `CubicSpline::on` and `SplitSe3Spline::on` → `new(knots, …)`. `Knot` → `SegmentTime`, `count` → `point_count` and `segment_count`. `jacobians` → `pose_jacobians`, motion blocks → `velocity_jacobians` / `acceleration_jacobians`, `SplitLinearization.rotation` → `rotation_jacobians`. Split `velocity`, `acceleration`, `proper_acceleration`, `rotation()` → `linear_velocity`, `linear_acceleration`, `specific_force`, `attitude()`. Typed tracks and fitters preserve source and destination frames. Added `So3Spline`, `Se3Spline`, `Sim3Spline`, and `SplitSegment`.

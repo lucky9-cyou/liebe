@@ -40,6 +40,28 @@ fn quaternion_normalization_spans_the_full_exponent_range() {
 }
 
 #[test]
+fn checked_quaternion_keeps_the_direct_normalization_bits() {
+    // Dividing by seven first would introduce a second rounding step.
+    let q = [1.0, 3.0, 5.0, -7.0];
+    for scale in [1.0_f64, 1e-150, 1e150] {
+        let q = q.map(|x| x * scale);
+        let checked = So3::try_from_quaternion(q).expect("finite nonzero q");
+        assert_eq!(
+            checked.quaternion().map(f64::to_bits),
+            So3::from_quaternion(q).quaternion().map(f64::to_bits)
+        );
+    }
+    for scale in [1.0_f32, 1e-18, 1e18] {
+        let q = [1.0, 3.0, 5.0, -7.0].map(|x| x * scale);
+        let checked = So3::try_from_quaternion(q).expect("finite nonzero q");
+        assert_eq!(
+            checked.quaternion().map(f32::to_bits),
+            So3::from_quaternion(q).quaternion().map(f32::to_bits)
+        );
+    }
+}
+
+#[test]
 fn quaternion_rejects_zero_and_nonfinite_components() {
     fn check<S: Scalar>() {
         assert!(So3::try_from_quaternion([S::ZERO; 4]).is_none());
