@@ -38,32 +38,25 @@
 
 ## 2. Workspace 与模块分层
 
-采用 4 层自底向上无环依赖的 Cargo Workspace，各层可独立引入：
+层级仍按 Layer 1–4 自底向上、无环依赖，但 **crate 边界只放在运行环境或重依赖变化的地方**，其余层级是模块（见 `docs/decisions.md` 的 crate 划分原则）：
 
 ```text
 liebe/
 ├── crates/
-│   ├── liebe-core        # Layer 1: PGA R_{3,0,1}, SO(3)/SE(3)/Sim(3), exp/log, Jacobians, Rot6D/9D
-│   ├── liebe-frames      # Layer 2: 编译期坐标系类型系统 + DynFrame 运行时逃生舱
-│   ├── liebe-spline      # Layer 3: SO(3)/SE(3)/Sim(3) 累积三次 B 样条求值与解析雅可比（拟合在 liebe-optim）
-│   ├── liebe-optim       # Layer 4a: Manifold trait, GN/LM 优化器, 鲁棒核, faer 稀疏后端
-│   ├── liebe-kinematics  # Layer 4b: 旋量理论, PoE 正运动学, 几何雅可比, DLS 逆运动学
-│   └── liebe              # Facade crate: 统一重导出与特性组合
-├── proofs/                # Lean 4 形式化公式核对层 (lake build 独立 CI 门禁，不影响 Rust 编译)
-│   ├── LiebeProofs/Pga.lean       # R_{3,0,1} 基底乘法、对偶、三明治积外同态、Motor Study 归一化
-│   ├── LiebeProofs/LieSim3.lean   # SO(3)/SE(3)/Sim(3) 群公理、伴随同态、Sim(3) 作用律
-│   └── LiebeProofs/Diff.lean      # B 样条 C^2/速度加速度/控制点雅可比与 Rot9D Sylvester 变分
+│   ├── liebe-core   # no_std、无分配器、零依赖：PGA, SO(3)/SE(3)/Sim(3), series, Rot6D/9D,
+│   │                #   frames（Layer 2；FrameTree 需 alloc）, batch（alloc / simd）
+│   ├── liebe        # no_std + alloc：根部重导出 liebe-core，加 spline（Layer 3）与 kinematics（Layer 4b，含 analytic）
+│   └── liebe-solve  # std + 可选 faer：Manifold、LM、稀疏求解（Layer 4a）、fit（SplineFitter）、ik（优化 IK）
+├── proofs/          # Lean 4 形式化公式核对层与 golden-fixture oracle
 └── bindings/
-    └── liebe-py          # PyO3 + maturin Python 扩展 (NumPy / DLPack / PyTorch)
+    └── liebe-py     # PyO3 + maturin Python 扩展 (NumPy / PyTorch)
 ```
 
-| Crate | `no_std` | `alloc` 需求 | 关键 Feature Flags |
+| Crate | `no_std` | `alloc` 需求 | Feature |
 | :--- | :--- | :--- | :--- |
-| `liebe-core` | 是 | 无 | `std`（默认关闭时需 `libm`）, `f32`, `f64`, `simd`, `serde`, `bytemuck` |
-| `liebe-frames` | 是 | 无（`dyn-frame` 需 `alloc`） | `dyn-frame`（启用 `FrameId` 与运行时转换图 `FrameTree`）, `serde` |
-| `liebe-spline` | 是 | 需 `alloc` | `std`（只做求值与雅可比，严格只依赖 Layer 1–2；拟合 `SplineFitter` 位于 `liebe-optim`） |
-| `liebe-optim` | 否（默认 `std`） | 需 `alloc` | `faer-backend`（默认）, `rayon`（并行雅可比装配）, `global-init`（Chordal + Shonan 升维全局初始化） |
-| `liebe-kinematics` | 是 | 需 `alloc` | `std`, `optim-ik`（接入流形 LM 求解带约束 IK） |
+| `liebe-core` | 是 | 无（`frames::FrameTree`、`batch` 需 `alloc`） | `std`（默认，蕴含 `alloc`）、`alloc`、`libm`（无 `std` 时必需）、`simd` |
+| `liebe` | 是 | 需要 | `std`（默认）、`libm`、`simd`，均转发给 `liebe-core` |
+| `liebe-solve` | 否 | 需要 | `faer`（AMD 排序 + 符号分解缓存的稀疏 Cholesky） |
 
 工具链：Rust nightly + edition 2024，尽量使用最新语言特性；不稳定 feature 必须单独门控并在 `docs/decisions.md` 登记。
 
@@ -168,7 +161,7 @@ pub trait LieGroup: Sized + Copy {
 
 ---
 
-## 4. Layer 2：编译期坐标系安全（`liebe-frames`）
+## 4. Layer 2：编译期坐标系安全（`liebe_core::frames`）
 
 ### 4.1 零成本静态坐标系类型系统
 所有空间原语通过 `PhantomData<F>` 携带坐标系标签，标记为 `#[repr(transparent)]`，编译后内存布局与 `liebe-core` 裸类型完全一致，零运行时开销。
@@ -197,7 +190,7 @@ pub struct Transform<Src: Frame, Dst: Frame, G: LieGroup = SE3<f64>>(G, PhantomD
   - 求逆：`Transform<Src, Dst, G>::inverse() -> Transform<Dst, Src, G>`；
   - 异系加减/点乘/交并操作在编译期直接报错。
 
-### 4.2 运行时动态 Frame 逃生舱（`dyn-frame`）
+### 4.2 运行时动态 Frame 逃生舱（`alloc` feature）
 针对 URDF/TF 树、外部场景图或运行时动态增删传感器的场景，提供显式降级通道：
 - 定义统一标记类型 `pub struct DynFrame;` 与轻量句柄 `pub struct FrameId(pub u32);`；
 - 动态封装 `Framed<T> { pub frame: FrameId, pub value: T }` 与 `DynTransform<G> { pub src: FrameId, pub dst: FrameId, pub value: G }`；
@@ -206,7 +199,7 @@ pub struct Transform<Src: Frame, Dst: Frame, G: LieGroup = SE3<f64>>(G, PhantomD
 
 ---
 
-## 5. Layer 3：连续时间李群 B 样条（`liebe-spline`）
+## 5. Layer 3：连续时间李群 B 样条（`liebe::spline`）
 
 ### 5.1 累积三次 $C^2$ 李群 B 样条定义
 对 $G \in \{\mathrm{SO}(3), \mathrm{SE}(3), \mathrm{Sim}(3)\}$，给定均匀步长 $\Delta t$（非均匀版本通过 Cox–de Boor 递推生成段局部混合矩阵 $C_i$），第 $i$ 段 $t \in [t_i, t_{i+1})$ 归一化参数 $u = (t - t_i)/\Delta t \in [0, 1]$，依赖 4 个局部控制点 $T_i, T_{i+1}, T_{i+2}, T_{i+3} \in G$：
@@ -234,7 +227,7 @@ impl<G: LieGroup> SplineFitter<G> {
     pub fn solve(&mut self, config: &LmConfig<G::Scalar>) -> Result<CubicLieSpline<G>, OptimError>;
 }
 ```
-- `SplineFitter` 位于 `liebe-optim`（Layer 4），不在 `liebe-spline`。
+- `SplineFitter` 位于 `liebe_solve::fit`（Layer 4），不在 `liebe::spline`。
 - `add_pose_obs` 采用右不变残差 $r = \log(T_{\text{obs}}^{-1} T(t))$，雅可比左乘 $J_r^{-1}(r)$，`info_sqrt` 定义在 $T(t)$ 的机体系切空间。
 - **IMU 比力不等于 $\dot{\xi}_b$**：$\dot{\xi}_b$ 的线分量是 $R^\top\ddot{p} - \omega_b\times v_b$，而加速度计测 $R^\top(\ddot{p}-g)$。`SplitSe3Spline` 额外提供 `linear_accel_world()` 与 `proper_accel_body(gravity)`。
 - M2 只做均匀 $\Delta t$；非均匀（Cox–de Boor）与端点 phantom knots 推迟。
@@ -243,9 +236,9 @@ impl<G: LieGroup> SplineFitter<G> {
 
 ---
 
-## 6. Layer 4：流形优化器与旋量运动学（`liebe-optim` & `liebe-kinematics`）
+## 6. Layer 4：流形优化器与旋量运动学（`liebe-solve` 与 `liebe::kinematics`）
 
-### 6.1 通用流形与解耦非线性最小二乘优化器（`liebe-optim`）
+### 6.1 通用流形与解耦非线性最小二乘优化器（`liebe-solve`）
 - **核心 `Manifold` Trait**：
   ```rust
   pub trait Manifold: Clone {
@@ -268,7 +261,7 @@ impl<G: LieGroup> SplineFitter<G> {
   - **鲁棒核函数**：`Squared`、`Huber(k)`、`Cauchy(k)`、`Tukey(k)`、`GemanMcClure(k)`、`Welsch(k)`；默认 IRLS 重加权，（MVP 不做 Triggs 二阶校正；若以后加入，必须像 Ceres 一样钳位 $1 + 2s\rho''/\rho' \ge \epsilon > 0$，并在 CSC 中保留显式 0 结构元以维持符号分解缓存）。
   - **稀疏求解器解耦**：定义 `pub trait SparseLinearSolver<S: Scalar>`，接收上三角 CSC 格式 $H$ 与右端项 $-J^\top W r$。默认 `FaerSparseLdlt` 后端基于 `faer` 实现 **AMD 降填充排序 + 跨 LM 迭代复用符号分解（Symbolic Factorization Caching）**；当矩阵病态/半正定时增大 LM 阻尼（MVP 不做 QR 回退与 Schur 补，`Problem` 仅预留 `VarGroup` 标签）。`faer` 严格锁版本并完全隔离在 `SparseLinearSolver` 之后。
 
-### 6.2 旋量运动学与几何雅可比（`liebe-kinematics`）
+### 6.2 旋量运动学与几何雅可比（`liebe::kinematics`）
 基于指数积公式（Product of Exponentials, PoE），摆脱 DH 参数奇异性与建系歧义：
 - **旋量轴表示**：关节旋量 $\mathcal{S}_i = [v_i;\ \omega_i] \in \mathfrak{se}(3)$ 与 `liebe-core` 切向量顺序一致：
   - 转动副（Revolute）：$\|\omega_i\|=1,\; v_i = -\omega_i \times q_i$（直接同构于单位 PGA 直线 $L_i$）；
@@ -279,7 +272,7 @@ impl<G: LieGroup> SplineFitter<G> {
   $$J_{s,i}(q) = \operatorname{Ad}_{T_{i-1}} \mathcal{S}_i,\qquad J_b(q) = \operatorname{Ad}_{T(q)^{-1}} J_s(q)$$
 - **逆运动学（IK）与奇异处理**：
   - 实时局部 IK：带选择性奇异值阻尼的阻尼最小二乘（DLS）$\Delta q = J_b^\top (J_b J_b^\top + \Lambda)^{-1} \log(T(q)^{-1} T_{\text{target}})$，$\Lambda = \operatorname{diag}(\lambda_v^2 I_3, \lambda_\omega^2 I_3)$ 按量纲分开阻尼；支持零空间二级任务投影 $(I - J_b^\dagger J_b)\dot{q}_0$；可操作度对 $n<6$ 用 $\sqrt{\det(J_b^\top J_b)}$ 或 $\sigma_{\min}$；
-  - 带关节限位/多目标/碰撞势场 IK：通过 `optim-ik` 特性直接降级为 `liebe-optim` 流形 LM 问题求解。
+  - 带关节限位/多目标/碰撞势场 IK：由 `liebe_solve::ik` 作为流形 LM 问题求解。
 
 ---
 
@@ -337,13 +330,13 @@ impl<G: LieGroup> SplineFitter<G> {
 
 ### 8.3 M1–M4 工程演进路线图
 - **M1 — 数学内核、静态坐标系与 Lean 4 Tier 1 核对（Core, Frames & Proofs）**
-  - 完成 `liebe-core`（3D PGA $\mathbb{R}_{3,0,1}$、$\mathrm{SO}(3)/\mathrm{SE}(3)/\mathrm{Sim}(3)$、无奇点 $\exp/\log$、左右雅可比、`Rot6D/9D`）与 `liebe-frames`（零成本静态坐标系 + `DynFrame` 逃生舱）；
+  - 完成 `liebe-core`（3D PGA $\mathbb{R}_{3,0,1}$、$\mathrm{SO}(3)/\mathrm{SE}(3)/\mathrm{Sim}(3)$、无奇点 $\exp/\log$、左右雅可比、`Rot6D/9D`）与 `liebe_core::frames`（零成本静态坐标系 + `DynFrame` 逃生舱）；
   - 建立 `proofs/` Lean 4 Tier 1 形式化核对（`Pga.lean`, `LieSim3.lean`，CI 运行 `lake build`）、第 8.2 节数值不变量测试套件、`no_std` 编译门禁与 `criterion` 微基准（对比 `nalgebra` / `glam`）。
 - **M2 — 流形优化、连续时间样条与 Lean 4 Tier 2 核对（Optim & Spline）**
-  - 完成 `liebe-optim`（`Manifold` trait 含 `InverseDepth` 逆深度流形、GN/LM、6 种鲁棒核、Triggs 校正、`faer` 稀疏 LDLᵀ/QR 后端与符号分解缓存）；
-  - 完成 `liebe-spline`（耦合 `Se3Spline` 与解耦 `SplitSe3Spline`、解析速度/加速度/控制点雅可比、异步多传感器拟合 API），并在 `proofs/LiebeProofs/Diff.lean` 完成样条雅可比与 `Rot9D` VJP 的形式化符号核对。
+  - 完成 `liebe-solve`（`Manifold` trait 含 `InverseDepth` 逆深度流形、GN/LM、6 种鲁棒核、Triggs 校正、`faer` 稀疏 LDLᵀ/QR 后端与符号分解缓存）；
+  - 完成 `liebe::spline`（耦合 `Se3Spline` 与解耦 `SplitSe3Spline`、解析速度/加速度/控制点雅可比、异步多传感器拟合 API），并在 `proofs/LiebeProofs/Diff.lean` 完成样条雅可比与 `Rot9D` VJP 的形式化符号核对。
 - **M3 — 旋量运动学、全局初始化与 SIMD 批处理（Kinematics, Global Init & Perf）**
-  - 完成 `liebe-kinematics`（PoE 正运动学、空间/体几何雅可比、DLS/零空间/流形约束 IK）与 `liebe-optim` 的 `global-init`（Chordal + Shonan Rotation Averaging）；
+  - 完成 `liebe::kinematics`（PoE 正运动学、空间/体几何雅可比、DLS/零空间/流形约束 IK）与 `liebe-solve` 的 `global-init`（Chordal + Shonan Rotation Averaging）；
   - 落地 SSE4.1/AVX2/NEON 单例与 AoSoA 批处理内核，完成嵌入式 ARM `no_std` 交叉编译验签。
 - **M4 — Python/PyTorch 生态与 1.0 发布（Bindings & Release）**
   - 完成 `liebe-py`（PyO3 + NumPy/DLPack 零拷贝 + `rayon` 无 GIL 批处理 + `torch.autograd.Function` 与 `gradcheck` CI）；
