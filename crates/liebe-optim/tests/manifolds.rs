@@ -1,0 +1,97 @@
+//! `⊞`/`⊟` laws for every manifold, with the sphere's hard cases: `−e₃`, the
+//! basis seam at `z = 0`, and near-antipodal pairs.
+
+use liebe_core::{So3, Vec3, Vector};
+use liebe_optim::{InverseDepth, Manifold, PositiveScalar, S2};
+use proptest::prelude::*;
+
+fn any_vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N>> {
+    proptest::array::uniform(-r..=r).prop_map(Vector)
+}
+
+fn any_direction() -> impl Strategy<Value = S2<f64>> {
+    any_vector::<3>(1.0).prop_filter("nonzero", |v| v.norm() > 1e-3).prop_map(S2::new)
+}
+
+/// Directions at the places where the basis or the logarithm is delicate.
+fn hard_direction() -> impl Strategy<Value = S2<f64>> {
+    prop_oneof![
+        Just(S2::new(Vec3::new(0.0, 0.0, -1.0))),
+        Just(S2::new(Vec3::new(0.0, 0.0, 1.0))),
+        any_vector::<2>(1e-6).prop_map(|v| S2::new(Vec3::new(v[0], v[1], -1.0))),
+        any_vector::<2>(1.0).prop_map(|v| S2::new(Vec3::new(v[0], v[1], 1e-12))),
+        any_vector::<2>(1.0).prop_map(|v| S2::new(Vec3::new(v[0], v[1], -1e-12))),
+        any_direction(),
+    ]
+}
+
+/// Two hard directions that are not antipodal, where `⊟` is unique.
+fn non_antipodal_pair() -> impl Strategy<Value = (S2<f64>, S2<f64>)> {
+    (hard_direction(), hard_direction())
+        .prop_filter("antipodal", |(x, y)| x.get().dot(&y.get()) > -1.0 + 1e-6)
+}
+
+fn assert_close<const N: usize>(a: Vector<f64, N>, b: Vector<f64, N>, tol: f64) {
+    let err = (a - b).0.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    assert!(err <= tol, "‖a − b‖∞ = {err:e}\n  a = {a:?}\n  b = {b:?}");
+}
+
+proptest! {
+    #[test]
+    fn sphere_basis_is_orthonormal_and_right_handed(x in hard_direction()) {
+        let b = x.basis();
+        let (b1, b2) = (b.column(0), b.column(1));
+        assert_close(Vector([b1.dot(&b1), b2.dot(&b2), b1.dot(&b2)]), Vector([1.0, 1.0, 0.0]), 1e-14);
+        assert_close(b1.cross(&b2), x.get(), 1e-14);
+    }
+
+    #[test]
+    /// `‖δ‖ ≤ 2.1√2 < π`, inside the injectivity radius.
+    fn sphere_boxminus_inverts_boxplus(y in hard_direction(), delta in any_vector::<2>(2.1)) {
+        assert_close(y.boxplus(delta).boxminus(&y), delta, 1e-9);
+    }
+
+    #[test]
+    fn sphere_boxplus_inverts_boxminus((x, y) in non_antipodal_pair()) {
+        assert_close(y.boxplus(x.boxminus(&y)).get(), x.get(), 1e-9);
+    }
+
+    #[test]
+    fn positive_scalar_roundtrips(rho in 1e-8..1e8_f64, delta in -20.0..20.0_f64) {
+        let rho = PositiveScalar::new(rho);
+        let moved = rho.boxplus(Vector([delta]));
+        prop_assert!(moved.get() > 0.0);
+        assert_close(moved.boxminus(&rho), Vector([delta]), 1e-12);
+    }
+
+    #[test]
+    fn inverse_depth_roundtrips(p in any_vector::<3>(1e3), delta in any_vector::<3>(1.0)) {
+        prop_assume!(p.norm() > 1e-2);
+        let x = InverseDepth::from_point(p);
+        assert_close(x.point(), p, 1e-9 * p.norm());
+        assert_close(x.boxplus(delta).boxminus(&x), delta, 1e-9);
+    }
+
+    #[test]
+    fn rotations_and_vectors_roundtrip(omega in any_vector::<3>(1.0), delta in any_vector::<3>(1.0)) {
+        let r = <So3<f64> as liebe_core::LieGroup<3>>::exp(omega);
+        assert_close(r.boxplus(delta).boxminus(&r), delta, 1e-12);
+        assert_close(omega.boxplus(delta).boxminus(&omega), delta, 1e-15);
+    }
+}
+
+#[test]
+fn sphere_boxminus_of_antipodes_has_length_pi() {
+    let y = S2::new(Vec3::new(0.0, 0.0, -1.0));
+    let x = S2::new(Vec3::new(0.0, 0.0, 1.0));
+    let delta = x.boxminus(&y);
+    assert!((delta.norm() - core::f64::consts::PI).abs() < 1e-15);
+    assert_close(y.boxplus(delta).get(), x.get(), 1e-15);
+}
+
+#[test]
+fn invalid_values_are_rejected() {
+    assert!(PositiveScalar::try_new(0.0).is_none());
+    assert!(PositiveScalar::try_new(f64::INFINITY).is_none());
+    assert!(S2::try_new(Vec3::new(0.0, 0.0, 0.0)).is_none());
+}

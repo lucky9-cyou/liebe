@@ -1,0 +1,50 @@
+//! `liebe-optim`: nonlinear least squares on manifolds (Layer 4a, design doc §6.1).
+//!
+//! - [`Manifold`]: `⊞`/`⊟` with a fixed-size tangent; implemented for `So3`, `Se3`,
+//!   `Sim3`, Euclidean [`Vector`](liebe_core::Vector)s, [`PositiveScalar`], [`S2`] and
+//!   [`InverseDepth`].
+//! - [`Problem`]: typed variables ([`VarId`]), [`Factor`]s and robust [`Loss`]es.
+//! - [`LevenbergMarquardt`]: Nielsen damping behind a [`LinearSolver`] (dense `L D Lᵀ` now).
+//!
+//! ```
+//! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
+//! use liebe_optim::{Factor, Jacobians, Keys, LevenbergMarquardt, Loss, Problem, Values, VarId};
+//!
+//! struct Prior { rotation: VarId<So3<f64>>, measured: So3<f64> }
+//!
+//! impl Factor<f64, 3> for Prior {
+//!     fn keys(&self) -> impl Keys { self.rotation }
+//!     fn residual(&self, x: &Values<f64>) -> Vector<f64, 3> {
+//!         (self.measured.inverse() * x[self.rotation]).log()
+//!     }
+//!     fn jacobians(&self, x: &Values<f64>, j: &mut Jacobians<f64, 3>) {
+//!         j.set(self.rotation, So3::right_jacobian_inv(self.residual(x)));
+//!     }
+//! }
+//!
+//! let measured = So3::exp(Vector([0.3, -1.2, 2.0]));
+//! let mut problem = Problem::new();
+//! let rotation = problem.add_variable(So3::IDENTITY);
+//! problem.add_robust_factor(Prior { rotation, measured }, Loss::Huber(0.1));
+//!
+//! let summary = LevenbergMarquardt::default().solve(&mut problem);
+//! assert!(summary.converged());
+//! assert!((measured.inverse() * problem[rotation]).angle() < 1e-9);
+//! ```
+
+pub mod check;
+mod factor;
+mod linear;
+mod lm;
+mod loss;
+mod manifold;
+mod problem;
+mod values;
+
+pub use factor::{Factor, Jacobians, Keys};
+pub use linear::{DenseLdlt, LinearSolver, NotPositiveDefinite, SymmetricMatrix};
+pub use lm::{LevenbergMarquardt, Options, Summary, Termination};
+pub use loss::Loss;
+pub use manifold::{InverseDepth, Manifold, PositiveScalar, S2, Tangent};
+pub use problem::Problem;
+pub use values::{Key, Values, VarId};

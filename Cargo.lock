@@ -194,6 +194,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "liebe-optim"
+version = "0.0.1"
+dependencies = [
+ "liebe-core",
+ "proptest",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
