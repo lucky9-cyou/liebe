@@ -320,6 +320,15 @@ fn mass_matrix_is_symmetric_positive_definite() {
 }
 
 #[test]
+fn mass_matrix_overwrites_structural_zeros_between_branches() {
+    let model = tree30_model();
+    let q = vec![0.25; model.len()];
+    let mut reused = vec![f64::NAN; model.len() * model.len()];
+    model.mass_matrix_into(&mut model.workspace(), &q, &mut reused);
+    assert_eq!(reused, model.mass_matrix(&q));
+}
+
+#[test]
 fn mass_matrix_matches_finite_difference_jacobians() {
     for (tree, inertias) in [arm7(), tree30()] {
         let model = Multibody::new(&tree, &inertias, GRAVITY);

@@ -29,6 +29,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Reusing a mass matrix buffer now clears structural zeros between separate branches of a multibody tree.
 - The General6R start-table generator now refines regular endpoints against Cartesian direction equations when the original projection is ill-conditioned. The stored table and runtime IK API are unchanged.
 - A non-finite real or imaginary part can no longer appear as a small complex residual during homotopy tracking.
 - Python type stubs now accept the same keyword arguments as all 55 native NumPy functions.

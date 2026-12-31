@@ -270,6 +270,8 @@ impl<S: Scalar> Multibody<S> {
         let n = self.len();
         self.check(&[q.len()]);
         assert_eq!(mass.len(), n * n, "mass matrix needs n² entries");
+        // CRBA visits ancestor pairs only. Separate branches have zero coupling.
+        mass.fill(S::ZERO);
         for (i, body) in self.bodies.iter().enumerate() {
             ws.placements[i] = self.place(i, q[i]);
             ws.composite[i] = body.inertia;

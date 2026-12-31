@@ -28,6 +28,7 @@
 | `liebe_solve::ik::closed` | 用球铰、无质量定长杆和刚性连接闭环，支持正逆运动学、投影雅可比和受约束动力学。[四连杆与并联踝关节测试](../crates/liebe-solve/tests/closed.rs)覆盖几何和动力学 |
 | `liebe_core::Se23`、`liebe::estimation::InEkf` | SE₂(3) 表示姿态、速度、位置，含雅可比、伴随和 Lean 对拍。定长滤波器使用已校正零偏的 IMU 和世界系位置观测，已与普通 EKF 对比 NEES |
 | 批处理与回归测试 | `Vec3Batch::transform_each` 由编译器选择向量宽度。SE(3) 指数雅可比测试直接覆盖半圈附近的样本，不再因筛掉这类输入而耗尽拒绝次数 |
+| `Multibody::mass_matrix_into` | 复用质量阵缓冲区时清零不同分支之间的耦合项。 |
 
 ## 尚待解决
 
@@ -36,7 +37,7 @@
 - **解析 IK**。基于 SP5 和 SP6 的整臂求解器、以第七关节为参数的 Franka 等偏置腕解析解仍待实现。通用六轴解还可与 Manocha–Canny 方法交叉验证。
 - **多体动力学**。RNEA 解析导数、浮动基座、李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
 
-## 规划（待负责人确认）
+## 已确认的规划
 
 | 方向 | 范围与前置条件 |
 | --- | --- |
