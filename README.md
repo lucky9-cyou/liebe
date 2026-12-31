@@ -54,7 +54,7 @@ The last line uses the [PGA incidence product](docs/guide.md#build-flat-geometry
 - **Rotations.** [SO(3) tests](crates/liebe-core/tests/so3.rs) verify exact identity at zero and quaternion round-trip error below `1e-12` at π, π − 10⁻¹² and π − 10⁻⁷, allowing for the double cover.
 - **Coordinate frames.** [Ten compile-fail examples](crates/liebe-core/src/frames) check invalid compositions, incompatible motion and force types, and access to the internals of runtime transforms.
 - **Formula verification.** [Lean generates 760 cases across 26 fixture files](proofs/fixtures), including exact half turns, Jacobians, spline derivatives and two-link dynamics. Each precision checks 3,809 API results.
-- **Inverse kinematics.** [Analytic solvers](crates/liebe/src/kinematics/analytic), [constrained optimization](crates/liebe-solve/src/ik), [up to 16 solutions for a general 6R arm](crates/liebe-solve/src/ik/general.rs) and [bounded differential IK](docs/benchmarks.md#robot-control-and-rotation-averaging) cover tasks from pose queries to a measured **5.22 µs** seven-joint, three-task step.
+- **Inverse kinematics.** [Analytic solvers](crates/liebe/src/kinematics/analytic), [constrained optimization](crates/liebe-solve/src/ik), [up to 16 solutions for a general 6R arm](crates/liebe-solve/src/ik/general.rs) and [bounded differential IK](docs/benchmarks.md#robot-control-and-rotation-averaging) cover tasks from pose queries to a measured **8.68 µs** seven-joint, three-task step.
 - **Global optimization.** [Shonan certified a 10,000-rotation graph](docs/benchmarks.md#robot-control-and-rotation-averaging) at rank 3 in 4 trust-region steps and 16 CG iterations. [SE-Sync](crates/liebe-solve/src/global/se_sync) adds translation measurements. The optional `clarabel` feature bounds the best attainable pose error for a [joint-limited serial chain](crates/liebe-solve/src/ik/global).
 
 `Transform<Dst, Src>` reads as `dst_from_src`. This example must fail to compile because the camera and tool are different [frames](docs/guide.md#read-a-transform-from-right-to-left).
@@ -75,12 +75,14 @@ The [measurement notes](docs/benchmarks.md#method) include native builds, `f32` 
 
 | SO(3) operation | liebe | nalgebra 0.35.0 | glam 0.33.12 |
 | --- | ---: | ---: | ---: |
-| Compose rotations | 2.97 | 9.88 | 10.16 |
-| Rotate a vector | 3.17 | 3.17 | 3.58 |
-| Rotation vector → quaternion | 14.82 | 14.21 | 14.12 |
-| Quaternion → matrix | 2.80 | 3.08 | 2.81 |
+| Compose rotations | 5.48 † | 11.26 | 11.07 |
+| Rotate a vector | 3.89 † | 4.25 † | 4.39 † |
+| Rotation vector → quaternion | 18.18 † | 19.91 | 18.77 † |
+| Quaternion → matrix | 3.87 † | 4.59 | 3.33 † |
 
-For **1 million** `f32` points with a different rigid motion per point, [batch transformation](docs/benchmarks-batch.md) took 1.65 ns per point with data already in columns. The scalar loop took 2.66 ns.
+A † marks values where the spread across three runs exceeded 20% of the median on this shared host.
+
+For **1 million** `f32` points with a different rigid motion per point, [batch transformation](docs/benchmarks-batch.md) took a median of 2.51 ns per point (1.83–2.64 ns) with the data already in columns. The scalar loop took 2.88 ns per point (2.69–3.12 ns).
 
 ## Choose a crate
 

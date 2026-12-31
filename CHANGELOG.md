@@ -77,6 +77,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Refreshed rotation, batch, sparse solver and controller benchmarks. The UR5 tables compare serial and four-thread multistart on identical targets and seeds.
 - The proof guide distinguishes formal series identities, convergence hypotheses and finite replay budgets for reflections, splines and two-link dynamics.
 - Parry conversions now state their result type. `to_parry` → `parry_pose`, `from_parry` → `vec3_from_parry` and `pose_from_parry` → `se3_from_parry`.
 - Guide and crate examples use `assert_close!` with the IK translation tolerance or a rounding budget in units of machine epsilon.
