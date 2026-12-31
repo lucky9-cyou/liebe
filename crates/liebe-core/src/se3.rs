@@ -1,80 +1,215 @@
-//! `SE(3)` backed by a normalized PGA [`Motor`] (§3.2, §3.4).
+//! `SE(3)` backed by a unit PGA [`Motor`] (§3.2, §3.4).
 //!
 //! The tangent `ξ = [v; ω]` maps to the bivector
-//! `B = −½ (v_x e01 + v_y e02 + v_z e03 + ω_x e23 + ω_y e31 + ω_z e12)`, and `M = exp(B)`.
+//! `B = −½ (v_x e01 + v_y e02 + v_z e03 + ω_x e23 + ω_y e31 + ω_z e12)`, and `exp(ξ) = exp(B)`.
+//! A motor and its negation are the same rigid motion; `log` picks the canonical one.
 
 use core::ops::Mul;
 
 use crate::Scalar;
-use crate::lie::{LieGroup, LieJacobian};
-use crate::linalg::{Matrix, Vec3, Vector};
-use crate::pga::{Line, Motor, Plane, Point};
+use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
+use crate::linalg::{Mat3, Matrix, Vec3, Vector};
+use crate::pga::{Bivector, Line, Motor, Plane, Point};
+use crate::series::se3_q;
+use crate::sim3::Sim3;
+use crate::so3::So3;
 
-/// A rigid motion. Invariant: the motor satisfies the Study condition.
+/// A rigid motion `p ↦ R p + t`. Invariant: the motor satisfies the Study condition.
+///
+/// Products are branch-free and do not renormalize. Rounding drifts off the Study condition
+/// by about `ε` per product; after long chains (say `10⁴` products) call [`Se3::normalized`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
 pub struct Se3<S: Scalar>(Motor<S>);
 
 impl<S: Scalar> Se3<S> {
-    /// The underlying motor.
+    /// The identity motion.
+    pub const IDENTITY: Self = Self(Motor::identity());
+
+    /// The motion `p ↦ R p + t`.
+    #[inline]
+    pub fn from_rotation_translation(rotation: So3<S>, translation: Vec3<S>) -> Self {
+        Self(Motor::from_rotation_translation(rotation.quaternion(), translation))
+    }
+
+    /// The rigid motion nearest to `motor`, by the closed-form Study projection.
+    #[inline]
+    pub fn from_motor(motor: Motor<S>) -> Self {
+        Self(motor.normalized())
+    }
+
+    /// The underlying unit motor.
     #[inline(always)]
     pub const fn motor(&self) -> Motor<S> {
         self.0
+    }
+
+    /// The rotation `R`.
+    #[inline(always)]
+    pub fn rotation(&self) -> So3<S> {
+        So3::from_unit_quaternion(self.0.rotation())
+    }
+
+    /// The translation `t`.
+    #[inline(always)]
+    pub fn translation(&self) -> Vec3<S> {
+        self.0.translation()
+    }
+
+    /// The homogeneous matrix `[[R, t], [0, 1]]`.
+    #[inline]
+    pub fn matrix(&self) -> Matrix<S, 4, 4> {
+        let (r, t) = (self.rotation().matrix(), self.translation());
+        Matrix::from_fn(|i, j| match (i, j) {
+            (3, 3) => S::ONE,
+            (3, _) => S::ZERO,
+            (_, 3) => t[i],
+            _ => r[i][j],
+        })
+    }
+
+    /// Projects back onto the Study quadric, removing accumulated rounding drift.
+    #[inline]
+    pub fn normalized(&self) -> Self {
+        Self(self.0.normalized())
     }
 }
 
 impl<S: Scalar> LieGroup<6> for Se3<S> {
     type Scalar = S;
 
+    #[inline(always)]
     fn identity() -> Self {
-        Self(Motor::identity())
+        Self::IDENTITY
     }
 
+    /// `M⁻¹ = M̃` for a unit motor.
+    #[inline(always)]
     fn inverse(&self) -> Self {
-        todo!()
+        Self(self.0.reverse())
     }
 
-    fn exp(_xi: Vector<S, 6>) -> Self {
-        todo!()
+    /// `exp(ξ) = exp(−½ (v·e0i + ω·e_jk))`.
+    #[inline]
+    fn exp(xi: Vector<S, 6>) -> Self {
+        Self(Motor::exp(Bivector::from_twist(xi.0)))
     }
 
+    /// The twist of the canonical bivector logarithm, rotation angle in `[0, π]`.
+    #[inline]
     fn log(&self) -> Vector<S, 6> {
-        todo!()
+        Vector(self.0.log().twist())
     }
 
+    /// `Ad = [[R, [t]×R], [0, R]]` on `[v; ω]`.
+    #[inline]
     fn adjoint(&self) -> Matrix<S, 6, 6> {
-        todo!()
+        let r = self.rotation().matrix();
+        block_upper_triangular(&r, &(self.translation().skew() * r))
     }
 }
 
 impl<S: Scalar> LieJacobian<6> for Se3<S> {
-    fn left_jacobian(_xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
-        todo!()
+    /// `J_l(ξ) = [[J, Q], [0, J]]` with `J = J_l^{SO(3)}(ω)` and Barfoot's `Q(v, ω)`.
+    #[inline]
+    fn left_jacobian(xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
+        let (v, omega) = split(xi);
+        block_upper_triangular(&So3::left_jacobian(omega), &q(v, omega))
     }
 
-    fn left_jacobian_inv(_xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
-        todo!()
+    /// `J_l⁻¹(ξ) = [[J⁻¹, −J⁻¹ Q J⁻¹], [0, J⁻¹]]`, for rotation angle `< 2π`.
+    #[inline]
+    fn left_jacobian_inv(xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
+        let (v, omega) = split(xi);
+        let j_inv = So3::left_jacobian_inv(omega);
+        block_upper_triangular(&j_inv, &-(j_inv * q(v, omega) * j_inv))
     }
 }
 
+impl<S: Scalar> LieAlgebra<6> for Se3<S> {
+    /// `ad_ξ = [[[ω]×, [v]×], [0, [ω]×]]`.
+    #[inline]
+    fn ad(xi: Vector<S, 6>) -> Matrix<S, 6, 6> {
+        let (v, omega) = split(xi);
+        block_upper_triangular(&omega.skew(), &v.skew())
+    }
+}
+
+/// Motor composition: `(M₁ M₂) p = M₁ (M₂ p)`.
 impl<S: Scalar> Mul for Se3<S> {
     type Output = Self;
 
-    fn mul(self, _rhs: Self) -> Self {
-        todo!()
+    #[inline(always)]
+    fn mul(self, rhs: Self) -> Self {
+        Self(self.0 * rhs.0)
     }
 }
 
-macro_rules! act {
-    ($($x:ty),*) => {$(
-        impl<S: Scalar> Mul<$x> for Se3<S> {
-            type Output = $x;
+/// `p ↦ R p + t` on a Euclidean point, straight from the motor parts `(s, b, c, m)`:
+/// with `u = p × b − m`, `R p + t = p + 2 (s u + u × b − c b)`.
+impl<S: Scalar> Mul<Vec3<S>> for Se3<S> {
+    type Output = Vec3<S>;
 
-            fn mul(self, _x: $x) -> $x {
-                todo!()
+    #[inline]
+    fn mul(self, p: Vec3<S>) -> Vec3<S> {
+        let (s, b, c, m) = self.0.parts();
+        let u = p.cross(&b) - m;
+        p + (u * s + u.cross(&b) - b * c) * S::TWO
+    }
+}
+
+/// The sandwich `M X M̃` on planes, lines, points and general bivectors.
+macro_rules! sandwich {
+    ($($x:ident),*) => {$(
+        impl<S: Scalar> Mul<$x<S>> for Se3<S> {
+            type Output = $x<S>;
+
+            #[inline(always)]
+            fn mul(self, x: $x<S>) -> $x<S> {
+                self.0 * x
             }
         }
     )*};
 }
 
-act!(Point<S>, Plane<S>, Line<S>, Vec3<S>);
+sandwich!(Point, Plane, Line, Bivector);
+
+/// The rigid motion as a similarity with unit scale.
+impl<S: Scalar> From<Se3<S>> for Sim3<S> {
+    #[inline]
+    fn from(g: Se3<S>) -> Self {
+        Sim3::new(g.rotation(), g.translation(), S::ONE)
+    }
+}
+
+/// Barfoot's `Q(v, ω)` with `V = [v]×`, `W = [ω]×`:
+///
+/// `Q = ½V + c₂ (WV + VW + WVW) + c₃ (W²V + VW² − 3WVW) + c₄ (WVW² + W²VW)`.
+#[inline]
+fn q<S: Scalar>(v: Vec3<S>, omega: Vec3<S>) -> Mat3<S> {
+    let (c2, c3, c4) = se3_q(omega.norm());
+    let (v, w) = (v.skew(), omega.skew());
+    let (wv, vw) = (w * v, v * w);
+    let wvw = wv * w;
+    let (wwv, vww) = (w * wv, vw * w);
+    v * S::HALF
+        + (wv + vw + wvw) * c2
+        + (wwv + vww - wvw * S::lit(3.0)) * c3
+        + (wvw * w + w * wvw) * c4
+}
+
+/// `[[diagonal, corner], [0, diagonal]]`.
+#[inline(always)]
+fn block_upper_triangular<S: Scalar>(diagonal: &Mat3<S>, corner: &Mat3<S>) -> Matrix<S, 6, 6> {
+    let mut m = Matrix::zeros();
+    m.set_block(0, 0, diagonal);
+    m.set_block(0, 3, corner);
+    m.set_block(3, 3, diagonal);
+    m
+}
+
+/// `ξ ↦ (v, ω)`.
+#[inline(always)]
+fn split<S: Scalar>(xi: Vector<S, 6>) -> (Vec3<S>, Vec3<S>) {
+    (xi.segment(0), xi.segment(3))
+}
