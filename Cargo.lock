@@ -539,6 +539,7 @@ version = "0.0.1"
 dependencies = [
  "faer",
  "liebe-core",
+ "liebe-spline",
  "proptest",
 ]
 

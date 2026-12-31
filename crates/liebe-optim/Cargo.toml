@@ -14,6 +14,7 @@ faer = ["dep:faer"]
 
 [dependencies]
 liebe-core = { workspace = true, features = ["std"] }
+liebe-spline = { workspace = true, features = ["std"] }
 faer = { version = "=0.24.4", default-features = false, features = ["std", "sparse-linalg"], optional = true }
 
 [dev-dependencies]
