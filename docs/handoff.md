@@ -417,6 +417,33 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 | SP5/SP6 只有子问题 | 整臂求解器还没做 |
 | `se3::left_jacobian_linearizes_exp` 在 `PROPTEST_CASES≥3000` 时会因为拒绝太多用例而中止 | 改用直接生成合法样本的策略 |
 
+### 5.6 v0.1.0 之后的 IK 实战功能（负责人已同意，按这个顺序做）
+
+每一项都按 §3 的门禁和 §4 的审美要求来做。新类型遵守 §4.1 的命名规范；数学上拿不准时，先写测试。
+
+**① 部分自由度目标**（`liebe_solve::ik`，最便宜，先做）
+- 新增 `Goal::axis(link, point, axis)`：锁住位置，并让连杆上的某条轴对齐到给定方向，绕该轴自由转动。残差 5 维：位置 3 维，方向 2 维，方向误差取 `axis_link × axis_target` 在垂直平面上的两个分量。
+- 新增 `Goal::look_at(link, axis, target_point)`：2 维，让连杆的某条轴指向目标点。
+- 新增 `Goal::on_line(...)`、`Goal::on_plane(...)`：点到直线、点到平面的距离，可以直接用 PGA 的 `Line`/`Plane` 表示目标。
+- 测试：每个 factor 的 Jacobian 都和中心差分对比（用 `check::max_jacobian_error`）；在 7 轴臂上收敛；锁住的方向误差小于 1e-9，放开的那个自由度确实可以自由变化。
+
+**② 相对位姿目标**（`liebe_solve::ik`）
+- 新增 `Goal::relative(link_a, link_b, a_from_b)`：两个连杆之间的相对 SE(3)，残差是 `log((a_from_b)⁻¹ · T_a⁻¹ T_b)`。用于双臂端同一个物体。
+- 测试：双 7 轴臂共用一棵树，左右手相对位姿锁住的同时，箱子跟随一个目标位姿；Jacobian 和中心差分对比。
+
+**③ 微分 IK**（`liebe::kinematics::differential`，no_std，不分配内存）
+- 先写一个定长 dense 的凸 QP：`min ½ xᵀHx + gᵀx  s.t.  lb ≤ x ≤ ub, A x ≤ b`，用 active-set 方法，`n ≤ 40`，放在 `kinematics/differential/qp.rs`。测试：和暴力枚举有效集的结果对比；做退化情形（约束冗余、H 半正定）的测试。
+- 任务接口：`Task` trait，提供残差 `e(q)` 和 `J(q)`，与 ① 里的目标共用数学定义。每个控制步求解 `min Σ wᵢ‖Jᵢ q̇ − kᵢ eᵢ‖² + λ‖q̇‖²`，约束包括速度上下限，以及把关节限位转成的速度约束 `(q_min − q)/dt ≤ q̇ ≤ (q_max − q)/dt`（可选 CBF 增益）。
+- 返回 `q̇` 和一个报告（是否有约束被激活、各任务的误差）。
+- 测试：跟踪一条连续的 SE(3) 轨迹，关节速度始终不超限；穿过奇异位形时 q̇ 有界；在关节限位附近减速但不越界；逐帧积分后的轨迹没有跳变。基准：7 轴臂、3 个任务，单步耗时应远低于 2 ms，在提交信息里记录实测数字。
+
+**④ 7 轴臂角解析解**（`liebe::kinematics::analytic`）
+- `SevenSrs::new(&Chain<S, 7>) -> Result<Self, StructureError>`：检测 SRS 构型（关节 1–3 的轴交于一点，4 是肘关节，5–7 的轴交于一点）。`solve(&target, psi) -> Solutions<[S; 7], 8>`，其中 `psi` 是臂角。另外提供 `feasible_psi(&target, limits)`，返回满足关节限位的臂角区间。
+- Franka 这类带偏置的臂：`SevenOffset::solve(&target, q7)`，以 q7 为参数（He & Liu 2021）。如果推导复杂，可以只做 SRS，但要在文档里写明不支持哪些构型。
+- 测试：任取 q，正运动学得到位姿，再用 q 对应的臂角反解，解集里必须包含原来的 q；每组解都能复现位姿到 1e-12；和 `ik::General6R`、优化 IK 交叉验证。
+
+**⑤ 并联闭链**（在 ② 完成之后）：见 `roadmap.md`。
+
 `roadmap.md` 里"规划"一节的条目（serde/互转、URDF、手眼标定、闭链等）**要等负责人确认后再做**。
 
 ---

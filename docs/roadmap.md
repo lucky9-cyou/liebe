@@ -27,7 +27,11 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | `liebe` 的 `urdf` feature | 2 | std、可选的轻量 XML 依赖 | URDF 导入：xyz/rpy 关节原点加关节轴转成 PoE 的 screw 和 home 位姿，同时导入限位和惯量，得到 `Tree`；MJCF 排在 URDF 之后 | 不处理碰撞体和 mesh；用 UR5、Franka 的官方 URDF 和手写模型对拍 |
 | `liebe_solve::calib` | 4 | LM、`Motor` | 手眼标定 AX=XB / AX=YB：Daniilidis 对偶四元数闭式解加 LM 精修；相机模型（pinhole、radtan、Kannala–Brandt）和重投影因子，复用逆深度流形 | 观测模型放在 liebe-solve，不进核心 |
 | `liebe-core` 的 `serde`、`nalgebra`、`glam` feature | 1 | 可选依赖 | 按 `to_array` 的文档布局序列化，保持 no_std 可用；与 nalgebra、glam 的群和向量类型互转 | 四元数分量顺序不同：nalgebra 存储为 `[i,j,k,w]`，glam 为 `xyzw`，liebe 为 `wxyz`；每个方向都写往返测试 |
-| `liebe::kinematics` 闭链 | 4b | `kinematics`、`liebe-solve` | 并联闭链机构（人形的脚踝、膝盖）：闭环约束作为残差，配合约束投影后的 Jacobian，先做运动学和 IK；带约束的动力学排在多刚体之后 | 约束的雅可比用中心差分校验，用四连杆和人形脚踝机构做测试 |
-依赖顺序：`align` 已完成；`proximity` 已完成。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学已完成；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。`homotopy` 已完成：`liebe_solve::homotopy` 和 `ik::General6R`（通用 6R 的全部逆解，单次查询约 15 ms）。
+| `liebe::kinematics` 闭链 | 4b | `kinematics`、`liebe-solve` | 先做相对位姿目标 `Goal::relative`（双手持物），再做并联闭链（人形脚踝、膝盖）：闭环约束作为残差，加约束投影后的 Jacobian，覆盖运动学和 IK；带约束的动力学排在最后 | 约束 Jacobian 用中心差分校验；用双臂持箱、四连杆、脚踝机构测试 |
+| `liebe::kinematics::differential` | 4b | `kinematics` | 微分 IK（Pink/Mink 那一路）：每个控制周期解一个定长 dense QP，输出 q̇。包含加权任务、速度和加速度上下限，以及转成速度约束的关节限位（CBF 风格）；不分配内存，no_std | 自写 active-set QP（n ≲ 40）；要能达到 2 ms 控制周期；连续性来自微分形式本身，不会跳到另一支解 |
+| `liebe_solve::ik` 部分自由度目标 | 4 | `ik` | 轴对齐（锁位置和一条轴，绕轴自由转）、look-at（2 自由度）、点到线、点到面；微分 IK 复用同一套任务定义 | 每种目标都是一个残差加一个选择矩阵；Jacobian 用中心差分校验 |
+| `liebe::kinematics::analytic` 7 轴 | 4b | `analytic` | SRS 构型（KUKA iiwa、人形手臂）的臂角参数化闭式解（Shimizu 2008）；Franka 这类带偏置的臂以 q7 为参数求闭式解（He & Liu 2021） | 由 SP1–SP4 拼成；臂角和关节限位的可行区间要能解析算出 |
+
+依赖顺序：部分自由度目标、相对位姿目标、微分 IK、7 轴解析解都排在 v0.1.0 之后，按这个顺序做（见 `handoff.md` §5.6）。`align` 已完成；`proximity` 已完成。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，多刚体动力学已完成；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。`homotopy` 已完成：`liebe_solve::homotopy` 和 `ik::General6R`（通用 6R 的全部逆解，单次查询约 15 ms）。
 
 `global` 的旋转平均部分已完成：chordal 初始化、Shonan 阶梯和证书。SE-Sync（`SE(3)` 位姿图）要等 `LinearSolver` 支持一次分解、多次求解；凸松弛全局 IK 需要锥 SDP 求解器（候选 Clarabel.rs），接口设计写在 `global` 模块文档里。大图上截断 CG 还缺预条件子。
