@@ -11,6 +11,9 @@
 //!   ordering). The block [`Pattern`] of `H` is computed once per solve.
 //! - [`fit`]: fitting continuous-time splines to asynchronous measurements.
 //! - [`ik`]: inverse kinematics as manifold least squares — many goals, priors, joint limits.
+//! - [`homotopy`]: polynomial homotopy continuation — linear-product start systems, parameter
+//!   homotopies, a Cauchy endgame — and on it [`ik::General6R`], every IK solution of a
+//!   general 6R arm.
 //!
 //! ```
 //! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
@@ -43,6 +46,7 @@ mod factor;
 #[cfg(feature = "faer")]
 mod faer_cholesky;
 pub mod fit;
+pub mod homotopy;
 pub mod ik;
 mod linear;
 mod lm;

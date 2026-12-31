@@ -16,6 +16,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
+- `liebe_solve::homotopy`: polynomial homotopy continuation. Systems are written once over a `Ring` and differentiated by forward-mode `Jet`s; `LinearProduct` start systems (total-degree or multihomogeneous) with all solutions by small linear solves; `StraightLine` (gamma trick) and `ParameterPath` homotopies; a `Tracker` with RK4 predictor, Newton corrector, adaptive steps and a Cauchy endgame that tells singular endpoints from paths to infinity.
+- `liebe_solve::ik::General6R`: every inverse kinematics solution (up to 16) of an arm of six revolute joints in general position, by a parameter homotopy from a stored generic member in multiprojective coordinates; 48 paths per query, re-routed when a path fails or two collide, each solution verified against forward kinematics.
 
 ### Changed
 

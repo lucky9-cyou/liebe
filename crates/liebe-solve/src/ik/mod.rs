@@ -11,13 +11,16 @@
 //!   off the limits, so iterates never leave them and nothing is clamped;
 //! - [`IkProblem::solve_multistart`], since limits split configuration space into basins
 //!   that no single local solve can leave; for UR-type and spherical-wrist arms,
-//!   [`AnalyticSeeds`] supplies one start per closed-form solution.
+//!   [`AnalyticSeeds`] supplies one start per closed-form solution, and for any other
+//!   six-revolute arm [`General6R`] supplies every solution, by homotopy continuation.
 //!
 //! Residuals are right-invariant, `log(T*⁻¹ T)`, and their Jacobians chain the body Jacobian
 //! through `J_r⁻¹` and the chart slope; see the `factors` module for the table.
 
 mod chart;
 mod factors;
+mod general;
+mod general_start;
 mod goal;
 mod problem;
 mod seed;
@@ -25,6 +28,7 @@ mod seed;
 #[cfg(test)]
 mod tests;
 
+pub use general::General6R;
 pub use goal::{Goal, GoalError};
 pub use problem::{IkProblem, IkSolution};
 pub use seed::AnalyticSeeds;
