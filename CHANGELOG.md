@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Lean verifies coefficient identities at every order, constructs limits of rational sequences and relates the angular Jacobian series to its trigonometric coefficients.
 - Lean identities for LM model reduction, Nielsen updates, augmented gradients, robust losses and the exact-measurement Shonan certificate, with independent Rust checks.
 - Lean IK identities and rational examples cover polynomial roots, SP5/SP6 contacts, a skew seven-axis arm and the ordered brackets of closed-chain drift.
 - New `differential_ik`, `seven_srs` and `inekf` examples demonstrate task priority, swivel selection and invariant filtering. The rotation example uses the public operations throughout.
