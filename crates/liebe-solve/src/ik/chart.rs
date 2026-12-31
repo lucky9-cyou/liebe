@@ -56,35 +56,28 @@ impl<S: Scalar> Chart<S> {
     /// The joint value `q(φ)`.
     #[inline]
     pub(crate) fn joint(self, phi: S) -> S {
-        match self {
-            Self::Free => phi,
-            // `lower + width·1` can round past `upper`, so the fold is clamped back.
-            Self::Interval { lower, upper } => clamp(
-                lower + (upper - lower) * (S::ONE - (phase(phi, lower, upper) - S::ONE).abs()),
-                lower,
-                upper,
-            ),
-            Self::Above(lower) => lower + (phi - lower).abs(),
-            Self::Below(upper) => upper - (upper - phi).abs(),
-            Self::Fixed(q) => q,
-        }
+        self.evaluate(phi).0
     }
 
-    /// The slope `dq/dφ`, taking the inward side at a limit.
+    /// The slope `dq/dφ`, with a one-sided derivative at each fold.
     #[inline]
     pub(crate) fn slope(self, phi: S) -> S {
+        self.evaluate(phi).1
+    }
+
+    /// `(q(φ), q′(φ))`. Inside the interval, forming a distance from a
+    /// distant limit can erase φ, and even the width can overflow.
+    #[inline]
+    fn evaluate(self, phi: S) -> (S, S) {
         match self {
-            Self::Free => S::ONE,
-            Self::Interval { lower, upper } => {
-                if phase(phi, lower, upper) < S::ONE {
-                    S::ONE
-                } else {
-                    -S::ONE
-                }
+            Self::Fixed(q) => (q, S::ZERO),
+            Self::Above(a) if phi < a => (a + (a - phi), -S::ONE),
+            Self::Below(b) if phi > b => (b - (phi - b), -S::ONE),
+            Self::Interval { lower, upper } if phi < lower || phi > upper => {
+                fold(phi, lower, upper)
             }
-            Self::Above(lower) => S::ONE.copysign(phi - lower),
-            Self::Below(upper) => S::ONE.copysign(upper - phi),
-            Self::Fixed(_) => S::ZERO,
+            Self::Interval { upper, .. } if phi == upper => (phi, -S::ONE),
+            _ => (phi, S::ONE),
         }
     }
 
@@ -100,11 +93,32 @@ impl<S: Scalar> Chart<S> {
     }
 }
 
-/// Where `φ` falls in the fold period, `((φ − a)/(b − a)) mod 2 ∈ [0, 2)`: below 1 on the
-/// way up from `a` to `b`, above 1 on the way back down.
-#[inline(always)]
-fn phase<S: Scalar>(phi: S, lower: S, upper: S) -> S {
-    S::lit(((phi - lower) / (upper - lower)).to_f64().rem_euclid(2.0))
+/// Reflect an exterior coordinate about the crossed endpoint. For a small
+/// overshoot, the opposite endpoint need not enter the reflected value.
+#[inline]
+fn fold<S: Scalar>(phi: S, lower: S, upper: S) -> (S, S) {
+    let edge = if phi < lower { lower } else { upper };
+    let overshoot = phi - edge;
+    if overshoot.abs() < upper - lower {
+        return (clamp(edge - overshoot, lower, upper), -S::ONE);
+    }
+
+    // Reduce φ and the origin separately so a large number of turns cannot
+    // erase the origin. Widen before subtracting f32 bounds. A finite f64
+    // overshoot can cross multiple widths only when the width itself fits.
+    let (a, b) = (lower.to_f64(), upper.to_f64());
+    let scale = if (b - a) > f64::MAX / 2.0 { 0.5 } else { 1.0 };
+    let width = (b - a) * scale;
+    let period = 2.0 * width;
+    let phase = |x: f64| (x * scale).rem_euclid(period);
+    let offset = (phase(phi.to_f64()) - phase(a)).rem_euclid(period);
+    let (q, slope) = if offset < width {
+        (a + offset / scale, S::ONE)
+    } else {
+        (b - (offset - width) / scale, -S::ONE)
+    };
+    // Rounding a reflected endpoint can place it one ulp outside.
+    (clamp(S::lit(q), lower, upper), slope)
 }
 
 /// `q` moved into `[lower, upper]`. Unlike `max`/`min`, a NaN stays NaN instead of silently
@@ -143,6 +157,46 @@ mod tests {
                 assert_eq!(chart.slope(q), 1.0);
             }
         }
+    }
+
+    #[test]
+    fn distant_limits_preserve_the_coordinate_and_its_slope() {
+        fn check<S: Scalar>() {
+            let inf = S::lit(f64::INFINITY);
+            for bound in [S::MAX, S::lit(1e20)] {
+                for chart in [
+                    Chart::new(-bound, bound),
+                    Chart::new(-bound, inf),
+                    Chart::new(-inf, bound),
+                    Chart::new(-bound, S::TWO),
+                ] {
+                    for q in [-S::ONE, S::ZERO, S::MIN_POSITIVE, S::ONE] {
+                        assert_eq!(chart.joint(q), q);
+                        assert_eq!(chart.slope(q), S::ONE);
+                    }
+                }
+            }
+        }
+        check::<f32>();
+        check::<f64>();
+    }
+
+    #[test]
+    fn folding_preserves_small_overshoots_and_large_turn_counts() {
+        let wide = Chart::new(-1e20, 2.0);
+        assert_eq!(wide.joint(3.0), 1.0);
+        assert_eq!(wide.slope(3.0), -1.0);
+        let narrow = Chart::new(0.25, 0.75);
+        // A whole number of unit periods puts φ at the same point as zero.
+        for phi in [-1e20, 1e20] {
+            assert_eq!(narrow.joint(phi), 0.5);
+            assert_eq!(narrow.slope(phi), -1.0);
+        }
+        let a = 2.0_f64.powi(1022);
+        // The period 4a overflows, the two endpoints and the answer do not.
+        let chart = Chart::new(-3.0 * a, -a);
+        assert_eq!(chart.joint(3.0 * a), -a);
+        assert_eq!(chart.slope(3.0 * a), -1.0);
     }
 
     #[test]

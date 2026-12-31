@@ -160,6 +160,24 @@ fn a_prior_selects_the_redundant_solution_closest_to_rest() {
 }
 
 #[test]
+fn wide_joint_limits_preserve_feasible_seeds_and_steps() {
+    let x = Vec3::unit(0);
+    let slider = Chain::new([Screw::prismatic(x)], Se3::IDENTITY);
+    let joint = slider.end_effector();
+    for (a, b) in
+        [(-1e308, 1e308), (-1e20, 1e20), (f64::NEG_INFINITY, 1e20), (-1e20, f64::INFINITY)]
+    {
+        let problem = IkProblem::from(&slider).limit(joint, a, b);
+        let idle = problem.solve(&[1.0], &options());
+        assert!(idle.summary.converged());
+        assert_eq!(idle.q, [1.0]);
+        let moved = problem.position(joint, x, 1.0).solve(&[0.0], &options());
+        assert!(moved.summary.converged());
+        assert!((moved.q[0] - 1.0).abs() <= options().gradient_tolerance);
+    }
+}
+
+#[test]
 fn a_target_outside_the_limits_stops_at_the_limit() {
     let arm = ur5().with_limits(Vector([-3.0, -3.0, -0.5, -3.0, -3.0, -3.0]), Vector([3.0; 6]));
     let mut q = [0.2, -0.3, -1.5, 0.4, 0.5, 0.6];

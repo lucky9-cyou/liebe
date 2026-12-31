@@ -95,6 +95,20 @@ def test_tree_and_target_snapshots_survive_later_edits():
     np.testing.assert_array_equal(start, [10, -2])
 
 
+@pytest.mark.parametrize(
+    "lo, hi", [(-1e308, 1e308), (-1e20, 1e20), (-np.inf, 1e20), (-1e20, np.inf)]
+)
+def test_wide_joint_limits_preserve_interior_coordinates(lo, hi):
+    slider = Chain([Screw.prismatic(X)], IDENTITY)
+    problem = ik.IkProblem(slider).limit(0, lo, hi)
+    idle = problem.solve([1.0])
+    assert idle.summary.converged()
+    np.testing.assert_array_equal(idle.q, [1.0])
+    moved = problem.position(0, X).solve([0.0])
+    assert moved.summary.converged()
+    np.testing.assert_allclose(moved.q, [1.0], rtol=0, atol=LM_TOL)
+
+
 def test_limited_planar_arm_multistart_keeps_lowest_cost_solve():
     arm = Chain(
         [Screw.revolute(Z, ORIGIN), Screw.revolute(Z, X)], [1, 0, 0, 0, 2, 0, 0],
