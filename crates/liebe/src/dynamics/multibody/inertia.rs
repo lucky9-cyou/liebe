@@ -131,6 +131,12 @@ impl<S: Scalar> SpatialInertia<S> {
         g
     }
 
+    /// `diag(G)` drops the cross terms that can cancel when transporting inertia scales.
+    pub(super) fn diagonal(self) -> Self {
+        let moments = Vec3::from_fn(|i| self.rotational[i][i]);
+        Self { mass: self.mass, first_moment: Vec3::zeros(), rotational: Mat3::diagonal(&moments) }
+    }
+
     /// `Ad_{T_ba}ᵀ G Ad_{T_ba}` with `T_ab = (R, p)` already in matrix form.
     #[inline]
     pub(super) fn transported_by(&self, rotation: &Mat3<S>, translation: &Vec3<S>) -> Self {

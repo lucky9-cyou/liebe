@@ -50,10 +50,11 @@
 | `SphericalWrist` 与 `ThreeParallel` | SP5 定位球腕腕心，SP6 联立三个平行轴后的偏置腕位姿条件。最多八支，腕极点取解族代表。 |
 | `SevenOffset` | 固定第七关节求解 Franka Panda 等偏置腕七轴臂，最多八支。可按限位选整圈等价角，连续解族取代表，肩腕重合返回空集。 |
 | Shonan 大图求解 | 截断 CG 复用零填充不完全 LDLᵀ 预条件子。万节点小世界图的内层迭代从 785 次降至 16 次，保留原单位的梯度和证书。 |
+| `dynamics::multibody::FloatingBase` | 多根树共享 SE(3) 基座。机体系速度顺序为 `[v; ω; q̇]`，提供雅可比、质量阵、RNEA、ABA、动量与能量。数值秩不足时正动力学返回 `None`。 |
 
 ## 尚待解决
 
-- **多体动力学**。浮动基座、李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
+- **多体动力学**。李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
 
 ## 已确认的规划
 

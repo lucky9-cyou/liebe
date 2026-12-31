@@ -1,19 +1,26 @@
 //! Recursive Newton–Euler, composite-rigid-body and articulated-body algorithms on a PoE tree.
 
 mod derivatives;
+mod floating;
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 pub use derivatives::InverseDynamicsDerivatives;
+pub use floating::FloatingBase;
 
 use super::{CenterOfMass, Link, SpatialInertia};
 use crate::frames::{Frame, Twist, Wrench, frames, power};
 use crate::kinematics::{JointId, Tree};
 use crate::{LieGroup, Mat3, Matrix, Scalar, Se3, Vec3};
 
-frames!(World);
+frames!(
+    /// The inertial frame in which gravity and the base pose are specified.
+    pub World,
+    /// The rigid frame carrying all roots of a multibody tree.
+    pub Base,
+);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Body<S: Scalar> {
@@ -75,12 +82,12 @@ pub struct Multibody<S: Scalar> {
     gravity: Vec3<S>,
 }
 
-/// Scratch buffers for the `_into` methods of one [`Multibody`].
+/// Scratch buffers for the `_into` methods of a [`Multibody`] or [`FloatingBase`].
 #[must_use]
 #[derive(Clone, Debug)]
 pub struct Workspace<S: Scalar> {
     placements: Vec<Placement<S>>,
-    world: Vec<Placement<S, World, Link>>,
+    base_from_link: Vec<Placement<S, Base, Link>>,
     velocity: Vec<Twist<Link, S>>,
     acceleration: Vec<Twist<Link, S>>,
     force: Vec<Wrench<Link, S>>,
@@ -169,7 +176,7 @@ impl<S: Scalar> Multibody<S> {
         let n = self.len();
         Workspace {
             placements: vec![Placement::IDENTITY; n],
-            world: vec![Placement::IDENTITY; n],
+            base_from_link: vec![Placement::IDENTITY; n],
             velocity: vec![Twist::ZERO; n],
             acceleration: vec![Twist::ZERO; n],
             force: vec![Wrench::ZERO; n],
@@ -202,20 +209,37 @@ impl<S: Scalar> Multibody<S> {
         external: Option<&[Wrench<Link, S>]>,
         tau: &mut [S],
     ) {
-        self.check(&[q.len(), qd.len(), qdd.len(), tau.len()]);
+        let root = (Twist::ZERO, self.root_acceleration());
+        self.rnea(ws, root, q, qd, Some(qdd), external, tau);
+    }
+
+    /// Propagate a prescribed root motion down the tree and return link wrenches up it.
+    fn rnea(
+        &self,
+        ws: &mut Workspace<S>,
+        root: (Twist<Link, S>, Twist<Link, S>),
+        q: &[S],
+        qd: &[S],
+        qdd: Option<&[S]>,
+        external: Option<&[Wrench<Link, S>]>,
+        tau: &mut [S],
+    ) {
+        self.check(&[q.len(), qd.len(), tau.len()]);
+        if let Some(qdd) = qdd {
+            self.check(&[qdd.len()]);
+        }
         if let Some(f) = external {
             self.check(&[f.len()]);
         }
-        let root = self.root_acceleration();
         for (i, body) in self.bodies.iter().enumerate() {
             let placement = self.place(i, q[i]);
             let (v_parent, a_parent) =
-                body.parent.map_or((Twist::ZERO, root), |p| (ws.velocity[p], ws.acceleration[p]));
+                body.parent.map_or(root, |p| (ws.velocity[p], ws.acceleration[p]));
             let joint_velocity = body.axis * qd[i];
             let v = placement.twist_to_child(&v_parent) + joint_velocity;
             let a = placement.twist_to_child(&a_parent)
                 + bracket(&v, &joint_velocity)
-                + body.axis * qdd[i];
+                + body.axis * qdd.map_or(S::ZERO, |a| a[i]);
             let mut f = body.inertia.momentum(&a) + bracket_dual(&v, &body.inertia.momentum(&v));
             if let Some(external) = external {
                 f -= external[i];
@@ -249,7 +273,10 @@ impl<S: Scalar> Multibody<S> {
     ///
     /// If a slice length differs from [`len`](Self::len).
     pub fn bias_forces(&self, q: &[S], qd: &[S]) -> Vec<S> {
-        self.inverse_dynamics(q, qd, &vec![S::ZERO; self.len()])
+        let mut tau = vec![S::ZERO; self.len()];
+        let root = (Twist::ZERO, self.root_acceleration());
+        self.rnea(&mut self.workspace(), root, q, qd, None, None, &mut tau);
+        tau
     }
 
     /// The gravity torques `g(q)`: inverse dynamics at rest.
@@ -272,37 +299,66 @@ impl<S: Scalar> Multibody<S> {
     ///
     /// If `q.len() != n`, `mass.len() != n²` or the workspace is too small.
     pub fn mass_matrix_into(&self, ws: &mut Workspace<S>, q: &[S], mass: &mut [S]) {
-        let n = self.len();
+        self.composite_inertias(ws, q);
+        self.joint_mass(ws, mass, false);
+    }
+
+    /// Subtree inertias in their link frames at `q`.
+    fn composite_inertias(&self, ws: &mut Workspace<S>, q: &[S]) {
         self.check(&[q.len()]);
-        assert_eq!(mass.len(), n * n, "mass matrix needs n² entries");
-        // CRBA visits ancestor pairs only. Separate branches have zero coupling.
-        mass.fill(S::ZERO);
         for (i, &position) in q.iter().enumerate() {
             ws.placements[i] = self.place(i, position);
         }
         self.accumulate_inertias(ws);
-        for (i, body) in self.bodies.iter().enumerate() {
-            let mut f = ws.composite[i].momentum(&body.axis);
-            mass[i * n + i] = power(body.axis, f);
-            let mut j = i;
-            while let Some(p) = self.bodies[j].parent {
-                f = ws.placements[j].wrench_to_parent(&f);
-                let entry = power(self.bodies[p].axis, f);
-                (mass[i * n + p], mass[p * n + i]) = (entry, entry);
-                j = p;
-            }
-        }
     }
 
     /// `Iᶜ_i = G_i + Σ X_cᵀ Iᶜ_c X_c` for the placements already in the workspace.
     fn accumulate_inertias(&self, ws: &mut Workspace<S>) {
+        self.accumulate_inertias_with(ws, core::convert::identity);
+    }
+
+    /// The CRBA needs the full inertia, the rank test only its diagonal at each link.
+    fn accumulate_inertias_with(
+        &self,
+        ws: &mut Workspace<S>,
+        project: impl Fn(SpatialInertia<S>) -> SpatialInertia<S>,
+    ) {
         for (i, body) in self.bodies.iter().enumerate() {
             ws.composite[i] = body.inertia;
         }
         for (i, body) in self.bodies.iter().enumerate().rev() {
+            ws.composite[i] = project(ws.composite[i]);
             if let Some(p) = body.parent {
                 let moved = ws.placements[i].inertia_to_parent(&ws.composite[i]);
                 ws.composite[p] += moved;
+            }
+        }
+    }
+
+    /// Each column carries `Iᶜ_i A_i` up the ancestor chain, including the free base if present.
+    fn joint_mass(&self, ws: &Workspace<S>, mass: &mut [S], floating: bool) {
+        let offset = if floating { 6 } else { 0 };
+        let n = offset + self.len();
+        assert_eq!(mass.len(), n * n, "mass matrix needs n² entries");
+        // CRBA visits ancestor pairs only. Separate branches have zero coupling.
+        mass.fill(S::ZERO);
+        for (i, body) in self.bodies.iter().enumerate() {
+            let col = i + offset;
+            let mut f = ws.composite[i].momentum(&body.axis);
+            mass[col * n + col] = power(body.axis, f);
+            let mut j = i;
+            while let Some(p) = self.bodies[j].parent {
+                f = ws.placements[j].wrench_to_parent(&f);
+                let entry = power(self.bodies[p].axis, f);
+                let row = p + offset;
+                (mass[col * n + row], mass[row * n + col]) = (entry, entry);
+                j = p;
+            }
+            if floating {
+                let base = ws.placements[j].wrench_to_parent(&f);
+                for (row, &entry) in base.get().iter().enumerate() {
+                    (mass[col * n + row], mass[row * n + col]) = (entry, entry);
+                }
             }
         }
     }
@@ -339,13 +395,28 @@ impl<S: Scalar> Multibody<S> {
         external: Option<&[Wrench<Link, S>]>,
         qdd: &mut [S],
     ) {
-        self.check(&[q.len(), qd.len(), tau.len(), qdd.len()]);
+        self.check(&[qdd.len()]);
+        self.articulated_bodies(ws, Twist::ZERO, q, qd, tau, external);
+        self.joint_accelerations(ws, self.root_acceleration(), qdd);
+    }
+
+    /// The first two ABA passes leave the root bodies ready for a fixed or free base.
+    fn articulated_bodies(
+        &self,
+        ws: &mut Workspace<S>,
+        root_velocity: Twist<Link, S>,
+        q: &[S],
+        qd: &[S],
+        tau: &[S],
+        external: Option<&[Wrench<Link, S>]>,
+    ) {
+        self.check(&[q.len(), qd.len(), tau.len()]);
         if let Some(f) = external {
             self.check(&[f.len()]);
         }
         for (i, body) in self.bodies.iter().enumerate() {
             let placement = self.place(i, q[i]);
-            let v_parent = body.parent.map_or(Twist::ZERO, |p| ws.velocity[p]);
+            let v_parent = body.parent.map_or(root_velocity, |p| ws.velocity[p]);
             let joint_velocity = body.axis * qd[i];
             let v = placement.twist_to_child(&v_parent) + joint_velocity;
             let mut bias = bracket_dual(&v, &body.inertia.momentum(&v));
@@ -366,19 +437,51 @@ impl<S: Scalar> Multibody<S> {
             let residual = tau[i] - power(body.axis, ws.bias[i]);
             (ws.projected[i], ws.pivot[i], ws.residual[i]) = (projected, pivot, residual);
             if let Some(p) = body.parent {
-                let condensed =
-                    ws.articulated[i] - projected.get().outer(projected.get()) * (S::ONE / pivot);
-                let bias = ws.bias[i]
-                    + Wrench::new(condensed * ws.acceleration[i].into_inner())
-                    + projected * (residual / pivot);
-                let x = ws.placements[i].twist_to_child_matrix();
-                let moved = x.transpose() * condensed * x;
-                ws.articulated[p] += moved;
-                let transmitted = ws.placements[i].wrench_to_parent(&bias);
-                ws.bias[p] += transmitted;
+                let (inertia, bias) = ws.transmitted(i);
+                ws.articulated[p] += inertia;
+                ws.bias[p] += bias;
             }
         }
-        let root = self.root_acceleration();
+    }
+
+    /// Check each Schur pivot `1 / (M⁻¹)_ii` with that coordinate eliminated last.
+    ///
+    /// The outward pass reuses the articulated inertias for link compliances,
+    /// so the root wrench and inertia must already have been transmitted.
+    pub(crate) fn has_resolved_pivots(
+        &self,
+        ws: &mut Workspace<S>,
+        base_compliance: Matrix<S, 6, 6>,
+    ) -> bool {
+        // d_i,k = G_i,kk + Σ_c Σ_l X_c,lk² d_c,l, without parallel-axis cancellation.
+        self.accumulate_inertias_with(ws, SpatialInertia::diagonal);
+        for (i, body) in self.bodies.iter().enumerate() {
+            let d = ws.pivot[i];
+            if !d.is_finite() || d <= S::ZERO {
+                return false;
+            }
+            let axis = body.axis.into_inner();
+            let diagonal = ws.composite[i].to_matrix();
+            let scale = (0..6).fold(S::ZERO, |sum, k| sum + axis[k].squared() * diagonal[k][k]);
+
+            let parent = body.parent.map_or(base_compliance, |p| ws.articulated[p]);
+            let x = ws.placements[i].twist_to_child_matrix();
+            let p = x * parent * x.transpose();
+            let u = ws.projected[i].into_inner() * (S::ONE / d);
+            let compliance = S::ONE / d + u.dot(&(p * u));
+            if !resolved_pivot(compliance, scale) {
+                return false;
+            }
+            // A link inherits its parent's compliance through I − A uᵀ and adds its own.
+            let projection = Matrix::identity() - axis.outer(&u);
+            ws.articulated[i] =
+                projection * p * projection.transpose() + axis.outer(&axis) * (S::ONE / d);
+        }
+        true
+    }
+
+    /// ABA back substitution from the known root acceleration, including gravity.
+    fn joint_accelerations(&self, ws: &mut Workspace<S>, root: Twist<Link, S>, qdd: &mut [S]) {
         for (i, body) in self.bodies.iter().enumerate() {
             let a_parent = body.parent.map_or(root, |p| ws.acceleration[p]);
             let a = ws.placements[i].twist_to_child(&a_parent) + ws.acceleration[i];
@@ -415,11 +518,30 @@ impl<S: Scalar> Multibody<S> {
         matrix: &mut [Wrench<CenterOfMass, S>],
     ) -> Centroidal<S> {
         self.check(&[q.len(), qd.len(), matrix.len()]);
+        let total = self.base_composites(ws, q, SpatialInertia::ZERO);
+        let com = total.center_of_mass();
+        let com_from_base = Placement::new(Mat3::identity(), -com);
+        let momentum = self.joint_momentum(ws, &com_from_base, qd, matrix);
+        Centroidal {
+            center_of_mass: com,
+            momentum,
+            inertia: com_from_base.inertia_to_parent(&total),
+        }
+    }
+
+    /// Composite inertias in the common base frame, before shifting the origin to the COM.
+    fn base_composites(
+        &self,
+        ws: &mut Workspace<S>,
+        q: &[S],
+        mut total: SpatialInertia<S>,
+    ) -> SpatialInertia<S> {
         for (i, body) in self.bodies.iter().enumerate() {
             let placement = self.place(i, q[i]);
-            let world = Placement::world_from_link(body.parent.map(|p| &ws.world[p]), &placement);
-            ws.world[i] = world;
-            ws.composite[i] = world.inertia_to_parent(&body.inertia);
+            let base_from_link =
+                Placement::base_from_link(body.parent.map(|p| &ws.base_from_link[p]), &placement);
+            ws.base_from_link[i] = base_from_link;
+            ws.composite[i] = base_from_link.inertia_to_parent(&body.inertia);
         }
         for (i, body) in self.bodies.iter().enumerate().rev() {
             if let Some(p) = body.parent {
@@ -427,25 +549,27 @@ impl<S: Scalar> Multibody<S> {
                 ws.composite[p] += subtree;
             }
         }
-        let total = self
-            .bodies
-            .iter()
-            .zip(&ws.composite)
-            .filter(|(body, _)| body.parent.is_none())
-            .fold(SpatialInertia::ZERO, |sum, (_, &c)| sum + c);
-        let com = total.center_of_mass();
-        let com_from_world = Placement::<S, CenterOfMass, World>::new(Mat3::identity(), -com);
+        for i in self.roots() {
+            total += ws.composite[i];
+        }
+        total
+    }
+
+    /// Joint columns of `A_G` and their contribution to `h_G`.
+    fn joint_momentum(
+        &self,
+        ws: &Workspace<S>,
+        com_from_base: &Placement<S, CenterOfMass, Base>,
+        qd: &[S],
+        matrix: &mut [Wrench<CenterOfMass, S>],
+    ) -> Wrench<CenterOfMass, S> {
         let mut momentum = Wrench::ZERO;
         for (i, body) in self.bodies.iter().enumerate() {
-            let screw = ws.world[i].twist_to_parent(&body.axis);
-            matrix[i] = com_from_world.wrench_to_parent(&ws.composite[i].momentum(&screw));
+            let screw = ws.base_from_link[i].twist_to_parent(&body.axis);
+            matrix[i] = com_from_base.wrench_to_parent(&ws.composite[i].momentum(&screw));
             momentum += matrix[i] * qd[i];
         }
-        Centroidal {
-            center_of_mass: com,
-            momentum,
-            inertia: com_from_world.inertia_to_parent(&total),
-        }
+        momentum
     }
 
     /// The centroidal momentum and the columns of `A_G(q)`.
@@ -467,9 +591,20 @@ impl<S: Scalar> Multibody<S> {
     pub fn kinetic_energy(&self, q: &[S], qd: &[S]) -> S {
         self.check(&[q.len(), qd.len()]);
         let mut velocity = vec![Twist::ZERO; self.len()];
+        self.link_energy(q, qd, Twist::ZERO, &mut velocity)
+    }
+
+    /// The sum of the kinetic energies of all moving links.
+    fn link_energy(
+        &self,
+        q: &[S],
+        qd: &[S],
+        root: Twist<Link, S>,
+        velocity: &mut [Twist<Link, S>],
+    ) -> S {
         let mut energy = S::ZERO;
         for (i, body) in self.bodies.iter().enumerate() {
-            let v_parent = body.parent.map_or(Twist::ZERO, |p| velocity[p]);
+            let v_parent = body.parent.map_or(root, |p| velocity[p]);
             velocity[i] = self.place(i, q[i]).twist_to_child(&v_parent) + body.axis * qd[i];
             energy += body.inertia.kinetic_energy(&velocity[i]);
         }
@@ -482,23 +617,42 @@ impl<S: Scalar> Multibody<S> {
     ///
     /// If a slice length differs from [`len`](Self::len).
     pub fn potential_energy(&self, q: &[S]) -> S {
+        let (_, moment) = self.mass_moment(q, SpatialInertia::ZERO);
+        -self.gravity.dot(&moment)
+    }
+
+    /// Total mass and first moment `Σ (R_i h_i + m_i p_i)` in the base frame.
+    fn mass_moment(&self, q: &[S], base: SpatialInertia<S>) -> (S, Vec3<S>) {
         self.check(&[q.len()]);
-        let mut world = vec![Placement::IDENTITY; self.len()];
-        let mut energy = S::ZERO;
+        let mut base_from_link = vec![Placement::IDENTITY; self.len()];
+        let mut mass = base.mass();
+        let mut moment = base.first_moment();
         for (i, body) in self.bodies.iter().enumerate() {
             let placement = self.place(i, q[i]);
-            world[i] = Placement::world_from_link(body.parent.map(|p| &world[p]), &placement);
-            let moment = world[i].inertia_to_parent(&body.inertia).first_moment();
-            energy -= self.gravity.dot(&moment);
+            let pose =
+                Placement::base_from_link(body.parent.map(|p| &base_from_link[p]), &placement);
+            base_from_link[i] = pose;
+            mass += body.inertia.mass();
+            moment += pose.rotation * body.inertia.first_moment()
+                + pose.translation * body.inertia.mass();
         }
-        energy
+        (mass, moment)
     }
 
     /// `T_{λ,i}(q_i) = M_{λ,i} exp(A_i q_i)`.
     #[inline]
-    fn place(&self, i: usize, q: S) -> Placement<S> {
+    fn parent_from_link(&self, i: usize, q: S) -> Se3<S> {
         let body = &self.bodies[i];
-        Placement::from(body.offset * Se3::exp(body.axis.into_inner() * q))
+        body.offset * Se3::exp(body.axis.into_inner() * q)
+    }
+
+    #[inline]
+    fn place(&self, i: usize, q: S) -> Placement<S> {
+        Placement::from(self.parent_from_link(i, q))
+    }
+
+    fn roots(&self) -> impl Iterator<Item = usize> {
+        self.bodies.iter().enumerate().filter_map(|(i, body)| body.parent.is_none().then_some(i))
     }
 
     /// Gravity as an upward acceleration of the space frame, `[−g; 0]`.
@@ -512,6 +666,29 @@ impl<S: Scalar> Multibody<S> {
         let n = self.len();
         assert!(lengths.iter().all(|&l| l == n), "every slice needs one entry per joint");
     }
+}
+
+impl<S: Scalar> Workspace<S> {
+    /// `Iᵃ = Iᴬ − U Uᵀ/D` and `pᵃ = pᴬ + Iᵃ c + U u/D`, both moved to the parent.
+    fn transmitted(&self, i: usize) -> (Matrix<S, 6, 6>, Wrench<Link, S>) {
+        let projected = self.projected[i];
+        // Form (U / √D)(U / √D)ᵀ so the intermediate stays on the inertia scale.
+        let normalized = projected.into_inner() * (S::ONE / self.pivot[i].sqrt());
+        let condensed = self.articulated[i] - normalized.outer(&normalized);
+        let bias = self.bias[i]
+            + Wrench::new(condensed * self.acceleration[i].into_inner())
+            + projected * (self.residual[i] / self.pivot[i]);
+        let x = self.placements[i].twist_to_child_matrix();
+        (x.transpose() * condensed * x, self.placements[i].wrench_to_parent(&bias))
+    }
+}
+
+/// Two six-term products set the roundoff scale for an articulated inertia projection.
+fn resolved_pivot<S: Scalar>(compliance: S, scale: S) -> bool {
+    compliance.is_finite()
+        && compliance > S::ZERO
+        && scale > S::ZERO
+        && S::ONE / compliance > S::lit(12.0) * S::EPSILON * scale
 }
 
 /// The Lie bracket of twists, `[V, W] = ad_V W = [ω × w + v × ω_w; ω × ω_w]`.
@@ -544,13 +721,13 @@ impl<S: Scalar> From<Se3<S>> for Placement<S> {
     }
 }
 
-impl<S: Scalar> Placement<S, World, Link> {
-    /// The parent of each root link is fixed in world coordinates.
+impl<S: Scalar> Placement<S, Base, Link> {
+    /// Each root link has the common base as its parent.
     #[inline]
-    fn world_from_link(world_from_parent: Option<&Self>, parent_from_link: &Placement<S>) -> Self {
+    fn base_from_link(base_from_parent: Option<&Self>, parent_from_link: &Placement<S>) -> Self {
         let r = parent_from_link.rotation;
         let t = parent_from_link.translation;
-        match world_from_parent {
+        match base_from_parent {
             Some(parent) => {
                 Self::new(parent.rotation * r, parent.rotation * t + parent.translation)
             }

@@ -2,9 +2,10 @@
 //! (Featherstone's algorithms in the link-frame PoE form; design roadmap: multibody dynamics).
 //!
 //! A [`Multibody`] pairs a kinematic tree with one [`SpatialInertia`] per link and a gravity
-//! vector. It computes inverse dynamics (RNEA) and its analytic derivatives, the mass
-//! matrix (CRBA), forward dynamics (ABA), bias and gravity torques, and the centroidal
-//! momentum `h_G = A_G(q) q̇` with the composite rigid-body inertia about the centre of mass.
+//! vector. It computes inverse dynamics (RNEA) and its analytic derivatives, the mass matrix (CRBA), forward dynamics
+//! (ABA), bias and gravity torques, and the centroidal momentum `h_G = A_G(q) q̇` with the
+//! composite rigid-body inertia about the centre of mass. A [`FloatingBase`] adds a
+//! six-degree-of-freedom rigid body carrying every root of the same tree.
 //!
 //! ```
 //! use liebe::dynamics::multibody::{Multibody, SpatialInertia};
@@ -44,7 +45,8 @@ mod model;
 
 pub use inertia::SpatialInertia;
 pub use model::{
-    Centroidal, InverseDynamicsDerivatives, Multibody, Workspace, bracket, bracket_dual,
+    Base, Centroidal, FloatingBase, InverseDynamicsDerivatives, Multibody, Workspace, World,
+    bracket, bracket_dual,
 };
 
 use crate::frames::Frame;
