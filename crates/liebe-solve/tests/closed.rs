@@ -319,6 +319,20 @@ fn perpendicular_slides(length: f64) -> ClosedChain<f64, 2> {
 }
 
 #[test]
+fn the_tangent_basis_skips_a_constrained_axis_and_keeps_the_free_slide() {
+    let mechanism = perpendicular_slides(2.0);
+    let inertias = [SpatialInertia::point(2.0, Vec3::zeros()); 2];
+    let zero = Vector::zeros();
+    // C = [−1, 0] fixes the first slide. All of the second force accelerates its mass.
+    let motion = mechanism
+        .dynamics(&inertias, Vec3::zeros())
+        .forward_dynamics(&zero, &zero, &Vector([1.0, 6.0]))
+        .unwrap();
+    assert_eq!(motion.acceleration(), Vector([0.0, 3.0]));
+    assert_eq!(motion.reaction(), Vector([-1.0, 0.0]));
+}
+
+#[test]
 fn a_rod_equation_preserves_the_signed_residual_and_its_physical_units() {
     let mechanism = perpendicular_slides(2.0);
     let rows = mechanism.linearize(&Vector([1.0, 0.0])).unwrap();
@@ -389,6 +403,24 @@ fn small_rods_reject_relative_length_residuals() {
     let mechanism = perpendicular_slides(length);
     // A displacement of 0.1% along the rod is much larger than √ε.
     assert_eq!(mechanism.projector(&Vector([length * 1e-3, 0.0])), Err(ClosureError::OpenLoop));
+}
+
+#[test]
+fn a_non_finite_weld_leaves_the_mechanism_unchanged() {
+    let mut tree = Tree::new();
+    let slide = Screw::prismatic(Z);
+    let a = tree.add(None, slide, Se3::IDENTITY).unwrap();
+    let b = tree.add(None, slide, Se3::IDENTITY).unwrap();
+    let mut chain = ClosedChain::<_, 2>::new(&tree);
+    // Each dual coefficient stays finite in the product, but the decoded
+    // translation contains twice its magnitude and overflows.
+    let large = translated(X * (0.75 * f64::MAX));
+    let rotation = So3::exp(X * f64::NAN);
+    for target in [Se3::from_rotation(rotation), translated(Z * f64::NAN), large * large] {
+        assert_eq!(chain.add_weld(a, b, target), Err(ClosureError::NonFinite));
+    }
+    assert!(chain.linearize(&Vector::zeros()).unwrap().is_empty());
+    chain.add_weld(a, b, large).unwrap();
 }
 
 #[test]

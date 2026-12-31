@@ -44,6 +44,7 @@ use core::fmt;
 pub use dynamics::{ClosedDynamics, ConstrainedAcceleration};
 use geometry::{Link, Points};
 use liebe::kinematics::{JointId, Tree};
+use liebe::linalg::max_abs;
 use liebe::{Matrix, Scalar, Se3, Vec3, Vector};
 use projection::Basis;
 
@@ -194,7 +195,9 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         b: JointId,
         a_from_b: Se3<S>,
     ) -> Result<(), ClosureError> {
-        if !a_from_b.to_matrix().max_abs().is_finite() {
+        if !Vector(a_from_b.rotation().quaternion()).is_finite()
+            || !a_from_b.translation().is_finite()
+        {
             return Err(ClosureError::NonFinite);
         }
         self.add_loop(a, b, Closure::Weld(a_from_b))
@@ -216,9 +219,11 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         // the iterate, the choice of world origin and unrelated loops.
         let span = self.tree.home(b).translation() - self.tree.home(a).translation();
         let length = match closure {
-            Closure::Ball(points) => Matrix([span.0, points.a.0, points.b.0]).max_abs(),
+            Closure::Ball(points) => {
+                max_abs([span.max_abs(), points.a.max_abs(), points.b.max_abs()])
+            }
             Closure::Rod(_, length) => length,
-            Closure::Weld(pose) => Matrix([span.0, pose.translation().0]).max_abs(),
+            Closure::Weld(pose) => max_abs([span.max_abs(), pose.translation().max_abs()]),
         };
         if !length.is_finite() {
             return Err(ClosureError::NonFinite);

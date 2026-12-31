@@ -83,8 +83,8 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
         self.normals.iter().fold(Matrix::identity(), |p, u| p - u.outer(u))
     }
 
-    /// Extends the basis with the component of coordinate `j` outside the row space.
-    fn extend(&mut self, j: usize) -> Option<(Vector<S, N>, S)> {
+    /// Unit direction and length of `(I − Σ uᵢ uᵢᵀ)eⱼ` for an independent coordinate.
+    fn projected_coordinate(&self, j: usize) -> Option<(Vector<S, N>, S)> {
         let mut row = Vector::unit(j);
         for _ in 0..2 {
             for u in &self.normals {
@@ -98,9 +98,7 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
             return None;
         }
         let length = squared.sqrt();
-        let normal = row * (S::ONE / length);
-        self.normals.push(normal);
-        Some((normal, length))
+        Some((row * (S::ONE / length), length))
     }
 
     /// Completes an orthonormal basis with vectors spanning `ker C`.
@@ -110,7 +108,9 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
             if self.normals.len() == N {
                 break;
             }
-            self.extend(j);
+            if let Some((direction, _)) = self.projected_coordinate(j) {
+                self.normals.push(direction);
+            }
         }
         self.normals.split_off(rank)
     }
@@ -129,7 +129,9 @@ impl<S: Scalar, const N: usize> Basis<S, N> {
             if j >= N {
                 return Err(ClosureError::UnknownLink);
             }
-            let (direction, length) = self.extend(j).ok_or(ClosureError::SingularActuation)?;
+            let (direction, length) =
+                self.projected_coordinate(j).ok_or(ClosureError::SingularActuation)?;
+            self.normals.push(direction);
             let error = Vector::unit(i) - Vector(t[j]);
             t += direction.outer(&error) * (S::ONE / length);
         }
