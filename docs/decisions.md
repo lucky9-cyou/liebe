@@ -83,14 +83,14 @@
 ## Lean 已证明的结论（`proofs/`）
 以下几条与设计文档原稿不同，或是原稿没写到的，代码以这里为准：
 - 反射后的点权重为 `−w`，反射之后不能假设 `w > 0`。
-- 反射保持 meet，但 join 会变号：`f(P ∨ Q) = −(f P ∨ f Q)`。这一条目前只有数值验证，尚未证明。
+- 反射保持 meet，但 join 会变号：`f(P ∨ Q) = −(f P ∨ f Q)`（`reflect_join_points`）。任意平面上的点反射都已证明（`reflect_point_general`）。
 - `M M̃ = n₁² + 2β e0123`，伪标量系数是 `2β`，不是 `β`。两条约束和闭式归一化本身是对的。
 - `R[t]× Rᵀ = [Rt]×` 需要 `det R = +1`，只有 `RᵀR = I` 不够。一般形式是 `[cof(R) t]×`。
 - Sim(3) 伴随（作用在 `[v; ω; σ]` 上）：`Ad = [[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
 - 平移提取：`t = −2⟨M R̃⟩_{e0i}`，其中 `R` 是 Motor 的转子部分。
 
 ## Lean oracle（`proofs/fixtures`）
-Lean oracle 生成的 fixtures 是权威结果，Rust 必须逐条回放通过：`lake exe oracle` 在有理数上直接求值已证明的定义，`crates/liebe-core/tests/oracle.rs` 等测试读入逐条对拍，CI 会检查 fixtures 没有过期。改公式、重构或上 SIMD 时，Lean 和 Rust 两边都要过。容差以"最大精确分量的 ulp"为单位，小二进制有理数输入上的多项式公式要求 0 ulp，即逐位一致。超越函数系数（`series_full`、`sim3_w`、`motor_exp`）对拍的是真值，容差由 fixture 给出的 `series.rs` 截断误差和条件数 `κ` 决定（`8κ + 4` ulp）。
+Lean oracle 生成的 fixtures 是权威结果，Rust 必须逐条回放通过：`lake exe oracle` 在有理数上直接求值已证明的定义，`crates/liebe-core/tests/oracle.rs` 等测试读入逐条对拍，CI 会检查 fixtures 没有过期。改公式、重构或上 SIMD 时，Lean 和 Rust 两边都要过。容差以"最大精确分量的 ulp"为单位，小二进制有理数输入上的多项式公式要求 0 ulp，即逐位一致。超越函数系数（`series_full`、`sim3_w`、`motor_exp`）对拍的是真值，容差由 fixture 给出的 `series.rs` 截断误差和条件数 `κ` 决定（`8κ + 4` ulp）。三个群的 `J_l`/`J_l⁻¹`/`J_r`/`J_r⁻¹` 对拍 `Σ ad_ζⁿ/(n + 1)!`，容差为 `8 + 8κ` ulp。半圈 `w = 0` 的 log 方向和接近 π 的 exp/log 也在对拍之列。所有类别在 f32 下也会回放（`tests/oracle_f32.rs`）。
 
 ## M1 范围（审计 §6.1 裁剪后）
 - 交付：PGA（Plane/Line/Point/Motor、meet/join、三明治积、反射、Study 归一化）；`So3`/`Se3` 全套（含 `J_l`、`J_r` 及其逆）；`Sim3` 群运算、exp/log、`Ad`、⊞/⊟；`Rot6D`/`Rot9D` 及 VJP；`frames` 模块（静态 frame，`alloc` 下有 `FrameTree`）；Lean 4 Tier 1；proptest 数值矩阵；criterion 基准。

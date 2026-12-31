@@ -245,9 +245,29 @@ theorem sandwich_meet_planes (u₁ u₂ u₃ w x y z d a b c d' a' b' c' : α)
 /-! ## Reflections (§3.1, audit P0-1) -/
 
 /-- Reflecting a point in the plane `z = 0` with `R X̂ R` mirrors it, and flips its weight:
-`(x, y, z, w) ↦ (−x, −y, z, −w) ≅ (x, y, −z, w)`. Code must not assume `w > 0` afterwards. -/
+`(x, y, z, w) ↦ (−x, −y, z, −w) ≅ (x, y, −z, w)`. Code must not assume `w > 0` afterwards.
+The general plane is `reflect_point_general`. -/
 theorem reflect_point (x y z w : α) :
     reflect (plane 0 0 0 1) (point x y z w) = point (-x) (-y) z (-w) := by
+  mv_ring
+
+/-- Reflecting a point in any plane `n · p + d = 0` with `R X̂ R` gives the Householder mirror
+image `‖n‖² x − 2 (n · x + d w) n` of its Euclidean part with weight `‖n‖² w`, all negated:
+the weight flips to `−‖n‖² w`. Dividing by `R² = ‖n‖²` gives `R X̂ R⁻¹`. -/
+theorem reflect_point_general (d a b c x y z w : α) :
+    let n2 := a * a + b * b + c * c
+    let k := 2 * (a * x + b * y + c * z + d * w)
+    reflect (plane d a b c) (point x y z w) =
+      point (-(n2 * x - k * a)) (-(n2 * y - k * b)) (-(n2 * z - k * c)) (-(n2 * w)) := by
+  mv_ring
+
+/-- A reflection negates joins: `‖n‖² f(P ∨ Q) = −(f P ∨ f Q)` with `f = R X̂ R`, so the
+normalized reflection `f/‖n‖²` satisfies `f(P ∨ Q) = −(f P ∨ f Q)`. Meets are preserved
+(`reflect_meet_planes`); joins are not. -/
+theorem reflect_join_points (d a b c x y z w x' y' z' w' : α) :
+    let r := plane d a b c
+    (a * a + b * b + c * c) * reflect r (join (point x y z w) (point x' y' z' w')) =
+      -(join (reflect r (point x y z w)) (reflect r (point x' y' z' w'))) := by
   mv_ring
 
 /-- The odd sandwich `R X̂ R` is an outermorphism on planes (scaled by `R² = ‖n‖²`). -/
