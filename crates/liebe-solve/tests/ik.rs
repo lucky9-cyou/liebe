@@ -3,6 +3,7 @@
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
 use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem, Loss, Options};
+use liebe_solve::{LevenbergMarquardt, SparseLdlt};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -404,4 +405,23 @@ fn a_problem_built_from_the_chain_tree_keeps_the_limits() {
         .position(arm.end_effector(), target.translation(), 1.0)
         .solve(&q, &options());
     assert!(solution.q[2] >= -0.5, "elbow at {}", solution.q[2]);
+}
+
+/// `solve` was hardwired to the dense solver; `solve_with` takes any backend and agrees.
+#[test]
+fn ik_can_run_on_a_sparse_linear_solver() {
+    let (tree, tips) = hand();
+    let q = [0.1; 22];
+    let poses = tree.forward(&q);
+    let problem = tips.iter().fold(IkProblem::new(&tree).prior(&[0.0; 22], 1e-5), |p, &tip| {
+        p.position(tip, poses[tip.0].translation(), 1.0)
+    });
+    let options = Options { max_iterations: 1000, ..options() };
+    let dense = problem.solve(&[0.0; 22], &options);
+    let mut lm = LevenbergMarquardt::with_solver(options, SparseLdlt::new());
+    let sparse = problem.solve_with(&[0.0; 22], &mut lm);
+    assert_eq!(dense.summary.termination, sparse.summary.termination);
+    for (d, s) in dense.q.iter().zip(&sparse.q) {
+        assert!((d - s).abs() < 1e-8, "{d} vs {s}");
+    }
 }

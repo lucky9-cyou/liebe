@@ -9,7 +9,7 @@ use liebe_core::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 use super::chart::Chart;
 use super::factors::{Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor};
 use super::goal::{Goal, GoalError, Target};
-use crate::{LevenbergMarquardt, Options, Problem, Summary};
+use crate::{LevenbergMarquardt, LinearSolver, Options, Problem, Summary};
 
 /// Inverse kinematics as manifold least squares on a [`Tree`] (or a [`Chain`]).
 ///
@@ -117,8 +117,20 @@ impl<S: Scalar> IkProblem<S> {
 
     /// Minimizes the weighted goal residuals from `q0`, which is moved inside the limits.
     ///
-    /// Joints that no goal or prior depends on keep their start value.
+    /// Joints that no goal or prior depends on keep their start value. Uses the dense linear
+    /// solver, which suits the small systems of a single arm or hand; see
+    /// [`solve_with`](Self::solve_with) to choose another.
     pub fn solve(&self, q0: &[S], options: &Options<S>) -> IkSolution<S> {
+        self.solve_with(q0, &mut LevenbergMarquardt::new(*options))
+    }
+
+    /// [`solve`](Self::solve) with a caller-configured solver, e.g. a sparse backend for large
+    /// kinematic trees. The solver's linear-algebra state is reused across calls.
+    pub fn solve_with<L: LinearSolver<S>>(
+        &self,
+        q0: &[S],
+        lm: &mut LevenbergMarquardt<S, L>,
+    ) -> IkSolution<S> {
         assert_eq!(q0.len(), self.tree.len(), "one start value per joint");
         let charts: Vec<_> =
             self.lower.iter().zip(&self.upper).map(|(&a, &b)| Chart::new(a, b)).collect();
@@ -155,7 +167,7 @@ impl<S: Scalar> IkProblem<S> {
             }
         }
 
-        let summary = LevenbergMarquardt::new(*options).solve(&mut problem);
+        let summary = lm.solve(&mut problem);
         let x = problem.values();
         let q = (0..self.tree.len()).map(|j| model.charts[j].joint(x[model.variables[j]][0]));
         let q: Vec<S> = q.collect();
