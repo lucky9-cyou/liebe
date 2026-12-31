@@ -74,7 +74,8 @@
 //! its inverse transpose. Their pairing [`power`] is invariant under a change of frame.
 //!
 //! With the `alloc` feature, `FrameTree` and `DynTransform` handle frames that are
-//! only known at runtime, and `try_into_static` re-enters the typed world after one check.
+//! only known at runtime. `try_mul` checks the shared frame when composing transforms
+//! or acting on a `Framed` value. `try_into_static` checks the IDs against static frames.
 mod frame;
 mod in_frame;
 mod spatial;

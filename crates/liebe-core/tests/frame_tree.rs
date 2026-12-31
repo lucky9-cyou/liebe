@@ -48,17 +48,26 @@ proptest! {
         let expected = world_from_camera.inverse() * world_from_base * base_from_arm * arm_from_hand;
 
         let camera_from_hand = s.tree.transform(s.camera, s.hand).unwrap();
-        prop_assert_eq!((camera_from_hand.src, camera_from_hand.dst), (s.hand, s.camera));
+        prop_assert_eq!((camera_from_hand.dst, camera_from_hand.src), (s.camera, s.hand));
         prop_assert!(distance(camera_from_hand.value, expected) < TOL);
     }
 
     #[test]
     fn tree_lookups_are_mutually_inverse(s in any_scene()) {
-        let forward = s.tree.transform(s.camera, s.hand).unwrap();
-        let backward = s.tree.transform(s.hand, s.camera).unwrap();
-        let roundtrip = backward.try_mul(forward).unwrap();
-        prop_assert_eq!((roundtrip.src, roundtrip.dst), (s.hand, s.hand));
+        let camera_from_hand = s.tree.transform(s.camera, s.hand).unwrap();
+        let hand_from_camera = s.tree.transform(s.hand, s.camera).unwrap();
+        let roundtrip = hand_from_camera.try_mul(camera_from_hand).unwrap();
+        prop_assert_eq!((roundtrip.dst, roundtrip.src), (s.hand, s.hand));
         prop_assert!(distance(roundtrip.value, Se2::IDENTITY) < TOL);
+    }
+
+    #[test]
+    fn composition_keeps_the_outer_frames_and_multiplies_in_order(s in any_scene()) {
+        let camera_from_base = s.tree.transform(s.camera, s.base).unwrap();
+        let base_from_hand = s.tree.transform(s.base, s.hand).unwrap();
+        let camera_from_hand = camera_from_base.try_mul(base_from_hand).unwrap();
+        prop_assert_eq!((camera_from_hand.dst, camera_from_hand.src), (s.camera, s.hand));
+        prop_assert_eq!(camera_from_hand.value, camera_from_base.value * base_from_hand.value);
     }
 
     #[test]
@@ -76,25 +85,26 @@ proptest! {
         let world_from_camera = Transform::<World, Camera, Se2>::new(a);
         let p_camera = In::<Camera, _>::new(Vector([x, y]));
 
-        let dynamic = world_from_camera.into_dyn(world, camera).try_apply(p_camera.into_dyn(camera));
-        let statically = world_from_camera * p_camera;
-        prop_assert_eq!(dynamic.unwrap().value, statically.into_inner());
+        let dynamic = world_from_camera.into_dyn(world, camera);
+        let position = dynamic.try_mul(p_camera.into_dyn(camera)).unwrap();
+        prop_assert_eq!(position.frame, world);
+        prop_assert_eq!(position.value, (world_from_camera * p_camera).into_inner());
     }
 }
 
 #[test]
 fn mismatched_frames_are_rejected() {
     let s = scene([Se2::IDENTITY; 4]);
-    let hand_in_camera = s.tree.transform(s.camera, s.hand).unwrap();
-    let base_in_world = s.tree.transform(s.world, s.base).unwrap();
+    let camera_from_hand = s.tree.transform(s.camera, s.hand).unwrap();
+    let world_from_base = s.tree.transform(s.world, s.base).unwrap();
     assert_eq!(
-        hand_in_camera.try_mul(base_in_world),
+        camera_from_hand.try_mul(world_from_base),
         Err(FrameError::Mismatch { expected: s.hand, found: s.world }),
     );
 
     let point = Framed { frame: s.world, value: Vector([0.0, 0.0]) };
     assert_eq!(
-        hand_in_camera.try_apply(point),
+        camera_from_hand.try_mul(point),
         Err(FrameError::Mismatch { expected: s.hand, found: s.world }),
     );
 }
@@ -104,10 +114,20 @@ fn disconnected_and_unknown_frames_are_errors() {
     let s = scene([Se2::IDENTITY; 4]);
     assert_eq!(
         s.tree.transform(s.elsewhere, s.hand),
-        Err(FrameError::Disconnected { src: s.hand, dst: s.elsewhere }),
+        Err(FrameError::Disconnected { dst: s.elsewhere, src: s.hand }),
     );
     let unknown = s.tree.clone().add_root("other");
     assert_eq!(s.tree.transform(unknown, s.hand), Err(FrameError::Unknown(unknown)));
+}
+
+#[test]
+fn disconnected_error_lists_destination_before_source() {
+    let s = scene([Se2::IDENTITY; 4]);
+    let error = s.tree.transform(s.elsewhere, s.hand).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("frames {} and {} are not connected", s.elsewhere.index(), s.hand.index()),
+    );
 }
 
 #[test]

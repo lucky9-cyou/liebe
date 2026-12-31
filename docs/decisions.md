@@ -146,7 +146,8 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 ### frames 与其余模块打通
 
-- `world_from_camera: Transform<World, Camera, G>` 先写目标系、后写源系，`G` 默认为 `Se3<f64>`。`world_from_rig * rig_from_camera` 的中间坐标系必须相同。按时间顺序可写 `rig_from_camera.then(world_from_rig)`。动态接口同样用 `FrameTree::transform(dst, src)`、`next.try_mul(previous)`。
+- `world_from_camera: Transform<World, Camera, G>` 先写目标系、后写源系，`G` 默认为 `Se3<f64>`。`world_from_rig * rig_from_camera` 的中间坐标系必须相同。按时间顺序可写 `rig_from_camera.then(world_from_rig)`。动态树的边保存 `parent_from_child`，查询 `FrameTree::transform(dst, src)` 及错误 `FrameError::Disconnected { dst, src }` 也按目标系、源系排列。
+- `DynTransform::try_mul` 统一处理变换复合和几何作用。`world_from_camera.try_mul(camera_from_hand)` 和 `world_from_camera.try_mul(point)` 都先检查右操作数的坐标系是否为相机系，不符时返回 `FrameError::Mismatch`。
 - `In<F, X>` 标注量的坐标系。`Transform<Dst, Src, G>` 实现 `Manifold`，切向量是 `In<Src, G::Tangent>`。`transport` 将源系向量按 `Ad` 变到目标系，带坐标系的变换可以直接作优化变量。
 - `Twist<F, S>` 存储 `[v; ω]`，`Wrench<F, S>` 存储 `[f; τ]`，标量默认为 `f64`。刚体变换对前者作用 `Ad`，对后者作用 `Ad⁻ᵀ`，保证 `power(twist, wrench) = v·f + ω·τ` 与坐标系无关。带坐标系的雅可比满足 `J q̇ = twist`、`Jᵀ wrench = τ_joint`。单刚体积分器的 `ExternalLoad` 采用机体系力矩和世界系力，不能把它直接当作同系力旋量。
 - `Chain::in_frames::<Base, Tip>()` 生成 `FramedChain`。正运动学和 `IkProblem::for_pose` 都使用 `Transform<Base, Tip, Se3<S>>`。体雅可比在 `Tip` 系，空间雅可比在 `Base` 系。动态树通过 `Tree::kinematics(link, q)` 共享位姿和雅可比。

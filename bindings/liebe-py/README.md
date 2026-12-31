@@ -65,7 +65,8 @@ Each insertion or update checks the shape and normalizes the quaternion.
 IDs start at zero in insertion order and are local to one `FrameTree`.
 `find` returns the first matching ID or `None`. A root has no parent.
 Unknown IDs, queries between separate roots and updates to a root raise
-`ValueError`.
+`ValueError`. A disconnected query reports the destination ID first and the
+source ID second.
 
 ## Sample a trajectory
 

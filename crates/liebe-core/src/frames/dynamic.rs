@@ -60,10 +60,10 @@ pub enum FrameError {
     Unknown(FrameId),
     /// The two frames lie in different trees of the forest.
     Disconnected {
-        /// Source frame.
-        src: FrameId,
         /// Destination frame.
         dst: FrameId,
+        /// Source frame.
+        src: FrameId,
     },
 }
 
@@ -74,8 +74,8 @@ impl fmt::Display for FrameError {
                 write!(f, "expected frame {}, found frame {}", expected.0, found.0)
             }
             Self::Unknown(id) => write!(f, "unknown frame {}", id.0),
-            Self::Disconnected { src, dst } => {
-                write!(f, "frames {} and {} are not connected", src.0, dst.0)
+            Self::Disconnected { dst, src } => {
+                write!(f, "frames {} and {} are not connected", dst.0, src.0)
             }
         }
     }
@@ -132,30 +132,17 @@ impl<G> DynTransform<G> {
         Ok(Transform::new(self.value))
     }
 
-    /// `self * rhs` composes the two transforms.
+    /// `self * rhs` composes two transforms or moves a value to the destination frame.
+    ///
+    /// For a [`DynTransform`], the product keeps the source of `rhs`. For a [`Framed`]
+    /// value, the group must act on its underlying type by multiplication.
     ///
     /// # Errors
-    /// Returns [`FrameError::Mismatch`] unless `rhs.dst == self.src`.
+    /// Returns [`FrameError::Mismatch`] if the destination of the right transform or
+    /// the frame of the right value differs from the source of `self`.
     #[inline]
-    pub fn try_mul(self, rhs: Self) -> Result<Self, FrameError>
-    where
-        G: Mul<Output = G>,
-    {
-        check(self.src, rhs.dst)?;
-        Ok(DynTransform { dst: self.dst, src: rhs.src, value: self.value * rhs.value })
-    }
-
-    /// `self * x` in the destination frame.
-    ///
-    /// # Errors
-    /// Returns [`FrameError::Mismatch`] unless `x` is expressed in `self.src`.
-    #[inline]
-    pub fn try_apply<X>(&self, x: Framed<X>) -> Result<Framed<X>, FrameError>
-    where
-        G: Mul<X, Output = X> + Copy,
-    {
-        check(self.src, x.frame)?;
-        Ok(Framed { frame: self.dst, value: self.value * x.value })
+    pub fn try_mul<Rhs: Operand<G>>(self, rhs: Rhs) -> Result<Rhs, FrameError> {
+        Rhs::product(self, rhs)
     }
 
     /// The inverse, mapping `dst` to `src`.
@@ -165,6 +152,31 @@ impl<G> DynTransform<G> {
         G: LieGroup<D>,
     {
         DynTransform { dst: self.src, src: self.dst, value: self.value.inverse() }
+    }
+}
+
+/// The right operands of [`DynTransform::try_mul`], sealed by the private dynamic module.
+pub trait Operand<G>: Sized {
+    /// `lhs * rhs` with the shared frame checked before multiplication.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Mismatch`] when the shared frame differs.
+    fn product(lhs: DynTransform<G>, rhs: Self) -> Result<Self, FrameError>;
+}
+
+impl<G: Mul<Output = G>> Operand<G> for DynTransform<G> {
+    #[inline]
+    fn product(lhs: Self, rhs: Self) -> Result<Self, FrameError> {
+        check(lhs.src, rhs.dst)?;
+        Ok(Self { dst: lhs.dst, src: rhs.src, value: lhs.value * rhs.value })
+    }
+}
+
+impl<G: Mul<X, Output = X>, X> Operand<G> for Framed<X> {
+    #[inline]
+    fn product(lhs: DynTransform<G>, rhs: Self) -> Result<Self, FrameError> {
+        check(lhs.src, rhs.frame)?;
+        Ok(Self { frame: lhs.dst, value: lhs.value * rhs.value })
     }
 }
 
@@ -196,8 +208,8 @@ struct Node<G> {
     name: String,
     parent: Option<FrameId>,
     depth: usize,
-    /// `ᵖᵃʳᵉⁿᵗT_self`; unused for roots.
-    to_parent: G,
+    /// `ᵖᵃʳᵉⁿᵗT_child`, unused for roots.
+    parent_from_child: G,
 }
 
 impl<G: Copy + Mul<Output = G>> FrameTree<G> {
@@ -212,7 +224,12 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     where
         G: LieGroup<D>,
     {
-        self.push(Node { name: name.into(), parent: None, depth: 0, to_parent: G::IDENTITY })
+        self.push(Node {
+            name: name.into(),
+            parent: None,
+            depth: 0,
+            parent_from_child: G::IDENTITY,
+        })
     }
 
     /// Adds a child of `parent`, placed by `ᵖᵃʳᵉⁿᵗT_child`.
@@ -226,8 +243,7 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
         parent_from_child: G,
     ) -> Result<FrameId, FrameError> {
         let depth = self.node(parent)?.depth + 1;
-        let node =
-            Node { name: name.into(), parent: Some(parent), depth, to_parent: parent_from_child };
+        let node = Node { name: name.into(), parent: Some(parent), depth, parent_from_child };
         Ok(self.push(node))
     }
 
@@ -237,7 +253,7 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
     /// Returns [`FrameError::Unknown`] if `child` lies outside the tree.
     pub fn set(&mut self, child: FrameId, parent_from_child: G) -> Result<(), FrameError> {
         let node = self.nodes.get_mut(child.index()).ok_or(FrameError::Unknown(child))?;
-        node.to_parent = parent_from_child;
+        node.parent_from_child = parent_from_child;
         Ok(())
     }
 
@@ -280,7 +296,7 @@ impl<G: Copy + Mul<Output = G>> FrameTree<G> {
         while from_src.frame != from_dst.frame {
             let deeper =
                 if from_src.depth >= from_dst.depth { &mut from_src } else { &mut from_dst };
-            deeper.step(self).ok_or(FrameError::Disconnected { src, dst })?;
+            deeper.step(self).ok_or(FrameError::Disconnected { dst, src })?;
         }
         // ᵈˢᵗT_src = (ᵃⁿᶜT_dst)⁻¹ · ᵃⁿᶜT_src
         Ok(DynTransform {
@@ -321,7 +337,7 @@ impl<G: Copy + Mul<Output = G>> Climber<G> {
         let node = &tree.nodes[self.frame.index()];
         self.frame = node.parent?;
         self.depth -= 1;
-        self.ancestor_from_start = node.to_parent * self.ancestor_from_start;
+        self.ancestor_from_start = node.parent_from_child * self.ancestor_from_start;
         Some(())
     }
 }

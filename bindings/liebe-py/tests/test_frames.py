@@ -160,7 +160,7 @@ def test_separate_roots_have_no_relative_pose():
     world = tree.add_root("world")
     camera = tree.add("camera", world, IDENTITY)
     other = tree.add_root("other")
-    with pytest.raises(ValueError, match="not connected"):
+    with pytest.raises(ValueError, match=f"frames {camera} and {other} are not connected"):
         tree.transform(camera, other)
     with pytest.raises(ValueError, match="root"):
         tree.set(world, IDENTITY)

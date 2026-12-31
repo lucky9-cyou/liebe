@@ -60,20 +60,20 @@ fn runtime_frame_tree() {
     let camera = tree.add("camera", rig, rigid(So3::IDENTITY, Vec3::new(0.0, 0.1, 0.0))).unwrap();
     let marker = tree.add("marker", world, rigid(So3::IDENTITY, Vec3::new(3.0, 0.5, 1.0))).unwrap();
 
-    let camera_from_marker = tree
-        .transform(camera, marker)
-        .and_then(|t| t.try_into_static::<Camera, Marker>(camera, marker))
-        .unwrap();
-    let origin = In::<Marker, _>::new(Vec3::new(0.0, 0.0, 0.0));
+    let camera_from_world = tree.transform(camera, world).unwrap();
+    let world_from_marker = tree.transform(world, marker).unwrap();
+    let camera_from_marker = camera_from_world.try_mul(world_from_marker).unwrap();
+    let origin = In::<Marker, _>::new(Vec3::zeros()).into_dyn(marker);
+    let position = camera_from_marker.try_mul(origin).unwrap();
+    let p_camera = position.try_into_static::<Camera>(camera).unwrap();
     println!(
         "  {} → {} through their common ancestor: marker origin at {}",
         tree.name(marker).unwrap(),
         tree.name(camera).unwrap(),
-        vec3(*(camera_from_marker * origin).get()),
+        vec3(*p_camera.get()),
     );
 
-    let wrong =
-        tree.transform(camera, marker).unwrap().try_into_static::<Camera, Marker>(camera, rig);
+    let wrong = camera_from_marker.try_into_static::<Camera, Marker>(camera, rig);
     println!(
         "  claiming the wrong source frame: {}",
         wrong.err().map_or("ok".into(), |e| format!("{e}"))
