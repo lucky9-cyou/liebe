@@ -115,7 +115,7 @@ fn rotation<S: Scalar>(r: Mat3<S>) -> Result<So3<S>, ConversionError> {
 
 #[inline]
 fn finite<S: Scalar>(v: Vec3<S>) -> Result<Vec3<S>, ConversionError> {
-    if v.0.into_iter().all(S::is_finite) { Ok(v) } else { Err(ConversionError::Vector) }
+    if v.is_finite() { Ok(v) } else { Err(ConversionError::Vector) }
 }
 
 #[inline]

@@ -216,7 +216,7 @@ fn pose_error(chain: &Chain<f64, 6>, q: &Vector<f64, 6>, target: &Se3<f64>) -> f
 
 /// `max |aᵢ − bᵢ|` with each difference wrapped into `(−π, π]`.
 fn angle_gap(a: &Vector<f64, 6>, b: &Vector<f64, 6>) -> f64 {
-    (0..6).map(|i| (a[i] - b[i]).sin().atan2((a[i] - b[i]).cos()).abs()).fold(0.0, f64::max)
+    liebe::linalg::max_abs((0..6).map(|i| (a[i] - b[i]).sin().atan2((a[i] - b[i]).cos())))
 }
 
 #[test]
@@ -331,4 +331,22 @@ fn report() {
         histogram.iter().enumerate().filter(|(_, n)| **n > 0).collect::<Vec<_>>()
     );
     eprintln!("new: {:.2} ms, solve: {:.2} ms", 1e3 * build / 50.0, 1e3 * query / queries as f64);
+}
+
+#[test]
+fn nan_tracker_parameters_cannot_skip_a_segment() {
+    use liebe_solve::homotopy::TrackerOptions;
+
+    let route = StraightLine::new(&Cubic, &Cubic);
+    let settings = TrackerOptions::default();
+    for options in [
+        TrackerOptions { max_step: f64::NAN, ..settings },
+        TrackerOptions { min_step: f64::NAN, ..settings },
+        TrackerOptions { endgame_radius: f64::NAN, ..settings },
+        TrackerOptions { divergence: f64::NAN, ..settings },
+        TrackerOptions { corrector_tolerance: f64::NAN, ..settings },
+    ] {
+        let end = Tracker::new(options).track(&route, [C::ONE]);
+        assert!(matches!(end, Endpoint::Failed), "{options:?}: {end:?}");
+    }
 }

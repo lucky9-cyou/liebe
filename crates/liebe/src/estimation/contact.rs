@@ -61,7 +61,7 @@ impl<S: Scalar> FootContact<S> {
         let position = foot.pose * local_point;
         let j = task::point_jacobian(&foot.pose, local_point) * foot.body_jacobian;
         let covariance = j * encoder_noise * j.transpose();
-        if !position.iter().all(|x| x.is_finite()) || !covariance.max_abs().is_finite() {
+        if !position.is_finite() || !covariance.max_abs().is_finite() {
             return Err(FilterError::NonFinite);
         }
         Ok(Self { position, covariance: symmetrize(covariance) })
@@ -161,7 +161,7 @@ impl<S: Scalar> Stance<S> {
     ) -> Result<Self, FilterError> {
         let anchor = state.position() + lever;
         if !state.to_matrix().max_abs().is_finite()
-            || !anchor.iter().all(|x| x.is_finite())
+            || !anchor.is_finite()
             || !covariance.max_abs().is_finite()
         {
             return Err(FilterError::NonFinite);

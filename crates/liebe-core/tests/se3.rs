@@ -5,6 +5,7 @@ mod common;
 use core::f64::consts::PI;
 
 use common::{any_vector, assert_close, rotation_vector, stress_angle, unit_quaternion};
+use liebe_core::linalg::max_abs;
 use liebe_core::numeric::central_difference;
 use liebe_core::{
     LieAlgebra, LieGroup, LieJacobian, Line, Manifold, Matrix, Plane, Point, Se3, Sim3, So3, Vec3,
@@ -26,7 +27,7 @@ fn hat(xi: Vector<f64, 6>) -> Mat4 {
 
 /// Reference `exp` of a `4 × 4` matrix by scaling and squaring a Taylor series.
 fn expm(m: Mat4) -> Mat4 {
-    let squarings = m.max_abs().max(1.0).log2().ceil() as i32 + 4;
+    let squarings = max_abs([1.0, m.max_abs()]).log2().ceil() as i32 + 4;
     let m = m * 0.5f64.powi(squarings);
     let (mut term, mut sum) = (Mat4::identity(), Mat4::identity());
     for k in 1..30 {
@@ -275,7 +276,7 @@ fn f32_roundtrips() {
     for theta in [0.0f32, 1e-3, 0.3, 0.5, 2.0, 3.1] {
         let xi = Vector([0.3, -0.7, 1.1, theta * 0.6, -theta * 0.8, 0.0]);
         let back = Se3::exp(xi).log();
-        let error = (0..6).map(|i| (back[i] - xi[i]).abs()).fold(0.0, f32::max);
+        let error = (back - xi).max_abs();
         assert!(error < 1e-5, "θ = {theta}: error {error:e}");
         let product = Se3::left_jacobian(xi) * Se3::left_jacobian_inv(xi);
         assert!((product - Matrix::identity()).max_abs() < 1e-5, "θ = {theta}");

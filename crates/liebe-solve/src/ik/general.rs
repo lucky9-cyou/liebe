@@ -196,8 +196,8 @@ impl<S: Scalar> General6R<S> {
         let mut q = Vector::zeros();
         for i in 0..JOINTS {
             let [c, s, h] = [y[3 * i], y[3 * i + 1], y[3 * i + 2]];
-            let size = c.abs().max(s.abs()).max(h.abs());
-            if h.abs().is_nan() || h.abs() <= S::EPSILON.sqrt() * size {
+            let size = Vector([c.abs(), s.abs(), h.abs()]).max_abs();
+            if !size.is_finite() || h.abs() <= S::EPSILON.sqrt() * size {
                 return None;
             }
             let (c, s) = (c / h, s / h);
@@ -307,7 +307,7 @@ fn suspects<S: Scalar>(ends: &[Endpoint<S, UNKNOWNS>], destination: Destination)
 
 /// Two solutions that agree to `100√ε` relative: the same point, reached twice.
 fn same<S: Scalar>(a: &[Complex<S>; UNKNOWNS], b: &[Complex<S>; UNKNOWNS]) -> bool {
-    let scale = S::ONE + a.iter().fold(S::ZERO, |m, z| m.max(z.abs()));
+    let scale = S::ONE + liebe::linalg::max_abs(a.iter().map(|z| z.abs()));
     a.iter().zip(b).all(|(x, y)| (*x - *y).abs() <= S::EPSILON.sqrt() * S::lit(1e2) * scale)
 }
 
@@ -490,10 +490,7 @@ fn set<S: Scalar>(p: &mut [Complex<S>; PARAMETERS_LEN], at: usize, v: Vec3<S>) {
 
 /// `max |aᵢ − bᵢ|` with each difference wrapped into `(−π, π]`.
 fn max_angle_gap<S: Scalar>(a: &Vector<S, 6>, b: &Vector<S, 6>) -> S {
-    (0..6).fold(S::ZERO, |m, i| {
-        let d = a[i] - b[i];
-        m.max(d.sin().atan2(d.cos()).abs())
-    })
+    (*a - *b).map(|d| d.sin().atan2(d.cos())).max_abs()
 }
 
 #[cfg(test)]

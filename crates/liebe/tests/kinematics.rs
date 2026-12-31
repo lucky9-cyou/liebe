@@ -360,12 +360,7 @@ fn ur5_far_start_stall_is_covered_by_the_analytic_solver() {
 
 fn max_abs_angle<const N: usize>(d: &Vector<f64, N>) -> f64 {
     use core::f64::consts::{PI, TAU};
-    d.iter().map(|x| ((x + PI).rem_euclid(TAU) - PI).abs()).fold(0.0, nan_max)
-}
-
-/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
-fn nan_max(m: f64, x: f64) -> f64 {
-    if x.is_nan() || x > m { x } else { m }
+    d.map(|x| (x + PI).rem_euclid(TAU) - PI).max_abs()
 }
 
 /// `Chain::to_tree` used to build an unlimited tree, silently dropping the chain's joint limits.
@@ -472,4 +467,15 @@ fn base_and_tip_jacobians_pair_with_wrenches_in_their_own_frames() {
     // Both transports involve several cross products and a quaternion product.
     assert!((tip_power - space_power).abs() < 64.0 * f64::EPSILON);
     assert!((tip_power - rates.dot(&joint_torque)).abs() < 64.0 * f64::EPSILON);
+}
+
+#[test]
+fn a_nan_step_limit_never_allows_an_unrestricted_ik_step() {
+    let arm = planar_two_link(1.0f64);
+    let target = arm.forward(&Vector([0.3, 0.9]));
+    let mut q = Vector([0.2, 0.8]);
+    let options = IkOptions { max_step: f64::NAN, ..IkOptions::default() };
+    let report = arm.solve_ik(&target, &mut q, &options);
+    assert!(!report.converged());
+    assert_eq!(q, Vector([0.2, 0.8]));
 }

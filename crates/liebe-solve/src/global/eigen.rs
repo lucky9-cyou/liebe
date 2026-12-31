@@ -1,6 +1,8 @@
 //! Symmetric eigenvalue problems: dense Jacobi for small matrices and Lanczos for the
 //! smallest eigenpair of a large sparse operator.
 
+use liebe::linalg::max_abs;
+
 /// Eigenvalues (ascending) and eigenvectors (columns of the row-major `n × n` result) of a
 /// dense symmetric matrix, by cyclic Jacobi rotations.
 ///
@@ -95,6 +97,7 @@ pub struct Eigenpair {
 ///
 /// A Ritz value is always `≥ λ_min`, so `value < 0` is a proof that the operator is
 /// indefinite and `vector` is a direction of negative curvature, converged or not.
+/// A non-finite Ritz value or residual is propagated immediately.
 ///
 /// # Panics
 /// If `start` is empty. The operator must preserve the input dimension.
@@ -126,7 +129,7 @@ pub fn smallest_eigenpair(
             }
             last = norm(&w);
             if vectors.len() == basis
-                || last <= f64::EPSILON * alpha.iter().fold(1.0, |m: f64, a| m.max(a.abs()))
+                || last <= f64::EPSILON * max_abs(alpha.iter().copied().chain([1.0]))
             {
                 break;
             }
@@ -146,10 +149,13 @@ pub fn smallest_eigenpair(
         let theta = values[0];
         x = normalized((0..dim).map(|r| (0..m).map(|k| s[k * m] * vectors[k][r]).sum()).collect());
         let residual = (last * s[(m - 1) * m]).abs();
+        if !theta.is_finite() || !residual.is_finite() {
+            return Eigenpair { value: theta, vector: x, residual };
+        }
         if theta < best.value {
             best = Eigenpair { value: theta, vector: x.clone(), residual };
         }
-        if residual <= tolerance * theta.abs().max(1.0) {
+        if residual <= tolerance * max_abs([1.0, theta]) {
             break;
         }
     }

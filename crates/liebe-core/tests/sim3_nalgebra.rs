@@ -6,6 +6,7 @@
 mod common;
 pub mod reference;
 
+use liebe_core::linalg::max_abs;
 use liebe_core::{LieGroup, Sim3, So3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
@@ -98,7 +99,7 @@ proptest! {
         let truth = Sim3::<f64>::exp(Vector(zeta.map(f64::from)));
         let t32 = Vector(ours.translation().0.map(f64::from));
         let f32_ulps = 32.0 * f64::from(f32::EPSILON);
-        assert_relative(t32, truth.translation(), truth.translation().norm().max(1.0), f32_ulps);
+        assert_relative(t32, truth.translation(), max_abs([1.0, truth.translation().norm()]), f32_ulps);
         prop_assert!((f64::from(ours.scale()) - truth.scale()).abs() <= f32_ulps * truth.scale());
     }
 
@@ -130,9 +131,10 @@ fn check_exponential(zeta: Vector<f64, 7>) {
     let s = g.scale();
     let norm = 1.0 + zeta[6].abs() + Vector([zeta[3], zeta[4], zeta[5]]).norm();
     let tol = ulps(16.0) * norm;
-    assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * s.max(1.0));
+    let scale = max_abs([1.0, s]);
+    assert_close(flat(&(g.rotation().to_matrix() * s)), flat(&s_r), tol * scale);
     let v_norm = Vector([zeta[0], zeta[1], zeta[2]]).norm();
-    assert_relative(g.translation(), t, v_norm * s.max(1.0), tol);
+    assert_relative(g.translation(), t, v_norm * scale, tol);
 }
 
 /// A large scale and a rotation parallel to the translation stress the Padé comparison.

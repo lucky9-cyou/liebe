@@ -44,7 +44,7 @@ proptest! {
         let ours = m.svd().sigma;
         let mut reference: [f64; 3] = na_mat(&m).singular_values().into();
         reference.sort_by(|a, b| b.total_cmp(a));
-        let sigma1 = reference[0].max(f64::MIN_POSITIVE);
+        let sigma1 = Vector([reference[0], f64::MIN_POSITIVE]).max_abs();
         assert_close(ours.0.map(|s| s / sigma1), reference.map(|s| s / sigma1), ulps(32.0));
     }
 
@@ -53,7 +53,7 @@ proptest! {
     fn decomposition_reconstructs(m in matrix()) {
         let svd = m.svd();
         let rebuilt = svd.u * Matrix::diagonal(&svd.sigma) * svd.v.transpose();
-        let sigma1 = svd.sigma[0].max(f64::MIN_POSITIVE);
+        let sigma1 = Vector([svd.sigma[0], f64::MIN_POSITIVE]).max_abs();
         assert_close(flat(&((rebuilt - m) * (1.0 / sigma1))), [0.0; 9], ulps(32.0));
     }
 

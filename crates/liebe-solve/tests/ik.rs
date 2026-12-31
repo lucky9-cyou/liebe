@@ -59,7 +59,7 @@ struct Tally {
 fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> Tally {
     let (lower, upper) = chain.limits();
     let inside = |q: &[f64]| (0..N).all(|i| lower[i] <= q[i] && q[i] <= upper[i]);
-    let reached = |(t, r): (f64, f64)| t.max(r) < REACHED;
+    let reached = |(t, r): (f64, f64)| Vector([t, r]).max_abs() < REACHED;
     let mut samples = Samples(seed);
     let mut tally = Tally { trials, ..Tally::default() };
     for _ in 0..trials {
@@ -78,8 +78,8 @@ fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> T
         assert!(inside(&best.q), "optimization IK left the joint limits");
         if reached(best.worst_error()) {
             tally.multistart += 1;
-            tally.worst_error =
-                tally.worst_error.max(best.worst_error().0.max(best.worst_error().1));
+            let (t, r) = best.worst_error();
+            tally.worst_error = Vector([tally.worst_error, t, r]).max_abs();
         }
 
         let mut q = Vector(starts[0]);
@@ -140,7 +140,7 @@ fn without_limits_one_start_reaches_every_target_of_the_redundant_arm() {
         let solution =
             IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0).solve(&q0.0, &options());
         let (t, r) = solution.worst_error();
-        assert!(t.max(r) < REACHED, "{t:e}, {r:e}");
+        assert!(Vector([t, r]).max_abs() < REACHED, "{t:e}, {r:e}");
     }
 }
 
@@ -154,7 +154,7 @@ fn a_prior_selects_the_redundant_solution_closest_to_rest() {
         .prior(&rest, 0.1)
         .solve(&[0.0; 7], &options());
     let (t, r) = solution.worst_error();
-    assert!(t.max(r) < 1e-8, "pose error {t:e}, {r:e}");
+    assert!(Vector([t, r]).max_abs() < 1e-8, "pose error {t:e}, {r:e}");
     let distance: f64 = solution.q.iter().zip(&rest).map(|(a, b)| (a - b).abs()).sum();
     assert!(distance < 1e-9, "the prior picks the rest configuration itself, off by {distance:e}");
 }
@@ -243,7 +243,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let squared = goals(Loss::Squared).solve(&rest, &options());
     let huber = goals(Loss::Huber(1e-3)).solve(&rest, &options());
     let worst = |s: &liebe_solve::ik::IkSolution<f64>| {
-        s.errors[..4].iter().map(|e| e.translation.unwrap()).fold(0.0, nan_max)
+        liebe::linalg::max_abs(s.errors[..4].iter().map(|e| e.translation.unwrap()))
     };
     assert!(worst(&huber) < worst(&squared), "{} vs {}", worst(&huber), worst(&squared));
 }
@@ -277,7 +277,7 @@ fn compare_seeding(chain: &Chain<f64, 6>, trials: usize, seed: u64) -> Seeding {
     let seeds = AnalyticSeeds::new(chain).expect("a closed-form arm");
     let reached = |s: &liebe_solve::ik::IkSolution<f64>| {
         let (t, r) = s.worst_error();
-        t.max(r) < REACHED
+        Vector([t, r]).max_abs() < REACHED
     };
     let mut samples = Samples(seed);
     let mut tally = Seeding::default();
@@ -448,11 +448,6 @@ fn chains_reject_inverted_limits_in_release_builds_too() {
 #[should_panic(expected = "empty or NaN joint range")]
 fn chains_reject_nan_limits() {
     let _ = pendulum().with_limits(Vector([f64::NAN]), Vector([1.0]));
-}
-
-/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
-fn nan_max(m: f64, x: f64) -> f64 {
-    if x.is_nan() || x > m { x } else { m }
 }
 
 /// Building the problem from `chain.to_tree()` used to drop the chain's limits, so the elbow

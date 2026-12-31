@@ -68,12 +68,12 @@ impl<S: Scalar> So3<S> {
         if (S::MIN_POSITIVE..=S::MAX).contains(&Vector(q).norm_squared()) {
             return Some(Self::from_quaternion(q));
         }
-        if !q.into_iter().all(S::is_finite) {
+        if !Vector(q).is_finite() {
             return None;
         }
         // Direct division keeps the largest component at ±1 even for subnormal inputs
         // whose reciprocal would overflow. The sum of squares then lies in [1, 4].
-        let scale = q.into_iter().map(S::abs).fold(S::ZERO, S::max);
+        let scale = Vector(q).max_abs();
         (scale > S::ZERO).then(|| Self::from_quaternion(q.map(|x| x / scale)))
     }
 
@@ -106,7 +106,7 @@ impl<S: Scalar> So3<S> {
         let [[m00, m01, m02], [m10, m11, m12], [m20, m21, m22]] = r.0;
         let trace = m00 + m11 + m22;
         // Each row is 4q_k · q for the pivot k with the largest |q_k|; normalizing removes 4q_k.
-        let q = if trace >= m00.max(m11).max(m22) {
+        let q = if trace >= m00 && trace >= m11 && trace >= m22 {
             [S::ONE + trace, m21 - m12, m02 - m20, m10 - m01]
         } else if m00 >= m11 && m00 >= m22 {
             [m21 - m12, S::ONE + m00 - m11 - m22, m01 + m10, m02 + m20]

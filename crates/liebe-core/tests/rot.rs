@@ -2,7 +2,8 @@
 
 mod common;
 
-use common::{Distance, any_vector, assert_close, nan_max, rotation_vector};
+use common::{Distance, any_vector, assert_close, rotation_vector};
+use liebe_core::linalg::max_abs;
 use liebe_core::numeric::central_difference;
 use liebe_core::rot::{Rot6D, Rot9D, Svd3};
 use liebe_core::{Mat3, Matrix, Vec3, Vector};
@@ -35,7 +36,7 @@ fn assert_valid_svd(m: &Mat3<f64>, svd: &Svd3<f64>, tol: f64) {
     assert_close!(u.transpose() * u, Mat3::identity(), tol);
     assert_close!(v.transpose() * v, Mat3::identity(), tol);
     assert!(sigma[0] >= sigma[1] && sigma[1] >= sigma[2] && sigma[2] >= 0.0, "{sigma:?}");
-    let scale = sigma[0].max(1.0);
+    let scale = max_abs([1.0, sigma[0]]);
     assert_close!(u * Mat3::diagonal(&sigma) * v.transpose(), *m, tol * scale);
 }
 
@@ -65,7 +66,7 @@ fn rot9d_gradient_error(m: Mat3<f64>, grad: Mat3<f64>, h: f64) -> f64 {
     let analytic = flatten(&Rot9D(m).vjp(&grad));
     let loss = |x: Vector<f64, 9>| frobenius(&grad, &Rot9D(unflatten(&x)).to_matrix());
     let numeric = numeric_gradient(loss, flatten(&m), h);
-    analytic.distance(&numeric) / nan_max(1.0, analytic.norm())
+    analytic.distance(&numeric) / max_abs([1.0, analytic.norm()])
 }
 
 fn any_matrix(r: f64) -> impl Strategy<Value = Mat3<f64>> {
@@ -142,7 +143,7 @@ proptest! {
         let (unit, scaled) = (Rot6D(a), Rot6D(a * k));
         assert_close!(scaled.to_matrix(), unit.to_matrix(), 1e-14);
         let (vjp, scaled_vjp) = (unit.vjp(&g), scaled.vjp(&g) * k);
-        assert_close!(scaled_vjp, vjp, 1e-13 * vjp.norm().max(1.0));
+        assert_close!(scaled_vjp, vjp, 1e-13 * max_abs([1.0, vjp.norm()]));
     }
 }
 
@@ -265,7 +266,7 @@ proptest! {
     fn rot9d_is_the_polar_factor(m in any_matrix(10.0)) {
         // M = R P with P symmetric, so RᵀM is symmetric.
         let p = Rot9D(m).to_matrix().transpose() * m;
-        assert_close!(p, p.transpose(), 1e-12 * m.max_abs().max(1.0));
+        assert_close!(p, p.transpose(), 1e-12 * max_abs([1.0, m.max_abs()]));
     }
 
     #[test]

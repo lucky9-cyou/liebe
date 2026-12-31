@@ -46,11 +46,11 @@ impl<S: Scalar + Serialize, const N: usize> Serialize for Vector<S, N> {
 
 impl<'de, S: Scalar + Deserialize<'de>, const N: usize> Deserialize<'de> for Vector<S, N> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let entries = deserializer.deserialize_tuple(N, Entries([S::ZERO; N]))?;
-        if !entries.into_iter().all(S::is_finite) {
+        let vector = Self(deserializer.deserialize_tuple(N, Entries([S::ZERO; N]))?);
+        if !vector.is_finite() {
             return Err(D::Error::custom("expected finite coordinates"));
         }
-        Ok(Self(entries))
+        Ok(vector)
     }
 }
 

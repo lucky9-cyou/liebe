@@ -136,7 +136,7 @@ pub fn point_jacobian<S: Scalar>(pose: &Se3<S>, x: Vec3<S>) -> Matrix<S, 3, 6> {
 /// to homogeneous line moments and plane offsets, even when `1/‖v‖` would overflow.
 #[inline]
 fn direction<S: Scalar, const D: usize>(v: Vector<S, D>) -> (Vector<S, D>, impl Fn(S) -> S) {
-    let scale = Matrix([v.0]).max_abs();
+    let scale = v.max_abs();
     let scaled = v.map(|x| x / scale);
     let inverse = S::ONE / scaled.norm();
     (scaled * inverse, move |x| (x / scale) * inverse)

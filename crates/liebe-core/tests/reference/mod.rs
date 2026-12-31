@@ -6,8 +6,8 @@ use liebe_core::{Mat3, Matrix, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
 
+use crate::common::stress_angle;
 pub use crate::common::unit_axis;
-use crate::common::{nan_max, stress_angle};
 
 /// `k` units in the last place at magnitude 1, the unit every tolerance here is stated in.
 pub const fn ulps(k: f64) -> f64 {
@@ -17,7 +17,7 @@ pub const fn ulps(k: f64) -> f64 {
 /// Asserts `|a − b|∞ ≤ tol`, printing both sides on failure.
 #[track_caller]
 pub fn assert_close<const N: usize>(a: [f64; N], b: [f64; N], tol: f64) {
-    let err = (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, nan_max);
+    let err = (Vector(a) - Vector(b)).max_abs();
     assert!(err <= tol, "|a − b|∞ = {err:e} > {tol:e}\n  a = {a:?}\n  b = {b:?}");
 }
 

@@ -32,7 +32,7 @@ fn non_antipodal_pair() -> impl Strategy<Value = (S2<f64>, S2<f64>)> {
 }
 
 fn assert_close<const N: usize>(a: Vector<f64, N>, b: Vector<f64, N>, tol: f64) {
-    let err = (a - b).0.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let err = (a - b).max_abs();
     assert!(err <= tol, "‖a − b‖∞ = {err:e}\n  a = {a:?}\n  b = {b:?}");
 }
 

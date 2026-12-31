@@ -273,3 +273,21 @@ fn a_large_fixed_cost_cannot_turn_the_first_rejection_into_convergence() {
     assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
     assert_eq!(problem[x][0], 5.0);
 }
+
+#[test]
+fn an_overflowed_normal_diagonal_cannot_certify_stationarity() {
+    // At zero residual Jᵀr is exactly zero even though squaring J overflows.
+    let (mut problem, _) = offset_problem(1.0, f64::MAX);
+    let summary = LevenbergMarquardt::default().solve(&mut problem);
+    assert_eq!(summary.termination, LmTermination::NonFinite);
+}
+
+#[test]
+fn nan_damping_cannot_recover_as_a_positive_number() {
+    let (mut problem, x) = offset_problem(5.0, 1.0);
+    let mut solver = LevenbergMarquardt::default();
+    solver.options.initial_lambda = f64::NAN;
+    let summary = solver.solve(&mut problem);
+    assert_eq!(summary.termination, LmTermination::NonFinite);
+    assert_eq!(problem[x], Vector([5.0]));
+}

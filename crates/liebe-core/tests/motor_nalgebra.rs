@@ -4,6 +4,7 @@
 mod common;
 pub mod reference;
 
+use liebe_core::linalg::max_abs;
 use liebe_core::{Bivector, Motor, Point, So3, Vec3, Vector};
 use nalgebra as na;
 use proptest::prelude::*;
@@ -71,7 +72,7 @@ proptest! {
         let r = reference.fixed_view::<3, 3>(0, 0).into_owned();
         let t = reference.fixed_view::<3, 1>(0, 3).into_owned();
         let expected = vec(&(r * na_vec(p) + t));
-        let magnitude = p.norm() + Vector([xi[0], xi[1], xi[2]]).norm().max(1.0);
+        let magnitude = p.norm() + max_abs([1.0, Vector([xi[0], xi[1], xi[2]]).norm()]);
         assert_relative(act(&Motor::exp(Bivector::from_twist(xi)), p), expected, magnitude, ulps(64.0));
     }
 
@@ -86,7 +87,7 @@ proptest! {
         let q = wxyz(&na::UnitQuaternion::from_rotation_matrix(&rotation));
         let t = Vector([reference[(0, 3)], reference[(1, 3)], reference[(2, 3)]]);
         let back = Motor::new(So3::from_quaternion(q), t).log().twist();
-        let scale = Vector([xi[0], xi[1], xi[2]]).norm().max(1.0);
+        let scale = max_abs([1.0, Vector([xi[0], xi[1], xi[2]]).norm()]);
         assert_close(back.0.map(|x| x / scale), xi.0.map(|x| x / scale), ulps(32.0));
     }
 }

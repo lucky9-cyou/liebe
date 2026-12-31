@@ -42,10 +42,7 @@ impl<const N: usize> Envelope<N> {
         let a = self.a.midpoint();
         let b = self.b.map(|column| column.midpoint());
         // Scaling the whole cone preserves its separating directions.
-        let largest = b.iter().fold(a.max_abs(), |s, column| {
-            let entry = column.max_abs();
-            if entry > s { entry } else { s }
-        });
+        let largest = liebe::linalg::max_abs(b.iter().map(Matrix::max_abs).chain([a.max_abs()]));
         let scale = if largest == 0.0 { 1.0 } else { largest };
         let a = a.map(|x| x / scale);
         let b = b.map(|column| column.map(|x| x / scale));

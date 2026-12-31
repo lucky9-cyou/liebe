@@ -192,7 +192,7 @@ impl<S: Scalar> SevenOffset<S> {
         });
         let normal = Cholesky::new(j.transpose() * j + Matrix::diagonal(&fixed));
         let step = normal.solve(j.transpose() * residual);
-        if !step.iter().all(|x| x.is_finite()) {
+        if !step.is_finite() {
             return None;
         }
         for i in 0..6 {

@@ -100,10 +100,10 @@ pub(super) fn numbers<S: Scalar, const N: usize>(
 
 /// Scale before squaring to normalize even subnormal axes.
 pub(super) fn axis<S: Scalar>(node: Node<'_, '_>, axis: Vec3<S>) -> Result<Vec3<S>, ModelError> {
-    if !axis.iter().all(|x| x.is_finite()) {
+    let scale = axis.max_abs();
+    if !scale.is_finite() {
         return Err(error(node, "non-finite axis"));
     }
-    let scale = axis.0.into_iter().map(S::abs).fold(S::ZERO, S::max);
     if scale == S::ZERO {
         return Err(error(node, "zero axis"));
     }
@@ -134,7 +134,7 @@ pub(super) fn inertia<S: Scalar>(
     let moments = scaled.svd().sigma;
     let [largest, middle, smallest] = moments.0;
     let roundoff = S::lit(16.0) * S::EPSILON * largest;
-    if !moments.iter().all(|x| x.is_finite()) || smallest <= roundoff {
+    if !moments.is_finite() || smallest <= roundoff {
         return Err(error(node, "inertia is not positive definite at this precision"));
     }
     if largest > middle + smallest + roundoff {

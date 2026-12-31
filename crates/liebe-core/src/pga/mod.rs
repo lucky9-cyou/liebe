@@ -23,7 +23,6 @@ pub use ops::Reflect;
 
 use crate::Scalar;
 use crate::linalg::{Vec3, Vector};
-use crate::scalar::power_of_two_near;
 
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
 ///
@@ -230,17 +229,11 @@ impl<S: Scalar> Line<S> {
     /// Both vectors and the nonnegative tolerance must be finite.
     #[inline]
     pub fn try_from_plucker(direction: Vec3<S>, moment: Vec3<S>, tol: S) -> Option<Self> {
-        if !tol.is_finite()
-            || tol < S::ZERO
-            || !direction.iter().chain(moment.iter()).all(|x| x.is_finite())
-        {
+        if !tol.is_finite() || tol < S::ZERO || !direction.is_finite() || !moment.is_finite() {
             return None;
         }
         // Independent binary scales keep both products representable and preserve exact incidence.
-        let scaled = |v: Vec3<S>| {
-            let largest = v.0.into_iter().map(S::abs).fold(S::MIN_POSITIVE, S::max);
-            v * (S::ONE / power_of_two_near(largest))
-        };
+        let scaled = |v: Vec3<S>| v * v.inverse_binary_scale();
         let (d, m) = (scaled(direction), scaled(moment));
         (d.dot(&m).abs() <= tol * (d.norm_squared() * m.norm_squared()).sqrt())
             .then_some(Self(Bivector::new(direction, moment)))

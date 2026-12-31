@@ -99,7 +99,7 @@ proptest! {
         let estimate = estimate.unwrap();
         // Targets carry rounding ε·‖t‖ on a signal of size s·‖p‖, so the attainable relative
         // accuracy is about ε(1 + ‖t‖ / (s·‖p‖)), amplified by the cloud's conditioning.
-        let extent = source.iter().map(|p| p.norm()).fold(0.0, f64::max);
+        let extent = liebe_core::linalg::max_abs(source.iter().map(|p| p.norm()));
         let conditioning = 1.0 + t.norm() / (scale * extent);
         prop_assert!((estimate.scale() / scale - 1.0).abs() < 1e-9 * conditioning);
         prop_assert!(rotation_gap(estimate.rotation(), r) < 1e-9 * conditioning);

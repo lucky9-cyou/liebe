@@ -5,6 +5,7 @@
 
 use core::ops::{Add, AddAssign, Deref, DerefMut, Mul, MulAssign, Neg, Sub, SubAssign};
 
+use crate::scalar::power_of_two_near;
 use crate::{Scalar, lanes};
 
 /// Column vector `[S; N]`.
@@ -23,6 +24,23 @@ pub struct Matrix<S, const R: usize, const C: usize>(pub [[S; C]; R]);
 pub type Vec3<S> = Vector<S, 3>;
 /// 3 × 3 matrix.
 pub type Mat3<S> = Matrix<S, 3, 3>;
+
+/// `maxᵢ |xᵢ|`, zero for an empty input and NaN if any entry is NaN.
+///
+/// ```
+/// use liebe_core::linalg::max_abs;
+///
+/// assert_eq!(max_abs([-2.0, 1.0]), 2.0);
+/// assert!(max_abs([f64::INFINITY, f64::NAN]).is_nan());
+/// ```
+#[inline]
+pub fn max_abs<S: Scalar>(entries: impl IntoIterator<Item = S>) -> S {
+    // Scalar::max skips a lone NaN and can make an invalid residual look small.
+    entries.into_iter().fold(S::ZERO, |largest, x| {
+        let magnitude = x.abs();
+        if magnitude.is_nan() || magnitude > largest { magnitude } else { largest }
+    })
+}
 
 /// `⟨x,y⟩` with compensated products and sums for absolute residual checks.
 #[inline]
@@ -121,6 +139,45 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
     #[inline(always)]
     pub fn unit(i: usize) -> Self {
         Self::from_fn(|k| if k == i { S::ONE } else { S::ZERO })
+    }
+
+    /// `‖self‖∞`, zero for an empty vector and NaN if any entry is NaN.
+    #[inline(always)]
+    pub fn max_abs(&self) -> S {
+        max_abs(self.iter().copied())
+    }
+
+    /// Whether every component is finite.
+    #[inline(always)]
+    pub fn is_finite(&self) -> bool {
+        self.iter().all(|x| x.is_finite())
+    }
+
+    /// `s ‖self / s‖₂` with `s = ‖self‖∞`, avoiding overflow and underflow in the squares.
+    ///
+    /// Zero and non-finite scales are returned unchanged.
+    ///
+    /// ```
+    /// use liebe_core::Vector;
+    ///
+    /// let v = Vector([f64::MAX, 0.0]);
+    /// assert!(v.is_finite() && v.norm().is_infinite());
+    /// assert_eq!(v.scaled_norm(), v.max_abs());
+    /// ```
+    #[inline]
+    pub fn scaled_norm(&self) -> S {
+        let scale = self.max_abs();
+        if scale == S::ZERO || !scale.is_finite() {
+            return scale;
+        }
+        // A subnormal scale can have an infinite reciprocal.
+        self.map(|x| x / scale).norm() * scale
+    }
+
+    /// A binary multiplier for homogeneous coordinates, bounded even for subnormals.
+    #[inline]
+    pub(crate) fn inverse_binary_scale(&self) -> S {
+        S::ONE / power_of_two_near(max_abs(self.iter().copied().chain([S::MIN_POSITIVE])))
     }
 
     /// `self / ‖self‖`.
@@ -269,16 +326,10 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
         }
     }
 
-    /// Largest absolute entry, `max |mᵢⱼ|`; NaN if any entry is NaN.
-    ///
-    /// `S::max` would skip a NaN entry and report a finite maximum, hiding it from every check
-    /// built on this.
+    /// `maxᵢⱼ |mᵢⱼ|`, zero for an empty matrix and NaN if any entry is NaN.
     #[inline(always)]
     pub fn max_abs(&self) -> S {
-        self.iter().flatten().fold(S::ZERO, |m, &x| {
-            let a = x.abs();
-            if a.is_nan() || a > m { a } else { m }
-        })
+        max_abs(self.iter().flatten().copied())
     }
 }
 

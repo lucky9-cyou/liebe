@@ -11,12 +11,7 @@ type Rotation = So3<f64>;
 
 /// `‖a − b‖∞`, preserving NaNs.
 fn gap<const D: usize>(a: Vector<f64, D>, b: Vector<f64, D>) -> f64 {
-    (a - b).iter().map(|x| x.abs()).fold(
-        0.0,
-        |worst, x| {
-            if x.is_nan() || x > worst { x } else { worst }
-        },
-    )
+    (a - b).max_abs()
 }
 
 fn rotation_vector(radius: f64) -> impl Strategy<Value = Vector<f64, 3>> {

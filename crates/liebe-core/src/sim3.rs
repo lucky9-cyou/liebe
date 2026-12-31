@@ -77,8 +77,8 @@ impl<S: Scalar> Sim3<S> {
     pub fn try_new(rotation: So3<S>, translation: Vec3<S>, scale: S) -> Option<Self> {
         let valid = scale > S::ZERO
             && scale.is_finite()
-            && rotation.quaternion().into_iter().all(S::is_finite)
-            && translation.0.into_iter().all(S::is_finite);
+            && Vector(rotation.quaternion()).is_finite()
+            && translation.is_finite();
         valid.then_some(Self { rotation, translation, scale })
     }
 

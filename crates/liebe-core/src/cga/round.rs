@@ -93,7 +93,7 @@ impl<S: Scalar> TryFrom<pga::Point<S>> for Point<S> {
     #[inline]
     fn try_from(point: pga::Point<S>) -> Result<Self, PointError> {
         let (v, w) = point.parts();
-        if !(w.is_finite() && v.iter().all(|x| x.is_finite())) {
+        if !(w.is_finite() && v.is_finite()) {
             return Err(PointError::NonFinite);
         }
         if w == S::ZERO {

@@ -33,7 +33,7 @@ fn problem(n: usize, chords: usize, noise: f64, seed: u64) -> (Vec<So3<f64>>, Ro
 /// Largest rotation error after removing the gauge `R₀`.
 fn max_error(truth: &[So3<f64>], estimate: &[So3<f64>]) -> f64 {
     let gauge = truth[0] * estimate[0].inverse();
-    truth.iter().zip(estimate).map(|(t, e)| angle_between(*t, gauge * *e)).fold(0.0, f64::max)
+    liebe::linalg::max_abs(truth.iter().zip(estimate).map(|(t, e)| angle_between(*t, gauge * *e)))
 }
 
 fn identity(n: usize) -> Vec<So3<f64>> {
@@ -291,7 +291,7 @@ fn lanczos_matches_dense_eigenvalues() {
         let start: Vec<f64> = (0..n).map(|i| ((i * 7919) % 13) as f64 - 6.0).collect();
         let pair = smallest_eigenpair(apply, &start, 40, 30, 1e-10);
         assert!(
-            (pair.value - values[0]).abs() < 1e-8 * values[0].abs().max(1.0),
+            (pair.value - values[0]).abs() < 1e-8 * liebe::linalg::max_abs([1.0, values[0]]),
             "n = {n}: {} vs {}",
             pair.value,
             values[0]
@@ -388,4 +388,11 @@ fn shonan_scaling() {
             );
         }
     }
+}
+
+#[test]
+fn a_nan_operator_propagates_to_both_ritz_value_and_residual() {
+    let pair = smallest_eigenpair(|_| vec![f64::NAN, 1.0], &[1.0, 0.0], 2, 0, f64::EPSILON);
+    assert!(pair.value.is_nan());
+    assert!(pair.residual.is_nan());
 }

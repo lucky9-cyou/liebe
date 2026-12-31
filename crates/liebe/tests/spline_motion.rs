@@ -46,10 +46,7 @@ where
             linear.velocity_jacobians[k] - velocity,
             linear.acceleration_jacobians[k] - acceleration,
         ] {
-            let gap = error.max_abs();
-            if gap.is_nan() || gap > worst {
-                worst = gap;
-            }
+            worst = liebe::linalg::max_abs([worst, error.max_abs()]);
         }
     }
     worst

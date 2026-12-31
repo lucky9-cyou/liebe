@@ -106,6 +106,5 @@ pub fn any_tangent() -> impl Strategy<Value = Vector<f64, 3>> {
 
 /// `‖a ⊟ b‖∞` on the group.
 pub fn distance(a: Se2, b: Se2) -> f64 {
-    let d = (b.inverse() * a).log();
-    d.iter().fold(0.0, |m, x| m.max(x.abs()))
+    (b.inverse() * a).log().max_abs()
 }

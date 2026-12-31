@@ -133,7 +133,7 @@ fn check_log(q: [f64; 4]) {
     let q32 = narrow(q);
     let truth = So3::<f64>::from_quaternion(widen(q32)).log();
     let ours = Vector(widen(So3::<f32>::from_quaternion(q32).log().0));
-    let scale = truth.norm().max(1e-30);
+    let scale = Vector([truth.norm(), 1e-30]).max_abs();
     assert_close((ours - truth).0.map(|x| x / scale), [0.0; 3], ulps32(8.0));
     if Vector(widen([q32[1], q32[2], q32[3]])).norm() >= 1e-6 {
         let theirs = Vector(widen(quat(q32).to_scaled_axis().to_array()));

@@ -36,7 +36,7 @@ impl Distance for f32 {
 
 impl<S: Scalar, const N: usize> Distance for Vector<S, N> {
     fn distance(&self, other: &Self) -> f64 {
-        (0..N).map(|i| (self[i] - other[i]).abs().to_f64()).fold(0.0, nan_max)
+        (*self - *other).max_abs().to_f64()
     }
 }
 
@@ -44,11 +44,6 @@ impl<S: Scalar, const R: usize, const C: usize> Distance for Matrix<S, R, C> {
     fn distance(&self, other: &Self) -> f64 {
         (*self - *other).max_abs().to_f64()
     }
-}
-
-/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
-pub fn nan_max(m: f64, x: f64) -> f64 {
-    if x.is_nan() || x > m { x } else { m }
 }
 
 /// A vector with entries in `[-r, r]`.

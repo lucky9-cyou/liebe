@@ -12,7 +12,7 @@
 use core::ops::Mul;
 
 use super::{Circle, Line, Motor, Plane, Point, PointPair, Similarity, Sphere, Versor, kernel};
-use crate::linalg::Vec3;
+use crate::linalg::{Vec3, Vector};
 use crate::{Scalar, Se3, Sim3, So3, pga};
 
 /// Components of an even element that contain `e0`: zero for every rigid motion.
@@ -44,12 +44,16 @@ impl<S: Scalar> Versor<S> {
         Self(kernel::reverse_even(&self.0))
     }
 
-    /// The rigid motor, or `None` if any component containing `e0` exceeds `√ε` times the
-    /// largest component (a dilation or transversion).
+    /// The rigid part of a unit versor, or `None` for non-finite coefficients or
+    /// components containing `e0` larger than `√ε` times the largest absolute coefficient.
+    ///
+    /// This zeros the accepted `e0` components. The caller must ensure the input
+    /// is a unit versor when using [`Self::from_array`].
     #[inline]
     pub fn try_to_motor(&self) -> Option<Motor<S>> {
-        let scale = self.0.iter().fold(S::ZERO, |m, x| m.max(x.abs()));
-        let rigid = ORIGIN_COMPONENTS.iter().all(|&k| self.0[k].abs() <= S::EPSILON.sqrt() * scale);
+        let scale = Vector(self.0).max_abs();
+        let rigid = scale.is_finite()
+            && ORIGIN_COMPONENTS.iter().all(|&k| self.0[k].abs() <= S::EPSILON.sqrt() * scale);
         rigid.then(|| {
             let mut a = self.0;
             ORIGIN_COMPONENTS.iter().for_each(|&k| a[k] = S::ZERO);

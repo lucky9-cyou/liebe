@@ -80,7 +80,7 @@ impl<S: Scalar> Se3<S> {
     #[inline]
     pub fn try_from_motor(motor: Motor<S>) -> Option<Self> {
         let valid = motor.study_residuals().into_iter().all(|e| e.abs() <= S::STUDY_TOL)
-            && motor.translation().0.into_iter().all(S::is_finite);
+            && motor.translation().is_finite();
         valid.then_some(Self(motor))
     }
 

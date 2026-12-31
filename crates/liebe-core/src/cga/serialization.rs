@@ -23,12 +23,9 @@ coefficients! {
 
 /// A bivector is simple when `B ∧ B = ⟨B²⟩₄ = 0`.
 fn simple<S: Scalar>(b: Vector<S, 10>) -> bool {
-    if !b.0.into_iter().all(S::is_finite) {
-        return false;
-    }
     // Scale first to test a relative residual even for tiny or enormous blades.
-    let scale = b.0.into_iter().map(S::abs).fold(S::ZERO, S::max);
-    if scale == S::ZERO {
+    let scale = b.max_abs();
+    if !scale.is_finite() || scale == S::ZERO {
         return false;
     }
     let mut even = [S::ZERO; 16];
@@ -70,9 +67,7 @@ impl<S: Scalar> Similarity<S> {
         }
         let origin = v * Point::new(Vec3::zeros());
         let scale = S::ONE / origin.weight();
-        let finite = scale.is_finite()
-            && scale > S::ZERO
-            && origin.position().0.into_iter().all(S::is_finite);
+        let finite = scale.is_finite() && scale > S::ZERO && origin.position().is_finite();
         finite.then_some(Self(v))
     }
 }

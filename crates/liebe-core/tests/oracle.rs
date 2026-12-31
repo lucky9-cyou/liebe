@@ -232,6 +232,7 @@ fn rot6d_vjp_matches_the_oracle() {
 fn rot9d_matches_the_oracle() {
     for_each_case("rot9d", |c| {
         let [s1, s2, s3] = c.input::<3>("signed_singular_values");
+        assert!(Vector([s1, s2, s3]).is_finite());
         let gap = (s1 + s2).min(s1 + s3).min(s2 + s3);
         let kappa = s1 / gap;
         let projection = Rot9D(mat3(c.input("matrix"))).project();

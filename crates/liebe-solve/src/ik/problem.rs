@@ -450,9 +450,9 @@ impl<S: Scalar, Report> IkSolution<S, Report> {
 
     /// The largest translation and rotation errors over all goals; NaN if any error is NaN.
     pub fn worst_error(&self) -> (S, S) {
-        self.errors.iter().fold((S::ZERO, S::ZERO), |(t, r), e| {
-            (worse(t, e.translation.unwrap_or(S::ZERO)), worse(r, e.rotation.unwrap_or(S::ZERO)))
-        })
+        let translation = liebe::linalg::max_abs(self.errors.iter().filter_map(|e| e.translation));
+        let rotation = liebe::linalg::max_abs(self.errors.iter().filter_map(|e| e.rotation));
+        (translation, rotation)
     }
 }
 
@@ -462,9 +462,4 @@ fn compare_cost<S: Scalar>(a: S, b: S) -> Ordering {
         Some(order) => order,
         None => a.is_nan().cmp(&b.is_nan()),
     }
-}
-
-/// The larger error, propagating NaN instead of ignoring it like `max` does.
-fn worse<S: Scalar>(a: S, b: S) -> S {
-    if a.is_nan() || b.is_nan() { S::lit(f64::NAN) } else { a.max(b) }
 }

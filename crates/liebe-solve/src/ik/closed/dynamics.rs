@@ -61,7 +61,7 @@ impl<S: Scalar, const N: usize> ClosedDynamics<'_, S, N> {
         let mass = Matrix::<S, N, N>::from_fn(|i, j| entries[i * N + j]);
         let bias = self.bodies.bias_forces(&q.0, &velocity.0);
         let applied = *torque - Vector::from_fn(|j| bias[j]);
-        if !mass.max_abs().is_finite() || !applied.iter().all(|x| x.is_finite()) {
+        if !mass.max_abs().is_finite() || !applied.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         let particular = basis.particular;
@@ -83,7 +83,7 @@ impl<S: Scalar, const N: usize> ClosedDynamics<'_, S, N> {
             .map_err(|_| ClosureError::SingularInertia)?;
         let acceleration = tangent.iter().zip(rates).fold(particular, |a, (&z, rate)| a + z * rate);
         let reaction = mass * acceleration - applied;
-        if !acceleration.iter().chain(reaction.iter()).all(|x| x.is_finite()) {
+        if !acceleration.is_finite() || !reaction.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         // At a singular configuration a dropped row can still forbid a motion

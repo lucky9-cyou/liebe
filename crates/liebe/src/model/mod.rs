@@ -227,9 +227,7 @@ impl<S: Scalar> RobotModel<S> {
                 .joint
                 .map_or(offset, |id| Se3::from_motor((self.tree.home(id) * offset).motor()));
             let screw = home * joint.screw;
-            if !home.to_matrix().max_abs().is_finite()
-                || !screw.twist().iter().all(|x| x.is_finite())
-            {
+            if !home.to_matrix().max_abs().is_finite() || !screw.twist().is_finite() {
                 return Err(ModelError::new(format!("joint '{}' overflows at home", joint.name)));
             }
             if self.joint(&joint.name).is_some() {

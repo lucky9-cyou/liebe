@@ -152,11 +152,7 @@ impl<S: Scalar> SubAssign for Complex<S> {
 /// `max |zᵢ|` over a complex vector.
 #[inline]
 pub(crate) fn max_abs<S: Scalar>(z: &[Complex<S>]) -> S {
-    // A NaN entry must not read as small, so it poisons the result.
-    z.iter().fold(S::ZERO, |m, c| {
-        let a = c.abs();
-        if a.is_nan() || m.is_nan() { a + m } else { m.max(a) }
-    })
+    liebe::linalg::max_abs(z.iter().map(|c| c.abs()))
 }
 
 #[cfg(test)]

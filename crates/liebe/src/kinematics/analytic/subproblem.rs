@@ -24,7 +24,7 @@ pub fn rotate_onto<S: Scalar>(k: Vec3<S>, p1: Vec3<S>, p2: Vec3<S>) -> (S, Fit) 
     let (u, v) = (k.cross(&p1), k.cross(&p2));
     let theta = k.dot(&u.cross(&v)).atan2(u.dot(&v));
     let (n1, n2) = (p1.norm(), p2.norm());
-    let scale = S::ONE + if n1 > n2 { n1 } else { n2 };
+    let scale = S::ONE + Vector([n1, n2]).max_abs();
     let same_circle =
         (h1 - h2).abs() <= tolerance::<S>() * scale && (n1 - n2).abs() <= tolerance::<S>() * scale;
     (theta, if same_circle { Fit::Exact } else { Fit::LeastSquares })
@@ -358,7 +358,7 @@ fn eliminate<S: Scalar>(l: [[S; 3]; 2], r: [[S; 3]; 2]) -> Solutions<(S, S), 4> 
 fn harmonic<S: Scalar>(a: S, b: S, c: S) -> Solutions<S, 2> {
     let rho = (a.squared() + b.squared()).sqrt();
     let phi = b.atan2(a);
-    let scale = S::ONE + rho.max(c.abs());
+    let scale = S::ONE + Vector([rho, c]).max_abs();
     if rho <= tolerance::<S>() * scale {
         // The circle degenerates to a point: every angle gives the same value.
         let fit = if c.abs() <= tolerance::<S>() * scale { Fit::Exact } else { Fit::LeastSquares };
@@ -366,8 +366,8 @@ fn harmonic<S: Scalar>(a: S, b: S, c: S) -> Solutions<S, 2> {
     }
     let ratio = c / rho;
     let fit = if ratio.abs() <= S::ONE + tolerance::<S>() { Fit::Exact } else { Fit::LeastSquares };
-    let ratio = ratio.max(-S::ONE).min(S::ONE);
-    let spread = (S::ONE - ratio.squared()).max(S::ZERO).sqrt().atan2(ratio);
+    let ratio = if ratio.abs() > S::ONE { S::ONE.copysign(ratio) } else { ratio };
+    let spread = (S::ONE - ratio.squared()).sqrt().atan2(ratio);
     // At `c = ±ρ` the roots `φ ± spread` coincide: spread 0, or ±π, which is one angle too.
     // `spread` is an angle, so the unit-scale `√ε` applies to it directly.
     if spread <= tolerance::<S>() || spread >= S::PI - tolerance::<S>() {
@@ -428,6 +428,12 @@ mod tests {
     use liebe_core::numeric::central_difference;
 
     use super::*;
+
+    #[test]
+    fn a_nan_harmonic_target_cannot_generate_a_finite_angle() {
+        let angles = super::harmonic(1.0, 0.0, f64::NAN);
+        assert!(!angles.is_empty() && angles.iter().all(|angle| angle.is_nan()));
+    }
 
     #[test]
     fn sp5_height_and_radius_jacobian_matches_central_differences() {

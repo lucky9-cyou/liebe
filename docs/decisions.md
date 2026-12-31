@@ -102,6 +102,11 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。
 - `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
 
+### 向量归约
+
+- `Vector::max_abs`、`Matrix::max_abs` 和迭代器上的 `linalg::max_abs` 返回最大绝对分量，空输入取零。有 NaN 时返回 NaN，即使同时出现无穷大。`Vector::is_finite` 要求每个分量都有限。
+- `Vector::norm` 直接对点积开方。`scaled_norm` 先逐分量除以最大绝对分量，最后恢复尺度，适合平方会溢出或下溢的向量。全零和非有限输入直接返回最大绝对分量。
+
 ### 线性求解
 
 `LinearSolver::solve` 每次分解 `H + diag(d)` 并求解一个右端项。`ReusableLinearSolver::factorize` 成功时返回借用求解器工作区的 `Factorization`，允许用同一组因子反复求解。改变原矩阵或阻尼不会改变这组因子。再次分解前必须结束借用，因此分解失败后无法继续使用旧因子。

@@ -120,7 +120,7 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
     /// [`QpError::NonFinite`] for non-finite input or [`QpError::NumericalFailure`]
     /// on arithmetic overflow.
     pub fn insert_through(&mut self, a: Vector<S, N>, x: &Vector<S, N>) -> Result<(), QpError> {
-        if !largest(x).is_finite() {
+        if !x.is_finite() {
             return Err(QpError::NonFinite);
         }
         if !self.satisfied_by(x) {
@@ -241,17 +241,13 @@ fn precision<S: Scalar, const N: usize>() -> S {
     S::lit(8.0 * (N + 1) as f64) * S::EPSILON
 }
 
-fn largest<S: Scalar, const N: usize>(v: &Vector<S, N>) -> S {
-    v.iter().fold(S::ZERO, |peak, &x| if x.is_nan() || x.abs() > peak { x.abs() } else { peak })
-}
-
 // Scaling by the largest entry also handles subnormal rows, whose reciprocal
 // may itself overflow. A zero row still constrains the sign of b.
 fn normalize<S: Scalar, const N: usize>(
     a: Vector<S, N>,
     b: S,
 ) -> Result<(Vector<S, N>, S), QpError> {
-    let scale = largest(&a);
+    let scale = a.max_abs();
     if !scale.is_finite() || !b.is_finite() {
         return Err(QpError::NonFinite);
     }
@@ -311,7 +307,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
                 (i + 1..self.rank).fold(S::ZERO, |sum, j| sum + self.l[j][i].abs() * error[j]);
             error[i] = (error[i] + coupled) / self.l[i][i].abs();
         }
-        if !largest(&multipliers).is_finite() || !largest(&error).is_finite() {
+        if !multipliers.is_finite() || !error.is_finite() {
             return Err(QpError::NumericalFailure);
         }
         // Bland's order resolves ties on degenerate faces deterministically.
@@ -335,9 +331,9 @@ impl<S: Scalar, const N: usize> Active<S, N> {
             return Err(QpError::Infeasible);
         }
         let mut change = z * (-residual / square);
-        let backward_error = largest(&change);
+        let backward_error = change.max_abs();
         if !backward_error.is_finite()
-            || backward_error > precision::<S, N>() * (S::ONE + largest(x))
+            || backward_error > precision::<S, N>() * (S::ONE + x.max_abs())
         {
             return Err(QpError::Infeasible);
         }
@@ -362,7 +358,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         let moving = Vector::<S, N>::from_fn(|j| {
             if self.q[self.rank..].iter().any(|q| q[j] != S::ZERO) { a[j] } else { S::ZERO }
         });
-        (slope > (tolerance * largest(&moving)).squared()).then_some(slope)
+        (slope > (tolerance * moving.max_abs()).squared()).then_some(slope)
     }
 
     /// `Q_freeᵀ u_free`.
@@ -507,7 +503,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
                 reduced[j][i] = entry;
             }
         }
-        if !reduced.max_abs().is_finite() || !largest(&rhs).is_finite() {
+        if !reduced.max_abs().is_finite() || !rhs.is_finite() {
             return Err(QpError::NumericalFailure);
         }
 
@@ -549,7 +545,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         let ray = (rank..N).any(|i| rhs[i].abs() > error[i]);
         if ray {
             rhs[self.rank..rank].fill(S::ZERO);
-            let length = largest(&rhs);
+            let length = rhs.max_abs();
             rhs[rank..].iter_mut().for_each(|r| *r /= length);
         } else {
             rhs[rank..].fill(S::ZERO);
@@ -564,7 +560,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
             rhs[i] /= scale[i];
         }
         let direction = self.free(&rhs);
-        if !largest(&direction).is_finite() {
+        if !direction.is_finite() {
             return Err(QpError::NumericalFailure);
         }
         // A released inequality can immediately block the next Newton step
@@ -621,7 +617,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         equalities: &[(Vector<S, N>, S)],
         feasible: Option<&Vector<S, N>>,
     ) -> Result<(Equalities<S, N>, usize), QpError> {
-        if feasible.is_some_and(|x| !largest(x).is_finite()) {
+        if feasible.is_some_and(|x| !x.is_finite()) {
             return Err(QpError::NonFinite);
         }
         let mut fixed = Equalities::new();
@@ -663,7 +659,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         feasible: Option<Vector<S, N>>,
     ) -> Result<Solution<S, N>, QpError> {
         let tolerance = precision::<S, N>();
-        if !largest(g).is_finite() || !h.max_abs().is_finite() {
+        if !g.is_finite() || !h.max_abs().is_finite() {
             return Err(QpError::NonFinite);
         }
         // A zero diagonal requires an exactly zero row, even if the whole
@@ -833,7 +829,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                     *x -= active.free(&r) * length;
                 }
                 multiplier += length;
-                if !largest(x).is_finite() || !multiplier.is_finite() {
+                if !x.is_finite() || !multiplier.is_finite() {
                     return Err(QpError::NumericalFailure);
                 }
                 for i in active.fixed..active.rank {
@@ -874,7 +870,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
     }
 
     fn check(&self, x: &Vector<S, N>, fixed: &Equalities<S, N>) -> Result<usize, QpError> {
-        if !largest(x).is_finite() || !fixed.satisfied_by(x) {
+        if !x.is_finite() || !fixed.satisfied_by(x) {
             return Err(QpError::NumericalFailure);
         }
         let mut count = 0;

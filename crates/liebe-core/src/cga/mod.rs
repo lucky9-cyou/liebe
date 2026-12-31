@@ -91,8 +91,7 @@ pub use local::Local;
 pub use round::PointError;
 
 use crate::Scalar;
-use crate::linalg::Vec3;
-use crate::scalar::power_of_two_near;
+use crate::linalg::{Vec3, Vector};
 
 /// A point `w (x + ½‖x‖² ei + e0)`, stored as `[e1, e2, e3, e0, ei]`; `w` is its weight.
 #[must_use]
@@ -202,14 +201,13 @@ impl<S: Scalar> Point<S> {
     #[inline]
     pub fn try_from_array(a: [S; 5]) -> Option<Self> {
         let [_, _, _, w, radial] = a;
-        if w == S::ZERO || !a.into_iter().all(S::is_finite) {
+        if w == S::ZERO || !Vector(a).is_finite() {
             return None;
         }
         // A common binary scale keeps the squares finite and separates zero
         // from the smallest subnormal, even if both unscaled products vanish.
         let x = euclidean(&a);
-        let largest = x.0.into_iter().map(S::abs).fold(S::MIN_POSITIVE, S::max);
-        let inv = S::ONE / power_of_two_near(largest);
+        let inv = x.inverse_binary_scale();
         let squared = (x * inv).norm_squared();
         // Opposite exponents can make w * inv overflow even for a null point.
         // Delay one scaling until after multiplication in that case.
@@ -273,7 +271,7 @@ impl<S: Scalar> Sphere<S> {
     /// A grade-1 element with nonzero, finite weight `e0`, or `None` (weight 0 is a plane).
     #[inline]
     pub fn try_from_array(a: [S; 5]) -> Option<Self> {
-        (a[3] != S::ZERO && a.iter().all(|x| x.is_finite())).then_some(Self(a))
+        (a[3] != S::ZERO && Vector(a).is_finite()).then_some(Self(a))
     }
 
     /// `[e1, e2, e3, e0, ei]`.
@@ -327,7 +325,7 @@ impl<S: Scalar> Plane<S> {
     /// A finite grade-1 element with `e0 = 0`, or `None`. A zero normal is the plane at infinity.
     #[inline]
     pub fn try_from_array(a: [S; 5]) -> Option<Self> {
-        (a[3] == S::ZERO && a.iter().all(|x| x.is_finite())).then_some(Self(a))
+        (a[3] == S::ZERO && Vector(a).is_finite()).then_some(Self(a))
     }
 
     /// `[e1, e2, e3, e0, ei]`.

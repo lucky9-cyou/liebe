@@ -155,11 +155,7 @@ pub(crate) struct Connection<S> {
 
 impl<S: Scalar> Connection<S> {
     pub(crate) fn error(&self, a: &Se3<S>, b: &Se3<S>) -> S {
-        let d = self.points.residual(a, b);
-        // A representable separation need not have a representable square.
-        let scale = Matrix([d.0]).max_abs();
-        let separation =
-            if scale == S::ZERO { S::ZERO } else { d.map(|x| x / scale).norm() * scale };
+        let separation = self.points.residual(a, b).scaled_norm();
         self.length.map_or(separation, |length| (separation - length).abs())
     }
 

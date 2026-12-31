@@ -213,13 +213,13 @@ impl<'a, const N: usize> GlobalIk<'a, N> {
         rotation_weight: f64,
     ) -> Result<Self, GlobalIkError> {
         let (lower, upper) = chain.limits();
-        if lower.iter().chain(upper.iter()).any(|x| !x.is_finite()) {
+        if !lower.is_finite() || !upper.is_finite() {
             return Err(GlobalIkError::UnboundedJoint);
         }
         if !rotation_weight.is_finite()
             || !target.to_matrix().max_abs().is_finite()
             || !chain.home().to_matrix().max_abs().is_finite()
-            || chain.screws().iter().any(|s| s.twist().iter().any(|x| !x.is_finite()))
+            || chain.screws().iter().any(|s| !s.twist().is_finite())
         {
             return Err(GlobalIkError::NonFinite);
         }

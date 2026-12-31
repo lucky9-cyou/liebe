@@ -11,7 +11,7 @@
 //!   Rust types;
 //! - full multivectors are in `Pga.MV` field order and map to blades through [`LEAN_MV_BLADES`].
 //!
-//! It depends only on `std` and `serde_json`, so other crates can include it with `#[path]`.
+//! The spline tests include this module with `#[path]`.
 
 // Spelled out so the module also compiles inside `no_std` crates' unit tests.
 use std::borrow::ToOwned;
@@ -20,6 +20,7 @@ use std::path::Path;
 use std::string::String;
 use std::vec::Vec;
 
+use liebe_core::linalg::max_abs;
 use serde_json::Value;
 
 /// One fixture file: a category of cases.
@@ -175,10 +176,10 @@ pub fn ulp(x: f64) -> f64 {
 /// e.g. to see how much headroom a tolerance has before tightening it.
 pub fn assert_ulps(actual: &[f64], exact: &[f64], ulps: f64, what: &str) {
     assert_eq!(actual.len(), exact.len(), "{what}: length");
-    let scale = exact.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let scale = max_abs(exact.iter().copied());
     let unit = ulp(if scale > 0.0 { scale } else { 1.0 });
     if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {
-        let worst = actual.iter().zip(exact).map(|(a, e)| (a - e).abs() / unit).fold(0.0, nan_max);
+        let worst = max_abs(actual.iter().zip(exact).map(|(a, e)| (a - e) / unit));
         eprintln!("oracle: {what}: {worst:.2} ulp (tolerance {ulps})");
     }
     for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
@@ -201,14 +202,11 @@ pub fn ulp_f32(x: f32) -> f32 {
 /// half an ulp of the comparison.
 pub fn assert_ulps_f32(actual: &[f32], exact: &[f32], ulps: f64, what: &str) {
     assert_eq!(actual.len(), exact.len(), "{what}: length");
-    let scale = exact.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    let scale = max_abs(exact.iter().copied());
     let unit = f64::from(ulp_f32(if scale > 0.0 { scale } else { 1.0 }));
     if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {
-        let worst = actual
-            .iter()
-            .zip(exact)
-            .map(|(&a, &e)| (f64::from(a) - f64::from(e)).abs() / unit)
-            .fold(0.0, f64::max);
+        let worst =
+            max_abs(actual.iter().zip(exact).map(|(&a, &e)| (f64::from(a) - f64::from(e)) / unit));
         eprintln!("oracle: {what}: {worst:.2} ulp (tolerance {ulps})");
     }
     for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
@@ -254,10 +252,4 @@ pub fn blades_from_lean<S: Copy + From<f32> + Mul<Output = S>>(lean: [S; 16]) ->
 /// Blade coefficients back in `Pga.MV` field order.
 pub fn blades_to_lean<S: Copy + From<f32> + Mul<Output = S>>(blades: [S; 16]) -> [S; 16] {
     LEAN_MV_BLADES.map(|(blade, sign)| S::from(sign) * blades[blade])
-}
-
-/// `max(m, x)` that keeps NaN, so a NaN replay error fails instead of being skipped. Local
-/// rather than shared: this file is also `#[path]`-included outside `tests/common`.
-fn nan_max(m: f64, x: f64) -> f64 {
-    if x.is_nan() || x > m { x } else { m }
 }

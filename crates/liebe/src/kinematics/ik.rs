@@ -115,20 +115,20 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
             let null = q0 - jt * gram.solve(j * q0);
             let step = task + null;
 
-            // A non-finite step (NaN from a singular solve, or a NaN secondary objective) must
-            // not slip through `min`, which would turn it into a full step: stop instead.
-            if !step.norm().is_finite() {
+            // A NaN limit must not turn a clipped step into an unrestricted one.
+            let length = step.norm();
+            if !length.is_finite() || options.max_step.is_nan() {
                 return current.report(false, iterations);
             }
 
-            let settled = step.norm() <= options.step_tolerance * q.norm().max(S::ONE);
+            let settled = length <= options.step_tolerance * Vector([q.norm(), S::ONE]).max_abs();
             if (current.reached && settled) || iterations == options.max_iterations {
                 return current.report(current.reached && settled, iterations);
             }
             iterations += 1;
 
             // The damped null-space step may disturb the task by `J · null`; allow for it.
-            let shrink = (options.max_step / step.norm()).min(S::ONE);
+            let shrink = if length > options.max_step { options.max_step / length } else { S::ONE };
             let leak = (j * null).norm_squared() * shrink.squared();
             let candidate_q = self.clamp(*q + step * shrink);
             let candidate = Probe::new(self, &candidate_q, target, options);
@@ -159,7 +159,7 @@ impl<S: Scalar, const N: usize> Probe<S, N> {
         let error = (pose.inverse() * *target).log();
         let translation_error = (pose.translation() - target.translation()).norm();
         let rotation_error = (pose.rotation().inverse() * target.rotation()).angle();
-        let scale = target.translation().norm().max(S::ONE);
+        let scale = Vector([target.translation().norm(), S::ONE]).max_abs();
         let reached = translation_error <= options.translation_tolerance * scale
             && rotation_error <= options.rotation_tolerance;
         Self { kinematics, error, translation_error, rotation_error, reached }

@@ -103,13 +103,8 @@ fn orthogonalize<S: Scalar>(
 /// `√(1 + x²)` without overflow for large `|x|`.
 #[inline(always)]
 fn hypot1<S: Scalar>(x: S) -> S {
-    // A finite matrix can have an infinite Jacobi ratio if its column
-    // product is subnormal. The limiting rotation is the identity.
-    if !x.is_finite() {
-        return x.abs();
-    }
-    let r = x.abs().max(S::ONE);
-    r * ((S::ONE / r).squared() + (x / r).squared()).sqrt()
+    // A subnormal column product can make the Jacobi ratio infinite.
+    Vector([S::ONE, x]).scaled_norm()
 }
 
 /// A unit vector orthogonal to the unit vector `u`, built from its least parallel axis.

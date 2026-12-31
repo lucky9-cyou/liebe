@@ -230,12 +230,12 @@ impl<S: Scalar> ShapePair<S> {
         let (closest_a, closest_b) = (lerp(world_a, s), lerp(world_b, t));
         let gap = closest_b - closest_a;
         let length = gap.norm();
-        let normal = if length > S::EPSILON * scale(world_a, world_b) {
-            gap * (S::ONE / length)
-        } else {
+        let normal = if length <= S::EPSILON * scale(world_a, world_b) {
             // The cores touch and every direction is a closest one; pick one off the first
             // core so the result stays deterministic.
             perpendicular(world_a[1] - world_a[0])
+        } else {
+            gap * (S::ONE / length)
         };
 
         Contact {
@@ -294,7 +294,18 @@ fn closest_parameters<S: Scalar>(a: [Vec3<S>; 2], b: [Vec3<S>; 2]) -> [S; 2] {
     let (da, db, r) = (a[1] - a[0], b[1] - b[0], a[0] - b[0]);
     let (aa, bb, f) = (da.norm_squared(), db.norm_squared(), db.dot(&r));
     let point = S::EPSILON * scale(a, b).squared();
-    let unit = |x: S| x.max(S::ZERO).min(S::ONE);
+    if point.is_nan() {
+        return [point; 2];
+    }
+    let unit = |x: S| {
+        if x < S::ZERO {
+            S::ZERO
+        } else if x > S::ONE {
+            S::ONE
+        } else {
+            x
+        }
+    };
 
     match (aa <= point, bb <= point) {
         (true, true) => [S::ZERO, S::ZERO],
@@ -328,7 +339,7 @@ fn lerp<S: Scalar>([p, q]: [Vec3<S>; 2], s: S) -> Vec3<S> {
 
 /// A length bounding the configuration (at least 1), for scale-relative thresholds.
 fn scale<S: Scalar>(a: [Vec3<S>; 2], b: [Vec3<S>; 2]) -> S {
-    [a[0], a[1], b[0], b[1]].iter().fold(S::ONE, |m, p| m.max(p.norm()))
+    liebe_core::linalg::max_abs(a.iter().chain(&b).map(Vec3::norm).chain([S::ONE]))
 }
 
 /// A unit vector perpendicular to `d`, or `e_x` when `d` vanishes.
@@ -349,4 +360,32 @@ fn perpendicular<S: Scalar>(d: Vec3<S>) -> Vec3<S> {
 
 fn valid_radius<S: Scalar>(radius: S) -> bool {
     radius.is_finite() && radius >= S::ZERO
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nan_endpoint_contaminates_the_configuration_scale() {
+        let origin = Vec3::zeros();
+        let invalid = Vec3::new(f64::NAN, 0.0, 0.0);
+        assert!(scale([invalid, origin], [origin, origin]).is_nan());
+    }
+
+    #[test]
+    fn an_indeterminate_projection_is_not_clipped_to_an_endpoint() {
+        // aa·bb is finite, but ab·f − c·bb is (−∞) − (−∞) in the projection.
+        let a = [Vec3::zeros(), Vec3::new(1e76_f64, 0.0, 0.0)];
+        let b = [Vec3::new(1e82, 0.0, 0.0), Vec3::new(1e82 + 1e76, 1e76, 0.0)];
+        let [s, t] = closest_parameters(a, b);
+        assert!(s.is_nan() && t.is_nan());
+    }
+
+    #[test]
+    fn a_nan_point_propagates_to_the_segment_parameter() {
+        let segment = [Vec3::zeros(), Vec3::unit(0)];
+        let point = Vec3::new(0.0, f64::NAN, 0.0);
+        assert!(closest_parameters(segment, [point; 2])[0].is_nan());
+    }
 }

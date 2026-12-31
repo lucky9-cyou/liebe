@@ -153,7 +153,7 @@ impl RotationGraph {
     }
 
     pub(crate) fn max_weight(&self) -> f64 {
-        self.edges.iter().map(|e| e.weight).fold(0.0, f64::max)
+        liebe::linalg::max_abs(self.edges.iter().map(|e| e.weight))
     }
 
     /// Cost unit for trust-region arithmetic, including an edgeless graph.

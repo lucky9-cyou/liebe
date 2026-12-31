@@ -117,7 +117,7 @@ impl<S: Scalar> Mul<S> for Mv<S> {
 
 impl Distance for Mv {
     fn distance(&self, other: &Self) -> f64 {
-        (0..16).map(|i| (self.0[i] - other.0[i]).abs()).fold(0.0, common::nan_max)
+        liebe_core::linalg::max_abs((0..16).map(|i| self.0[i] - other.0[i]))
     }
 }
 

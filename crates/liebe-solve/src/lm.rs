@@ -12,6 +12,7 @@
 //! symbolic analysis then), and every iteration only refills its values.
 
 use liebe::Scalar;
+use liebe::linalg::max_abs;
 
 use crate::linear::{DenseLdlt, LinearSolver, NormalMatrix};
 use crate::problem::Problem;
@@ -61,7 +62,7 @@ pub enum LmTermination {
     MaxIterations,
     /// The damping overflowed without finding an acceptable step.
     NoProgress,
-    /// The cost or the gradient at the current values is not finite.
+    /// The cost, gradient, normal diagonal or damping is not finite.
     NonFinite,
 }
 
@@ -109,7 +110,8 @@ fn max_lambda<S: Scalar>() -> S {
 /// starting from `λ = 0` (pure Gauss–Newton) the product would stay `0` forever.
 #[inline]
 fn raise<S: Scalar>(lambda: S, nu: S) -> (S, S) {
-    (lambda.max(S::EPSILON) * nu, nu * S::TWO)
+    let base = if lambda < S::EPSILON { S::EPSILON } else { lambda };
+    (base * nu, nu * S::TWO)
 }
 
 /// `double` for `f64`, `single` for `f32` (the only two `Scalar` types).
@@ -185,15 +187,31 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let (mut lambda, mut nu) = (o.initial_lambda, S::TWO);
         let (mut iterations, mut successful_steps) = (0, 0);
 
-        let termination = loop {
-            // Checked first: `max_abs` below skips NaN and would report convergence.
-            if !cost.is_finite() || !b.iter().all(|x| x.is_finite()) {
+        let termination = 'iterations: loop {
+            let gradient = max_abs(b.iter().copied());
+            if !cost.is_finite() || !gradient.is_finite() || !lambda.is_finite() {
                 break LmTermination::NonFinite;
             }
             if lambda > max_lambda::<S>() {
                 break LmTermination::NoProgress;
             }
-            if max_abs(&b) <= o.gradient_tolerance {
+            // Jᵀr can vanish even when JᵀJ overflowed. Check the diagonal before
+            // either clipping it or taking a zero gradient as convergence.
+            for (i, d) in damping.iter_mut().enumerate() {
+                let diagonal = h.diagonal(i);
+                if !diagonal.is_finite() {
+                    break 'iterations LmTermination::NonFinite;
+                }
+                let scale = if diagonal < S::lit(MIN_DIAGONAL) {
+                    S::lit(MIN_DIAGONAL)
+                } else if diagonal > max_diagonal() {
+                    max_diagonal()
+                } else {
+                    diagonal
+                };
+                *d = lambda * scale;
+            }
+            if gradient <= o.gradient_tolerance {
                 break LmTermination::GradientTolerance;
             }
             if iterations == o.max_iterations {
@@ -201,9 +219,6 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             }
             iterations += 1;
 
-            for (i, d) in damping.iter_mut().enumerate() {
-                *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(max_diagonal());
-            }
             if self.solver.solve(&h, &damping, &b, &mut delta).is_err() {
                 (lambda, nu) = raise(lambda, nu);
                 continue;
@@ -227,8 +242,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 cost = trial_cost;
                 successful_steps += 1;
                 made_progress = true;
-                let shrink = S::ONE - (S::TWO * gain - S::ONE) * (S::TWO * gain - S::ONE).squared();
-                (lambda, nu) = (lambda * shrink.max(S::ONE / S::lit(3.0)), S::TWO);
+                let ratio = S::TWO * gain - S::ONE;
+                let shrink = S::ONE - ratio * ratio.squared();
+                let floor = S::ONE / S::lit(3.0);
+                lambda *= if shrink < floor { floor } else { shrink };
+                nu = S::TWO;
                 // Only an accepted step can show convergence: after rejections λ alone
                 // shrinks δ, so a tiny rejected step says nothing about the minimum.
                 if norm(&delta) <= o.step_tolerance {
@@ -260,11 +278,6 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
 
         LmSummary { initial_cost, final_cost: cost, iterations, successful_steps, termination }
     }
-}
-
-#[inline]
-fn max_abs<S: Scalar>(v: &[S]) -> S {
-    v.iter().fold(S::ZERO, |m, &x| m.max(x.abs()))
 }
 
 #[inline]

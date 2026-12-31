@@ -54,7 +54,7 @@ impl<S: Scalar> SpatialInertia<S> {
     /// `I_c` is finite and symmetric.
     pub fn try_new(mass: S, center_of_mass: Vec3<S>, inertia_about_com: Mat3<S>) -> Option<Self> {
         let finite = mass.is_finite()
-            && center_of_mass.iter().all(|x| x.is_finite())
+            && center_of_mass.is_finite()
             && inertia_about_com.iter().flatten().all(|x| x.is_finite());
         (finite && mass > S::ZERO && is_symmetric(&inertia_about_com))
             .then(|| Self::new(mass, center_of_mass, inertia_about_com))

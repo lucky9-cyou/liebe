@@ -45,12 +45,8 @@ fn any_quaternion() -> impl Strategy<Value = [f64; 4]> {
 /// `‖a − b‖∞ ≤ ulps · ε · scale`, where `scale` bounds the magnitude of the inputs:
 /// rounding is relative to them, not to a result that may have cancelled.
 fn assert_ulps(a: Vec3<f64>, b: Vec3<f64>, ulps: f64, scale: f64) {
-    let err = (a - b).iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let err = (a - b).max_abs();
     assert!(err <= ulps * f64::EPSILON * scale, "‖a − b‖∞ = {err:e}\n  a = {a:?}\n  b = {b:?}");
-}
-
-fn max_abs(v: Vec3<f64>) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 proptest! {
@@ -69,7 +65,7 @@ proptest! {
         let mut points: Vec3Batch<f64> = ps.iter().copied().collect();
         points.rotate(&r);
         for (i, &p) in ps.iter().enumerate() {
-            assert_ulps(points.get(i), r * p, 8.0, max_abs(p));
+            assert_ulps(points.get(i), r * p, 8.0, p.max_abs());
         }
     }
 
@@ -117,7 +113,7 @@ proptest! {
         points.transform(&m);
         for (i, &p) in ps.iter().enumerate() {
             let expected = (m * Point::new(p[0], p[1], p[2])).parts().0;
-            assert_ulps(points.get(i), expected, 16.0, max_abs(p) + max_abs(m.translation()));
+            assert_ulps(points.get(i), expected, 16.0, p.max_abs() + m.translation().max_abs());
         }
     }
 

@@ -313,7 +313,7 @@ fn analytic_ik_report() {
             let solutions = solve(&target);
             histogram[solutions.len()] += 1;
             for s in &solutions {
-                worst = worst.max(pose_gap(&chain.forward(s), &target));
+                worst = Vector([worst, pose_gap(&chain.forward(s), &target)]).max_abs();
             }
             missed += usize::from(!solutions.iter().any(|s| same_joints(s, &q, 1e-6)));
         }
@@ -352,7 +352,10 @@ fn polynomial(lead: f64, roots: &[f64]) -> [f64; 5] {
 fn assert_roots(found: &[f64], expected: &[f64], tol: f64) {
     assert_eq!(found.len(), expected.len(), "found {found:?}, expected {expected:?}");
     for (f, e) in found.iter().zip(expected) {
-        assert!((f - e).abs() <= tol * e.abs().max(1.0), "found {found:?}, expected {expected:?}");
+        assert!(
+            (f - e).abs() <= tol * liebe::linalg::max_abs([1.0, *e]),
+            "found {found:?}, expected {expected:?}"
+        );
     }
 }
 

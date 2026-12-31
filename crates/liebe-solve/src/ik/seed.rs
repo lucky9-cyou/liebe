@@ -80,7 +80,15 @@ impl<S: Scalar> AnalyticSeeds<S> {
 /// `q + 2πn` for the turn count `n` that lands in `[lower, upper]`, or comes closest to it.
 fn into_limits<S: Scalar>(q: S, lower: S, upper: S) -> S {
     let turn = S::TWO * S::PI;
-    let outside = |x: S| (lower - x).max(x - upper).max(S::ZERO);
+    let outside = |x: S| {
+        if x < lower {
+            lower - x
+        } else if x > upper {
+            x - upper
+        } else {
+            S::ZERO
+        }
+    };
     [q, q - turn, q + turn, q - S::TWO * turn, q + S::TWO * turn]
         .into_iter()
         .fold(q, |best, x| if outside(x) < outside(best) { x } else { best })

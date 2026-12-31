@@ -80,7 +80,7 @@ fn energy_errors(
 }
 
 fn max(errors: &[f64]) -> f64 {
-    errors.iter().copied().fold(0.0, f64::max)
+    liebe::linalg::max_abs(errors.iter().copied())
 }
 
 // ---- LGVI ---------------------------------------------------------------------------------
@@ -153,7 +153,7 @@ fn lgvi_heavy_top_conserves_its_momentum_maps() {
         let step = Lgvi::default().step(&body, &top, &state, h);
         assert!(step.converged());
         state = step.state;
-        energy_error = energy_error.max((energy(&state) - energy0).abs());
+        energy_error = liebe::linalg::max_abs([energy_error, energy(&state) - energy0]);
     }
     assert!((vertical(&state) - vertical0).abs() < 1e-12 * vertical0.abs());
     assert!((axial(&state) - axial0).abs() < 1e-12 * axial0.abs());

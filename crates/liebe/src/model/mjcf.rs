@@ -313,7 +313,7 @@ impl<S: Scalar> Compiler<S> {
             "zaxis" => rotation_from_z(node, numbers(node, attr)?)?,
             _ => return Err(error(node, "unknown orientation")),
         };
-        if !rotation.quaternion().into_iter().all(S::is_finite) {
+        if !Vector(rotation.quaternion()).is_finite() {
             return Err(error(node, "orientation overflows"));
         }
         Ok(rotation)

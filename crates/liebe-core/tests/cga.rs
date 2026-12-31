@@ -205,7 +205,7 @@ fn even_of(a: &Mv) -> [f64; 16] {
 }
 
 fn close<const N: usize>(a: &[f64; N], b: &[f64; N], tol: f64) {
-    let scale = 1.0 + b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let scale = 1.0 + liebe_core::linalg::max_abs(b.iter().copied());
     for i in 0..N {
         assert!((a[i] - b[i]).abs() <= tol * scale, "[{i}]: {a:?} vs {b:?}");
     }
@@ -531,7 +531,7 @@ fn far_from_origin(scale: f64) -> (f64, f64) {
     let spheres = offsets.map(|o| local.sphere(c + v3(o), radius(o)));
     let error = |mut points: [Vec3<f64>; 2]| {
         points.sort_by(|a, b| a[2].total_cmp(&b[2]));
-        (0..2).map(|i| (points[i] - (c + pair[i])).norm()).fold(0.0, f64::max)
+        liebe_core::linalg::max_abs((0..2).map(|i| (points[i] - (c + pair[i])).norm()))
     };
     let g = (global[0] ^ global[1] ^ global[2])
         .points()
@@ -549,11 +549,14 @@ fn localization_keeps_precision_far_from_the_origin() {
         let (global, local) = far_from_origin(scale);
         eprintln!("cga: three spheres at ‖x‖ ≈ {scale:e}: global {global:.1e}, local {local:.1e}");
         // Local errors stay at a few ulp of the coordinates themselves.
-        assert!(local <= 1e-14 * scale.max(1.0) * 16.0, "local error {local:e} at {scale:e}");
+        assert!(
+            local <= 1e-14 * liebe_core::linalg::max_abs([1.0, scale]) * 16.0,
+            "local error {local:e} at {scale:e}"
+        );
     }
     let (global, local) = far_from_origin(1e6);
     assert!(
-        global > 1e3 * local.max(1e-12),
+        global > 1e3 * liebe_core::linalg::max_abs([local, 1e-12]),
         "global coordinates should lose precision: {global:e}"
     );
 }
@@ -606,5 +609,16 @@ fn subnormal_homogeneous_weights_recover_finite_geometry() {
     for sign in [-1_i8, 1] {
         check(f64::from(sign) * f64::from_bits(1));
         check(f32::from(sign) * f32::from_bits(1));
+    }
+}
+
+#[test]
+fn a_versor_with_a_nonfinite_coefficient_cannot_be_a_motor() {
+    for index in 0..16 {
+        for nonfinite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut coefficients = cga::Versor::IDENTITY.to_array();
+            coefficients[index] = nonfinite;
+            assert!(cga::Versor::from_array(coefficients).try_to_motor().is_none());
+        }
     }
 }

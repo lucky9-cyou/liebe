@@ -44,12 +44,8 @@ where
             };
             let numeric = central_difference(residual, h).column(0);
             step[col] = S::ZERO;
-            for row in 0..R {
-                let error = (analytic[offsets[k] + row * d + col] - numeric[row]).abs();
-                if error.is_nan() || error > worst {
-                    worst = error;
-                }
-            }
+            let column = Vector::from_fn(|row| analytic[offsets[k] + row * d + col]);
+            worst = liebe::linalg::max_abs([worst, (column - numeric).max_abs()]);
         }
         perturbed.retract_one(x, key, &step);
     }

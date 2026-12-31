@@ -111,13 +111,23 @@ impl<S: Scalar> Tracker<S> {
     }
 
     /// The endpoint at `t = 1` of the path starting at the solution `start` of `H(·, 0)`.
+    ///
+    /// A NaN setting returns [`Endpoint::Failed`] before the first step.
     pub fn track<const N: usize>(
         &self,
         h: &impl Homotopy<S, N>,
         start: [Complex<S>; N],
     ) -> Endpoint<S, N> {
+        let o = &self.options;
+        // NaN bounds could otherwise disable a step limit or skip the entire segment.
+        if [o.max_step, o.min_step, o.corrector_tolerance, o.endgame_radius, o.divergence]
+            .into_iter()
+            .any(S::is_nan)
+        {
+            return Endpoint::Failed;
+        }
         let mut steps = 0;
-        let r = self.options.endgame_radius;
+        let r = o.endgame_radius;
         let edge = S::ONE - r;
         let x = match self.segment(h, start, real_line, S::ZERO, edge, &mut steps) {
             Ok(x) => x,
@@ -269,9 +279,9 @@ impl<S: Scalar> Tracker<S> {
                 let mean: [Complex<S>; N] = core::array::from_fn(|i| {
                     samples.iter().fold(Complex::ZERO, |sum, y| sum + y[i]) * weight
                 });
-                let spread = samples.iter().fold(S::ZERO, |m, y| {
-                    m.max(max_abs(&core::array::from_fn::<_, N, _>(|i| y[i] - mean[i])))
-                });
+                let spread = liebe::linalg::max_abs(samples.iter().flat_map(|y| {
+                    y.iter().zip(&mean).map(|(&value, &centre)| (value - centre).abs())
+                }));
                 return Ok((mean, winding, spread));
             }
         }

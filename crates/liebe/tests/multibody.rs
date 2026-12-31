@@ -127,17 +127,13 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn worst<S: Scalar>(previous: S, error: S) -> S {
-    if error.is_nan() || error > previous { error } else { previous }
-}
-
 fn max_abs<S: Scalar>(a: &[S]) -> S {
-    a.iter().map(|x| x.abs()).fold(S::ZERO, worst)
+    liebe::linalg::max_abs(a.iter().copied())
 }
 
 fn max_diff<S: Scalar>(a: &[S], b: &[S]) -> S {
     assert_eq!(a.len(), b.len());
-    a.iter().zip(b).map(|(&x, &y)| (x - y).abs()).fold(S::ZERO, worst)
+    liebe::linalg::max_abs(a.iter().zip(b).map(|(&x, &y)| x - y))
 }
 
 fn axpy(x: &[f64], h: f64, d: &[f64]) -> Vec<f64> {
@@ -316,7 +312,7 @@ fn mass_matrix_is_symmetric_positive_definite() {
         for _ in 0..20 {
             let mass = model.mass_matrix(&rng.joints(n, 3.0));
             let asymmetry = (0..n * n).map(|k| (mass[k] - mass[(k % n) * n + k / n]).abs());
-            assert!(asymmetry.fold(0.0, worst) < 1e-14 * max_abs(&mass));
+            assert!(liebe::linalg::max_abs(asymmetry) < 1e-14 * max_abs(&mass));
             assert!(is_positive_definite(&mass, n));
         }
     }

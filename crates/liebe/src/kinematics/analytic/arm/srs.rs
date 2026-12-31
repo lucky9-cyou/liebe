@@ -74,7 +74,7 @@ impl<S: Scalar> SevenSrs<S> {
 
     /// The signed elbow azimuth in `[−π, π]`, or `None` for coincident centres or nonfinite joints.
     pub fn psi(&self, q: &Vector<S, 7>) -> Option<S> {
-        if !q.iter().all(|theta| theta.is_finite()) {
+        if !q.is_finite() {
             return None;
         }
         let reach = self.elbow.reach(q[3]);

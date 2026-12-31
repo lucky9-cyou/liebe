@@ -90,10 +90,7 @@ impl Mul for Interval {
 
 /// Scale before squaring so a finite length need not have a representable square.
 pub(super) fn norm(entries: impl Iterator<Item = Interval> + Clone) -> f64 {
-    let scale = entries.clone().fold(0.0, |largest, x| {
-        let upper = x.magnitude();
-        if upper.is_nan() || upper > largest { upper } else { largest }
-    });
+    let scale = liebe::linalg::max_abs(entries.clone().map(Interval::magnitude));
     if scale == 0.0 || !scale.is_finite() {
         return scale;
     }

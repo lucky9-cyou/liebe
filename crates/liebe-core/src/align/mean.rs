@@ -73,7 +73,7 @@ pub fn mean<G: LieGroup<DOF>, const DOF: usize>(
             (Vector::zeros(), G::Scalar::ZERO),
             |(sum, spread), (i, xi)| {
                 let r = xi.boxminus(&x);
-                (sum + r * weight(weights, i), spread.max(r.norm()))
+                (sum + r * weight(weights, i), Vector([spread, r.norm()]).max_abs())
             },
         );
         let delta = sum * inverse_total;

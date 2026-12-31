@@ -14,17 +14,11 @@ pub(super) struct Basis<S, const N: usize> {
 impl<S: Scalar, const N: usize> Basis<S, N> {
     pub(super) fn new(rows: &[Equation<S, N>]) -> Result<Self, ClosureError> {
         let mut basis = Self { normals: Vec::with_capacity(N), particular: Vector::zeros() };
-        let mut scale = S::ZERO;
-        for row in rows {
-            // The local geometry must be evaluated on the constraint manifold.
-            if row.residual.abs() > S::EPSILON.sqrt() {
-                return Err(ClosureError::OpenLoop);
-            }
-            let entry = Matrix([row.jacobian.0]).max_abs();
-            if entry > scale {
-                scale = entry;
-            }
+        // The local geometry must be evaluated on the constraint manifold.
+        if rows.iter().any(|row| row.residual.abs() > S::EPSILON.sqrt()) {
+            return Err(ClosureError::OpenLoop);
         }
+        let scale = liebe::linalg::max_abs(rows.iter().map(|row| row.jacobian.max_abs()));
         if scale == S::ZERO {
             return Ok(basis);
         }

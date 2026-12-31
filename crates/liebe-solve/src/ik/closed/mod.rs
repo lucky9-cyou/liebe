@@ -167,7 +167,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         length: Option<S>,
     ) -> Result<(), ClosureError> {
         Self::check_pair(a, b)?;
-        if !point_a.iter().chain(point_b.iter()).all(|x| x.is_finite()) {
+        if !point_a.is_finite() || !point_b.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         let points = Points { a: point_a, b: point_b };
@@ -228,7 +228,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         q0: &Vector<S, N>,
         driven: &[JointId],
     ) -> Result<Vector<S, N>, ClosureError> {
-        if !q0.iter().all(|x| x.is_finite()) {
+        if !q0.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         let mut problem = self.ik();
@@ -306,7 +306,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         q: &Vector<S, N>,
         velocity: &Vector<S, N>,
     ) -> Result<Vec<Equation<S, N>>, ClosureError> {
-        if !q.iter().chain(velocity.iter()).all(|x| x.is_finite()) {
+        if !q.is_finite() || !velocity.is_finite() {
             return Err(ClosureError::NonFinite);
         }
         let link = |id| Link::new(&self.tree, id, q, velocity);
@@ -318,9 +318,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
             }
         }
         for row in &rows {
-            if !row.residual.is_finite()
-                || !row.curvature.is_finite()
-                || !row.jacobian.iter().all(|x| x.is_finite())
+            if !row.residual.is_finite() || !row.curvature.is_finite() || !row.jacobian.is_finite()
             {
                 return Err(ClosureError::NonFinite);
             }

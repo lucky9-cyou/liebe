@@ -390,5 +390,5 @@ impl<S: Scalar, P: ControlPoint<Se3<S>, 6>> Factor<S, 2> for Reprojection<S, P> 
 
 #[inline]
 fn finite<S: Scalar, const N: usize>(v: Vector<S, N>) -> Result<Vector<S, N>, CameraError> {
-    if v.iter().all(|x| x.is_finite()) { Ok(v) } else { Err(CameraError::NonFinite) }
+    if v.is_finite() { Ok(v) } else { Err(CameraError::NonFinite) }
 }

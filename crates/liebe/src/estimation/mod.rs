@@ -147,7 +147,7 @@ impl<S: Scalar> InEkf<S> {
         gravity: Vec3<S>,
     ) -> Result<Self, FilterError> {
         let covariance = try_covariance(covariance)?;
-        if !gravity.iter().all(|x| x.is_finite()) || !state.to_matrix().max_abs().is_finite() {
+        if !gravity.is_finite() || !state.to_matrix().max_abs().is_finite() {
             return Err(FilterError::NonFinite);
         }
         Ok(Self { state, covariance, gravity })
@@ -257,7 +257,7 @@ fn condition<S: Scalar, const D: usize>(
     let cross = p * h.transpose();
     let innovation = h * cross + noise;
     // An infinite diagonal can yield a finite zero gain after triangular solves.
-    if !innovation.max_abs().is_finite() || !residual.iter().all(|r| r.is_finite()) {
+    if !innovation.max_abs().is_finite() || !residual.is_finite() {
         return Err(FilterError::NonFinite);
     }
     // A rounded square root in Cholesky can turn a zero pivot into a small

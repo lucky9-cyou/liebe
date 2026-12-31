@@ -218,8 +218,5 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
 
 fn violation<S: Scalar>(problem: &Problem<S>, c: &mut [S]) -> S {
     problem.constraints(problem.values(), c);
-    c.iter().fold(S::ZERO, |worst, &ci| {
-        let magnitude = ci.abs();
-        if magnitude.is_nan() || magnitude > worst { magnitude } else { worst }
-    })
+    liebe::linalg::max_abs(c.iter().copied())
 }

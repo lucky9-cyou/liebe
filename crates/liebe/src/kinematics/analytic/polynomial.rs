@@ -11,6 +11,7 @@
 //! handles repeated roots naturally, as derivative roots where the polynomial vanishes.
 
 use liebe_core::Scalar;
+use liebe_core::linalg::max_abs;
 
 use super::subproblem::wrap;
 use super::{Fit, Solutions};
@@ -39,8 +40,7 @@ fn roots<S: Scalar>(c: &[S]) -> Solutions<S, 4> {
 
             // Cauchy: every root lies strictly inside `|t| < 1 + max |cᵢ / cₙ|`.
             let lead = c[degree];
-            let bound =
-                S::ONE + c[..degree].iter().fold(S::ZERO, |m, &ci| m.max((ci / lead).abs()));
+            let bound = S::ONE + max_abs(c[..degree].iter().map(|&ci| ci / lead));
 
             let (mut left, mut f_left) = (-bound, horner(c, -bound));
             for (x, is_turn) in turns.iter().map(|x| (x, true)).chain([(bound, false)]) {
@@ -78,7 +78,7 @@ fn bracketed_root<S: Scalar>(c: &[S], mut a: S, mut b: S, f_a: S) -> S {
         }
         let newton = x - f / df;
         let next = if newton > a && newton < b { newton } else { S::HALF * (a + b) };
-        if (next - x).abs() <= S::EPSILON * x.abs().max(S::ONE) || b - a <= S::EPSILON * b.abs() {
+        if (next - x).abs() <= S::EPSILON * max_abs([x, S::ONE]) || b - a <= S::EPSILON * b.abs() {
             return next;
         }
         x = next;

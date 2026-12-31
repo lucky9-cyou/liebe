@@ -73,7 +73,7 @@ impl<S: Scalar> Axis<S> {
             StructureError::NotRevolute(index),
         )?;
         let o = omega.cross(&screw.v()) * (S::ONE / n.squared());
-        require(o.iter().all(|x| x.is_finite()), StructureError::NotRevolute(index))?;
+        require(o.is_finite(), StructureError::NotRevolute(index))?;
         Ok(Self { k: omega * (S::ONE / n), o })
     }
 
@@ -99,7 +99,7 @@ impl<S: Scalar> Axis<S> {
         let across = self.k.cross(&other.k);
         let line = |a: &Self| liebe_core::Line::through(a.o, a.k);
         let coplanar = (line(self) ^ line(other)).abs();
-        let scale = S::ONE + self.o.norm().max(other.o.norm());
+        let scale = S::ONE + Vector([self.o.norm(), other.o.norm()]).max_abs();
         if self.sine_to(other) <= crossing_tolerance::<S>() || coplanar > tolerance::<S>() * scale {
             return None;
         }

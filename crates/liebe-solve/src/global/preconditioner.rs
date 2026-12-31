@@ -32,9 +32,7 @@ impl Preconditioner {
         }
         // λ_max ≤ 2 d_max. A common shift bounds the condition number even
         // across weak cuts, where a local degree shift amplifies gauge roundoff.
-        let max_degree = pivots
-            .iter()
-            .fold(0.0, |largest, &d| if d.is_nan() || d > largest { d } else { largest });
+        let max_degree = liebe::linalg::max_abs(pivots.iter().copied());
         let shift = if graph.edges().is_empty() { 1.0 } else { f64::EPSILON.sqrt() * max_degree };
         for d in &mut pivots {
             *d += shift;

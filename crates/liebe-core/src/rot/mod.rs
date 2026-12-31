@@ -216,9 +216,11 @@ impl<S: Scalar> Projection<S> {
         let Self { rotation: r, v, sigma } = *self;
         let rt_g = r.transpose() * *grad;
         let k = v.transpose() * ((rt_g - rt_g.transpose()) * S::HALF) * v;
-        let floor = S::EPSILON.sqrt() * sigma[0].max(S::ONE);
+        let floor = S::EPSILON.sqrt() * Vector([sigma[0], S::ONE]).max_abs();
         let omega = Mat3::from_fn(|i, j| {
-            if i == j { S::ZERO } else { S::TWO * k[i][j] / (sigma[i] + sigma[j]).max(floor) }
+            let sum = sigma[i] + sigma[j];
+            let denominator = if sum < floor || floor.is_nan() { floor } else { sum };
+            if i == j { S::ZERO } else { S::TWO * k[i][j] / denominator }
         });
         r * v * omega * v.transpose()
     }
