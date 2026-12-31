@@ -302,9 +302,10 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         &self,
         gradient: Vector<S, N>,
         scale: Vector<S, N>,
+        correction_error: Vector<S, N>,
     ) -> Result<Option<usize>, QpError> {
         let multipliers = self.coefficients(self.q * -gradient);
-        let mut error = (self.q.map(S::abs) * scale) * precision::<S, N>();
+        let mut error = (self.q.map(S::abs) * scale) * precision::<S, N>() + correction_error;
         for i in (self.fixed..self.rank).rev() {
             let coupled =
                 (i + 1..self.rank).fold(S::ZERO, |sum, j| sum + self.l[j][i].abs() * error[j]);
@@ -442,9 +443,34 @@ fn givens<S: Scalar>(u: S, v: S) -> (S, S) {
 struct Step<S, const N: usize> {
     direction: Vector<S, N>,
     ray: bool,
+    correction_error: Vector<S, N>,
 }
 
 impl<S: Scalar, const N: usize> Active<S, N> {
+    /// Uncertainty in `Q₁ H d` caused by roundoff in the reduced gradient.
+    /// With scaled free rows Z and `Z H Zᵀ = L D Lᵀ`, the forward-solved
+    /// gradient error e contributes at most `|Q₁ H Zᵀ L⁻ᵀ| D⁻¹ e`.
+    fn correction_error(
+        &self,
+        h: &Matrix<S, N, N>,
+        reduced: &Matrix<S, N, N>,
+        rank: usize,
+        scale: &Vector<S, N>,
+        error: &Vector<S, N>,
+    ) -> Vector<S, N> {
+        let mut bound = Vector::zeros();
+        for k in self.fixed..self.rank {
+            let hq = *h * Vector(self.q[k]);
+            let mut coupling = Vector::<S, N>::zeros();
+            for i in self.rank..rank {
+                coupling[i] = Vector(self.q[i]).dot(&hq) / scale[i]
+                    - (self.rank..i).fold(S::ZERO, |sum, j| sum + reduced[i][j] * coupling[j]);
+                bound[k] += coupling[i].abs() * (error[i] / reduced[i][i]);
+            }
+        }
+        bound
+    }
+
     /// Minimizes the quadratic along the active face. Pivoted LDLᵀ exposes a
     /// linear objective on the kernel of H when no finite Newton step exists.
     fn step(
@@ -452,6 +478,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         h: &Matrix<S, N, N>,
         gradient: &Vector<S, N>,
         gradient_scale: &Vector<S, N>,
+        reblocked: bool,
     ) -> Result<Step<S, N>, QpError> {
         if self.rank == 0 {
             self.q = Matrix::identity();
@@ -540,7 +567,15 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         if !largest(&direction).is_finite() {
             return Err(QpError::NumericalFailure);
         }
-        Ok(Step { direction, ray })
+        // A released inequality can immediately block the next Newton step
+        // when weak curvature amplifies roundoff. Only that tie needs the
+        // full propagated error, so a genuinely negative multiplier can move.
+        let correction_error = if reblocked && !ray {
+            self.correction_error(h, &reduced, rank, &scale, &error)
+        } else {
+            Vector::zeros()
+        };
+        Ok(Step { direction, ray, correction_error })
     }
 }
 
@@ -641,7 +676,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         let mut active = Active::new();
         // Check convexity on the whole space, including directions that may
         // later disappear under an equality or an active bound.
-        let mut first = Some(active.step(h, g, &g.map(S::abs))?);
+        let mut first = Some(active.step(h, g, &g.map(S::abs), false)?);
         let mut x = Vector::zeros();
         for &(a, b) in fixed.as_slice() {
             active.insert(usize::MAX, active.q * a)?;
@@ -665,20 +700,25 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             }
         }
 
+        let mut released = None;
+        let mut reblocked = false;
         while iterations < limit {
             iterations += 1;
             let step = if let Some(step) = first.take() {
                 step
             } else {
                 let scale = h.map(S::abs) * x.map(S::abs) + g.map(S::abs);
-                active.step(h, &(*h * x + *g), &scale)?
+                active.step(h, &(*h * x + *g), &scale, reblocked)?
             };
-            if self.advance(&mut x, &mut active, step)? {
+            if self.advance(&mut x, &mut active, &step)? {
+                reblocked = released.take() == Some(active.ids[active.rank - 1]);
                 continue;
             }
+            reblocked = false;
             let gradient = *h * x + *g;
             let scale = h.map(S::abs) * x.map(S::abs) + g.map(S::abs);
-            if let Some(k) = active.release(gradient, scale)? {
+            if let Some(k) = active.release(gradient, scale, step.correction_error)? {
+                released = Some(active.ids[k]);
                 active.remove(k);
             } else {
                 let (x, tight) = self.finish(x, &active, &fixed)?;
@@ -694,7 +734,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         &self,
         x: &mut Vector<S, N>,
         active: &mut Active<S, N>,
-        step: Step<S, N>,
+        step: &Step<S, N>,
     ) -> Result<bool, QpError> {
         let tolerance = precision::<S, N>();
         let direction = step.direction;

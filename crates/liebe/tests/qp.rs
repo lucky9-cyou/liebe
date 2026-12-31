@@ -518,3 +518,57 @@ fn a_small_coefficient_on_a_free_variable_can_limit_a_ray() {
     let solution = solve(&Matrix::zeros(), &g, &-upper, &upper, &rows, &fixed).unwrap();
     assert_eq!(solution.x(), Vector([0.0, 1e-4 / 2e-6]));
 }
+
+#[test]
+fn a_nearly_flat_face_does_not_cycle_on_a_weak_velocity_limit() {
+    // Rank three in four coordinates. After the upper face y = 1 binds,
+    // roundoff in the two strong tasks exceeds the weakest task's gradient.
+    let tasks = [
+        (Vector([2.0_f64, 0.0, 6.0, 3.0]), 5.0, 1.0),
+        (Vector([7.0, 1.0, 2.0, 3.0]), 7.0, 1e-15),
+        (Vector([-8.0, 8.0, -8.0, 6.0]), -2.0, 1e-8),
+    ];
+    assert_feasible_minimum(tasks);
+}
+
+#[test]
+fn two_weakly_coupled_bounds_cannot_alternate_forever() {
+    assert_feasible_minimum([
+        (Vector([-1.0, 0.0, 4.0, 0.0, -1.0]), -4.0, 1.0),
+        (Vector([-3.0, 3.0, 8.0, 0.0, -1.0]), -6.0, 1e-13),
+        (Vector([-5.0, 1.0, -8.0, 1.0, -5.0]), 1.0, 1e-8),
+        (Vector([-3.0, 2.0, 4.0, -1.0, -2.0]), -3.0, 1e-13),
+    ]);
+}
+
+fn assert_feasible_minimum<const N: usize, const M: usize>(tasks: [(Vector<f64, N>, f64, f64); M]) {
+    let mut h = Matrix::zeros();
+    let mut g = Vector::zeros();
+    for (row, target, weight) in tasks {
+        h += row.outer(&row) * weight;
+        g -= row * (weight * target);
+    }
+    let upper = Vector([1.0; N]);
+    let answer = solve(&h, &g, &-upper, &upper, &[], &[]).unwrap();
+    let x = answer.x();
+    assert!(x.iter().all(|v| v.abs() <= 1.0));
+    let cost = tasks
+        .into_iter()
+        .map(|(row, target, weight)| weight * (row.dot(&x) - target).powi(2))
+        .sum::<f64>();
+    // A sum of squares has lower bound zero. Use the formation error of the
+    // normal equations as an absolute optimality gap.
+    assert!(cost <= (N + 1) as f64 * f64::EPSILON * h.max_abs(), "{cost}");
+}
+
+#[test]
+fn a_weak_positive_pivot_can_release_a_bound() {
+    let weight = 128.0 * f64::EPSILON;
+    let h = Matrix([[1.0, 1.0], [1.0, 1.0 + weight]]);
+    let optimum = Vector([1.5, 0.5]);
+    let lower = Vector([0.5, -2.0]);
+    let upper = Vector([2.0; 2]);
+    let answer = solve(&h, &-(h * optimum), &lower, &upper, &[], &[]).unwrap();
+    // Powers of two keep even the weak pivot and its right-hand side exact.
+    assert_eq!(answer.x(), optimum);
+}

@@ -59,6 +59,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Undamped semidefinite QPs avoid repeated releases at zero step length. Regressions cover single and alternating blockers and a weak positive pivot.
 - The fixed-size QP solver now handles redundant active bounds at a vertex. Regressions cover a three-dimensional corner, coupled arm velocities and a nearly dependent bound on a free coordinate.
 - `Se3::try_from_motor` preserves small violations of the Study condition when large translation terms cancel. The absolute acceptance thresholds are unchanged.
 - Sparse matrix assembly now respects scalar offsets inside variables and supports blocks spanning variable boundaries. The scaling guide compares natural and minimum-degree ordering.
