@@ -257,7 +257,8 @@ fn a_singular_start_on_the_straight_route_is_recovered() {
     assert_eq!(ik.paths(), 48);
 }
 
-fn skew_arm() -> Chain<f64, 6> {
+fn skew_arm<S: liebe::Scalar>() -> Chain<S, 6> {
+    let v3 = |x, y, z| Vec3::new(S::lit(x), S::lit(y), S::lit(z));
     Chain::new(
         [
             Screw::revolute(v3(0.0, 0.0, 1.0), Vec3::zeros()),
@@ -269,6 +270,23 @@ fn skew_arm() -> Chain<f64, 6> {
         ],
         Se3::from_translation(v3(1.1, 0.1, 0.4)),
     )
+}
+
+#[test]
+fn a_single_precision_arm_keeps_the_eight_branches_of_the_example_pose() {
+    let arm = skew_arm::<f32>();
+    let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6]);
+    let target = arm.forward(&q);
+    let ik = General6R::new(&arm).expect("six skew axes");
+    let solutions = ik.solve(&target);
+    assert_eq!(ik.paths(), 48);
+    assert_eq!(solutions.len(), 8);
+    // Allow √ε in joint space for inverse conditioning and 64 ε in the FK pose.
+    assert!(solutions.iter().any(|s| (s - q).norm() <= f32::EPSILON.sqrt()));
+    for s in solutions {
+        let residual = (arm.forward(&s).inverse() * target).log();
+        assert!(residual.norm() <= 64.0 * f32::EPSILON * (1.0 + target.translation().norm()));
+    }
 }
 
 #[test]

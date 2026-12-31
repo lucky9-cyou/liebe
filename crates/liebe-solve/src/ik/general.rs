@@ -72,6 +72,10 @@ const TARGET: usize = 36;
 /// All inverse kinematics solutions of an arm of six revolute joints in general position — no
 /// parallel or intersecting axes required — by a parameter homotopy (see the module docs).
 ///
+/// The complex paths use `f64` even for an `f32` chain. Single-precision rounding on
+/// projective patches can otherwise cause distinct starts to merge. Joint angles and
+/// final forward checks use the chain's own precision.
+///
 /// Construction tracks 48 paths once; every [`solve`](Self::solve) then tracks the regular
 /// ones to the target, on all cores (about 15 ms per query on a many-core machine). Paths
 /// that fail or collide are re-tracked along bent routes. Construction also retries any
@@ -108,12 +112,13 @@ const TARGET: usize = 36;
 #[derive(Clone, Debug)]
 pub struct General6R<S: Scalar> {
     chain: Chain<S, 6>,
-    system: Placement<S>,
+    // The same projective table and continuation precision for both input types.
+    system: Placement<f64>,
     /// The arm's axes, axis points, `P₀` and `z₀`, then the generic start target.
-    start: [Complex<S>; PARAMETERS_LEN],
+    start: [Complex<f64>; PARAMETERS_LEN],
     /// The regular solutions at `start`.
-    starts: Vec<[Complex<S>; UNKNOWNS]>,
-    tracker: Tracker<S>,
+    starts: Vec<[Complex<f64>; UNKNOWNS]>,
+    tracker: Tracker<f64>,
 }
 
 impl<S: Scalar> General6R<S> {
@@ -129,7 +134,7 @@ impl<S: Scalar> General6R<S> {
         }
         let system = Placement::from_table();
         let tracker = Tracker::default();
-        let universal: [Complex<S>; PARAMETERS_LEN] = PARAMETERS.map(complex);
+        let universal = PARAMETERS.map(complex::<f64>);
         // The arm replaces the universal geometry; the universal target stays, generic.
         let mut start = universal;
         for (i, screw) in screws[..JOINTS].iter().enumerate() {
@@ -149,7 +154,7 @@ impl<S: Scalar> General6R<S> {
             &SOLUTIONS.map(|x| x.map(complex)),
             Destination::Generic,
         );
-        let mut starts: Vec<[Complex<S>; UNKNOWNS]> = Vec::with_capacity(ends.len());
+        let mut starts: Vec<[Complex<f64>; UNKNOWNS]> = Vec::with_capacity(ends.len());
         for end in ends {
             if let Endpoint::Regular(x) = end
                 && !starts.iter().any(|y| same(&x, y))
@@ -180,14 +185,14 @@ impl<S: Scalar> General6R<S> {
         let mut goal = self.start;
         set(&mut goal, TARGET, x * p0);
         for (k, g) in x.rotation().quaternion().into_iter().enumerate() {
-            goal[TARGET + 3 + k] = Complex::real(g);
+            goal[TARGET + 3 + k] = Complex::real(g.to_f64());
         }
 
         let mut solutions = Solutions::new(Fit::Exact);
         // Near a simple fold the two sheets separate like √(1 − t). A local circle
         // keeps other branch points outside the integral and its samples well separated.
         let local = Tracker::new(TrackerOptions {
-            endgame_radius: S::lit(8.0) * S::EPSILON.sqrt(),
+            endgame_radius: 8.0 * f64::EPSILON.sqrt(),
             ..self.tracker.options
         });
         let (_, ends) =
@@ -210,7 +215,12 @@ impl<S: Scalar> General6R<S> {
     }
 
     /// Joint angles from `θ = atan2(s̃, 1 − c̃)` with `θ₆` from subproblem 1.
-    fn joints(&self, end: &Endpoint<S, UNKNOWNS>, x: &Se3<S>, z0: Vec3<S>) -> Option<Vector<S, 6>> {
+    fn joints(
+        &self,
+        end: &Endpoint<f64, UNKNOWNS>,
+        x: &Se3<S>,
+        z0: Vec3<S>,
+    ) -> Option<Vector<S, 6>> {
         let y = end.solution()?;
         // A mean in projective coordinates need not be real even when both roots
         // are real. Its projection is only a seed for the bordered Newton solve.
@@ -219,16 +229,15 @@ impl<S: Scalar> General6R<S> {
         for i in 0..JOINTS {
             let [c, s, h] = [y[3 * i], y[3 * i + 1], y[3 * i + 2]];
             let size = Vector([c.abs(), s.abs(), h.abs()]).max_abs();
-            if !size.is_finite() || h.abs() <= S::EPSILON.sqrt() * size {
+            if !size.is_finite() || h.abs() <= f64::EPSILON.sqrt() * size {
                 return None;
             }
             let (c, s) = (c / h, s / h);
-            let real =
-                |z: Complex<S>| z.im.abs() <= S::EPSILON.sqrt() * S::lit(1e-2) * (S::ONE + z.abs());
+            let real = |z: Complex<f64>| z.im.abs() <= f64::EPSILON.sqrt() * 1e-2 * (1.0 + z.abs());
             if !c.is_finite() || !s.is_finite() || !(midpoint || real(c) && real(s)) {
                 return None;
             }
-            q[i] = s.re.atan2(S::ONE - c.re);
+            q[i] = S::lit(s.re.atan2(1.0 - c.re));
         }
         let screws = self.chain.screws();
         let five = (0..JOINTS).fold(Se3::IDENTITY, |t, i| t * screws[i].motion(q[i]));
@@ -504,9 +513,9 @@ fn complex<S: Scalar>([re, im]: [f64; 2]) -> Complex<S> {
     Complex::new(S::lit(re), S::lit(im))
 }
 
-fn set<S: Scalar>(p: &mut [Complex<S>; PARAMETERS_LEN], at: usize, v: Vec3<S>) {
+fn set<S: Scalar>(p: &mut [Complex<f64>; PARAMETERS_LEN], at: usize, v: Vec3<S>) {
     for k in 0..3 {
-        p[at + k] = Complex::real(v[k]);
+        p[at + k] = Complex::real(v[k].to_f64());
     }
 }
 
