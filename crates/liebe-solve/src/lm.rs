@@ -54,8 +54,10 @@ pub enum Termination {
     CostTolerance,
     /// The iteration limit was reached.
     MaxIterations,
-    /// The damping overflowed or the cost is not finite.
+    /// The damping overflowed without finding an acceptable step.
     NoProgress,
+    /// The cost or the gradient at the current values is not finite.
+    NonFinite,
 }
 
 /// Outcome of a solve.
@@ -76,7 +78,10 @@ pub struct Summary<S> {
 impl<S> Summary<S> {
     /// Whether one of the tolerances was met.
     pub const fn converged(&self) -> bool {
-        !matches!(self.termination, Termination::MaxIterations | Termination::NoProgress)
+        !matches!(
+            self.termination,
+            Termination::MaxIterations | Termination::NoProgress | Termination::NonFinite
+        )
     }
 }
 
@@ -140,7 +145,11 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         let (mut iterations, mut successful_steps) = (0, 0);
 
         let termination = loop {
-            if !cost.is_finite() || lambda > S::lit(MAX_LAMBDA) {
+            // Checked first: `max_abs` below skips NaN and would report convergence.
+            if !cost.is_finite() || !b.iter().all(|x| x.is_finite()) {
+                break Termination::NonFinite;
+            }
+            if lambda > S::lit(MAX_LAMBDA) {
                 break Termination::NoProgress;
             }
             if max_abs(&b) <= o.gradient_tolerance {

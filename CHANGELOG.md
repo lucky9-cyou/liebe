@@ -14,6 +14,9 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `liebe-solve`: Levenberg–Marquardt no longer reports a NaN gradient or cost as
+  converged. It now stops with the new non-converged `Termination::NonFinite`.
+
 ## [0.1.0] - TBD
 
 First release. The workspace has three crates and a Python package. Each crate
