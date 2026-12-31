@@ -32,6 +32,9 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe-solve`: `Problem::add_robust_factor` panics on a Huber or Cauchy scale
   that is not positive and finite (new `Loss::is_valid`). Previously `Cauchy(0)`
   turned into NaN and `Huber(k < 0)` into a negative cost mid-solve.
+- `liebe-solve`: `Options::initial_lambda = 0` (pure Gauss–Newton start) no longer
+  gets stuck. The damping update `λ ← λν` left λ at zero after a rejected step,
+  so the solve ran until `MaxIterations`.
 
 ## [0.1.0] - TBD
 

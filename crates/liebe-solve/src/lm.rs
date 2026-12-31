@@ -103,6 +103,13 @@ fn max_lambda<S: Scalar>() -> S {
     by_precision(1e32, 1e16)
 }
 
+/// Nielsen's failure update `λ ← λν`, `ν ← 2ν`. `λ` is floored at `ε` first:
+/// starting from `λ = 0` (pure Gauss–Newton) the product would stay `0` forever.
+#[inline]
+fn raise<S: Scalar>(lambda: S, nu: S) -> (S, S) {
+    (lambda.max(S::EPSILON) * nu, nu * S::TWO)
+}
+
 /// `double` for `f64`, `single` for `f32` (the only two `Scalar` types).
 #[inline]
 fn by_precision<S: Scalar>(double: f64, single: f64) -> S {
@@ -182,7 +189,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(max_diagonal());
             }
             if self.solver.solve(&h, &damping, &b, &mut delta).is_err() {
-                (lambda, nu) = (lambda * nu, nu * S::TWO);
+                (lambda, nu) = raise(lambda, nu);
                 continue;
             }
 
@@ -222,7 +229,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                     &mut b,
                 );
             } else {
-                (lambda, nu) = (lambda * nu, nu * S::TWO);
+                (lambda, nu) = raise(lambda, nu);
             }
         };
 

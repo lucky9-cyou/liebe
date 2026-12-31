@@ -153,6 +153,21 @@ fn f32_rejected_steps_end_with_no_progress_before_the_damping_overflows() {
     assert_eq!(problem[x][0], 5.0);
 }
 
+/// `initial_lambda = 0` starts as pure Gauss–Newton. On the first rejection the
+/// update `λ ← λν` left `λ = 0`, so the solve was stuck until `MaxIterations`.
+#[test]
+fn zero_initial_damping_recovers_after_a_rejected_step() {
+    let mut problem = Problem::<f64>::new();
+    // Near the extremum of x² − 2 the Gauss–Newton step overshoots to x ≈ 100.
+    let x = problem.add_variable(Vector([0.01]));
+    problem.add_factor(Square { x });
+    let options = liebe_solve::Options { initial_lambda: 0.0, ..Default::default() };
+    let summary = LevenbergMarquardt::new(options).solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!(summary.successful_steps > 0, "{summary:?}");
+    assert!((problem[x][0] - core::f64::consts::SQRT_2).abs() < 1e-6, "{}", problem[x][0]);
+}
+
 /// `Cauchy(0)` used to evaluate `0/0 = NaN` at `s = 0` deep inside the solve.
 #[test]
 #[should_panic(expected = "robust loss scale must be positive and finite")]
