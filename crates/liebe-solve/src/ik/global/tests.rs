@@ -128,3 +128,47 @@ fn verification_rejects_reused_children_even_if_the_bound_is_unchanged() {
     solution.witnesses[2].first_child = solution.witnesses[1].first_child;
     assert!(!problem.verify(&solution));
 }
+
+#[test]
+fn affine_cone_matches_an_independent_box_qp() {
+    use liebe::kinematics::differential::qp;
+
+    let chain = mixed_chain(Vector([-0.2, 0.16, 0.32]), Vector([0.2, 0.75, 0.25]));
+    let problem = GlobalIk::try_new(&chain, &Se3::IDENTITY, WEIGHT).unwrap();
+    let model = problem.envelope(problem.domain()).unwrap();
+
+    // Squaring the affine norm gives the same minimizer. The active-set
+    // solver works directly on the box, without an epigraph or cone dual.
+    let a = flat(model.a.midpoint());
+    let b = Matrix::<_, 12, 3>::from_fn(|i, j| flat(model.b[j].midpoint())[i]);
+    let reference = qp::solve(
+        &(b.transpose() * b),
+        &(b.transpose() * a),
+        &Vector([-1.0; 3]),
+        &Vector([1.0; 3]),
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(reference.active_count(), 1);
+    let optimum = (a + b * reference.x()).norm();
+
+    let (x, direction, lower) = model.propose().unwrap();
+    assert!(x.iter().all(|v| (-1.0..=1.0).contains(v)));
+    assert_eq!(lower, model.lower_bound(&direction).unwrap());
+    assert!(lower > 0.0 && lower + model.radius <= optimum);
+    // Compare the primal cost and supporting plane at the solver's unit-scale
+    // gap tolerance. Interior coordinates alone are accurate only to its root.
+    let cost = (a + b * x).norm();
+    assert!(cost - (lower + model.radius) < 1e-8);
+}
+
+#[test]
+fn a_zero_affine_model_certifies_the_fixed_pose_exactly() {
+    let chain = Chain::new([Screw::prismatic(X)], Se3::IDENTITY)
+        .with_limits(Vector::zeros(), Vector::zeros());
+    let problem = GlobalIk::try_new(&chain, &Se3::IDENTITY, 0.0).unwrap();
+    let solution = problem.solve(0.0, 0).unwrap();
+    assert!(solution.converged() && problem.verify(&solution));
+    assert_eq!(solution.upper_bound(), 0.0);
+}

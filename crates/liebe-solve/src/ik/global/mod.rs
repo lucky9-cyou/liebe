@@ -17,9 +17,10 @@
 //! ρ = Σᵢ hᵢ ‖ωᵢ‖ (½ ‖Bᵢ‖ + Σⱼ>ᵢ ‖Bⱼ‖).
 //! ```
 //!
-//! [Clarabel](https://clarabel.org/stable/rust/getting_started_rs/) minimizes
-//! `‖a + Bx‖` over the unit box using coefficient midpoints. For any nonzero
-//! direction `y`, Cauchy–Schwarz gives the independently checked lower bound
+//! A specialization of the [Clarabel.rs](https://github.com/oxfordcontrol/Clarabel.rs)
+//! 0.11.1 primal-dual method minimizes `‖a + Bx‖` over the unit box using
+//! coefficient midpoints. For any nonzero direction `y`, Cauchy–Schwarz
+//! gives the independently checked lower bound
 //! `(⟨a,y⟩ − ‖Bᵀy‖₁)/‖y‖ − ρ`. Two directions compete on this bound, the dual
 //! iterate and the affine residual after one coordinate descent sweep. Evaluating
 //! feasible joint values by forward kinematics supplies the upper bound. A local
@@ -78,7 +79,7 @@ pub enum GlobalIkError {
     NegativeParameter,
     /// A coefficient, option, iterate or interval endpoint is non-finite.
     NonFinite,
-    /// The conic backend could not construct the relaxation.
+    /// The Newton system of the cone relaxation could not be factored.
     ConicSolver,
 }
 
@@ -88,7 +89,7 @@ impl fmt::Display for GlobalIkError {
             Self::UnboundedJoint => "global IK requires finite limits for every joint",
             Self::NegativeParameter => "the rotation weight and gap tolerance must be nonnegative",
             Self::NonFinite => "non-finite global IK input or calculation",
-            Self::ConicSolver => "could not construct the IK relaxation",
+            Self::ConicSolver => "could not factor the Newton system of the IK relaxation",
         })
     }
 }
@@ -248,7 +249,7 @@ impl<'a, const N: usize> GlobalIk<'a, N> {
     ///
     /// # Errors
     /// Returns [`GlobalIkError`] for negative or non-finite tolerance, overflow
-    /// in an enclosure, or a failed conic solver setup.
+    /// in an enclosure, or a failed factorization in the conic solver.
     pub fn solve(
         &self,
         gap_tolerance: f64,

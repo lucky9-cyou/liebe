@@ -157,4 +157,4 @@ git diff --exit-code -- proofs/fixtures
 
 [Guide](docs/guide.md) · Local API docs via `cargo doc --workspace --all-features --no-deps --open` · [Roadmap](docs/roadmap.md)
 
-Contributors can start with the [numerical conventions](docs/decisions.md) and [verification checklist](docs/handoff.md#3-质量门禁). Licensed under [MIT](LICENSE).
+Contributors can start with the [numerical conventions](docs/decisions.md) and [verification checklist](docs/handoff.md#3-质量门禁). Liebe uses the [MIT license](LICENSE). The optional [SOCP kernel adapted from Clarabel.rs](crates/liebe-solve/src/ik/global/cone) retains its [Apache-2.0 license](crates/liebe-solve/src/ik/global/cone/LICENSE.md) and [citation](crates/liebe-solve/src/ik/global/cone/CITATION.bib).

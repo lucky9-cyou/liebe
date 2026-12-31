@@ -5,8 +5,13 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 repository.workspace = true
-license.workspace = true
+# The adapted SOCP kernel retains its Apache-2.0 license.
+license = "MIT AND Apache-2.0"
 publish.workspace = true
+
+[package.metadata.clarabel]
+version = "=0.11.1"
+revision = "25540f559592068d0c8a80e46ded1b21760212a1"
 
 [features]
 default = ["rayon"]
@@ -17,14 +22,13 @@ faer = ["dep:faer"]
 # Distance queries for separation goals through parry3d-f64 (any convex shape or mesh).
 parry = ["dep:parry3d-f64"]
 # SOCP relaxations for global IK on bounded serial chains.
-clarabel = ["dep:clarabel"]
+clarabel = []
 
 [dependencies]
 liebe = { workspace = true, features = ["std"] }
 rayon = { version = "=1.12.0", optional = true }
 faer = { version = "=0.24.4", default-features = false, features = ["std", "sparse-linalg"], optional = true }
 parry3d-f64 = { version = "=0.31.1", optional = true }
-clarabel = { version = "=0.11.1", optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

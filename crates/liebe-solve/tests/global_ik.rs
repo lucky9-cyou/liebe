@@ -248,3 +248,20 @@ fn finite_distance_survives_a_large_unnormalized_support_product() {
     assert!(solution.converged() && problem.verify(&solution));
     assert!(solution.lower_bound() <= optimum && optimum <= solution.upper_bound());
 }
+
+#[test]
+fn nearly_opposite_slides_reach_a_target_across_the_short_side_of_the_box() {
+    for width in [1e-7, 6e-8, 3e-8] {
+        let chain =
+            Chain::new([Screw::prismatic(X), Screw::prismatic(-X + Y * width)], Se3::IDENTITY)
+                .with_limits(Vector([-1.0; 2]), Vector([1.0; 2]));
+        // Both slides must travel O(1) to move sideways by O(10⁻⁷).
+        for travel in [1.0, 0.75, 0.5] {
+            let target = Se3::from_translation(Y * (travel * width));
+            let problem = GlobalIk::try_new(&chain, &target, 0.0).unwrap();
+            let solution = problem.solve(1e-8, 0).unwrap();
+            assert!(problem.verify(&solution));
+            assert!(solution.converged(), "gap {}", solution.gap());
+        }
+    }
+}
