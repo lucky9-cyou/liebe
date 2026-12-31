@@ -173,9 +173,13 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
         let mut mu = o.initial_penalty;
         let mut previous = violation(problem, &mut c);
         let mut iterations = 0;
+        // Keep evidence of accepted steps across multiplier updates. The next
+        // subproblem can start at round-off accuracy before taking its own step.
+        let mut made_progress = false;
         loop {
             iterations += 1;
-            let inner = self.inner.solve_augmented(problem, &lambda, mu);
+            let inner = self.inner.solve_augmented(problem, &lambda, mu, made_progress);
+            made_progress |= inner.successful_steps > 0;
             let violation = violation(problem, &mut c);
             let termination =
                 if !violation.is_finite() || inner.termination == LmTermination::NonFinite {

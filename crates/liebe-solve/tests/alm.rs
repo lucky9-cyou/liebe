@@ -274,3 +274,16 @@ proptest::proptest! {
         proptest::prop_assert!((problem[x][0] - target).abs() < 1e-10);
     }
 }
+
+/// A later subproblem can start at round-off accuracy after making progress
+/// in an earlier solve. Carry the accepted steps across multiplier updates.
+#[test]
+fn multiplier_updates_reuse_progress_at_the_rounding_limit() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0_f64]));
+    problem.add_factor(Pin(x, Vector([-1.4504784906762247])).into_factor());
+    problem.add_constraint(Pin(x, Vector([0.0])));
+    let summary = AugmentedLagrangian::default().solve(&mut problem);
+    assert!(summary.converged(), "{summary:?}");
+    assert!(problem[x][0].abs() < 1e-10);
+}

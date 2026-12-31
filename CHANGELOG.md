@@ -22,6 +22,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Levenberg–Marquardt no longer reports convergence on its first rejected step when a large constant cost hides an incorrect Jacobian.
+
 - The SE(3) Jacobian property now includes half turns and runs at 10,000 cases without exhausting the default rejection budget.
 
 ## [0.1.0] - 2026-12-31

@@ -259,3 +259,17 @@ fn a_cloned_problem_accepts_the_original_ids() {
     let copy = problem.values().clone();
     assert_eq!(copy[id], Vector([1.0, 2.0]));
 }
+
+/// A large constant term can dwarf a wrong step's predicted cost reduction.
+/// It gives no evidence of convergence on the very first iteration.
+#[test]
+fn a_large_fixed_cost_cannot_turn_the_first_rejection_into_convergence() {
+    let (mut problem, x) = offset_problem(5.0, -1.0);
+    let fixed = problem.add_variable(Vector([1e8]));
+    problem.fix(fixed);
+    problem.add_factor(Offset { x: fixed, target: 0.0, jacobian: 1.0 });
+    let summary = LevenbergMarquardt::default().solve(&mut problem);
+    assert_eq!(summary.successful_steps, 0);
+    assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
+    assert_eq!(problem[x][0], 5.0);
+}

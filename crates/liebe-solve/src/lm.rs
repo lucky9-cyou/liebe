@@ -156,7 +156,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     /// If the problem has hard constraints. Use [`crate::AugmentedLagrangian`] for those.
     pub fn solve(&mut self, problem: &mut Problem<S>) -> LmSummary<S> {
         assert_eq!(problem.constraint_dim(), 0, "equality constraints require AugmentedLagrangian");
-        self.solve_augmented(problem, &[], S::ONE)
+        self.solve_augmented(problem, &[], S::ONE, false)
     }
 
     pub(crate) fn solve_augmented(
@@ -164,6 +164,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
         problem: &mut Problem<S>,
         multipliers: &[S],
         mu: S,
+        mut made_progress: bool,
     ) -> LmSummary<S> {
         let o = self.options;
         let layout = problem.layout();
@@ -225,6 +226,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 let decrease = cost - trial_cost;
                 cost = trial_cost;
                 successful_steps += 1;
+                made_progress = true;
                 let shrink = S::ONE - (S::TWO * gain - S::ONE) * (S::TWO * gain - S::ONE).squared();
                 (lambda, nu) = (lambda * shrink.max(S::ONE / S::lit(3.0)), S::TWO);
                 // Only an accepted step can show convergence: after rejections λ alone
@@ -249,7 +251,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 // accepted step (ν not yet raised) whose model predicts no meaningful decrease
                 // is that case. Later rejections don't count: once λ has grown, a small
                 // prediction only reflects the damping.
-                if nu == S::TWO && predicted.abs() <= o.cost_tolerance * cost {
+                if made_progress && nu == S::TWO && predicted.abs() <= o.cost_tolerance * cost {
                     break LmTermination::CostTolerance;
                 }
                 (lambda, nu) = raise(lambda, nu);
