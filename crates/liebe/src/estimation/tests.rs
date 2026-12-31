@@ -381,3 +381,82 @@ fn skew_is_bounded_in_correlation_units_at_both_f32_scale_extremes() {
     assert_eq!(try_covariance(prior(limit)).unwrap()[0][1], limit * 0.5);
     assert_eq!(try_covariance(prior(limit.next_up())), Err(FilterError::InvalidCovariance));
 }
+
+/// The third row is exactly three times the second. After two pivot steps
+/// the final pivot rounds to a small positive value in binary64.
+fn rank_two() -> Mat3<f64> {
+    let u = Vec3::unit(0);
+    let v = Vec3::new(3., 1., 3.);
+    u.outer(&u) + v.outer(&v)
+}
+
+#[test]
+fn a_rounded_positive_pivot_cannot_create_an_observable_direction() {
+    let mut p = Matrix::identity();
+    p.set_block(3, 3, &rank_two());
+    let mut filter = InEkf::new(Se23::IDENTITY, p, GRAVITY);
+    let before = filter;
+    let residual = Vec3::new(0., -3., 1.);
+    assert_eq!(
+        filter.update_position(residual, Mat3::zeros()),
+        Err(FilterError::SingularInnovation)
+    );
+    assert_eq!(filter, before);
+}
+
+#[test]
+fn changing_the_error_frame_cannot_create_position_uncertainty() {
+    let position = Vec3::new(-0.05545668303362028, 1.9954360807707863, 3.9213702952282867);
+    let state = Se23::new(So3::IDENTITY, Vec3::zeros(), position);
+    let mut body = Matrix::zeros();
+    body.set_block(6, 6, &Mat3::identity());
+    // H Ad = [0, I, 0]. All three components of H P Hᵀ vanish in exact arithmetic.
+    let ad = state.adjoint();
+    let mut filter = InEkf::new(state, ad * body * ad.transpose(), GRAVITY);
+    let before = filter;
+    assert_eq!(
+        filter.update_position(position + Vec3::unit(0), Mat3::zeros()),
+        Err(FilterError::SingularInnovation)
+    );
+    assert_eq!(filter, before);
+}
+
+#[test]
+fn innovation_rank_tracks_relative_variance_in_both_precisions() {
+    fn check<S: Scalar>() {
+        let position = Vec3::zeros();
+        for variance in [S::MIN_POSITIVE, S::ONE, S::MAX] {
+            let mut filter = InEkf::new(Se23::IDENTITY, Matrix::zeros(), position);
+            let noise = Mat3::identity() * variance;
+            let mut weak = noise;
+            weak[1][1] = S::EPSILON * variance;
+            assert_eq!(
+                filter.update_position(position, weak),
+                Err(FilterError::SingularInnovation)
+            );
+            filter.update_position(position, noise).unwrap();
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn an_overflowing_squared_lever_can_still_have_a_unit_variance_contribution() {
+    // The lever is 2⁵¹² and its angular variance is 2⁻¹⁰²⁴, so H P Hᵀ = diag(1, 2, 2).
+    let position = Vec3::unit(0) * 2_f64.powi(512);
+    let state = Se23::new(So3::IDENTITY, Vec3::zeros(), position);
+    let mut p = Matrix::identity();
+    p.set_block(6, 6, &(Mat3::identity() * (f64::MIN_POSITIVE * 0.25)));
+    let mut filter = InEkf::new(state, p, GRAVITY);
+    filter.update_position(position, Mat3::zeros()).unwrap();
+    assert_eq!(filter.state(), state);
+}
+
+#[test]
+fn full_rank_subnormal_noise_remains_observable() {
+    let mut filter = InEkf::new(Se23::IDENTITY, Matrix::zeros(), GRAVITY);
+    let before = filter;
+    filter.update_position(FORCE, Mat3::identity() * f64::from_bits(1)).unwrap();
+    assert_eq!(filter, before);
+}

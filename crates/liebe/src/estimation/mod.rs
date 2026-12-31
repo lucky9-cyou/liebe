@@ -18,6 +18,8 @@
 //!
 //! All covariance inputs go through [`try_covariance`], which averages roundoff
 //! between triangles before checking for positive semidefiniteness.
+//! Position and foot observations require a numerically positive-definite
+//! innovation covariance. Unresolved directions yield [`FilterError::SingularInnovation`].
 //!
 //! ```
 //! use liebe::{Mat3, Matrix, Se23, Vec3};
@@ -53,6 +55,8 @@ pub enum FilterError {
     /// A supplied covariance is asymmetric, non-finite or fails a semidefinite factorization.
     InvalidCovariance,
     /// The innovation covariance has no usable positive-definite Cholesky factor.
+    /// A pivot must exceed `16 ε` times the largest absolute innovation entry
+    /// and each observation's sum of individual variance contributions.
     SingularInnovation,
     /// A state, measurement or computed result has a non-finite component.
     NonFinite,
@@ -65,7 +69,9 @@ impl fmt::Display for FilterError {
             Self::InvalidCovariance => {
                 "expected a finite symmetric positive semidefinite covariance"
             }
-            Self::SingularInnovation => "innovation covariance is not positive definite",
+            Self::SingularInnovation => {
+                "innovation covariance is not numerically positive definite"
+            }
             Self::NonFinite => "non-finite navigation state, measurement or computation",
         })
     }
@@ -77,6 +83,8 @@ impl core::error::Error for FilterError {}
 ///
 /// Products such as `G Q Gᵀ` can round differently in the two triangles. For each pair
 /// we allow `|Pᵢⱼ − Pⱼᵢ| ≤ 64 ε √Pᵢᵢ √Pⱼⱼ`. A zero variance requires zero covariance.
+/// If a trusted change of frame suffers severe cancellation, average its result
+/// with `p.zip_map(p.transpose(), f64::midpoint)` (or its `f32` counterpart) first.
 ///
 /// # Errors
 ///
@@ -112,7 +120,7 @@ pub fn try_covariance<S: Scalar, const N: usize>(
         }
         p = symmetrize(p);
     }
-    covariance_rank(p)?;
+    covariance_rank(p, S::ZERO)?;
     Ok(p)
 }
 
@@ -260,10 +268,11 @@ fn condition<S: Scalar, const D: usize>(
     if !innovation.max_abs().is_finite() || !residual.is_finite() {
         return Err(FilterError::NonFinite);
     }
-    // A rounded square root in Cholesky can turn a zero pivot into a small
-    // positive one. Detect exact dependence before taking square roots.
+    // A change of error frame can cancel the entire H P Hᵀ. Scale the rank
+    // check by the contributions before cancellation as well as the result.
     let innovation = symmetrize(innovation);
-    if covariance_rank(innovation) != Ok(3) {
+    let floor = innovation_floor(&p, &h, &noise, &innovation);
+    if covariance_rank(innovation, floor) != Ok(3) {
         return Err(FilterError::SingularInnovation);
     }
     let innovation = Cholesky::new(innovation);
@@ -354,11 +363,37 @@ fn symmetrize<S: Scalar, const N: usize>(mut p: Matrix<S, N, N>) -> Matrix<S, N,
     p
 }
 
-/// Returns the number of positive pivots in a diagonally pivoted LDLᵀ. Dividing
+/// Roundoff budget for the pivots of `H P Hᵀ + N`.
+fn innovation_floor<S: Scalar, const D: usize>(
+    p: &Matrix<S, D, D>,
+    h: &Matrix<S, 3, D>,
+    noise: &Mat3<S>,
+    innovation: &Mat3<S>,
+) -> S {
+    // Each row has at most three nonzeros. By Cauchy–Schwarz the absolute
+    // sum in H P Hᵀ is at most three times the sum of diagonal contributions.
+    // Budget 3 × 3 ε for both short dot products and 7 ε for addition and LDLᵀ.
+    let tolerance = S::lit(16.) * S::EPSILON;
+    let mut floor = tolerance * innovation.max_abs();
+    for i in 0..3 {
+        let mut bound = tolerance * noise[i][i].abs();
+        for j in 0..D {
+            // Squaring H first could overflow even for a finite contribution.
+            bound += tolerance * (h[i][j] * p[j][j] * h[i][j]).abs();
+        }
+        if bound > floor {
+            floor = bound;
+        }
+    }
+    floor
+}
+
+/// Returns the number of pivots above `floor` in a diagonally pivoted LDLᵀ. Dividing
 /// by the largest pivot before multiplying keeps all multipliers bounded by one
 /// for a valid covariance and avoids taking two rounded square roots.
 fn covariance_rank<S: Scalar, const N: usize>(
     mut p: Matrix<S, N, N>,
+    floor: S,
 ) -> Result<usize, FilterError> {
     for k in 0..N {
         let largest = (k + 1..N).fold(k, |j, i| if p[i][i] > p[j][j] { i } else { j });
@@ -379,6 +414,9 @@ fn covariance_rank<S: Scalar, const N: usize>(
             } else {
                 Err(FilterError::InvalidCovariance)
             };
+        }
+        if pivot <= floor {
+            return Ok(k);
         }
         for i in k + 1..N {
             // A zero-variance coordinate cannot covary with any other coordinate.

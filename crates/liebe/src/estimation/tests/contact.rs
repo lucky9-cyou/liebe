@@ -467,3 +467,27 @@ fn both_predictors_use_the_symmetric_part_of_mapped_imu_noise() {
     stance_reference.predict(FORCE, omega, 0.01, expected).unwrap();
     assert_eq!(stance, stance_reference);
 }
+
+#[test]
+fn both_contact_updates_reject_an_unobservable_direction_without_mutation() {
+    let leg = Chain::new(
+        core::array::from_fn::<_, 3, _>(|i| Screw::prismatic(Vec3::unit(i))),
+        Se3::IDENTITY,
+    );
+    let foot = |q, noise| FootContact::try_new(&leg, &q, Vec3::zeros(), noise).unwrap();
+    let residual = Vec3::new(0., -3., 1.);
+    let mut filter = InEkf::new(Se23::IDENTITY, Matrix::zeros(), GRAVITY);
+    let before = filter;
+    let contact = foot(residual, rank_two());
+    assert_eq!(
+        filter.update_contact(contact, Vec3::zeros(), Mat3::zeros()),
+        Err(FilterError::SingularInnovation)
+    );
+    assert_eq!(filter, before);
+    let mut stance = filter.touchdown(contact).unwrap();
+    let before = stance;
+    let exact = foot(Vec3::zeros(), Mat3::zeros());
+    assert_eq!(stance.update_contact(exact), Err(FilterError::SingularInnovation));
+    assert_eq!(stance.update_position(residual, rank_two()), Err(FilterError::SingularInnovation));
+    assert_eq!(stance, before);
+}

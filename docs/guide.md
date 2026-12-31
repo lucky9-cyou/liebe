@@ -371,10 +371,12 @@ assert_eq!(filter.state().position(), Vec3::zeros());
 The filter tracks the right-invariant error `log(X X̂⁻¹)` in
 `[δv; δp; δθ]` order. Its correction multiplies the estimate on the **left**.
 To convert a body-frame covariance into this convention, use
-`P = Ad_X̂ P_body Ad_X̂ᵀ`. The filter accepts roundoff between the two
-triangles of this product and uses their average. To check and symmetrize
-a covariance before passing it on, call `estimation::try_covariance`.
-Position observations are in world coordinates.
+`P = Ad_X̂ P_body Ad_X̂ᵀ`. As with `estimation::try_covariance`, the filter
+averages the triangles when they agree within the pairwise roundoff budget.
+If cancellation in a trusted change of frame exceeds that budget, form
+`p.zip_map(p.transpose(), f64::midpoint)` before validation.
+Position observations are in world coordinates. A numerically rank-deficient
+innovation returns `FilterError::SingularInnovation` and leaves the estimate unchanged.
 
 For [leg odometry](leg-odometry.md), use `FootContact::try_new` with a chain
 based at the IMU. Call `update_contact` for an independently surveyed world
