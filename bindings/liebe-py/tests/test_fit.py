@@ -119,6 +119,21 @@ def test_smoothness_uses_midpoints_and_time_scale(split):
     assert abs(after.initial_cost - before.initial_cost - expected) <= 4 * np.finfo(float).eps
 
 
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize(("dtype", "start"), [(np.float32, 2**24), (np.float64, 2**53)])
+def test_smoothness_midpoints_survive_large_time_origins(split, dtype, start):
+    # At this origin only the endpoints of the segment are representable.
+    times = np.array([start, start + 2], dtype=dtype)
+    poses = np.array([[1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 1, 0, 0]], dtype=dtype)
+    fitter = (fit.SplitSe3Fitter(4, start=start, step=2) if split
+              else fit.SplineFitter("se3", 4, start=start, step=2))
+    # Initialize x = [0, 0, 1, 1] with zero pose cost, so only x'' = ±1/8 contributes.
+    fitter.add_pose(times, poses, np.zeros((6, 6), dtype=dtype))
+    fitter.add_smoothness(4, samples=2)
+    result = fitter.solve(fit.LmOptions(max_iterations=0))
+    assert result.summary.initial_cost == 1 / 16
+
+
 @pytest.mark.parametrize(
     ("loss", "expected"),
     [
@@ -346,6 +361,14 @@ def test_unrepresentable_knot_spacing_is_rejected(start, step):
     fitter = fit.SplineFitter("so3", 7, start=start, step=step)
     fitter.add_pose(start, [1, 0, 0, 0])
     with pytest.raises(ValueError):
+        fitter.solve()
+
+
+@pytest.mark.parametrize(("dtype", "step"), [(np.float32, 6e-20), (np.float64, 1e-154)])
+def test_split_fit_rejects_overflowing_acceleration_weights(dtype, step):
+    fitter = fit.SplitSe3Fitter(4, step=step)
+    fitter.add_gyroscope(dtype(0), np.zeros(3, dtype=dtype))
+    with pytest.raises(ValueError, match="step"):
         fitter.solve()
 
 

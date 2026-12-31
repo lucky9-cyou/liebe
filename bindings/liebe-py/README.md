@@ -106,8 +106,10 @@ Use `float32` controls for single precision. All other real inputs use `float64`
 followed by the field's dimensions. The `n - 3` segments span the closed
 interval `[start, start + (n - 3) * step]`. Nonfinite times or any time outside
 this interval raise `ValueError` for the whole batch. Knot times must be finite
-and strictly increasing. The step must be positive and `1 / step²` must be finite
-in the control precision.
+and strictly increasing. The step must be positive and `2 / step²`, the largest
+absolute acceleration weight, must be finite in the control precision.
+At a rounded interior knot, `linearize(t).first` names the segment to its
+right. Querying `path.end` always evaluates the end of the last segment.
 
 For the three cumulative splines, `linearize(t)` returns pose Jacobians and
 `linearize_motion(t)` returns velocity and acceleration Jacobians. Each has
@@ -250,7 +252,8 @@ before applying `"squared"`, `("huber", k)` or `("cauchy", k)` loss. Supply a
 square matrix of the residual dimension or a stack of `m` matrices. Streams
 are copied when added. Fitting uses `float32` only when all supplied observation
 arrays, including times and weights, are `float32`. Invalid shapes, nonfinite
-observations or timestamps outside the knot domain raise `ValueError`.
+observations or timestamps outside the knot domain raise `ValueError`. Both
+fitters check the same knot conditions as the splines in the fitting precision.
 
 For both fitting and IK, the loss scale must be positive and finite at the
 working precision. The solver evaluates the robust cost and its derivative

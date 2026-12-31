@@ -149,7 +149,10 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 `CubicSpline<G, DOF, P = G>` 的控制点可以带坐标系。`So3Spline`、`Se3Spline`、`Sim3Spline` 固定切空间维数。`Knots` 的 `point_count()` 和 `segment_count()` 分别统计控制点和区间，`SegmentTime { segment, u }` 表示局部时间。`Segment`、`SplitSegment` 在四个控制点上求值，拟合器复用同一实现。
 
 - `CubicSpline::new` 与 `SplitSe3Spline::new` 的第一个参数是 `Knots`。外部时间戳用 `try_evaluate`、`try_sample` 或 `Knots::try_locate`，越界或 NaN 时返回 `None`。普通查询越界时调试构建 panic，发布构建截到端点，NaN 时间仍得到 NaN。
+- `Knots::try_new` 要求至少四个控制点、有限起点和正有限步长 `h`。在区间端点，平移样条的加速度权重为 `[1, −2, 1, 0]/h²` 或 `[0, 1, −2, 1]/h²`。用与基函数相同的运算顺序检查 `2·(1/h)²` 有限，避免静止样条也出现 `0 × ∞`。`new` 和 `covering` 沿用此条件。
+- 节点时间按当前精度计算为 `tᵢ = start + i·h`。节点可区分时，内部节点取右段的 `u = 0`，末节点取末段的 `u = 1`。用 `tᵢ ≤ t < tᵢ₊₁` 核对段号，避免时间原点很大时反算到相邻段。段内仍按均匀步长计算 `u = (t − start)/h − i`。
 - 累积样条的速度、加速度在机体系，控制点导数分别写作 `pose_jacobians`、`velocity_jacobians`、`acceleration_jacobians`。分离样条的 `attitude()` 返回旋转样条，导数块用 `rotation_jacobians`。角速度、角加速度在机体系，`linear_velocity`、`linear_acceleration` 在世界系，`specific_force(g) = Rᵀ(p̈ − g)` 在机体系。
+- 两种拟合器的平滑项都在每段的 `m` 个局部中点 `u = (q + ½)/m` 上计算，`q = 0, …, m − 1`。因子直接使用段号和 `u`，避免加上大时间原点后把中点舍入到端点。每个加速度残差乘以 `√(weight·h/m)`。
 
 ## 批处理
 
@@ -167,7 +170,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - SO(3) 的指数、对数、复合、逆和向量旋转，以及 `se3.act` 使用 Rust 批处理内核。`se3.act` 的舍入与 PGA 点夹乘的前三个分量一致，可能与标量 `Se3 * Vec3` 有末位差异。
 - `pga.motor_new` 构造刚体 motor，`pga.act_point`、`act_line`、`act_plane` 作用于对应对象。`rot.rot6d_from_matrix` 读取矩阵前两列。`liebe.torch.so3_exp_matrix`、`so3_log_matrix` 使用 `3 × 3` 旋转矩阵，`se3_exp`、`se3_log` 使用 `4 × 4` 齐次矩阵。
 - `frames.FrameTree` 使用树内整数 ID 和 `float64` 位姿，单次设置一条父子边。根无父边，跨树查询和修改根节点会抛出 `ValueError`。
-- `spline` 由控制点决定精度，时间、样条值、速度、加速度和右扰动雅可比沿用该精度。拒绝重合节点和步长平方倒数溢出。
+- `spline` 由控制点决定精度，时间、样条值、速度、加速度和右扰动雅可比沿用该精度。`spline` 和 `fit` 在计算精度下按 `Knots::try_new` 检查步长，另要求节点时间有限且严格递增。
 - `kinematics` 的链和树使用双精度，前向运动学与雅可比支持动态关节数。阻尼最小二乘按关节数分派至 1 到 40 的静态实现。
 - `fit` 复用 `liebe-solve` 的稀疏 LM 与鲁棒损失。支持异步位姿、位置、部分速度和 IMU 观测。仅给导数数据时，需要另加锚点约束绝对位姿。
 - `ik` 按链或树的快照构造不可变问题，使用双精度。多初值求解按输入顺序逐行尝试，代价相同时保留最早的解。

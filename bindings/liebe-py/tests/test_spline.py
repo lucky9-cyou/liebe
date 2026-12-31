@@ -296,11 +296,43 @@ def test_rejects_repeated_interior_times_even_when_endpoints_are_distinct(dtype,
     assert path.end == start + 8
 
 
+@pytest.mark.parametrize(("dtype", "start"), [(np.float32, 2**24), (np.float64, 2**53)])
+@pytest.mark.parametrize("count", [4, 8])
+def test_rounded_knots_and_end_match_the_same_spline_at_zero_origin(dtype, start, count):
+    points = np.zeros((count, 7), dtype=dtype)
+    points[:, 0] = 1
+    points[:, 4] = np.arange(count)
+    path = spline.SplitSe3Spline(points, start=start, step=2.5)
+    local = spline.SplitSe3Spline(points, step=2.5)
+    offsets = np.arange(count - 2, dtype=dtype) * dtype(path.step)
+    times = dtype(start) + offsets
+    np.testing.assert_array_equal(path.evaluate(path.end), local.evaluate(local.end))
+    shifted = path.linearize(times)
+    reference = local.linearize(offsets)
+    np.testing.assert_array_equal(shifted.first, reference.first)
+    np.testing.assert_array_equal(shifted.sample.pose, reference.sample.pose)
+    for actual, expected in zip(shifted.weights, reference.weights):
+        np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize(("dtype", "step"), [(np.float32, 1e-20), (np.float64, 1e-160)])
 def test_rejects_knot_spacing_that_overflows_acceleration_basis(dtype, step):
     points = np.tile([1, 0, 0, 0], (4, 1)).astype(dtype)
     with pytest.raises(ValueError, match="step"):
         spline.So3Spline(points, step=step)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "step", "safe"), [(np.float32, 6e-20, 8e-20), (np.float64, 1e-154, 1.1e-154)],
+)
+def test_split_acceleration_requires_twice_the_inverse_squared_spacing(dtype, step, safe):
+    points = np.tile([1, 0, 0, 0, 0, 0, 0], (4, 1)).astype(dtype)
+    with pytest.raises(ValueError, match="step"):
+        spline.SplitSe3Spline(points, step=step)
+    path = spline.SplitSe3Spline(points, step=safe)
+    linear = path.linearize([path.start, path.end])
+    assert np.isfinite(linear.weights.acceleration).all()
+    np.testing.assert_array_equal(linear.sample.linear_acceleration, 0)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])

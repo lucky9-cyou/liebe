@@ -212,6 +212,16 @@ fn constant_spline_stands_still() {
 }
 
 #[test]
+fn checked_knots_require_valid_inputs_and_finite_acceleration_weights() {
+    assert_eq!(Knots::try_new(0.0, 1.0, 3), None);
+    assert_eq!(Knots::try_new(f64::NAN, 1.0, 4), None);
+    for step in [f64::NAN, f64::INFINITY, -1.0, 0.0, 1e-154] {
+        assert_eq!(Knots::try_new(0.0, step, 4), None);
+    }
+    assert_eq!(Knots::try_new(0.0, 1.1e-154, 4), Some(Knots::new(0.0, 1.1e-154, 4)));
+}
+
+#[test]
 fn four_points_make_one_segment() {
     let points = (0..4).map(|k| Rotation::exp(Vector([0.2 * k as f64, 0.0, 0.1]))).collect();
     let spline = CubicSpline::new(Knots::new(2.0, 0.5, 4), points);

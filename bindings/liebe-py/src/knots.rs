@@ -22,11 +22,9 @@ pub(crate) fn knots<S: Scalar>(start: f64, step: f64, count: usize) -> PyResult<
     if !step.is_finite() || step <= S::ZERO {
         return Err(PyValueError::new_err("step must be positive and finite"));
     }
-    // The acceleration basis multiplies by this factor even on a stationary path.
-    if !(S::ONE / step).squared().is_finite() {
-        return Err(PyValueError::new_err("step is too small for finite acceleration weights"));
-    }
-    let knots = Knots::new(start, step, count);
+    let knots = Knots::try_new(start, step, count).ok_or_else(|| {
+        PyValueError::new_err("step is too small for finite acceleration weights")
+    })?;
     if !knots.end().is_finite() || knots.end() <= start {
         return Err(PyValueError::new_err("knot interval is not representable in this dtype"));
     }

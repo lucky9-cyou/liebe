@@ -48,6 +48,26 @@ fn whitening<const N: usize>(sigma: f64) -> Matrix<f64, N, N> {
     Matrix::identity() * (1.0 / sigma)
 }
 
+#[test]
+fn smoothness_uses_local_midpoints_in_each_segment_at_large_times() {
+    let knots = Knots::new(2.0_f64.powi(53), 2.0, 5);
+    let mut coupled = SplineFitter::<Se3<f64>, 6>::new(knots);
+    let mut split = SplitSe3Fitter::new(knots);
+    // The poses initialize x = [0, 0, 0, 1, 1] without contributing to the cost.
+    for (t, x) in [(knots.start(), 0.0), (knots.center(2), 0.0), (knots.end(), 1.0)] {
+        let pose = Se3::from_translation(Vec3::new(x, 0.0, 0.0));
+        coupled.add_pose(t, pose, Matrix::zeros(), Loss::Squared);
+        split.add_pose(t, pose, Matrix::zeros(), Loss::Squared);
+    }
+    coupled.initialize_from_poses();
+    split.initialize_from_poses();
+    coupled.add_smoothness(4.0, 2);
+    split.add_smoothness(4.0, 2);
+    // x'' = u/4 then (1 − 2u)/4. With u = 1/4, 3/4, ½ Σ 4 x''² = 9/64.
+    assert_eq!(coupled.problem_mut().cost(), 9.0 / 64.0);
+    assert_eq!(split.problem_mut().cost(), 9.0 / 64.0);
+}
+
 /// Position and attitude RMS of the SE(3) helix fitted from two pose sensors
 /// (10 Hz and 15 Hz) and a 30 Hz gyroscope, all with noise `σ`. With `outliers`,
 /// one in ten readings of the 15 Hz sensor is off by `50σ`.

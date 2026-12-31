@@ -8,7 +8,9 @@ Queries accept scalar times or arrays of any shape. Every output field starts
 with the time shape. A single invalid time raises ``ValueError`` for the batch.
 The controls determine the precision of knots, queries and outputs, ``float32``
 for ``float32`` controls and ``float64`` otherwise. Knot times must be finite and
-strictly increasing. The inverse squared spacing must be finite.
+strictly increasing. The largest absolute acceleration weight, ``2 / step²``,
+must be finite. An interior knot selects the segment on its right, and
+``end`` selects the final segment at normalized time one.
 
 >>> import numpy as np
 >>> from liebe import so3, spline

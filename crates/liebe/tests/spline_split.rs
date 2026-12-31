@@ -42,6 +42,19 @@ fn spline_and_time(margin: f64) -> impl Strategy<Value = (SplitSe3Spline<f64>, f
     })
 }
 
+// At u = 0 the second control has weight −2/h². Here 1/h² is still finite.
+#[test]
+#[should_panic(expected = "acceleration")]
+fn knots_reject_overflowing_acceleration_weights() {
+    let _ = Knots::new(0.0, 1e-154_f64, 4);
+}
+
+#[test]
+#[should_panic(expected = "acceleration")]
+fn covering_rejects_overflowing_acceleration_weights_in_f32() {
+    let _ = Knots::covering(0.0, 6e-20_f32, 6e-20);
+}
+
 proptest! {
     #[test]
     fn position_derivatives_match_central_differences((spline, t) in spline_and_time(1e-3)) {

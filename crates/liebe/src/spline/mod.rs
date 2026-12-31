@@ -14,6 +14,10 @@
 //! Fitting splines to measurements is an optimization problem and lives in
 //! `liebe_solve::fit`; this module only evaluates and differentiates.
 //!
+//! [`Knots::try_new`] checks that the acceleration weights fit in the working
+//! precision. When calling [`Segment`], [`SplitSegment`] or [`Weights::at`]
+//! directly, use a positive finite spacing with finite `2 / step²`.
+//!
 //! # Querying outside the domain
 //!
 //! A spline is defined on `[start, end]` (see [`Knots`]).

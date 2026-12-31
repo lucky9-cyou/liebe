@@ -133,6 +133,8 @@ class _Fitter:
 
         Acceleration is the body velocity derivative for coupled splines.
         Split splines use world linear and body angular acceleration.
+        Midpoints use local segment time, so a large ``start`` does not
+        round the quadrature points to the knots.
         """
         weight = scalar(weight, "weight")
         samples = operator.index(samples)
@@ -145,8 +147,9 @@ class _Fitter:
 
         Without poses, controls start at identity and the absolute pose can
         be unobservable. Convergence alone does not certify observability.
-        Raises ``ValueError`` on empty input, invalid options or timestamps
-        outside the closed knot domain in the working precision.
+        Raises ``ValueError`` on empty input, invalid options, or timestamps
+        outside the closed knot domain. In the working precision, knot times
+        must be finite and strictly increasing and ``2 / step²`` must be finite.
         """
         if not self._batches:
             raise ValueError("at least one observation is required")

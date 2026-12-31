@@ -29,12 +29,22 @@ impl<S: Scalar> Knots<S> {
     ///
     /// # Panics
     ///
-    /// If `count < 4`, `start` or `step` is nonfinite, or `step` is not positive.
+    /// If [`Self::try_new`] rejects the count, start or spacing.
     pub fn new(start: S, step: S, count: usize) -> Self {
-        assert!(count >= 4, "a cubic spline needs at least four control points");
-        assert!(start.is_finite(), "invalid start time");
-        assert!(step > S::ZERO && step.is_finite(), "invalid knot spacing");
-        Self { start, step, count }
+        Self::try_new(start, step, count)
+            .expect("invalid knot count, start, spacing or acceleration weights")
+    }
+
+    /// Uniform knots with finite acceleration weights.
+    ///
+    /// Returns `None` for fewer than four controls, a nonfinite start,
+    /// nonpositive or nonfinite spacing, or overflow in `2 / step²`.
+    pub fn try_new(start: S, step: S, count: usize) -> Option<Self> {
+        if count < 4 || !start.is_finite() || !step.is_finite() || step <= S::ZERO {
+            return None;
+        }
+        // At u = 0 the ordinary cubic has acceleration weights [1, −2, 1, 0] / step².
+        (S::TWO * (S::ONE / step).squared()).is_finite().then_some(Self { start, step, count })
     }
 
     /// The fewest control points whose domain covers `[start, end]`.
@@ -42,7 +52,7 @@ impl<S: Scalar> Knots<S> {
     /// # Panics
     ///
     /// If the endpoints or spacing are nonfinite, `end < start`, the spacing is
-    /// not positive or the knot count would overflow `usize`.
+    /// not positive, `2 / step²` overflows or the knot count would overflow `usize`.
     pub fn covering(start: S, end: S, step: S) -> Self {
         assert!(start.is_finite() && end.is_finite() && start <= end, "invalid time interval");
         assert!(step > S::ZERO && step.is_finite(), "invalid knot spacing");
@@ -60,7 +70,7 @@ impl<S: Scalar> Knots<S> {
     /// The last instant of the domain, `start + (count − 3)·step`.
     #[inline(always)]
     pub fn end(&self) -> S {
-        self.start + self.step * S::lit(self.segment_count() as f64)
+        self.boundary(self.segment_count())
     }
 
     /// The knot spacing `Δt`.
@@ -86,7 +96,13 @@ impl<S: Scalar> Knots<S> {
     /// At a knot the basis weighs points `k − 1, k, k + 1` by `(1, 4, 1)/6`.
     #[inline(always)]
     pub fn center(&self, k: usize) -> S {
-        self.start + self.step * (S::lit(k as f64) - S::ONE)
+        if k == 0 { self.start - self.step } else { self.boundary(k - 1) }
+    }
+
+    /// `tᵢ = start + i·step`, rounded in the spline's precision.
+    #[inline(always)]
+    fn boundary(&self, i: usize) -> S {
+        self.start + self.step * S::lit(i as f64)
     }
 
     /// Whether `t` lies in the domain `[start, end]`.
@@ -103,6 +119,9 @@ impl<S: Scalar> Knots<S> {
 
     /// The segment holding `t`.
     ///
+    /// For distinct knot times, each interior knot starts the segment to its
+    /// right at `u = 0`. The last knot ends the final segment at `u = 1`.
+    ///
     /// Querying outside the domain is a logic error: debug builds panic,
     /// release builds clamp `t`. A NaN `t` gives a NaN `u`, so whatever is evaluated from it is
     /// NaN rather than a plausible pose.
@@ -113,15 +132,43 @@ impl<S: Scalar> Knots<S> {
     #[inline(always)]
     pub fn locate(&self, t: S) -> SegmentTime<S> {
         debug_assert!(self.contains(t), "t = {t:?} outside [{:?}, {:?}]", self.start, self.end());
-        // Comparisons rather than `max`/`min`, which ignore NaN and would land it on a knot.
+        if t <= self.start {
+            return SegmentTime { segment: 0, u: S::ZERO };
+        }
+        if t >= self.end() {
+            return SegmentTime { segment: self.segment_count() - 1, u: S::ONE };
+        }
         let s = (t - self.start) / self.step;
-        let s = if s < S::ZERO { S::ZERO } else { s };
-        // The saturating cast floors non-negative values (and maps NaN to 0); `min` keeps
-        // `t = end` in the last segment.
-        let segment = (s.to_f64() as usize).min(self.segment_count() - 1);
+        let segment = self.segment_at(t, s.to_f64() as usize);
+        // Keep the uniform time scale between knots. Comparisons preserve a NaN query.
         let u = s - S::lit(segment as f64);
-        let u = if u > S::ONE { S::ONE } else { u };
+        let u = if t == self.boundary(segment) || u < S::ZERO {
+            S::ZERO
+        } else if u > S::ONE {
+            S::ONE
+        } else {
+            u
+        };
         SegmentTime { segment, u }
+    }
+
+    /// Find `i` with `tᵢ ≤ t < tᵢ₊₁`. Usually the quotient gives it directly,
+    /// but rounding the knot time and subtracting the origin need not cancel.
+    #[inline]
+    fn segment_at(&self, t: S, estimate: usize) -> usize {
+        let (mut first, mut last) = (0, self.segment_count() - 1);
+        let mut segment = estimate.min(last);
+        while first < last {
+            if t < self.boundary(segment) {
+                last = segment - 1;
+            } else if t >= self.boundary(segment + 1) {
+                first = segment + 1;
+            } else {
+                break;
+            }
+            segment = first.midpoint(last);
+        }
+        segment
     }
 }
 

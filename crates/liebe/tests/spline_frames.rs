@@ -87,6 +87,41 @@ fn last_knot_uses_the_last_segment() {
 }
 
 #[test]
+fn rounded_end_is_exactly_the_end_of_the_last_segment() {
+    let knots = Knots::new(2.0_f32.powi(24), 2.5, 4);
+    assert_eq!(knots.end() - knots.start(), 2.0);
+    assert_eq!(knots.try_locate(knots.end()), Some(SegmentTime { segment: 0, u: 1.0 }));
+}
+
+#[test]
+fn rounded_interior_knots_start_the_segment_on_the_right() {
+    let start = 2.0_f64.powi(53);
+    let knots = Knots::new(start, 2.5, 8);
+    // Offsets 2.5, 5, 7.5 and 10 round to 2, 4, 8 and 10 at this origin.
+    for segment in 1..knots.segment_count() {
+        let t = knots.center(segment + 1);
+        assert_eq!(knots.locate(t), SegmentTime { segment, u: 0.0 });
+    }
+    // Offset 6 is between knots. Its normalized time still uses the uniform spacing.
+    assert_eq!(knots.locate(start + 6.0), SegmentTime { segment: 2, u: 6.0 / 2.5 - 2.0 });
+}
+
+#[test]
+fn time_before_a_knot_stays_in_the_left_segment_after_rounding() {
+    let knots = Knots::new(-1.0, 1.0, 5);
+    // Subtracting the origin rounds this instant up to the knot at zero.
+    let t = -f64::EPSILON / 4.0;
+    assert_eq!(knots.locate(t).segment, 0);
+}
+
+#[test]
+fn last_center_in_the_domain_matches_the_end_even_at_the_integer_precision_limit() {
+    let segments = 1 << 24;
+    let knots = Knots::new(0.0_f32, 1.0, segments + 3);
+    assert_eq!(knots.center(segments + 1), knots.end());
+}
+
+#[test]
 #[should_panic(expected = "invalid time interval")]
 fn covering_rejects_nan_end_time() {
     let _ = Knots::covering(0.0, f64::NAN, 0.1);
