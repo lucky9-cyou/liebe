@@ -24,11 +24,11 @@ fn translated(point: Vec3<f64>) -> Se3<f64> {
 fn check_rows<const R: usize, const N: usize>(chain: &ClosedChain<f64, N>, q: Vector<f64, N>) {
     let rows = chain.linearize(&q).unwrap();
     assert_eq!(rows.len(), R);
-    let analytic = Matrix::<_, R, N>::from_fn(|i, j| rows[i].jacobian[j]);
+    let analytic = Matrix::<_, R, N>::from_fn(|i, j| rows[i].jacobian()[j]);
     let numeric = central_difference(
         |delta| {
             let perturbed = chain.linearize(&(q + delta)).unwrap();
-            Vector::from_fn(|i| perturbed[i].residual)
+            Vector::from_fn(|i| perturbed[i].residual())
         },
         H,
     );
@@ -108,11 +108,11 @@ fn four_bar_obeys_the_single_coordinate_lagrange_equation() {
     let torque = Vector([2.4, 0.5, -0.2]);
     for t in [-0.7, -0.1, 0.3, 0.9] {
         let q = DRIVE * t;
-        let ConstrainedAcceleration { acceleration, reaction } =
+        let response: ConstrainedAcceleration<_, 3> =
             dynamics.forward_dynamics(&q, &(DRIVE * -1.3), &torque).unwrap();
         let angular = gravity * t.sin() + torque.dot(&DRIVE) / mass;
-        assert!((acceleration - DRIVE * angular).norm() < 1e-12);
-        assert!(reaction.dot(&DRIVE).abs() < 1e-12);
+        assert!((response.acceleration() - DRIVE * angular).norm() < 1e-12);
+        assert!(response.reaction().dot(&DRIVE).abs() < 1e-12);
     }
 }
 
@@ -239,13 +239,13 @@ fn constrained_ankle_dynamics_recovers_motion_under_arbitrary_rod_forces() {
     let bodies = Multibody::new(ankle.tree(), &inertias, gravity);
     let forces = bodies.inverse_dynamics(&q.0, &velocity.0, &acceleration.0);
     let rows = ankle.linearize(&q).unwrap();
-    let reaction = rows[0].jacobian * 4.5 - rows[1].jacobian * 2.8;
+    let reaction = rows[0].jacobian() * 4.5 - rows[1].jacobian() * 2.8;
     let applied = Vector::from_fn(|i| forces[i]) - reaction;
     let response =
         ankle.dynamics(&inertias, gravity).forward_dynamics(&q, &velocity, &applied).unwrap();
-    assert!((response.acceleration - acceleration).norm() < 1e-12);
-    assert!((response.reaction - reaction).norm() < 1e-12);
-    assert!(response.reaction.dot(&velocity).abs() < 1e-12);
+    assert!((response.acceleration() - acceleration).norm() < 1e-12);
+    assert!((response.reaction() - reaction).norm() < 1e-12);
+    assert!(response.reaction().dot(&velocity).abs() < 1e-12);
 }
 
 #[test]
@@ -305,8 +305,8 @@ fn f32_massless_follower_transmits_the_applied_force() {
         .dynamics(&inertias, Vec3::zeros())
         .forward_dynamics(&q, &Vector::zeros(), &Vector([0.0, 3.0]))
         .unwrap();
-    assert!((response.acceleration - Vector([1.5, 1.5])).norm() < 16.0 * f32::EPSILON);
-    assert!((response.reaction - Vector([3.0, -3.0])).norm() < 16.0 * f32::EPSILON);
+    assert!((response.acceleration() - Vector([1.5, 1.5])).norm() < 16.0 * f32::EPSILON);
+    assert!((response.reaction() - Vector([3.0, -3.0])).norm() < 16.0 * f32::EPSILON);
 }
 
 fn perpendicular_slides(length: f64) -> ClosedChain<f64, 2> {
@@ -316,6 +316,15 @@ fn perpendicular_slides(length: f64) -> ClosedChain<f64, 2> {
     let mut mechanism = ClosedChain::new(&tree);
     mechanism.add_rod(a, Vec3::zeros(), b, Vec3::zeros(), length).unwrap();
     mechanism
+}
+
+#[test]
+fn a_rod_equation_preserves_the_signed_residual_and_its_physical_units() {
+    let mechanism = perpendicular_slides(2.0);
+    let rows = mechanism.linearize(&Vector([1.0, 0.0])).unwrap();
+    // d = [2 − a, b, 0], so c = (dᵀd − 4)/4 and C = [a − 2, b]/2.
+    assert_eq!(rows[0].residual(), -0.75);
+    assert_eq!(rows[0].jacobian(), Vector([-0.5, 0.0]));
 }
 
 #[test]
@@ -339,7 +348,7 @@ fn rod_curvature_scales_linearly_at_fixed_angular_rate() {
         let response = dynamics
             .forward_dynamics(&Vector::zeros(), &Vector([0.0, length]), &Vector::zeros())
             .unwrap();
-        assert_eq!(response.acceleration, Vector([length, 0.0]));
+        assert_eq!(response.acceleration(), Vector([length, 0.0]));
     }
 }
 
@@ -413,7 +422,7 @@ fn a_scaled_rod_recovers_a_large_finite_normal_acceleration() {
     // ä = ḃ² / ℓ is representable even when the scaled curvature ḃ² / ℓ² is not.
     let response =
         dynamics.forward_dynamics(&Vector::zeros(), &Vector([0.0, 1.0]), &Vector::zeros()).unwrap();
-    assert_eq!(response.acceleration, Vector([1.0 / length, 0.0]));
+    assert_eq!(response.acceleration(), Vector([1.0 / length, 0.0]));
 }
 
 #[test]

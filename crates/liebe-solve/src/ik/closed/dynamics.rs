@@ -18,10 +18,20 @@ pub struct ClosedDynamics<'a, S: Scalar, const N: usize> {
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ConstrainedAcceleration<S, const N: usize> {
+    acceleration: Vector<S, N>,
+    reaction: Vector<S, N>,
+}
+
+impl<S: Scalar, const N: usize> ConstrainedAcceleration<S, N> {
     /// Joint accelerations `q̈` in tree order.
-    pub acceleration: Vector<S, N>,
+    pub const fn acceleration(&self) -> Vector<S, N> {
+        self.acceleration
+    }
+
     /// Joint forces `M q̈ + h − τ` exerted by the ideal constraints.
-    pub reaction: Vector<S, N>,
+    pub const fn reaction(&self) -> Vector<S, N> {
+        self.reaction
+    }
 }
 
 impl<S: Scalar, const N: usize> ClosedChain<S, N> {

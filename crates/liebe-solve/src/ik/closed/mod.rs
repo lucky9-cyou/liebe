@@ -117,14 +117,24 @@ impl core::error::Error for ClosureError {}
 #[must_use]
 #[derive(Clone, Copy, Debug)]
 pub struct Equation<S, const N: usize> {
-    /// Signed residual, in closure insertion order.
-    pub residual: S,
-    /// Row of the constraint Jacobian in tree order.
-    pub jacobian: Vector<S, N>,
+    residual: S,
+    jacobian: Vector<S, N>,
     // Local length for translation rows, one radian for rotation rows.
     scale: S,
     // Only needed for dynamics and only valid at closed, tangent states.
     curvature: S,
+}
+
+impl<S: Scalar, const N: usize> Equation<S, N> {
+    /// Signed residual `c(q)` in physical units, before length scaling.
+    pub const fn residual(&self) -> S {
+        self.residual
+    }
+
+    /// Row `∂c/∂q` of the constraint Jacobian in tree order.
+    pub const fn jacobian(&self) -> Vector<S, N> {
+        self.jacobian
+    }
 }
 
 impl<S: Scalar, const N: usize> ClosedChain<S, N> {
@@ -300,7 +310,7 @@ impl<S: Scalar, const N: usize> ClosedChain<S, N> {
         Ok(solution.joints())
     }
 
-    /// The scalar residuals and rows of `C(q)`, defined also away from closure.
+    /// The scalar equations in closure insertion order, defined also away from closure.
     ///
     /// # Errors
     /// A non-finite input, residual or derivative.
