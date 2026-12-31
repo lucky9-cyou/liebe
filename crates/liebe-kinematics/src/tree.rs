@@ -56,6 +56,23 @@ impl<S: Scalar> Tree<S> {
         self.joints[joint.0].parent
     }
 
+    /// The space-frame screw of `joint`.
+    pub fn screw(&self, joint: JointId) -> Screw<S> {
+        self.joints[joint.0].screw
+    }
+
+    /// The pose `M_i = T_i(0)` of the link `joint` moves.
+    pub fn home(&self, joint: JointId) -> Se3<S> {
+        self.joints[joint.0].home
+    }
+
+    /// The joints from the root down to `joint`, inclusive: exactly those that move its link.
+    pub fn path(&self, joint: JointId) -> Vec<JointId> {
+        let mut path: Vec<_> = core::iter::successors(Some(joint), |&j| self.parent(j)).collect();
+        path.reverse();
+        path
+    }
+
     /// Writes every link pose `T_i(q)` into `poses` without allocating.
     ///
     /// `poses` doubles as the prefix store: `P_i` is kept there until all children are
