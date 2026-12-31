@@ -50,9 +50,9 @@ fn main() {
         let sample = spline.sample(*t);
         println!(
             "  {sensor:<12} {t:>7.4}  {:>9.4}  {:>12.4}  {:>12.4}",
-            sample.pose.angle(),
-            sample.velocity.norm(),
-            sample.acceleration.norm()
+            sample.pose().angle(),
+            sample.velocity().norm(),
+            sample.acceleration().norm()
         );
     }
     println!("  … {} timestamps in total across the three sensors", stamps.len());
@@ -68,9 +68,9 @@ fn main() {
         let (left, right) = (spline.sample(knot - gap / 2.0), spline.sample(knot + gap / 2.0));
         println!(
             "  {gap:>8.0e}  {:>10.1e}  {:>10.1e}  {:>12.1e}",
-            right.pose.boxminus(&left.pose).norm(),
-            (right.velocity - left.velocity).norm(),
-            (right.acceleration - left.acceleration).norm()
+            right.pose().boxminus(&left.pose()).norm(),
+            (right.velocity() - left.velocity()).norm(),
+            (right.acceleration() - left.acceleration()).norm()
         );
     }
 
@@ -78,8 +78,8 @@ fn main() {
     let linearization = spline.linearize(0.37);
     println!(
         "\nlinearize(0.37) depends on control points {}..={}; ‖∂T/∂δ₀‖ = {:.4}",
-        linearization.first,
-        linearization.first + 3,
-        linearization.pose_jacobians[0].max_abs()
+        linearization.first(),
+        linearization.first() + 3,
+        linearization.pose_jacobians()[0].max_abs()
     );
 }

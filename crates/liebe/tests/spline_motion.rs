@@ -40,11 +40,11 @@ where
             moved[k] = moved[k].boxplus(delta);
             Segment::from_points(moved).sample(u, step)
         };
-        let velocity = central_difference(|delta| moved(delta).velocity, h);
-        let acceleration = central_difference(|delta| moved(delta).acceleration, h);
+        let velocity = central_difference(|delta| moved(delta).velocity(), h);
+        let acceleration = central_difference(|delta| moved(delta).acceleration(), h);
         for error in [
-            linear.velocity_jacobians[k] - velocity,
-            linear.acceleration_jacobians[k] - acceleration,
+            linear.velocity_jacobians()[k] - velocity,
+            linear.acceleration_jacobians()[k] - acceleration,
         ] {
             worst = liebe::linalg::max_abs([worst, error.max_abs()]);
         }
@@ -73,8 +73,8 @@ proptest! {
     ) {
         let segment = Segment::from_points(points);
         let (sample, linear) = (segment.sample(u, step), segment.linearize_motion(u, step));
-        prop_assert!((sample.velocity - linear.sample.velocity).norm() < 1e-14);
-        prop_assert!((sample.acceleration - linear.sample.acceleration).norm() < 1e-13);
-        prop_assert!(segment.evaluate(u).boxminus(&linear.sample.pose).norm() < 1e-14);
+        prop_assert!((sample.velocity() - linear.sample().velocity()).norm() < 1e-14);
+        prop_assert!((sample.acceleration() - linear.sample().acceleration()).norm() < 1e-13);
+        prop_assert!(segment.evaluate(u).boxminus(&linear.sample().pose()).norm() < 1e-14);
     }
 }

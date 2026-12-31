@@ -73,7 +73,7 @@ fn energy_errors(
     let mut state = state;
     (0..steps)
         .map(|_| {
-            state = integrator.step(body, &Free, &state, h).state;
+            state = integrator.step(body, &Free, &state, h).state();
             (body.kinetic_energy(&state) - initial).abs()
         })
         .collect()
@@ -133,7 +133,7 @@ fn lgvi_free_spin_is_independent_of_the_inertia_scale() {
             let state = State::spinning(So3::IDENTITY, axis * moment);
             let step = Lgvi::default().step(&body, &Free, &state, S::HALF);
             assert!(step.converged());
-            assert!((step.state.attitude.log() - expected).norm() <= S::lit(32.) * S::EPSILON);
+            assert!((step.state().attitude.log() - expected).norm() <= S::lit(32.) * S::EPSILON);
         }
     }
     check::<f32>();
@@ -160,8 +160,8 @@ fn lgvi_resolves_angular_impulses_on_a_spherical_top_with_subnormal_inertia() {
             let loads = |_: &So3<S>, _: &Vec3<S>| ExternalLoad::torque(axis * torque);
             let step = Lgvi::default().step(&body, &loads, &state, h);
             assert!(step.converged(), "{step:?}");
-            assert!((step.state.attitude.log() - expected).norm() <= S::lit(32.) * S::EPSILON);
-            assert_eq!(step.state.angular_momentum, axis * (momentum + torque * h));
+            assert!((step.state().attitude.log() - expected).norm() <= S::lit(32.) * S::EPSILON);
+            assert_eq!(step.state().angular_momentum, axis * (momentum + torque * h));
         }
     }
     check::<f32>();
@@ -179,7 +179,7 @@ fn lgvi_accepts_a_second_torque_too_large_for_the_cayley_scale() {
     };
     let step = Lgvi::default().step(&body, &loads, &state, 1.);
     assert!(step.converged());
-    assert_eq!(step.state.angular_momentum, axis * 8.);
+    assert_eq!(step.state().angular_momentum, axis * 8.);
 }
 
 #[test]
@@ -189,8 +189,8 @@ fn lgvi_reports_a_singular_newton_matrix_without_applying_an_invalid_step() {
     let state = State::spinning(So3::IDENTITY, Vec3::new(1.0, 1.0, 0.0));
     let step = Lgvi::default().step(&body, &Free, &state, 1.0);
     assert!(!step.converged());
-    assert_eq!(step.iterations, 1);
-    assert_eq!(step.state, state);
+    assert_eq!(step.iterations(), 1);
+    assert_eq!(step.state(), state);
 }
 
 #[test]
@@ -200,8 +200,8 @@ fn lgvi_rejects_a_non_finite_torque_before_newton() {
     let loads = |_: &So3<f64>, _: &Vec3<f64>| ExternalLoad::torque(Vec3::new(f64::NAN, 0., 0.));
     let step = Lgvi::default().step(&body, &loads, &state, 0.1);
     assert!(!step.converged());
-    assert_eq!(step.iterations, 0);
-    assert_eq!(step.state, state);
+    assert_eq!(step.iterations(), 0);
+    assert_eq!(step.state(), state);
 }
 
 #[test]
@@ -211,17 +211,17 @@ fn lgvi_keeps_the_initial_guess_with_a_zero_iteration_budget() {
     let integrator = Lgvi { max_iterations: 0, ..Lgvi::default() };
     let step = integrator.step(&body, &Free, &state, 0.5);
     assert!(!step.converged());
-    assert_eq!(step.iterations, 0);
-    assert_eq!(step.state.attitude, So3::from_quaternion([1., 0.25, 0., 0.]));
+    assert_eq!(step.iterations(), 0);
+    assert_eq!(step.state().attitude, So3::from_quaternion([1., 0.25, 0., 0.]));
 }
 
 #[test]
 fn lgvi_solves_its_implicit_equation() {
     let (body, state, h) = (tumbler(), tumbling(), 0.1);
     let step = Lgvi::default().step(&body, &Free, &state, h);
-    assert!(step.converged() && step.iterations <= 6, "{} iterations", step.iterations);
+    assert!(step.converged() && step.iterations() <= 6, "{} iterations", step.iterations());
 
-    let f = (state.attitude.inverse() * step.state.attitude).to_matrix();
+    let f = (state.attitude.inverse() * step.state().attitude).to_matrix();
     let j = body.inertia();
     let j_d = Mat3::identity() * (0.5 * (j[0][0] + j[1][1] + j[2][2])) - j;
     let lhs = (f * j_d - j_d * f.transpose()).vee();
@@ -235,7 +235,7 @@ fn assert_momentum_conserved(steps: usize, tolerance: f64) {
     for _ in 0..steps {
         let step = lgvi.step(&body, &Free, &state, h);
         assert!(step.converged());
-        state = step.state;
+        state = step.state();
     }
     let drift = relative(state.spatial_angular_momentum(), initial);
     assert!(drift < tolerance, "spatial angular momentum drift {drift:e} after {steps} steps");
@@ -282,7 +282,7 @@ fn lgvi_heavy_top_conserves_its_momentum_maps() {
     for _ in 0..10_000 {
         let step = Lgvi::default().step(&body, &top, &state, h);
         assert!(step.converged());
-        state = step.state;
+        state = step.state();
         energy_error = liebe::linalg::max_abs([energy_error, energy(&state) - energy0]);
     }
     assert!((vertical(&state) - vertical0).abs() < 1e-12 * vertical0.abs());
@@ -298,9 +298,9 @@ fn observed_order(integrator: &impl Integrator<f64>) -> f64 {
         let h = duration / steps as f64;
         (0..steps).fold(state, |s, _| integrator(&s, h))
     };
-    let reference = run(&|s, h| RkMk4.step(&body, &top, s, h).state, 4096);
-    let coarse = run(&|s, h| integrator.step(&body, &top, s, h).state, 32);
-    let fine = run(&|s, h| integrator.step(&body, &top, s, h).state, 64);
+    let reference = run(&|s, h| RkMk4.step(&body, &top, s, h).state(), 4096);
+    let coarse = run(&|s, h| integrator.step(&body, &top, s, h).state(), 32);
+    let fine = run(&|s, h| integrator.step(&body, &top, s, h).state(), 64);
     (distance(&coarse, &reference) / distance(&fine, &reference)).log2()
 }
 
@@ -335,7 +335,7 @@ fn lgvi_follows_a_ballistic_parabola_exactly() {
 
     let t = h * steps as f64;
     let expected = Vec3::new(t, 0.0, 5.0 * t - 0.5 * gravity * t * t);
-    assert!((end.state.position - expected).norm() < 1e-12, "{:?}", end.state.position);
+    assert!((end.state().position - expected).norm() < 1e-12, "{:?}", end.state().position);
 }
 
 #[test]
@@ -347,7 +347,7 @@ fn free_body_away_from_the_origin_conserves_total_angular_momentum() {
         ..tumbling()
     };
     let initial = state.spatial_angular_momentum();
-    let end = Lgvi::default().integrate(&body, &Free, &state, 0.05, 2_000).state;
+    let end = Lgvi::default().integrate(&body, &Free, &state, 0.05, 2_000).state();
     assert!(relative(end.spatial_angular_momentum(), initial) < 1e-13);
     assert_eq!(end.linear_momentum, state.linear_momentum);
     let drifted = state.position + state.linear_momentum * (0.05 * 2_000.0);
@@ -364,7 +364,7 @@ fn f32_lgvi_conserves_momentum() {
     let initial = state.spatial_angular_momentum();
     let end = Lgvi::default().integrate(&body, &Free, &state, 0.05, 1_000);
     assert!(end.converged());
-    let drift = (end.state.spatial_angular_momentum() - initial).norm() / initial.norm();
+    let drift = (end.state().spatial_angular_momentum() - initial).norm() / initial.norm();
     assert!(drift < 1e-5, "f32 drift {drift:e}");
 }
 
@@ -382,7 +382,7 @@ fn lgvi_retains_tiny_torque_when_another_axis_needs_unscaled_impulses() {
         // sum is exactly representable even though each rounds to zero.
         let step = Lgvi::default().step(&body, &loads, &state, S::ONE);
         assert!(step.converged());
-        assert_eq!(step.state.angular_momentum, Vec3::new(S::lit(8.0), S::ZERO, tiny));
+        assert_eq!(step.state().angular_momentum, Vec3::new(S::lit(8.0), S::ZERO, tiny));
     }
     check::<f32>();
     check::<f64>();

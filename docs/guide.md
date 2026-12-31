@@ -208,8 +208,8 @@ let controls = [0.0, 1.0, 2.0, 3.0].into_iter()
     .collect();
 let path = Se3Spline::<f64, _>::new(Knots::new(0.0, 0.5, 4), controls);
 let sample = path.sample(0.25);
-let velocity: In<Camera, Vector<f64, 6>> = sample.velocity;
-assert!((sample.pose.get().translation()[0] - 1.5).abs() < 1e-15);
+let velocity: In<Camera, Vector<f64, 6>> = sample.velocity();
+assert!((sample.pose().get().translation()[0] - 1.5).abs() < 1e-15);
 assert!((velocity.get()[0] - 2.0).abs() < 1e-15);
 assert!(path.try_sample(0.6).is_none());
 ```

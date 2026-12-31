@@ -23,36 +23,94 @@ pub struct Segment<G: LieGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF> =
 }
 
 /// Pose, body velocity `ξ_b = (T⁻¹Ṫ)^∨` and body acceleration `ξ̇_b` at one instant.
+///
+/// Replacing the pose would change the frame of the body derivatives.
+///
+/// ```compile_fail,E0616
+/// # use liebe::{So3, spline::Sample};
+/// # fn replace_pose(mut sample: Sample<So3<f64>, 3>) {
+/// sample.pose = So3::IDENTITY;
+/// # }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug)]
 pub struct Sample<P: Manifold, const DOF: usize>
 where
     P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
 {
-    /// `T(t)`.
-    pub pose: P,
-    /// `ξ_b(t)`.
-    pub velocity: P::Tangent,
-    /// `ξ̇_b(t)`.
-    pub acceleration: P::Tangent,
+    pose: P,
+    velocity: P::Tangent,
+    acceleration: P::Tangent,
+}
+
+impl<P: Manifold, const DOF: usize> Sample<P, DOF>
+where
+    P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
+{
+    /// Pose `T(t)`.
+    #[inline]
+    pub const fn pose(&self) -> P {
+        self.pose
+    }
+
+    /// Body velocity `ξ_b(t) = (T⁻¹Ṫ)^∨`.
+    #[inline]
+    pub const fn velocity(&self) -> P::Tangent {
+        self.velocity
+    }
+
+    /// Body acceleration `ξ̇_b(t)`.
+    #[inline]
+    pub const fn acceleration(&self) -> P::Tangent {
+        self.acceleration
+    }
 }
 
 /// The pose at one instant with its Jacobians under right perturbation.
 ///
 /// Perturbing the control points as `Tₖ ↦ Tₖ·exp(δₖ)` moves the pose to
 /// `T·exp(Σₖ pose_jacobians[k] δ_{first+k})` to first order.
+///
+/// The Jacobian blocks always refer to their original control points.
+///
+/// ```compile_fail,E0616
+/// # use liebe::{So3, spline::Linearization};
+/// # fn shift(mut linear: Linearization<So3<f64>, 3>) {
+/// linear.first += 1;
+/// # }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug)]
 pub struct Linearization<P: Manifold, const DOF: usize>
 where
     P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
 {
-    /// `T(t)`.
-    pub pose: P,
+    pose: P,
+    first: usize,
+    pose_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
+}
+
+impl<P: Manifold, const DOF: usize> Linearization<P, DOF>
+where
+    P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
+{
+    /// Pose `T(t)`.
+    #[inline]
+    pub const fn pose(&self) -> P {
+        self.pose
+    }
+
     /// Index of the first of the four control points `T(t)` depends on.
-    pub first: usize,
+    #[inline]
+    pub const fn first(&self) -> usize {
+        self.first
+    }
+
     /// `∂T/∂δ_{first+k}` for `k = 0..4`.
-    pub pose_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
+    #[inline]
+    pub const fn pose_jacobians(&self) -> &[Matrix<P::Scalar, DOF, DOF>; 4] {
+        &self.pose_jacobians
+    }
 }
 
 /// Body velocity and acceleration with their Jacobians under right perturbation.
@@ -65,14 +123,39 @@ pub struct MotionLinearization<P: Manifold, const DOF: usize>
 where
     P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
 {
+    sample: Sample<P, DOF>,
+    first: usize,
+    velocity_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
+    acceleration_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
+}
+
+impl<P: Manifold, const DOF: usize> MotionLinearization<P, DOF>
+where
+    P::Tangent: Tangent<Coordinates = Vector<P::Scalar, DOF>> + core::fmt::Debug,
+{
     /// The sample the Jacobians are taken at.
-    pub sample: Sample<P, DOF>,
+    #[inline]
+    pub const fn sample(&self) -> &Sample<P, DOF> {
+        &self.sample
+    }
+
     /// Index of the first of the four control points the sample depends on.
-    pub first: usize,
+    #[inline]
+    pub const fn first(&self) -> usize {
+        self.first
+    }
+
     /// `∂ξ_b/∂δ_{first+k}`.
-    pub velocity_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
+    #[inline]
+    pub const fn velocity_jacobians(&self) -> &[Matrix<P::Scalar, DOF, DOF>; 4] {
+        &self.velocity_jacobians
+    }
+
     /// `∂ξ̇_b/∂δ_{first+k}`.
-    pub acceleration_jacobians: [Matrix<P::Scalar, DOF, DOF>; 4],
+    #[inline]
+    pub const fn acceleration_jacobians(&self) -> &[Matrix<P::Scalar, DOF, DOF>; 4] {
+        &self.acceleration_jacobians
+    }
 }
 
 type Jacobian<G, const DOF: usize> = Matrix<<G as Manifold>::Scalar, DOF, DOF>;

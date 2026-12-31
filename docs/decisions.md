@@ -129,6 +129,14 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `Vector::norm` 直接对点积开方。`scaled_norm` 先逐分量除以最大绝对分量，最后恢复尺度，适合平方会溢出或下溢的向量。全零和非有限输入直接返回最大绝对分量。
 - `Vector::normalized` 与三个关节构造器 `Screw::revolute`、`prismatic`、`helical` 接受任意有限非零方向。平方范数是正规数时直接乘以模长的倒数，其他情况先逐分量除以最大绝对分量。这样即使模长超出浮点范围，也能保留单位方向。
 
+### 返回值的不变量
+
+返回值有取值约束，或多个量必须对应同一次计算时，字段一律私有，用只读访问器取值。标量、位姿和定长向量可按值返回，成组的雅可比矩阵按引用借出。调用方可以修改取出的副本，原结果中的关联保持不变。
+
+- `Sample`、`SplitSample` 的位姿和导数对应同一时刻。线性化结果将求值点与雅可比块、首个控制点编号 `first()` 配对。`Weights` 的位置权重之和为 1，速度和加速度权重之和都为 0。
+- `Centroidal` 的动量和惯量共用 `center_of_mass()` 给出的原点。`Step` 的 `state()`、`iterations()` 和 `converged()` 共同描述一次积分。
+- 各分量可独立指定的普通数据，如向量、刚体初始状态 `State` 和外载荷 `ExternalLoad`，可以直接公开字段。
+
 ### 线性求解
 
 `Mat3::try_inverse()` 与 `Mat3::solve(b)` 分别返回逆矩阵和方程 `A x = b` 的解。两者共用 Cramer 法则，输入非有限、数值秩不足或结果非有限时返回 `None`。令 `D` 按每行最大绝对值的二进制数量级缩放，`B = D A`，则 `A⁻¹ = B⁻¹ D`。解单个右端项时用 `x = B⁻¹ (D b)`，即使 `A⁻¹` 本身溢出也能求解。通常先算分子 `adj(B) (D b)`，再乘行列式的倒数，减少舍入次数。若缩放后系数或右端分量过小，或求解时出现非有限中间结果，则直接对原始列求 `xᵢ = det[b, Aᵢ₊₁, Aᵢ₊₂] det(D) / det(B)`，列号按 3 循环。每个乘积的二进制指数单独保存，按共同指数对齐后用补偿点积求和，最后恢复尺度。求逆时以三个单位向量作为右端项。两条路径对 `B` 使用相同的秩判据。
@@ -168,13 +176,13 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 ### 样条
 
-`CubicSpline<G, DOF, P = G>` 的控制点可以带坐标系。`So3Spline`、`Se3Spline`、`Sim3Spline` 固定切空间维数。`Knots` 的 `point_count()` 和 `segment_count()` 分别统计控制点和区间，`SegmentTime { segment, u }` 表示局部时间。`Segment`、`SplitSegment` 在四个控制点上求值，拟合器复用同一实现。
+`CubicSpline<G, DOF, P = G>` 的控制点可以带坐标系。`So3Spline`、`Se3Spline`、`Sim3Spline` 固定切空间维数。`Knots` 的 `point_count()` 和 `segment_count()` 分别统计控制点和区间，`SegmentTime` 的 `segment()` 和 `u()` 给出段号和段内归一化时间。`Segment`、`SplitSegment` 在四个控制点上求值，拟合器复用同一实现。
 
 - `CubicSpline::new` 与 `SplitSe3Spline::new` 的第一个参数是 `Knots`。外部时间戳用 `try_evaluate`、`try_sample` 或 `Knots::try_locate`，越界或 NaN 时返回 `None`。普通查询越界时调试构建 panic，发布构建截到端点，NaN 时间仍得到 NaN。
 - `Knots::try_new` 要求至少四个控制点、有限起点和正有限步长 `h`。在区间端点，平移样条的加速度权重为 `[1, −2, 1, 0]/h²` 或 `[0, 1, −2, 1]/h²`。用与基函数相同的运算顺序检查 `2·(1/h)²` 有限，避免静止样条也出现 `0 × ∞`。`new` 和 `covering` 沿用此条件。
 - 节点时间按当前精度计算为 `tᵢ = start + i·h`。节点可区分时，内部节点取右段的 `u = 0`，末节点取末段的 `u = 1`。用 `tᵢ ≤ t < tᵢ₊₁` 核对段号，避免时间原点很大时反算到相邻段。段内仍按均匀步长计算 `u = (t − start)/h − i`。
-- 累积样条的速度、加速度在机体系，控制点导数分别写作 `pose_jacobians`、`velocity_jacobians`、`acceleration_jacobians`。分离样条的 `attitude()` 返回旋转样条，导数块用 `rotation_jacobians`。角速度、角加速度在机体系，`linear_velocity`、`linear_acceleration` 在世界系，`specific_force(g) = Rᵀ(p̈ − g)` 在机体系。
-- 两种拟合器的平滑项都在每段的 `m` 个局部中点 `u = (q + ½)/m` 上计算，`q = 0, …, m − 1`。因子直接使用段号和 `u`，避免加上大时间原点后把中点舍入到端点。每个加速度残差乘以 `√(weight·h/m)`。
+- 累积样条的速度、加速度在机体系，控制点导数分别写作 `pose_jacobians()`、`velocity_jacobians()`、`acceleration_jacobians()`。分离样条的 `attitude()` 返回旋转样条，导数块用 `rotation_jacobians()`。角速度、角加速度在机体系，`linear_velocity()`、`linear_acceleration()` 在世界系，`specific_force(g) = Rᵀ(p̈ − g)` 在机体系。
+- 两种拟合器的平滑项都用 `Knots::midpoints(m)` 在每段的 `m` 个局部中点 `u = (q + ½)/m` 上计算，`q = 0, …, m − 1`。因子直接使用段号和 `u`，避免加上大时间原点后把中点舍入到端点。每个加速度残差乘以 `√(weight·h/m)`。
 
 ## 批处理
 

@@ -569,7 +569,7 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
             let com = poses.iter().zip(&inertias).fold(Vec3::zeros(), |sum, (pose, inertia)| {
                 sum + (*pose * inertia.center_of_mass()) * inertia.mass()
             }) * (1.0 / mass);
-            assert!((centroidal.center_of_mass - com).norm() < 1e-13);
+            assert!((centroidal.center_of_mass() - com).norm() < 1e-13);
 
             let twists = derivative(
                 |e| {
@@ -587,18 +587,18 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
             }
             let scale = 1.0 + expected.norm();
             assert!(
-                (centroidal.momentum.into_inner() - expected).norm() < 1e-9 * scale,
+                (centroidal.momentum().into_inner() - expected).norm() < 1e-9 * scale,
                 "{:?}",
-                centroidal.momentum
+                centroidal.momentum()
             );
             let summed =
                 columns.iter().zip(&qd).fold(Wrench::<CenterOfMass>::ZERO, |s, (c, &v)| s + *c * v);
-            assert!((summed - centroidal.momentum).get().norm() < 1e-13 * scale);
+            assert!((summed - centroidal.momentum()).get().norm() < 1e-13 * scale);
 
             // The CCRBI has the total mass and its centre of mass at the frame origin, and
             // the linear part of h_G is m ċ_G.
-            assert!((centroidal.inertia.mass() - mass).abs() < 1e-13 * mass);
-            assert!(centroidal.inertia.first_moment().norm() < 1e-12 * mass);
+            assert!((centroidal.inertia().mass() - mass).abs() < 1e-13 * mass);
+            assert!(centroidal.inertia().first_moment().norm() < 1e-12 * mass);
             let com_rate = derivative(
                 |e| {
                     let moved = tree.forward(&axpy(&q, e, &qd));
@@ -610,7 +610,7 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
                 },
                 1e-3,
             );
-            let linear = centroidal.momentum.force();
+            let linear = centroidal.momentum().force();
             assert!(max_diff(&linear.0, &com_rate) < 1e-9 * scale);
         }
     }

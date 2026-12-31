@@ -60,9 +60,9 @@ fn integrators(c: &mut Criterion) {
     let mut bench = |name: &str, integrator: &dyn Fn(&State<f64>) -> State<f64>| {
         group.bench_function(name, |b| b.iter(|| integrator(black_box(&state))));
     };
-    bench("lgvi", &|s| Lgvi::default().step(&body, &Free, s, H).state);
-    bench("rkmk4", &|s| RkMk4.step(&body, &Free, s, H).state);
-    bench("crouch_grossman3", &|s| CrouchGrossman3.step(&body, &Free, s, H).state);
+    bench("lgvi", &|s| Lgvi::default().step(&body, &Free, s, H).state());
+    bench("rkmk4", &|s| RkMk4.step(&body, &Free, s, H).state());
+    bench("crouch_grossman3", &|s| CrouchGrossman3.step(&body, &Free, s, H).state());
 
     let euler = EulerState { angles: [0.1, -0.2, 0.3], omega: [0.2, 1.0, 0.1] };
     group.bench_function("euler_angle_rk4", |b| b.iter(|| euler_rk4(black_box(&euler), H)));

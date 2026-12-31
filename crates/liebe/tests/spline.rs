@@ -72,9 +72,9 @@ fn check_continuity<G: LieAlgebra<D, Scalar = f64>, const D: usize>(
     for k in 1..spline.knots().segment_count() {
         let knot = spline.start() + spline.step() * k as f64;
         let (left, right) = (spline.sample(knot - eps), spline.sample(knot + eps));
-        assert!(left.pose.boxminus(&right.pose).norm() < 1e-7);
-        assert!(gap(left.velocity, right.velocity) < 1e-6);
-        assert!(gap(left.acceleration, right.acceleration) < acceleration_tolerance);
+        assert!(left.pose().boxminus(&right.pose()).norm() < 1e-7);
+        assert!(gap(left.velocity(), right.velocity()) < 1e-6);
+        assert!(gap(left.acceleration(), right.acceleration()) < acceleration_tolerance);
     }
 }
 
@@ -84,7 +84,7 @@ fn check_velocity<G: LieAlgebra<D, Scalar = f64>, const D: usize>(
     tolerance: f64,
 ) {
     let numeric = central_difference(|Vector([dt])| spline.evaluate(t + dt), 1e-6);
-    assert!(gap(spline.sample(t).velocity, numeric.column(0)) < tolerance);
+    assert!(gap(spline.sample(t).velocity(), numeric.column(0)) < tolerance);
 }
 
 fn check_acceleration<G: LieAlgebra<D, Scalar = f64>, const D: usize>(
@@ -93,8 +93,8 @@ fn check_acceleration<G: LieAlgebra<D, Scalar = f64>, const D: usize>(
     h: f64,
     tolerance: f64,
 ) {
-    let numeric = central_difference(|Vector([dt])| spline.sample(t + dt).velocity, h);
-    assert!(gap(spline.sample(t).acceleration, numeric.column(0)) < tolerance);
+    let numeric = central_difference(|Vector([dt])| spline.sample(t + dt).velocity(), h);
+    assert!(gap(spline.sample(t).acceleration(), numeric.column(0)) < tolerance);
 }
 
 fn check_jacobians<G: LieJacobian<D, Scalar = f64>, const D: usize>(
@@ -103,15 +103,15 @@ fn check_jacobians<G: LieJacobian<D, Scalar = f64>, const D: usize>(
     tolerance: f64,
 ) {
     let linear = spline.linearize(t);
-    assert!(linear.pose.boxminus(&spline.evaluate(t)).norm() < 1e-14);
-    for (k, jacobian) in linear.pose_jacobians.iter().enumerate() {
-        let index = linear.first + k;
+    assert!(linear.pose().boxminus(&spline.evaluate(t)).norm() < 1e-14);
+    for (k, jacobian) in linear.pose_jacobians().iter().enumerate() {
+        let index = linear.first() + k;
         let original = spline.points()[index];
         let numeric = central_difference(
             |delta| {
                 let mut moved = spline.clone();
                 moved.set_point(index, original.boxplus(delta));
-                moved.evaluate(t).boxminus(&linear.pose)
+                moved.evaluate(t).boxminus(&linear.pose())
             },
             1e-6,
         );
@@ -165,7 +165,7 @@ proptest! {
 
     #[test]
     fn evaluate_agrees_with_sample((spline, t) in at_time(rotations(), 0.0)) {
-        prop_assert!(spline.evaluate(t).boxminus(&spline.sample(t).pose).norm() < 1e-14);
+        prop_assert!(spline.evaluate(t).boxminus(&spline.sample(t).pose()).norm() < 1e-14);
     }
 
     #[test]
@@ -176,9 +176,9 @@ proptest! {
         let knots = Knots::new(spline.start() as f32, spline.step() as f32, points.len());
         let narrow = CubicSpline::<So3<f32>, 3>::new(knots, points);
         let (wide, narrow) = (spline.sample(t), narrow.sample(t as f32));
-        let widened = Rotation::from_quaternion(narrow.pose.quaternion().map(f64::from));
-        prop_assert!(wide.pose.boxminus(&widened).norm() < 1e-4);
-        prop_assert!(gap(wide.velocity, Vector(narrow.velocity.0.map(f64::from))) < 1e-3);
+        let widened = Rotation::from_quaternion(narrow.pose().quaternion().map(f64::from));
+        prop_assert!(wide.pose().boxminus(&widened).norm() < 1e-4);
+        prop_assert!(gap(wide.velocity(), Vector(narrow.velocity().0.map(f64::from))) < 1e-3);
     }
 }
 
@@ -205,9 +205,9 @@ fn constant_spline_stands_still() {
     let spline = CubicSpline::new(Knots::new(1.0, 0.25, 6), vec![pose; 6]);
     for t in [1.0, 1.1, 1.5, 1.75] {
         let sample = spline.sample(t);
-        assert!(sample.pose.boxminus(&pose).norm() < 1e-15);
-        assert!(sample.velocity.norm() < 1e-15);
-        assert!(sample.acceleration.norm() < 1e-15);
+        assert!(sample.pose().boxminus(&pose).norm() < 1e-15);
+        assert!(sample.velocity().norm() < 1e-15);
+        assert!(sample.acceleration().norm() < 1e-15);
     }
 }
 
@@ -238,7 +238,7 @@ fn evaluating_at_nan_does_not_invent_a_pose() {
     let points = [0.0, 0.4, 0.9, 1.5, 2.0].map(|a| Rotation::exp(Vector([0.0, 0.0, a])));
     let spline = CubicSpline::new(Knots::new(0.0, 1.0, points.len()), points.to_vec());
     let knot = spline.knots().locate(f64::NAN);
-    assert!(knot.u.is_nan(), "{knot:?}");
+    assert!(knot.u().is_nan(), "{knot:?}");
     assert!(spline.evaluate(f64::NAN).quaternion().iter().all(|x| x.is_nan()));
 }
 

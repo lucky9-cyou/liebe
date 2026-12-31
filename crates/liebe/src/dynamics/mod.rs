@@ -194,19 +194,36 @@ impl<S: Scalar> Loads<S> for Free {
 }
 
 /// The result of one integration step.
+///
+/// The convergence report belongs to the state that the integrator returned.
+///
+/// ```compile_fail,E0616
+/// # use liebe::dynamics::{State, Step};
+/// # fn replace_state(mut step: Step<f64>, state: State<f64>) {
+/// step.state = state;
+/// # }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step<S: Scalar> {
-    /// The state after the step.
-    pub state: State<S>,
-    /// Newton iterations used by an implicit step; `0` for explicit integrators.
-    pub iterations: u32,
+    state: State<S>,
+    iterations: u32,
     converged: bool,
 }
 
 impl<S: Scalar> Step<S> {
     const fn explicit(state: State<S>) -> Self {
         Self { state, iterations: 0, converged: true }
+    }
+
+    /// The state after the step.
+    pub const fn state(&self) -> State<S> {
+        self.state
+    }
+
+    /// Newton iteration count, zero for an explicit step.
+    pub const fn iterations(&self) -> u32 {
+        self.iterations
     }
 
     /// Whether the implicit equation was solved to tolerance (always `true` for explicit steps).

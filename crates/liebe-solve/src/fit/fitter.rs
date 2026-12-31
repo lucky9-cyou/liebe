@@ -101,11 +101,12 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitte
         sqrt_information: Matrix<G::Scalar, DOF, DOF>,
         loss: Loss<G::Scalar>,
     ) {
-        let SegmentTime { segment, u } = observation_time(self.knots, t);
-        let window = self.window(segment);
+        let time = observation_time(self.knots, t);
+        let window = self.window(time.segment());
         let pose = pose.group();
         self.poses.push((t, pose));
-        let factor = Pose { window, u, measured_inverse: pose.inverse(), sqrt_information };
+        let factor =
+            Pose { window, u: time.u(), measured_inverse: pose.inverse(), sqrt_information };
         self.problem.add_robust_factor(factor, loss);
     }
 
@@ -132,7 +133,7 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitte
     pub fn add_smoothness(&mut self, weight: G::Scalar, samples: usize) {
         let scale = (weight * self.knots.step() / G::Scalar::lit(samples as f64)).sqrt();
         let h = Matrix::<G::Scalar, DOF, DOF>::identity() * scale;
-        for time in midpoints(self.knots, samples) {
+        for time in self.knots.midpoints(samples) {
             self.add_motion(time, Derivative::Acceleration, h, Vector::zeros(), Loss::Squared);
         }
     }
@@ -180,8 +181,8 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitte
         z: Vector<G::Scalar, R>,
         loss: Loss<G::Scalar>,
     ) {
-        let SegmentTime { segment, u } = time;
-        let window = self.window(segment);
+        let u = time.u();
+        let window = self.window(time.segment());
         let step = self.knots.step();
         self.problem
             .add_robust_factor(Motion::<G, DOF, R, P> { window, u, step, derivative, h, z }, loss);
@@ -199,19 +200,6 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> SplineFitte
 /// If `t` lies outside the knot domain or is NaN.
 pub(crate) fn observation_time<S: Scalar>(knots: Knots<S>, t: S) -> SegmentTime<S> {
     knots.try_locate(t).unwrap_or_else(|| panic!("observation at {t:?} outside the knot domain"))
-}
-
-/// Local midpoints `u = (q + ½) / samples` of every segment.
-///
-/// Adding the time origin could round these to the segment endpoints.
-pub(crate) fn midpoints<S: Scalar>(
-    knots: Knots<S>,
-    samples: usize,
-) -> impl Iterator<Item = SegmentTime<S>> {
-    let count = S::lit(samples as f64);
-    (0..knots.segment_count()).flat_map(move |segment| {
-        (0..samples).map(move |q| SegmentTime { segment, u: (S::lit(q as f64) + S::HALF) / count })
-    })
 }
 
 /// The value at `t` between the samples around it, `between(a, b, s)` with

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use liebe_core::{LieAlgebra, LieGroup, LieJacobian, Vector};
 
 use crate::spline::segment::{Linearization, MotionLinearization, Sample, Segment};
-use crate::spline::{ControlPoint, Knots, SegmentTime};
+use crate::spline::{ControlPoint, Knots};
 
 /// A `C²` trajectory `T(t)` on the Lie group `G`.
 ///
@@ -37,7 +37,7 @@ use crate::spline::{ControlPoint, Knots, SegmentTime};
 ///     .collect();
 /// let spin = So3Spline::new(knots, points);
 /// assert_eq!(knots.segment_count(), 3);
-/// assert!((spin.sample(0.15).velocity[2] - 2.0).abs() < 1e-12);
+/// assert!((spin.sample(0.15).velocity()[2] - 2.0).abs() < 1e-12);
 /// ```
 ///
 /// A typed trajectory preserves the frames of its control points.
@@ -51,7 +51,7 @@ use crate::spline::{ControlPoint, Knots, SegmentTime};
 /// let home = Transform::<World, Camera>::new(Se3::IDENTITY);
 /// let path = CubicSpline::new(Knots::new(0.0, 0.1, 4), vec![home; 4]);
 /// let pose: Transform<World, Camera> = path.evaluate(0.05);
-/// let velocity: In<Camera, Vector<f64, 6>> = path.sample(0.05).velocity;
+/// let velocity: In<Camera, Vector<f64, 6>> = path.sample(0.05).velocity();
 /// assert_eq!(pose, home);
 /// assert_eq!(*velocity.get(), Vector::zeros());
 /// ```
@@ -138,10 +138,11 @@ impl<G: LieGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> CubicSpline<G,
     /// In debug builds if `t` is outside the domain or NaN.
     #[inline]
     pub fn segment(&self, t: G::Scalar) -> (Segment<G, DOF, P>, G::Scalar) {
-        let SegmentTime { segment, u } = self.knots.locate(t);
+        let time = self.knots.locate(t);
+        let segment = time.segment();
         let omegas =
             [self.increments[segment], self.increments[segment + 1], self.increments[segment + 2]];
-        (Segment::from_increments(segment, self.points[segment], omegas), u)
+        (Segment::from_increments(segment, self.points[segment], omegas), time.u())
     }
 
     /// `T(t)`.

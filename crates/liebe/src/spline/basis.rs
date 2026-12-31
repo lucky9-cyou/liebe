@@ -74,15 +74,30 @@ impl<S: Scalar> Basis<S> {
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Weights<S> {
-    /// `p(t) = Σₖ position[k] pₖ`.
-    pub position: [S; 4],
-    /// `ṗ(t) = Σₖ velocity[k] pₖ`.
-    pub velocity: [S; 4],
-    /// `p̈(t) = Σₖ acceleration[k] pₖ`.
-    pub acceleration: [S; 4],
+    position: [S; 4],
+    velocity: [S; 4],
+    acceleration: [S; 4],
 }
 
 impl<S: Scalar> Weights<S> {
+    /// `p(t) = Σₖ position[k] pₖ`.
+    #[inline]
+    pub const fn position(&self) -> [S; 4] {
+        self.position
+    }
+
+    /// `ṗ(t) = Σₖ velocity[k] pₖ`.
+    #[inline]
+    pub const fn velocity(&self) -> [S; 4] {
+        self.velocity
+    }
+
+    /// `p̈(t) = Σₖ acceleration[k] pₖ`.
+    #[inline]
+    pub const fn acceleration(&self) -> [S; 4] {
+        self.acceleration
+    }
+
     /// The weights at `u ∈ [0, 1]` for knot spacing `step`.
     #[inline(always)]
     pub fn at(u: S, step: S) -> Self {
@@ -98,9 +113,9 @@ mod tests {
     #[test]
     fn weights_sum_to_one_and_their_derivatives_to_zero() {
         let w = Basis::<f64>::at(0.37, 0.5).weights();
-        assert!((w.position.iter().sum::<f64>() - 1.0).abs() < 1e-15);
-        assert!(w.velocity.iter().sum::<f64>().abs() < 1e-15);
-        assert!(w.acceleration.iter().sum::<f64>().abs() < 1e-14);
+        assert!((w.position().iter().sum::<f64>() - 1.0).abs() < 1e-15);
+        assert!(w.velocity().iter().sum::<f64>().abs() < 1e-15);
+        assert!(w.acceleration().iter().sum::<f64>().abs() < 1e-14);
     }
 
     #[test]

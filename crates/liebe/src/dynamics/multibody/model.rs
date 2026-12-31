@@ -101,15 +101,38 @@ pub struct Workspace<S: Scalar> {
 
 /// The centroidal momentum of a [`Multibody`], about its centre of mass in a frame aligned
 /// with the space frame.
+///
+/// Moving the origin would also change the angular momentum and inertia.
+///
+/// ```compile_fail,E0616
+/// # use liebe::{Vec3, dynamics::multibody::Centroidal};
+/// # fn move_origin(mut result: Centroidal<f64>) {
+/// result.center_of_mass = Vec3::zeros();
+/// # }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Centroidal<S: Scalar> {
+    center_of_mass: Vec3<S>,
+    momentum: Wrench<CenterOfMass, S>,
+    inertia: SpatialInertia<S>,
+}
+
+impl<S: Scalar> Centroidal<S> {
     /// The centre of mass, space frame.
-    pub center_of_mass: Vec3<S>,
+    pub const fn center_of_mass(&self) -> Vec3<S> {
+        self.center_of_mass
+    }
+
     /// The momentum `h_G = [linear; angular]` about the centre of mass.
-    pub momentum: Wrench<CenterOfMass, S>,
+    pub const fn momentum(&self) -> Wrench<CenterOfMass, S> {
+        self.momentum
+    }
+
     /// The composite rigid-body inertia about the centre of mass (CCRBI).
-    pub inertia: SpatialInertia<S>,
+    pub const fn inertia(&self) -> SpatialInertia<S> {
+        self.inertia
+    }
 }
 
 impl<S: Scalar> Multibody<S> {

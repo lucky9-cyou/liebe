@@ -131,9 +131,9 @@ impl<'a, 'py, T: Send + Sync> Batch<'a, 'py, T> {
         G::Scalar: Element,
     {
         Ok((
-            self.vectors(|row| encode(sample(row).pose))?,
-            self.vectors(|row| sample(row).velocity.0)?,
-            self.vectors(|row| sample(row).acceleration.0)?,
+            self.vectors(|row| encode(sample(row).pose()))?,
+            self.vectors(|row| sample(row).velocity().0)?,
+            self.vectors(|row| sample(row).acceleration().0)?,
         ))
     }
 
@@ -142,11 +142,11 @@ impl<'a, 'py, T: Send + Sync> Batch<'a, 'py, T> {
         sample: impl Fn(&T) -> &rs::SplitSample<S> + Sync,
     ) -> PyResult<SplitSample<'py>> {
         Ok((
-            self.vectors(|row| from_se3(sample(row).pose))?,
-            self.vectors(|row| sample(row).angular_velocity.0)?,
-            self.vectors(|row| sample(row).angular_acceleration.0)?,
-            self.vectors(|row| sample(row).linear_velocity.0)?,
-            self.vectors(|row| sample(row).linear_acceleration.0)?,
+            self.vectors(|row| from_se3(sample(row).pose()))?,
+            self.vectors(|row| sample(row).angular_velocity().0)?,
+            self.vectors(|row| sample(row).angular_acceleration().0)?,
+            self.vectors(|row| sample(row).linear_velocity().0)?,
+            self.vectors(|row| sample(row).linear_acceleration().0)?,
         ))
     }
 }
@@ -159,9 +159,9 @@ where
     G::Scalar: Element,
 {
     Ok((
-        rows.vectors(|row| encode(row.pose))?,
-        rows.first(|row| row.first)?,
-        rows.jacobians(|row| &row.pose_jacobians)?,
+        rows.vectors(|row| encode(row.pose()))?,
+        rows.first(rs::Linearization::first)?,
+        rows.jacobians(rs::Linearization::pose_jacobians)?,
     ))
 }
 
@@ -173,10 +173,10 @@ where
     G::Scalar: Element,
 {
     Ok((
-        rows.sample(|row| &row.sample, encode)?,
-        rows.first(|row| row.first)?,
-        rows.jacobians(|row| &row.velocity_jacobians)?,
-        rows.jacobians(|row| &row.acceleration_jacobians)?,
+        rows.sample(rs::MotionLinearization::sample, encode)?,
+        rows.first(rs::MotionLinearization::first)?,
+        rows.jacobians(rs::MotionLinearization::velocity_jacobians)?,
+        rows.jacobians(rs::MotionLinearization::acceleration_jacobians)?,
     ))
 }
 
@@ -184,15 +184,15 @@ fn split_linearization<'py, S: Element + Scalar>(
     rows: Batch<'_, 'py, rs::SplitLinearization<S>>,
 ) -> PyResult<SplitLinearization<'py>> {
     Ok((
-        rows.split_sample(|row| &row.sample)?,
-        rows.first(|row| row.first)?,
-        rows.jacobians(|row| &row.rotation_jacobians)?,
-        rows.jacobians(|row| &row.angular.velocity_jacobians)?,
-        rows.jacobians(|row| &row.angular.acceleration_jacobians)?,
+        rows.split_sample(rs::SplitLinearization::sample)?,
+        rows.first(rs::SplitLinearization::first)?,
+        rows.jacobians(rs::SplitLinearization::rotation_jacobians)?,
+        rows.jacobians(|row| row.angular().velocity_jacobians())?,
+        rows.jacobians(|row| row.angular().acceleration_jacobians())?,
         (
-            rows.vectors(|row| row.weights.position)?,
-            rows.vectors(|row| row.weights.velocity)?,
-            rows.vectors(|row| row.weights.acceleration)?,
+            rows.vectors(|row| row.weights().position())?,
+            rows.vectors(|row| row.weights().velocity())?,
+            rows.vectors(|row| row.weights().acceleration())?,
         ),
     ))
 }

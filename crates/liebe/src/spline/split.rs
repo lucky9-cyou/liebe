@@ -25,7 +25,7 @@ use super::{
 /// let path = SplitSe3Spline::new(Knots::new(0.0, 0.1, 4), vec![attitude; 4], vec![origin; 4]);
 /// let gravity = In::<World, _>::new(Vec3::new(0.0, 0.0, -9.81));
 /// let sample = path.sample(0.05);
-/// let pose: Transform<World, Imu> = sample.pose;
+/// let pose: Transform<World, Imu> = sample.pose();
 /// let force: In<Imu, _> = sample.specific_force(gravity);
 /// assert_eq!(force.get()[2], 9.81);
 /// ```
@@ -48,22 +48,56 @@ pub struct SplitSegment<S: Scalar, A: SplitAttitude<S> = So3<S>> {
 }
 
 /// Attitude, position and their derivatives at one instant.
+///
+/// The acceleration used by [`Self::specific_force`] stays paired with the pose.
+///
+/// ```compile_fail,E0616
+/// # use liebe::{Vec3, spline::SplitSample};
+/// # fn replace_acceleration(mut sample: SplitSample<f64>) {
+/// sample.linear_acceleration = Vec3::zeros();
+/// # }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug)]
 pub struct SplitSample<S: Scalar, A: SplitAttitude<S> = So3<S>> {
-    /// `(R, p)` as a rigid motion.
-    pub pose: A::Pose,
-    /// Body angular velocity `ω_b = (RᵀṘ)^∨`.
-    pub angular_velocity: A::Tangent,
-    /// Body angular acceleration `ω̇_b`.
-    pub angular_acceleration: A::Tangent,
-    /// World linear velocity `ṗ`.
-    pub linear_velocity: A::Position,
-    /// World linear acceleration `p̈`.
-    pub linear_acceleration: A::Position,
+    pose: A::Pose,
+    angular_velocity: A::Tangent,
+    angular_acceleration: A::Tangent,
+    linear_velocity: A::Position,
+    linear_acceleration: A::Position,
 }
 
 impl<S: Scalar, A: SplitAttitude<S>> SplitSample<S, A> {
+    /// `(R, p)` as a rigid motion.
+    #[inline]
+    pub const fn pose(&self) -> A::Pose {
+        self.pose
+    }
+
+    /// Body angular velocity `ω_b = (RᵀṘ)^∨`.
+    #[inline]
+    pub const fn angular_velocity(&self) -> A::Tangent {
+        self.angular_velocity
+    }
+
+    /// Body angular acceleration `ω̇_b`.
+    #[inline]
+    pub const fn angular_acceleration(&self) -> A::Tangent {
+        self.angular_acceleration
+    }
+
+    /// World linear velocity `ṗ`.
+    #[inline]
+    pub const fn linear_velocity(&self) -> A::Position {
+        self.linear_velocity
+    }
+
+    /// World linear acceleration `p̈`.
+    #[inline]
+    pub const fn linear_acceleration(&self) -> A::Position {
+        self.linear_acceleration
+    }
+
     /// The specific force an accelerometer measures, `Rᵀ(p̈ − g)`.
     #[inline]
     pub fn specific_force(&self, gravity: A::Position) -> A::Tangent {
@@ -77,16 +111,43 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSample<S, A> {
 #[must_use]
 #[derive(Clone, Copy, Debug)]
 pub struct SplitLinearization<S: Scalar, A: SplitAttitude<S> = So3<S>> {
-    /// The sample.
-    pub sample: SplitSample<S, A>,
-    /// Index of the first of the four control points it depends on.
-    pub first: usize,
+    sample: SplitSample<S, A>,
+    first: usize,
+    rotation_jacobians: [Matrix<S, 3, 3>; 4],
+    angular: MotionLinearization<A, 3>,
+    weights: Weights<S>,
+}
+
+impl<S: Scalar, A: SplitAttitude<S>> SplitLinearization<S, A> {
+    /// Pose and time derivatives at the linearization point.
+    #[inline]
+    pub const fn sample(&self) -> &SplitSample<S, A> {
+        &self.sample
+    }
+
+    /// Index of the first of the four shared attitude and position controls.
+    #[inline]
+    pub const fn first(&self) -> usize {
+        self.first
+    }
+
     /// `∂R/∂δₖ` of the attitude under `Rₖ ↦ Rₖ·exp(δₖ)`.
-    pub rotation_jacobians: [Matrix<S, 3, 3>; 4],
+    #[inline]
+    pub const fn rotation_jacobians(&self) -> &[Matrix<S, 3, 3>; 4] {
+        &self.rotation_jacobians
+    }
+
     /// `∂ω_b/∂δₖ` and `∂ω̇_b/∂δₖ` under the same perturbation.
-    pub angular: MotionLinearization<A, 3>,
+    #[inline]
+    pub const fn angular(&self) -> &MotionLinearization<A, 3> {
+        &self.angular
+    }
+
     /// `∂p/∂pₖ = wₖ I`, and likewise for `ṗ` and `p̈`.
-    pub weights: Weights<S>,
+    #[inline]
+    pub const fn weights(&self) -> &Weights<S> {
+        &self.weights
+    }
 }
 
 impl<S: Scalar, A: SplitAttitude<S>> SplitSe3Spline<S, A> {
@@ -203,7 +264,7 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
     /// `(R(u), Σₖ wₖ(u) pₖ)`.
     #[inline]
     pub fn evaluate(&self, u: S) -> A::Pose {
-        let position = self.combine(Weights::at(u, S::ONE).position);
+        let position = self.combine(Weights::at(u, S::ONE).position());
         A::Pose::from_group(Se3::new(self.attitude.evaluate(u).group(), position))
     }
 
@@ -216,24 +277,24 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
     /// The sample and its control-point Jacobians at `u` for knot spacing `step`.
     #[inline]
     pub fn linearize(&self, u: S, step: S) -> SplitLinearization<S, A> {
-        let rotation_jacobians = self.attitude.linearize(u).pose_jacobians;
+        let rotation_jacobians = *self.attitude.linearize(u).pose_jacobians();
         let angular = self.attitude.linearize_motion(u, step);
         let weights = Weights::at(u, step);
-        let sample = self.with_position(angular.sample, weights);
-        SplitLinearization { sample, first: angular.first, rotation_jacobians, angular, weights }
+        let sample = self.with_position(*angular.sample(), weights);
+        SplitLinearization { sample, first: angular.first(), rotation_jacobians, angular, weights }
     }
 
     #[inline]
     fn with_position(&self, angular: Sample<A, 3>, weights: Weights<S>) -> SplitSample<S, A> {
         SplitSample {
             pose: A::Pose::from_group(Se3::new(
-                angular.pose.group(),
-                self.combine(weights.position),
+                angular.pose().group(),
+                self.combine(weights.position()),
             )),
-            angular_velocity: angular.velocity,
-            angular_acceleration: angular.acceleration,
-            linear_velocity: self.weighted_position(weights.velocity),
-            linear_acceleration: self.weighted_position(weights.acceleration),
+            angular_velocity: angular.velocity(),
+            angular_acceleration: angular.acceleration(),
+            linear_velocity: self.weighted_position(weights.velocity()),
+            linear_acceleration: self.weighted_position(weights.acceleration()),
         }
     }
 }

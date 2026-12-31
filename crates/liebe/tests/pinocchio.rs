@@ -252,9 +252,9 @@ fn centroidal_quantities_in_world_axes_match_pinocchio() {
         reference: &Value,
         (centroidal, columns): (Centroidal<S>, Vec<Wrench<CenterOfMass, S>>),
     ) {
-        compare(reference, "com", centroidal.center_of_mass.0);
-        compare(reference, "momentum", centroidal.momentum.into_inner().0);
-        compare(reference, "inertia", centroidal.inertia.to_matrix().0.into_iter().flatten());
+        compare(reference, "com", centroidal.center_of_mass().0);
+        compare(reference, "momentum", centroidal.momentum().into_inner().0);
+        compare(reference, "inertia", centroidal.inertia().to_matrix().0.into_iter().flatten());
         compare(reference, "columns", columns.into_iter().flat_map(|c| c.into_inner().0));
     }
     fn check<S: Scalar>() {

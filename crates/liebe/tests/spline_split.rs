@@ -60,19 +60,21 @@ proptest! {
     fn position_derivatives_match_central_differences((spline, t) in spline_and_time(1e-3)) {
         let h = 1e-5;
         let at = |t: f64| spline.sample(t);
-        let velocity = central_difference(|Vector([dt])| at(t + dt).pose.translation(), h).column(0);
-        let acceleration = central_difference(|Vector([dt])| at(t + dt).linear_velocity, h).column(0);
-        prop_assert!((at(t).linear_velocity - velocity).norm() < 1e-6);
-        prop_assert!((at(t).linear_acceleration - acceleration).norm() < 1e-5);
+        let velocity =
+            central_difference(|Vector([dt])| at(t + dt).pose().translation(), h).column(0);
+        let acceleration =
+            central_difference(|Vector([dt])| at(t + dt).linear_velocity(), h).column(0);
+        prop_assert!((at(t).linear_velocity() - velocity).norm() < 1e-6);
+        prop_assert!((at(t).linear_acceleration() - acceleration).norm() < 1e-5);
     }
 
     #[test]
     fn attitude_is_the_rotation_spline((spline, t) in spline_and_time(0.0)) {
         let sample = spline.sample(t);
         let rotation = spline.attitude().sample(t);
-        prop_assert!(sample.pose.rotation().boxminus(&rotation.pose).norm() < 1e-14);
-        prop_assert!((sample.angular_velocity - rotation.velocity).norm() < 1e-14);
-        prop_assert!(spline.evaluate(t).boxminus(&sample.pose).norm() < 1e-13);
+        prop_assert!(sample.pose().rotation().boxminus(&rotation.pose()).norm() < 1e-14);
+        prop_assert!((sample.angular_velocity() - rotation.velocity()).norm() < 1e-14);
+        prop_assert!(spline.evaluate(t).boxminus(&sample.pose()).norm() < 1e-13);
     }
 
     #[test]
@@ -80,8 +82,8 @@ proptest! {
         let gravity = Vec3::new(0.0, 0.0, -9.81);
         let sample = spline.sample(t);
         let f = sample.specific_force(gravity);
-        // Rotating back to the world and adding gravity recovers p̈.
-        prop_assert!((sample.pose.rotation() * f + gravity - sample.linear_acceleration).norm() < 1e-12);
+        let acceleration = sample.pose().rotation() * f + gravity;
+        prop_assert!((acceleration - sample.linear_acceleration()).norm() < 1e-12);
     }
 
     #[test]
@@ -93,30 +95,30 @@ proptest! {
         let rotations = spline.attitude().points().to_vec();
         let positions = spline.positions().to_vec();
         for k in 0..4 {
-            let index = linear.first + k;
+            let index = linear.first() + k;
             let rotated = |delta: Vector<f64, 3>| {
                 let mut r = rotations.clone();
                 r[index] = r[index].boxplus(delta);
                 SplitSe3Spline::new(knots, r, positions.clone()).sample(t)
             };
             let attitude = central_difference(
-                |d| rotated(d).pose.rotation().boxminus(&linear.sample.pose.rotation()), h,
+                |d| rotated(d).pose().rotation().boxminus(&linear.sample().pose().rotation()), h,
             );
-            let gyro = central_difference(|d| rotated(d).angular_velocity, h);
-            prop_assert!((linear.rotation_jacobians[k] - attitude).max_abs() < 1e-5);
-            prop_assert!((linear.angular.velocity_jacobians[k] - gyro).max_abs() < 1e-5);
+            let gyro = central_difference(|d| rotated(d).angular_velocity(), h);
+            prop_assert!((linear.rotation_jacobians()[k] - attitude).max_abs() < 1e-5);
+            prop_assert!((linear.angular().velocity_jacobians()[k] - gyro).max_abs() < 1e-5);
 
             let moved = |delta: Vector<f64, 3>| {
                 let mut p = positions.clone();
                 p[index] += delta;
                 SplitSe3Spline::new(knots, rotations.clone(), p).sample(t)
             };
-            let w = linear.weights;
+            let w = linear.weights();
             let force = central_difference(|d| moved(d).specific_force(gravity), h);
-            let position = central_difference(|d| moved(d).pose.translation(), h);
-            let expected = linear.sample.pose.rotation().to_matrix().transpose()
-                * w.acceleration[k];
-            prop_assert!((position - Matrix::identity() * w.position[k]).max_abs() < 1e-6);
+            let position = central_difference(|d| moved(d).pose().translation(), h);
+            let expected = linear.sample().pose().rotation().to_matrix().transpose()
+                * w.acceleration()[k];
+            prop_assert!((position - Matrix::identity() * w.position()[k]).max_abs() < 1e-6);
             prop_assert!((force - expected).max_abs() < 1e-5);
         }
     }
@@ -157,8 +159,8 @@ fn pure_rotation_agrees_with_the_coupled_spline() {
     for i in 0..=20 {
         let t = 1.0 * f64::from(i) / 20.0;
         let (a, b) = (split.sample(t), coupled.sample(t));
-        assert!(a.pose.boxminus(&b.pose).norm() < 1e-12, "t = {t}");
-        assert!((a.angular_velocity - b.velocity.segment::<3>(3)).norm() < 1e-12, "t = {t}");
+        assert!(a.pose().boxminus(&b.pose()).norm() < 1e-12, "t = {t}");
+        assert!((a.angular_velocity() - b.velocity().segment::<3>(3)).norm() < 1e-12, "t = {t}");
     }
 }
 

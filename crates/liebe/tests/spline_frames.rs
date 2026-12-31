@@ -1,9 +1,7 @@
 //! Frame tags follow both the pose and its derivatives through a spline.
 
 use liebe::frames::{In, Transform, frames};
-use liebe::spline::{
-    CubicSpline, Knots, Se3Spline, SegmentTime, Sim3Spline, SplitSe3Spline, SplitSegment,
-};
+use liebe::spline::{CubicSpline, Knots, Se3Spline, Sim3Spline, SplitSe3Spline, SplitSegment};
 use liebe::{LieGroup, Manifold, Se3, Sim3, So3, Vec3, Vector};
 
 frames!(World, Imu);
@@ -28,15 +26,18 @@ fn control_points_and_updates_preserve_frames_and_numerics() {
         let pose: Transform<World, Imu> = tagged.evaluate(t);
         assert_eq!(pose.get(), &plain.evaluate(t));
         let tagged_pose = tagged.linearize(t);
-        assert_eq!(tagged_pose.pose, pose);
-        assert_eq!(tagged_pose.pose_jacobians, plain.linearize(t).pose_jacobians);
+        assert_eq!(tagged_pose.pose(), pose);
+        assert_eq!(tagged_pose.pose_jacobians(), plain.linearize(t).pose_jacobians());
         let motion = tagged.linearize_motion(t);
         let reference = plain.linearize_motion(t);
-        assert_eq!(motion.first, reference.first);
-        assert_eq!(motion.sample.velocity, In::<Imu, _>::new(reference.sample.velocity));
-        assert_eq!(motion.sample.acceleration, In::<Imu, _>::new(reference.sample.acceleration));
-        assert_eq!(motion.velocity_jacobians, reference.velocity_jacobians);
-        assert_eq!(motion.acceleration_jacobians, reference.acceleration_jacobians);
+        assert_eq!(motion.first(), reference.first());
+        assert_eq!(motion.sample().velocity(), In::<Imu, _>::new(reference.sample().velocity()));
+        assert_eq!(
+            motion.sample().acceleration(),
+            In::<Imu, _>::new(reference.sample().acceleration())
+        );
+        assert_eq!(motion.velocity_jacobians(), reference.velocity_jacobians());
+        assert_eq!(motion.acceleration_jacobians(), reference.acceleration_jacobians());
     }
 }
 
@@ -51,30 +52,42 @@ fn split_segment_matches_cached_spline_at_knots_and_inside_segments() {
         .collect();
     let path = SplitSe3Spline::new(knots, attitudes, positions);
     for t in [knots.start(), 0.0, 0.15, 0.25, knots.end()] {
-        let SegmentTime { segment, u } = knots.locate(t);
+        let time = knots.locate(t);
+        let (segment, u) = (time.segment(), time.u());
         let window = SplitSegment::from_points(
             core::array::from_fn(|k| path.attitude().points()[segment + k]),
             core::array::from_fn(|k| path.positions()[segment + k]),
         );
         let linear = path.linearize(t);
         let local = window.linearize(u, knots.step());
-        assert_eq!(local.first, 0);
-        assert_eq!(linear.first, segment);
+        assert_eq!(local.first(), 0);
+        assert_eq!(linear.first(), segment);
         let pose: Transform<World, Imu> = window.evaluate(u);
         assert_eq!(pose, path.evaluate(t));
-        assert_eq!(pose, local.sample.pose);
-        assert_eq!(local.rotation_jacobians, linear.rotation_jacobians);
-        assert_eq!(local.angular.velocity_jacobians, linear.angular.velocity_jacobians);
-        assert_eq!(local.angular.acceleration_jacobians, linear.angular.acceleration_jacobians);
-        let velocity: In<World, _> = window.weighted_position(local.weights.velocity);
-        assert_eq!(velocity, linear.sample.linear_velocity);
+        assert_eq!(pose, local.sample().pose());
+        assert_eq!(local.rotation_jacobians(), linear.rotation_jacobians());
+        assert_eq!(local.angular().velocity_jacobians(), linear.angular().velocity_jacobians());
         assert_eq!(
-            window.weighted_position(local.weights.acceleration),
-            linear.sample.linear_acceleration
+            local.angular().acceleration_jacobians(),
+            linear.angular().acceleration_jacobians()
         );
-        let omega: In<Imu, _> = window.sample(u, knots.step()).angular_velocity;
-        assert_eq!(omega, linear.sample.angular_velocity);
+        let velocity: In<World, _> = window.weighted_position(local.weights().velocity());
+        assert_eq!(velocity, linear.sample().linear_velocity());
+        assert_eq!(
+            window.weighted_position(local.weights().acceleration()),
+            linear.sample().linear_acceleration()
+        );
+        let omega: In<Imu, _> = window.sample(u, knots.step()).angular_velocity();
+        assert_eq!(omega, linear.sample().angular_velocity());
     }
+}
+
+#[test]
+fn local_midpoints_keep_their_fraction_when_absolute_times_round_to_knots() {
+    let knots = Knots::new(2.0_f64.powi(53), 2.0, 5);
+    let points = knots.midpoints(2).map(|time| (time.segment(), time.u()));
+    assert!(points.eq([(0, 0.25), (0, 0.75), (1, 0.25), (1, 0.75)]));
+    assert_eq!(knots.midpoints(0).next(), None);
 }
 
 #[test]
@@ -82,7 +95,8 @@ fn last_knot_uses_the_last_segment() {
     let knots = Knots::new(0.0_f32, 0.5, 6);
     let path = Sim3Spline::new(knots, vec![Sim3::IDENTITY; knots.point_count()]);
     assert_eq!(path.knots().segment_count(), 3);
-    assert_eq!(knots.try_locate(path.end()), Some(SegmentTime { segment: 2, u: 1.0 }));
+    let time = knots.try_locate(path.end());
+    assert_eq!(time.map(|t| (t.segment(), t.u())), Some((2, 1.0)));
     assert_eq!(path.try_evaluate(path.end()), Some(Sim3::IDENTITY));
 }
 
@@ -90,7 +104,8 @@ fn last_knot_uses_the_last_segment() {
 fn rounded_end_is_exactly_the_end_of_the_last_segment() {
     let knots = Knots::new(2.0_f32.powi(24), 2.5, 4);
     assert_eq!(knots.end() - knots.start(), 2.0);
-    assert_eq!(knots.try_locate(knots.end()), Some(SegmentTime { segment: 0, u: 1.0 }));
+    let time = knots.try_locate(knots.end());
+    assert_eq!(time.map(|t| (t.segment(), t.u())), Some((0, 1.0)));
 }
 
 #[test]
@@ -100,10 +115,12 @@ fn rounded_interior_knots_start_the_segment_on_the_right() {
     // Offsets 2.5, 5, 7.5 and 10 round to 2, 4, 8 and 10 at this origin.
     for segment in 1..knots.segment_count() {
         let t = knots.center(segment + 1);
-        assert_eq!(knots.locate(t), SegmentTime { segment, u: 0.0 });
+        let time = knots.locate(t);
+        assert_eq!((time.segment(), time.u()), (segment, 0.0));
     }
     // Offset 6 is between knots. Its normalized time still uses the uniform spacing.
-    assert_eq!(knots.locate(start + 6.0), SegmentTime { segment: 2, u: 6.0 / 2.5 - 2.0 });
+    let time = knots.locate(start + 6.0);
+    assert_eq!((time.segment(), time.u()), (2, 6.0 / 2.5 - 2.0));
 }
 
 #[test]
@@ -111,7 +128,7 @@ fn time_before_a_knot_stays_in_the_left_segment_after_rounding() {
     let knots = Knots::new(-1.0, 1.0, 5);
     // Subtracting the origin rounds this instant up to the knot at zero.
     let t = -f64::EPSILON / 4.0;
-    assert_eq!(knots.locate(t).segment, 0);
+    assert_eq!(knots.locate(t).segment(), 0);
 }
 
 #[test]

@@ -18,10 +18,24 @@ pub struct Knots<S> {
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentTime<S> {
+    segment: usize,
+    u: S,
+}
+
+impl<S: Scalar> SegmentTime<S> {
     /// Segment index, which is also the first of its four control points.
-    pub segment: usize,
-    /// Normalized time inside the segment.
-    pub u: S,
+    #[inline]
+    pub const fn segment(&self) -> usize {
+        self.segment
+    }
+
+    /// Normalized time `u ∈ [0, 1]` for a valid query.
+    ///
+    /// [`Knots::locate`] propagates a NaN query in release builds.
+    #[inline]
+    pub const fn u(&self) -> S {
+        self.u
+    }
 }
 
 impl<S: Scalar> Knots<S> {
@@ -89,6 +103,18 @@ impl<S: Scalar> Knots<S> {
     #[inline(always)]
     pub const fn segment_count(&self) -> usize {
         self.count - 3
+    }
+
+    /// Local midpoints `u = (q + ½) / samples` in each segment, in time order.
+    ///
+    /// Using local coordinates avoids rounding a midpoint to a knot when
+    /// the time origin is large. Zero samples yield an empty iterator.
+    pub fn midpoints(self, samples: usize) -> impl Iterator<Item = SegmentTime<S>> {
+        let count = S::lit(samples as f64);
+        (0..self.segment_count()).flat_map(move |segment| {
+            (0..samples)
+                .map(move |q| SegmentTime { segment, u: (S::lit(q as f64) + S::HALF) / count })
+        })
     }
 
     /// The instant control point `k` matters most, `start + (k − 1)·step`.

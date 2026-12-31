@@ -31,7 +31,7 @@ fn optimizing_typed_control_points_agrees_with_the_untyped_fit() {
     for k in 0..knots.point_count() {
         assert_eq!(actual.points()[k].get(), &expected.points()[k]);
     }
-    assert_eq!(actual.sample(0.3).velocity, In::<Imu, _>::new(expected.sample(0.3).velocity));
+    assert_eq!(actual.sample(0.3).velocity(), In::<Imu, _>::new(expected.sample(0.3).velocity()));
 }
 
 #[test]

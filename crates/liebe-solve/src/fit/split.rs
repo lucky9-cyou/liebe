@@ -6,7 +6,7 @@ use liebe::spline::{
 use liebe::{LieGroup, Manifold, Matrix, Scalar, Se3, So3, Tangent, Vec3};
 
 use super::factors::{Accelerometer, Gyroscope, SplitPose, SplitSmoothness, SplitWindow};
-use super::fitter::{geodesic, interpolate, midpoints, observation_time};
+use super::fitter::{geodesic, interpolate, observation_time};
 use crate::linear::LinearSolver;
 use crate::lm::{LevenbergMarquardt, LmSummary};
 use crate::loss::Loss;
@@ -153,7 +153,7 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
     /// `samples` points per segment.
     pub fn add_smoothness(&mut self, weight: S, samples: usize) {
         let scale = (weight * self.knots.step() / S::lit(samples as f64)).sqrt();
-        for time in midpoints(self.knots, samples) {
+        for time in self.knots.midpoints(samples) {
             self.problem.add_factor(SplitSmoothness { window: self.segment_window(time), scale });
         }
     }
@@ -201,11 +201,11 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
     }
 
     fn segment_window(&self, time: SegmentTime<S>) -> SplitWindow<S> {
-        let SegmentTime { segment, u } = time;
+        let segment = time.segment();
         SplitWindow {
             rotations: core::array::from_fn(|k| self.rotations[segment + k]),
             positions: core::array::from_fn(|k| self.positions[segment + k]),
-            u,
+            u: time.u(),
             step: self.knots.step(),
         }
     }

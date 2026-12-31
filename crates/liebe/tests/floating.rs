@@ -375,9 +375,9 @@ fn centroidal_columns_are_individual_momenta_referred_to_the_com() {
     let com = total.center_of_mass();
     let com_from_world = Se3::from_translation(-com);
     // The independent inertia shift goes through the world origin.
-    assert_close!(centroidal.center_of_mass, com, 32.0 * EPS);
+    assert_close!(centroidal.center_of_mass(), com, 32.0 * EPS);
     let inertia = (com_from_world * total).to_matrix();
-    assert_close!(centroidal.inertia.to_matrix(), inertia, 64.0 * EPS * total.mass());
+    assert_close!(centroidal.inertia().to_matrix(), inertia, 64.0 * EPS * total.mass());
 
     let mut expected = Matrix::<f64, 6, D>::zeros();
     let base_from_com = (com_from_world * world_from_base).inverse();
@@ -391,7 +391,7 @@ fn centroidal_columns_are_individual_momenta_referred_to_the_com() {
     // Sum six adjoint products with differenced Jacobians.
     let tolerance = 128.0 * EPS * total.mass();
     assert_close!(matrix, expected, tolerance);
-    assert_close!(centroidal.momentum.into_inner(), expected * RATE, tolerance);
+    assert_close!(centroidal.momentum().into_inner(), expected * RATE, tolerance);
 }
 
 #[derive(Clone, Copy)]
@@ -432,9 +432,10 @@ impl State {
 
     fn momentum(self, robot: &FloatingBase<f64>) -> Wrench<World> {
         let (centroidal, _) = robot.centroidal((self.pose, &self.q.0), motion(&self.rate));
-        let world_from_com =
-            Transform::<World, CenterOfMass>::new(Se3::from_translation(centroidal.center_of_mass));
-        world_from_com * centroidal.momentum
+        let world_from_com = Transform::<World, CenterOfMass>::new(Se3::from_translation(
+            centroidal.center_of_mass(),
+        ));
+        world_from_com * centroidal.momentum()
     }
 }
 
@@ -650,8 +651,8 @@ fn centroidal_momentum_is_independent_of_world_translation() {
     let far = Transform::new(Se3::new(pose().get().rotation(), Vector([1e12, -1e11, 1e10])));
     let (nearby, columns) = robot.centroidal((pose(), &Q.0), motion(&RATE));
     let (distant, moved) = robot.centroidal((far, &Q.0), motion(&RATE));
-    assert_eq!(distant.momentum, nearby.momentum);
-    assert_eq!(distant.inertia, nearby.inertia);
+    assert_eq!(distant.momentum(), nearby.momentum());
+    assert_eq!(distant.inertia(), nearby.inertia());
     assert_eq!(moved, columns);
 }
 
