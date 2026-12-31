@@ -9,10 +9,8 @@
 //! - `DIVIDED` (8 ulp) and `NORMALIZED` (16 ulp): a division or square root, or inputs
 //!   normalized in floating point, feeding a few products;
 //! - transcendental functions: the fixture's `8 κ + 4` ulp for the cancellation `κ` of the
-//!   evaluated expression. `κ` is reported for the `f64` branch; where the `f32` switch is
-//!   higher (`[0.1, 0.5)`), `f32` takes the series with `κ = 1`, so the `f64` value is an upper
-//!   bound. The truncations of the `f32` series (four terms below `0.5`, twelve on the unit
-//!   disc) stay below a tenth of an `f32` ulp, so they need no budget of their own.
+//!   evaluated expression. `series_full` uses the `f32` branch's own `κ`. Below `0.5` its
+//!   four-term polynomials have `κ = 1` and truncation below a tenth of an `f32` ulp.
 
 mod common;
 
@@ -355,6 +353,7 @@ fn series_match_the_oracle_in_f32() {
             other => panic!("unknown series `{other}`"),
         };
         c.check_f32("value", [actual], 4.0);
+        c.check_f32("reference", [actual], 4.0);
     });
     for_each_case("series_full", |c| {
         let (kind, _) = c.name.split_once('/').expect("`kind/index`");
@@ -366,7 +365,7 @@ fn series_match_the_oracle_in_f32() {
             "se3_c4" => series::se3_q(x).2,
             other => panic!("unknown series `{other}`"),
         };
-        c.check_f32("value", [actual], branch_tolerance(c.output_scalar("condition")));
+        c.check_f32("value", [actual], branch_tolerance(c.output_scalar("condition_f32")));
     });
     for_each_case("sim3_w", |c| {
         let (a, b, cc) = series::sim3_w(c.input_scalar_f32("sigma"), c.input_scalar_f32("theta"));
@@ -376,5 +375,32 @@ fn series_match_the_oracle_in_f32() {
             assert_ulps_f32(&[actual], &[exact[k]], branch_tolerance(condition[k]), &what);
         }
         c.checked::<f32>("abc");
+    });
+}
+
+/// In [0.1, 0.5) the f64 numerator cancels but f32 evaluates a polynomial.
+/// Its first omitted term fits inside the existing rounding allowance.
+#[test]
+fn series_budget_matches_the_f32_switches() {
+    use liebe_core::Scalar;
+
+    for_each_case("series_full", |c| {
+        let (kind, _) = c.name.split_once('/').expect("`kind/index`");
+        let threshold = match kind {
+            "theta_minus_sin_over_cube" | "sin_minus_cos_over_cube" => f32::SMALL_EPS_HIGH,
+            "se3_c3" | "se3_c4" => 1.0,
+            other => panic!("unknown series `{other}`"),
+        };
+        let x = c.input_scalar_f32("x");
+        let series_branch = x.abs() < threshold;
+        let condition = c.output_scalar("condition_f32");
+        let expected = if series_branch { 1.0 } else { c.output_scalar("condition") };
+        assert_eq!(condition, expected, "{}", c.name);
+
+        let [value] = c.output_f32("value");
+        let truncation = c.output_scalar("truncation_f32");
+        let unit = f64::from(common::oracle::ulp_f32(value));
+        assert_eq!(truncation > 0.0, series_branch && x != 0.0, "{}", c.name);
+        assert!((0.0..0.1 * unit).contains(&truncation), "{}", c.name);
     });
 }

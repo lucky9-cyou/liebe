@@ -5,7 +5,10 @@ import sys
 from pathlib import Path
 
 # These fields describe rounding and truncation. They are not kernel results.
-METADATA = {"bound", "condition", "condition_r", "condition_sq", "truncation"}
+METADATA = {
+    "bound", "condition", "condition_r", "condition_sq", "condition_f32",
+    "truncation", "truncation_f32",
+}
 
 
 def expected_fields(directory):
@@ -18,11 +21,18 @@ def expected_fields(directory):
         if fixture["category"] != category or not fixture["cases"]:
             raise ValueError(f"empty or mislabelled fixture {path}")
         names = set()
+        inputs = set()
         for case in fixture["cases"]:
             name = case["name"]
             keys = case["out"].keys() - METADATA
             if name in names or not keys:
                 raise ValueError(f"duplicate name or missing results in {category}/{name}")
+            # Distinct functions (e.g. sine and cosine) may use the same argument.
+            operation = name.rsplit("/", 1)[0]
+            signature = (operation, json.dumps(case["in"], sort_keys=True))
+            if signature in inputs:
+                raise ValueError(f"duplicate input in {category}/{name}")
+            inputs.add(signature)
             names.add(name)
             fields.update(
                 (precision, category, name, key)

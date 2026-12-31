@@ -3,9 +3,9 @@
 Every removable-singularity coefficient in `liebe_core::series` switches to a truncated Taylor
 polynomial near zero. This file recomputes those polynomials from first principles with exact
 rational power series and checks them against the literals used in `series.rs` and in the
-design doc. Power series are coefficient functions `Nat → Rat`; each claim compares finitely
-many coefficients and is closed by kernel evaluation (`decide +kernel`), so nothing here is
-trusted beyond the Lean kernel.
+design doc. Power series are coefficient functions `Nat → Rat`. Finite coefficient comparisons
+use kernel evaluation (`decide +kernel`). The tail bounds below use induction on the number
+of additional terms.
 
 `γ(θ) = (1 − (θ/2) cot(θ/2))/θ²` has no elementary coefficient formula (its coefficients are
 Bernoulli numbers), so it is checked through its defining relation
@@ -25,6 +25,9 @@ def sin : PS := fun k => if k % 2 = 1 then (if k % 4 = 1 then 1 else -1) / (fact
 
 /-- `cos x`. -/
 def cos : PS := fun k => if k % 2 = 0 then (if k % 4 = 0 then 1 else -1) / (factorial k : Rat) else 0
+
+/-- `atan x`. -/
+def atan : PS := fun k => if k % 2 = 1 then (if k % 4 = 1 then 1 else -1) / (k : Rat) else 0
 
 /-- `eˣ`. -/
 def exp : PS := fun k => 1 / (factorial k : Rat)
@@ -111,9 +114,14 @@ theorem jl_inv_gamma :
     agreeTo 10 (shiftUp 2 (mul γ (half sin))) (sub (half sin) (mul (smul (1/2) x) (half cos))) := by
   decide +kernel
 
+/-- The first two omitted coefficients of γ, used in the Rust remainder regression. -/
+theorem jl_inv_gamma_next_terms :
+    let γ := evenPoly (jlInvGammaCoeffs ++ [1/47900160, 691/1307674368000])
+    agreeTo 14 (shiftUp 2 (mul γ (half sin))) (sub (half sin) (mul (smul (1/2) x) (half cos))) := by
+  decide +kernel
+
 /-- `atan(r)/r ≈ 1 − r²/3 + r⁴/5` (`series::atan2_over_y`, with `r = y/x`). -/
 theorem atan_over_r :
-    let atan : PS := fun k => if k % 2 = 1 then (if k % 4 = 1 then 1 else -1) / (k : Rat) else 0
     agreeTo 5 (shiftDown 1 atan) (evenPoly atanOverRCoeffs) := by
   decide +kernel
 
@@ -136,19 +144,39 @@ def altSign (n : Nat) : Rat := if n % 2 = 0 then 1 else -1
 /-- An even power series `Σ tₙ x²ⁿ` from its term formula. -/
 def evenSeries (t : Nat → Rat) : PS := fun k => if k % 2 = 0 then t (k / 2) else 0
 
+/-- `(−1)ⁿ w(n)/(2n+s)!`, with the common growth test in `factorial_tail`. -/
+def factorialTerm (s : Nat) (w : Nat → Nat) (n : Nat) : Rat :=
+  altSign n * ((w n : Rat) / factorial (2 * n + s))
+
+/-- `sin θ / θ = Σ (−1)ⁿ θ²ⁿ/(2n + 1)!`. -/
+def sincTerm := factorialTerm 1 (fun _ => 1)
+
+/-- `(1 − cos θ)/θ² = Σ (−1)ⁿ θ²ⁿ/(2n + 2)!`. -/
+def oneMinusCosTerm := factorialTerm 2 (fun _ => 1)
+
+/-- `atan(r)/r = Σ (−1)ⁿ r²ⁿ/(2n + 1)` for `|r| < 1`. -/
+def atanOverRTerm (n : Nat) : Rat := altSign n * (1 / (2 * n + 1 : Nat))
+
 /-- `(θ − sin θ)/θ³ = Σ (−1)ⁿ θ²ⁿ/(2n + 3)!`. -/
-def thetaMinusSinTerm (n : Nat) : Rat := altSign n / (factorial (2 * n + 3) : Rat)
+def thetaMinusSinTerm := factorialTerm 3 (fun _ => 1)
 
 /-- `(sin u − u cos u)/u³ = Σ (−1)ⁿ (2n + 2) u²ⁿ/(2n + 3)!` (`series::sin_minus_cos_over_cube`). -/
-def sinMinusCosTerm (n : Nat) : Rat :=
-  altSign n * ((2 * n + 2 : Nat) : Rat) / (factorial (2 * n + 3) : Rat)
+def sinMinusCosTerm := factorialTerm 3 (fun n => 2 * n + 2)
 
 /-- Barfoot's `c₃ = (θ² + 2 cos θ − 2)/(2θ⁴) = Σ (−1)ⁿ θ²ⁿ/(2n + 4)!` (`series::se3_q`). -/
-def se3C3Term (n : Nat) : Rat := altSign n / (factorial (2 * n + 4) : Rat)
+def se3C3Term := factorialTerm 4 (fun _ => 1)
 
 /-- Barfoot's `c₄ = (2θ − 3 sin θ + θ cos θ)/(2θ⁵) = Σ (−1)ⁿ (n + 1) θ²ⁿ/(2n + 5)!`. -/
-def se3C4Term (n : Nat) : Rat :=
-  altSign n * ((n + 1 : Nat) : Rat) / (factorial (2 * n + 5) : Rat)
+def se3C4Term := factorialTerm 5 (fun n => n + 1)
+
+theorem sinc_series : agreeTo 20 (shiftDown 1 sin) (evenSeries sincTerm) := by decide +kernel
+
+theorem one_minus_cos_series :
+    agreeTo 20 (shiftDown 2 (sub one cos)) (evenSeries oneMinusCosTerm) := by decide +kernel
+
+theorem atan_series :
+    agreeTo 20 (shiftDown 1 atan) (evenSeries atanOverRTerm) := by
+  decide +kernel
 
 /-- `(eˣ − 1)/x = Σ xⁿ/(n + 1)!`. -/
 def expM1OverXTerm (n : Nat) : Rat := 1 / (factorial (n + 1) : Rat)
@@ -191,5 +219,157 @@ def evenPartialSum (t : Nat → Rat) (N : Nat) (x : Rat) : Rat :=
 /-- `Σ_{n<N} tₙ xⁿ`. -/
 def partialSum (t : Nat → Rat) (N : Nat) (x : Rat) : Rat :=
   (List.range N).foldl (fun acc n => acc + t n * x ^ n) 0
+
+/-! ## Rational bounds on the tails used by the oracle
+
+The estimates apply to every finite continuation of a partial sum, hence also to its
+limit whenever the series converges. No real analysis or floating-point model is used. -/
+
+private theorem factorial_pos (n : Nat) : 0 < factorial n := by
+  induction n with
+  | zero => decide
+  | succ n ih => exact Nat.mul_pos (Nat.succ_pos n) ih
+
+private theorem factorial_step (k : Nat) (hk : 4 ≤ k) :
+    18 * factorial k ≤ factorial (k + 2) := by
+  rw [factorial, factorial, ← Nat.mul_assoc]
+  exact Nat.mul_le_mul_right _ (Nat.le_trans (by decide : 18 ≤ 6 * 5)
+    (Nat.mul_le_mul (by omega) (by omega)))
+
+private theorem term_step {a b d e c : Nat} {u r : Rat} (hw : (b : Rat) * r ≤ (a : Rat) * c)
+    (hd : c * d ≤ e) (hu : 0 ≤ u) (h₁ : 0 < d) (h₂ : 0 < e) :
+    (b : Rat) / e * (u * r) ≤ (a : Rat) / d * u := by
+  have hdiv := @Rat.div_mul_cancel a d (Rat.ne_of_gt (Rat.natCast_pos.mpr h₁))
+  have hdiv' := @Rat.div_mul_cancel b e (Rat.ne_of_gt (Rat.natCast_pos.mpr h₂))
+  have hnonneg : 0 ≤ (a : Rat) / d := by
+    apply Rat.le_of_mul_le_mul_right _ (Rat.natCast_pos.mpr h₁)
+    rw [Rat.zero_mul, hdiv]
+    exact Rat.natCast_nonneg
+  have hden := Rat.mul_le_mul_of_nonneg_left (Rat.natCast_le_natCast.mpr hd) hnonneg
+  rw [Rat.natCast_mul, Rat.mul_comm (c : Rat) _, ← Rat.mul_assoc, hdiv] at hden
+  apply Rat.le_of_mul_le_mul_right _ (Rat.natCast_pos.mpr h₂)
+  calc
+    _ = (b : Rat) * r * u := by grind
+    _ ≤ _ := Rat.mul_le_mul_of_nonneg_right (Rat.le_trans hw hden) hu
+    _ = _ := by grind
+
+private theorem alternating_tail {S a : Nat → Rat} {N : Nat}
+    (step : ∀ n, S (n + 1) = S n + altSign n * a n)
+    (nonneg : ∀ n, 0 ≤ a n)
+    (decreasing : ∀ n, N ≤ n → a (n + 1) ≤ a n)
+    {n : Nat} (hn : N ≤ n) (k : Nat) :
+    0 ≤ altSign n * (S (n + k) - S n) ∧ altSign n * (S (n + k) - S n) ≤ a n := by
+  induction k generalizing n with
+  | zero => have := nonneg n; grind
+  | succ k ih =>
+    have hdec := decreasing n hn
+    have hstep := step n
+    have hnext := ih (n := n + 1) (by omega)
+    rw [show n + (k + 1) = n + 1 + k by omega]
+    have flip : altSign (n + 1) = -altSign n := by
+      unfold altSign
+      split <;> split <;> first | omega | decide
+    rw [flip] at hnext
+    rw [hstep] at hnext
+    unfold altSign at *
+    split <;> rename_i hn' <;> simp [hn', Rat.neg_mul] at hnext ⊢ <;> grind
+
+/-- Every longer partial sum lies between the current sum and the next one. -/
+def EvenTail (t : Nat → Rat) (radiusSq : Rat) : Prop :=
+  ∀ (x : Rat) (N k : Nat), 0 ≤ x → x ^ 2 ≤ radiusSq → 4 ≤ N →
+    let correction := altSign N * (evenPartialSum t (N + k) x - evenPartialSum t N x)
+    0 ≤ correction ∧ correction ≤ altSign N * (t N * x ^ (2 * N))
+
+private theorem even_tail {w d : Nat → Nat} {c : Nat} (R : Rat)
+    (positive : ∀ n, 0 < d n)
+    (hw : ∀ n, (w (n + 1) : Rat) * R ≤ (w n : Rat) * c)
+    (hd : ∀ n, 4 ≤ n → c * d n ≤ d (n + 1)) :
+    EvenTail (fun n => altSign n * ((w n : Rat) / d n)) R := by
+  intro x N k hx hr hN
+  let a (n : Nat) := (w n : Rat) / d n * x ^ (2 * n)
+  let S (n : Nat) := evenPartialSum (fun i => altSign i * ((w i : Rat) / d i)) n x
+  have step (n : Nat) : S (n + 1) = S n + altSign n * a n := by
+    simp [S, evenPartialSum, List.range_succ, Rat.mul_assoc, a]
+  have nonneg (n : Nat) : 0 ≤ a n := by
+    apply Rat.mul_nonneg _ (Rat.pow_nonneg hx)
+    apply Rat.le_of_mul_le_mul_right _ (Rat.natCast_pos.mpr (positive n))
+    rw [Rat.zero_mul, Rat.div_mul_cancel (Rat.ne_of_gt (Rat.natCast_pos.mpr (positive n)))]
+    exact Rat.natCast_nonneg
+  have decreasing (n : Nat) (hn : 4 ≤ n) : a (n + 1) ≤ a n := by
+    have hweight := Rat.le_trans (Rat.mul_le_mul_of_nonneg_left hr Rat.natCast_nonneg) (hw n)
+    have hpow : x ^ (2 * (n + 1)) = x ^ (2 * n) * x ^ 2 := by
+      rw [show 2 * (n + 1) = 2 * n + 2 by omega, Rat.pow_succ, Rat.pow_succ]
+      grind
+    unfold a
+    rw [hpow]
+    exact term_step hweight (hd n hn) (Rat.pow_nonneg hx) (positive _) (positive _)
+  have h := alternating_tail step nonneg decreasing hN k
+  have sign : altSign N * (altSign N * ((w N : Rat) / d N) * x ^ (2 * N)) = a N := by
+    unfold a altSign
+    split <;> grind
+  exact ⟨h.1, sign.symm ▸ h.2⟩
+
+/-- On [0, 3] the numerator grows by at most 2·3² and the factorial by at least 18. -/
+theorem factorial_tail (s : Nat) (w : Nat → Nat) (growth : ∀ n, w (n + 1) ≤ 2 * w n) :
+    EvenTail (factorialTerm s w) 9 := by
+  apply even_tail (c := 18) 9 (fun _ => factorial_pos _)
+  · intro n
+    have h : w (n + 1) * 9 ≤ w n * 18 := by have := growth n; omega
+    simpa only [Rat.natCast_mul, Rat.natCast_ofNat] using Rat.natCast_le_natCast.mpr h
+  · intro n hn
+    rw [show 2 * (n + 1) + s = 2 * n + s + 2 by omega]
+    exact factorial_step _ (by omega)
+
+/-- The arctangent term ratio on [0, 1] is x²(2n+1)/(2n+3) ≤ 1. -/
+theorem atan_tail : EvenTail atanOverRTerm 1 := by
+  exact even_tail (w := fun _ => 1) (d := fun n => 2 * n + 1) (c := 1) 1
+    (fun _ => Nat.succ_pos _) (fun _ => Rat.le_refl) (by intro n _; simp; omega)
+
+/-- The absolute exponential tail contracts at least by half for |x| ≤ 1.
+Apply this to |x| for either sign of the argument. -/
+theorem exp_term_ratio (x : Rat) (n : Nat) (hx : 0 ≤ x) (hx₁ : x ≤ 1) :
+    2 * (expM1OverXTerm (n + 1) * x ^ (n + 1)) ≤ expM1OverXTerm n * x ^ n := by
+  have hd : 2 * factorial (n + 1) ≤ factorial (n + 1 + 1) := by
+    rw [factorial]
+    exact Nat.mul_le_mul_right _ (by omega)
+  have hw : ((1 : Nat) : Rat) * (2 * x) ≤ ((1 : Nat) : Rat) * ((2 : Nat) : Rat) := by grind
+  have h := term_step hw hd (Rat.pow_nonneg (n := n) hx) (factorial_pos _) (factorial_pos _)
+  simp only [Rat.natCast_ofNat] at h
+  rw [Rat.pow_succ]
+  unfold expM1OverXTerm
+  grind
+
+/-- Any finite continuation of the exponential sum is within two next-term magnitudes. -/
+theorem exp_tail (x : Rat) (N k : Nat) (hx : x.abs ≤ 1) :
+    let error := partialSum expM1OverXTerm (N + k) x - partialSum expM1OverXTerm N x
+    let radius := 2 * (expM1OverXTerm N * x.abs ^ N)
+    (-radius) ≤ error ∧ error ≤ radius := by
+  have positive (n : Nat) : 0 ≤ expM1OverXTerm n * x.abs ^ n := by
+    apply Rat.mul_nonneg _ (Rat.pow_nonneg Rat.abs_nonneg)
+    apply Rat.le_of_mul_le_mul_right _ (Rat.natCast_pos.mpr (factorial_pos (n + 1)))
+    rw [Rat.zero_mul, expM1OverXTerm,
+      Rat.div_mul_cancel (Rat.ne_of_gt (Rat.natCast_pos.mpr (factorial_pos _)))]
+    decide
+  have sign (n : Nat) : x ^ n = x.abs ^ n ∨ x ^ n = -(x.abs ^ n) := by
+    induction n with
+    | zero => simp
+    | succ n ih =>
+      rw [Rat.pow_succ, Rat.pow_succ]
+      rcases Rat.le_total (a := 0) (b := x) with h | h
+      · rw [Rat.abs_of_nonneg h] at *
+        grind
+      · rw [Rat.abs_of_nonpos h] at *
+        grind
+  induction k generalizing N with
+  | zero => have := positive N; grind
+  | succ k ih =>
+    have hnext := ih (N + 1)
+    have hratio := exp_term_ratio x.abs N Rat.abs_nonneg hx
+    have hstep : partialSum expM1OverXTerm (N + 1) x =
+        partialSum expM1OverXTerm N x + expM1OverXTerm N * x ^ N := by
+      simp [partialSum, List.range_succ]
+    rw [show N + (k + 1) = N + 1 + k by omega]
+    have := positive N
+    rcases sign N with h | h <;> rw [h] at hstep <;> rw [hstep] at hnext <;> grind
 
 end Liebe.Series

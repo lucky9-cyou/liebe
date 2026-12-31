@@ -113,9 +113,12 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   `Exp.lean` by their power series: closed forms are checked against explicit term formulas
   through `x²⁰`, `W(σ, ω) = Σ (σI + K)ⁿ/(n + 1)!` is reduced to the division-free recurrence
   `series.rs` runs (`power_coeffs`, `kpoly_matrix`), and `exp B = Σ Bᵏ/k!` uses the proven
-  geometric product. The oracle sums them far past any truncation with a checked tail bound,
-  and reports per case the truncation and cancellation of the branch `series.rs` takes, from
-  which the Rust replay derives its tolerance.
+  geometric product. Lean bounds the finite tails of the alternating, factorial
+  and exponential sums. Passing to the limit uses convergence of the underlying
+  series. For the 41 small-angle samples, the oracle checks both the polynomial
+  and a reference value with a rational remainder bound. The 70 `series_full`
+  samples carry separate cancellation and truncation estimates for each
+  precision. Rust uses the switch actually taken by the kernel.
 - CGA (`cga_products`, `cga_sandwich`, `cga_geometry`; 72 cases) evaluates `Cga.MV.gp`,
   `wedge`, `sandwich`, `dual` and `undual` on dyadic inputs; `tests/cga_oracle.rs` replays
   products, outer products, joins, duals and sandwiches bit-exactly (0 ulp), and rotors,

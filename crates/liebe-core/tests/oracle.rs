@@ -19,8 +19,8 @@
 //! true values, which the oracle sums from their power series far past any truncation. Their
 //! tolerance comes from the fixture itself (`branch_tolerance`): the truncation `series.rs`
 //! makes in its series branch, plus `8κ + 4` ulp for the cancellation `κ` of the evaluated
-//! expression. Measured: at most 0.7 of that budget (27 ulp for `sin_minus_cos_over_cube` just
-//! below its `0.1` switch, almost all truncation); motor `exp`/`log` within 2 ulp.
+//! expression. Just below its `0.1` switch, `sin_minus_cos_over_cube` uses 46 of 57.1 ulp,
+//! almost all truncation. Motor `exp`/`log` stay within 2 ulp.
 //!
 //! Jacobians (`jacobians`) are compared against `Σ ad_ζⁿ/(n + 1)!` and its exact inverse with
 //! `8 + 8 κ` ulp, `κ = ‖J‖∞ ‖J⁻¹‖∞` from the fixture (measured: at most 8 ulp, against budgets of
@@ -245,8 +245,8 @@ fn rot9d_matches_the_oracle() {
 
 /// The truncated polynomials of `series.rs` below their switches. `series.rs` evaluates the
 /// same coefficients by Horner, so it must agree to a few roundings (`2` ulp per Horner step
-/// is generous for these short, rapidly decaying sums); `bound` records how far the
-/// truncation itself is from the true function.
+/// is generous for these short, rapidly decaying sums). The independent reference
+/// differs by less than one ulp, so check both with the same budget.
 #[test]
 fn series_match_the_oracle() {
     for_each_case("series", |c| {
@@ -260,7 +260,29 @@ fn series_match_the_oracle() {
             "exp_m1_over_x" => series::exp_m1_over_x(c.input_scalar("x")),
             other => panic!("unknown series `{other}`"),
         };
+        let bound = c.output_scalar("bound");
+        let unit = common::oracle::ulp(c.output_scalar("value"));
+        assert!((0.0..unit).contains(&bound), "{}: {bound:e} exceeds one ulp", c.name);
         c.check("value", [actual], 4.0);
+        c.check("reference", [actual], 4.0);
+    });
+}
+
+/// Both tails start with two positive terms. Subtracting the rounded polynomial from the
+/// reference would erase these corrections, which can be much smaller than one ulp.
+#[test]
+fn series_bounds_include_the_second_positive_term() {
+    for_each_case("series", |c| {
+        let (kind, _) = c.name.split_once('/').expect("series cases are `kind/index`");
+        let x = c.input_scalar("x");
+        let lower = match kind {
+            // |B₁₀|/10! and |B₁₂|/12! with a common denominator. On these dyadic
+            // angles the numerator is exact, so only the final division rounds.
+            "jl_inv_gamma" => x.powi(8) * (27_300.0 + 691.0 * x * x) / 1_307_674_368_000.0,
+            "exp_m1_over_x" if x > 0.0 => x.powi(4) * (6.0 + x) / 720.0,
+            _ => return,
+        };
+        assert!(lower <= c.output_scalar("bound"), "{}: remainder below {lower:e}", c.name);
     });
 }
 
@@ -288,6 +310,7 @@ fn coefficient_functions_match_the_oracle_in_both_branches() {
             other => panic!("unknown series `{other}`"),
         };
         let value = c.output_scalar("value");
+        assert!((0.0..1e-40).contains(&c.output_scalar("bound")), "{}", c.name);
         let ulps =
             branch_tolerance(value, c.output_scalar("truncation"), c.output_scalar("condition"));
         c.check("value", [actual], ulps);

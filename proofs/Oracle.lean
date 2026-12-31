@@ -450,49 +450,83 @@ def rot9d : Gen (List Case) := (List.range 16).mapM fun i => do
     outputs := [("rotation", m3List R), ("gradient", m3List grad)]
     checks := [("R ∈ SO(3)", isOrthogonal R), ("V ∈ SO(3)", isOrthogonal V)] }
 
-/-- Truncated series of `series.rs` at dyadic arguments below the `f64` switches, with the
-magnitude of the first omitted term as `bound`. -/
-def seriesCase (name : String) (coeffs : List Rat) (x : Rat) (scale : Rat) (bound : Rat) : Case :=
-  { name, inputs := [("x", [x])], outputs := [("value", [scale * Series.horner coeffs (x * x)]),
-      ("bound", [bound])] }
+/-! ## Truncated polynomials and rigorous remainder bounds
+
+The endpoints enclose every longer partial sum by `Series.EvenTail` or `Series.exp_tail`.
+These series converge on the checked domains, so the same bound holds in the limit.
+The reference is evaluated independently of the coefficients used for Horner evaluation. -/
+
+private structure Enclosure where
+  lower : Rat
+  upper : Rat
+  valid : Bool
+
+/-- With even N the first omitted term is nonnegative. The proof covers the entire tail. -/
+private def evenEnclosure (t : Nat → Rat) (x : Rat) (N : Nat := 10) (radiusSq : Rat := 9)
+    (_tail : Series.EvenTail t radiusSq := by apply Series.factorial_tail; intro n; omega) :
+    Enclosure :=
+  let lower := Series.evenPartialSum t N x
+  ⟨lower, lower + t N * x ^ (2 * N), 0 ≤ x && x ^ 2 ≤ radiusSq && 4 ≤ N && N % 2 == 0⟩
+
+/-- At z = θ/2, γ(θ) = ((sin z − z cos z)/z³) / (4 sinc z), including the limit at zero.
+The alternating series in both factors enclose the quotient even though γ has a positive tail. -/
+private def gammaEnclosure (θ : Rat) : Enclosure :=
+  let a := evenEnclosure Series.sinMinusCosTerm (θ / 2)
+  let b := evenEnclosure Series.sincTerm (θ / 2)
+  ⟨a.lower / (4 * b.upper), a.upper / (4 * b.lower),
+    a.valid && b.valid && 0 ≤ a.lower && 0 < b.lower⟩
+
+/-- For either sign of x, the remaining exponential terms sum to at most twice the first
+omitted magnitude by `Series.exp_tail`. -/
+private def expEnclosure (x : Rat) : Enclosure :=
+  let N := 10
+  let sum := Series.partialSum Series.expM1OverXTerm N x
+  let radius := 2 * (Series.expM1OverXTerm N * x.abs ^ N)
+  ⟨sum - radius, sum + radius, x.abs ≤ 1⟩
+
+private def seriesCase (name : String) (inputs : List (String × List Rat)) (value : Rat)
+    (ref : Enclosure) : Case :=
+  let bound := max (value - ref.lower) (ref.upper - value)
+  { name, inputs, outputs := [("value", [value]), ("reference", [ref.lower]), ("bound", [bound])],
+    checks := [("tail hypotheses", ref.valid && ref.lower ≤ ref.upper),
+      ("polynomial bound covers the reference", value - bound ≤ ref.lower && ref.upper ≤ value + bound),
+      ("reference width is far below f64", ref.upper - ref.lower < 1 / 10 ^ 40)] }
 
 def series : List Case :=
   let low : List Rat := [0, 1/2^20, 3/2^18, 1/2^16, 5/2^17, 1/2^14]
   let high : List Rat := [0, 1/2^12, 1/2^8, 3/2^7, 1/2^5, 1/2^4]
-  let pow (x : Rat) (n : Nat) : Rat := x ^ n
+  -- The largest f32 below the f64 low switch is exact in both replays.
+  let boundary : Rat := 13743895 / 2^37
   (low.zipIdx.map fun (θ, i) =>
-      seriesCase s!"sinc/{i}" Series.sincCoeffs θ 1 (pow θ 6 / 5040)) ++
+    seriesCase s!"sinc/{i}" [("x", [θ])] (Series.horner Series.sincCoeffs (θ * θ))
+      (evenEnclosure Series.sincTerm θ)) ++
   (low.zipIdx.map fun (θ, i) =>
     let s := Series.horner Series.sincCoeffs ((θ / 2) * (θ / 2))
-    { name := s!"one_minus_cos_over_sq/{i}", inputs := [("x", [θ])],
-      outputs := [("value", [s * s / 2]), ("bound", [pow θ 6 / 5040 / 64])] }) ++
+    seriesCase s!"one_minus_cos_over_sq/{i}" [("x", [θ])] (s * s / 2)
+      (evenEnclosure Series.oneMinusCosTerm θ)) ++
   (high.zipIdx.map fun (θ, i) =>
-      seriesCase s!"theta_minus_sin_over_cube/{i}" Series.thetaMinusSinCoeffs θ 1
-        (pow θ 8 / 39916800)) ++
+    seriesCase s!"theta_minus_sin_over_cube/{i}" [("x", [θ])]
+      (Series.horner Series.thetaMinusSinCoeffs (θ * θ)) (evenEnclosure Series.thetaMinusSinTerm θ)) ++
   (high.zipIdx.map fun (θ, i) =>
-      seriesCase s!"jl_inv_gamma/{i}" Series.jlInvGammaCoeffs θ 1 (pow θ 8 / 47900160)) ++
+    seriesCase s!"jl_inv_gamma/{i}" [("x", [θ])] (Series.horner Series.jlInvGammaCoeffs (θ * θ))
+      (gammaEnclosure θ)) ++
   ((low.drop 1).zipIdx.map fun (y, i) =>
     let x : Rat := 3/4
     let r := y / x
-    { name := s!"atan2_over_y/{i}", inputs := [("y", [y]), ("x", [x])],
-      outputs := [("value", [Series.horner Series.atanOverRCoeffs (r * r) / x]),
-        ("bound", [pow r 6 / 7 / x])] }) ++
-  ((low ++ low.map (-·)).zipIdx.map fun (x, i) =>
-    { name := s!"exp_m1_over_x/{i}", inputs := [("x", [x])],
-      outputs := [("value", [Series.horner Series.expM1OverXCoeffs x]),
-        ("bound", [pow x 4 / 120])] })
+    let a := evenEnclosure Series.atanOverRTerm r 10 1 Series.atan_tail
+    seriesCase s!"atan2_over_y/{i}" [("y", [y]), ("x", [x])]
+      (Series.horner Series.atanOverRCoeffs (r * r) / x)
+      ⟨a.lower / x, a.upper / x, a.valid && 0 < x⟩) ++
+  ((low ++ [boundary] ++ (low.drop 1).map (-·)).zipIdx.map fun (x, i) =>
+    seriesCase s!"exp_m1_over_x/{i}" [("x", [x])] (Series.horner Series.expM1OverXCoeffs x)
+      (expEnclosure x))
 
-/-! ## True values of the coefficient functions, in both `series.rs` branches
+/-! ## True values of the coefficient functions in both `series.rs` branches
 
-`Series.*Term` and `Exp.*` define the functions by their power series; the oracle sums them
-far past any `series.rs` truncation, so `value` is the true function to within `bound`
-(the first omitted term, checked to dominate a decreasing alternating tail). Two more
-numbers let the Rust replay derive a principled tolerance without knowing the formulas:
-
-- `truncation`: where `series.rs` takes its series branch (same switches as
-  `docs/decisions.md`), the first term it omits; `0` in the closed-form branch.
-- `condition`: `Σ |terms| / |value|` of the expression `series.rs` evaluates in that branch,
-  so the rounding error is `≲ condition · ε` relative to `value`. -/
+`bound` encloses the tail after the high-order reference sum. For each precision, `truncation`
+is the first omitted magnitude in the alternating polynomial branch and zero in closed form.
+The rounding multiplier `condition` is one in the polynomial branch and
+`Σ |terms| / |Σ terms|` for the closed-form numerator. -/
 
 def absQ (r : Rat) : Rat := if r < 0 then -r else r
 
@@ -501,54 +535,54 @@ def fullTerms : Nat := 40
 
 /-- `Σ_{k<N} f k xᵏ` for a coefficient function. -/
 def psEval (f : Series.PS) (x : Rat) (N : Nat := 2 * fullTerms + 1) : Rat :=
-  (List.range N).foldl (fun acc k => acc + f k * x ^ k) 0
+  Series.partialSum f N x
 
 def sinQ (x : Rat) : Rat := psEval Series.sin x
 def cosQ (x : Rat) : Rat := psEval Series.cos x
 def expQ (x : Rat) : Rat := psEval Series.exp x
 
-/-- An even coefficient series summed to `fullTerms`, with its first omitted term and whether
-the tail decreases from there on (so that term bounds an alternating tail). -/
-def evenValue (t : Nat → Rat) (x : Rat) : Rat × Rat × Bool :=
-  let term (n : Nat) := absQ (t n * x ^ (2 * n))
-  (Series.evenPartialSum t fullTerms x, term fullTerms,
-    (List.range 8).all fun j => term (fullTerms + j + 1) ≤ term (fullTerms + j))
-
-/-- The `f64` switch of the cancelling coefficients (`SMALL_EPS_HIGH`). -/
-def epsHigh : Rat := 1 / 10
-
-def evenCase (name : String) (t : Nat → Rat) (x : Rat) (seriesBranch : Bool)
-    (rustTerms : Nat) (closedTerms : List Rat) : Case :=
-  let (value, bound, decreasing) := evenValue t x
-  let truncation := if seriesBranch then absQ (t rustTerms * x ^ (2 * rustTerms)) else 0
-  let terms := if seriesBranch
-    then (List.range rustTerms).map fun n => absQ (t n * x ^ (2 * n))
-    else closedTerms.map absQ
-  let numerator := if seriesBranch then value else closedTerms.foldl (· + ·) 0
-  let condition := if seriesBranch || value == 0 then 1
-    else terms.foldl (· + ·) 0 / absQ numerator
+/-- High-order reference and the distinct series or closed-form budgets of the two replays. -/
+def evenCase (name : String) (t : Nat → Rat) (x : Rat) (switch64 switch32 : Rat)
+    (rustTerms : Nat) (closedTerms : List Rat)
+    (tail : Series.EvenTail t 9 := by apply Series.factorial_tail; intro n; omega) : Case :=
+  let ref := evenEnclosure t x fullTerms 9 tail
+  let bound := ref.upper - ref.lower
+  let polynomial := Series.evenPartialSum t rustTerms x
+  let omitted := t rustTerms * x ^ (2 * rustTerms)
+  let numerator := closedTerms.foldl (· + ·) 0
+  let condition := (closedTerms.map absQ).foldl (· + ·) 0 / absQ numerator
+  let budget (threshold : Rat) := if x < threshold then (omitted, 1) else (0, condition)
+  let (trunc64, κ64) := budget switch64
+  let (trunc32, κ32) := budget switch32
   { name, inputs := [("x", [x])],
-    outputs := [("value", [value]), ("bound", [bound]), ("truncation", [truncation]),
-      ("condition", [condition])],
-    checks := [("tail decreases", decreasing), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
+    outputs := [("value", [ref.lower]), ("bound", [bound]), ("truncation", [trunc64]),
+      ("condition", [κ64]), ("truncation_f32", [trunc32]), ("condition_f32", [κ32])],
+    checks := [("tail hypotheses", ref.valid && 4 ≤ rustTerms && rustTerms % 2 == 0),
+      ("first omitted term encloses the reference",
+        polynomial ≤ ref.lower && ref.upper ≤ polynomial + omitted),
+      ("nonzero closed numerator", x < switch64 || numerator != 0),
+      ("condition numbers", 1 ≤ κ32 && κ32 ≤ κ64),
+      ("bound is far below f64", 0 ≤ bound && bound < 1 / 10 ^ 40)] }
 
 def seriesFull : List Case :=
   let small : List Rat := [0, 1/2^20, 1/2^12, 1/2^8, 3/2^7, 1/16, 3/32]
   let large : List Rat := [1/8, 1/4, 1/2, 3/4, 1, 3/2, 2, 5/2, 3]
-  let all := small ++ large
+  -- Adjacent f32 values around 0.1 and the neighbors of 0.5, exact in both precisions.
+  let boundary : List Rat := [13421772/2^27, 13421773/2^27, 1/2 - 1/2^25, 1/2 + 1/2^24]
+  let all := small ++ large ++ boundary
   let thetaMinusSin := all.zipIdx.map fun (θ, i) =>
-    evenCase s!"theta_minus_sin_over_cube/{i}" Series.thetaMinusSinTerm θ (θ < epsHigh) 4
+    evenCase s!"theta_minus_sin_over_cube/{i}" Series.thetaMinusSinTerm θ (1/10) (1/2) 4
       [θ, -sinQ θ]
   let sinMinusCos := all.zipIdx.map fun (u, i) =>
-    evenCase s!"sin_minus_cos_over_cube/{i}" Series.sinMinusCosTerm u (u < epsHigh) 4
+    evenCase s!"sin_minus_cos_over_cube/{i}" Series.sinMinusCosTerm u (1/10) (1/2) 4
       [sinQ u, -u * cosQ u]
-  -- `se3_q` sums eight terms of `c₃` and `c₄` while `θ² < 1`.
-  let qs : List Rat := [0, 1/2^12, 1/16, 1/4, 1/2, 3/4, 15/16, 1, 9/8, 3/2, 2, 5/2, 3]
+  -- `se3_q` sums eight terms of `c₃` and `c₄` while `θ² < 1` for both precisions.
+  let qs : List Rat := [0, 1/2^12, 1/16, 1/4, 1/2, 3/4, 15/16, 1, 9/8, 3/2, 2, 5/2, 3,
+    1 - 1/2^24, 1 + 1/2^23]
   let c3 := qs.zipIdx.map fun (θ, i) =>
-    evenCase s!"se3_c3/{i}" Series.se3C3Term θ (θ * θ < 1) 8 [θ * θ, 2 * cosQ θ, -2]
+    evenCase s!"se3_c3/{i}" Series.se3C3Term θ 1 1 8 [θ * θ, 2 * cosQ θ, -2]
   let c4 := qs.zipIdx.map fun (θ, i) =>
-    evenCase s!"se3_c4/{i}" Series.se3C4Term θ (θ * θ < 1) 8
-      [2 * θ, -3 * sinQ θ, θ * cosQ θ]
+    evenCase s!"se3_c4/{i}" Series.se3C4Term θ 1 1 8 [2 * θ, -3 * sinQ θ, θ * cosQ θ]
   thetaMinusSin ++ sinMinusCos ++ c3 ++ c4
 
 /-- `W(σ, θ)`: `A`, `B`, `C` from `Exp.wCoeffs`, with per-coefficient truncation and condition

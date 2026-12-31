@@ -37,6 +37,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- The oracle now bounds the small-angle remainders and derives the f32 error budget from the actual series branch. Twelve additional samples cover branch boundaries. CI rejects duplicate inputs for the same operation.
 - The symmetric eigensolver preserves tiny diagonal entries even when another entry is hundreds of decimal orders larger.
 - CGA point construction checks the null condition without letting overflow or underflow admit invalid homogeneous coordinates.
 - Both precisions now replay all 21 Lean fixture categories. Earlier f32 tests missed PGA products, CGA, the spline basis and 14 fields elsewhere. CGA products use exact comparisons, while rotation and dilation use measured rounding budgets.
