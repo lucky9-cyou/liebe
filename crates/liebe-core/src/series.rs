@@ -40,7 +40,18 @@ pub fn theta_minus_sin_over_cube<S: Scalar>(theta: S) -> S {
     }
 }
 
-/// `γ(θ) = (1 − (θ/2) cot(θ/2)) / θ²`, the `[ω]×²` coefficient of `J_l⁻¹` on `SO(3)`.
+/// `(sin u − u cos u) / u³`, the screw coupling of the PGA bivector exponential.
+#[inline(always)]
+pub fn sin_minus_cos_over_cube<S: Scalar>(u: S) -> S {
+    if u.abs() < S::SMALL_EPS_HIGH {
+        horner(u.squared(), [1.0 / 3.0, -1.0 / 30.0, 1.0 / 840.0, -1.0 / 45_360.0])
+    } else {
+        let (sin, cos) = u.sin_cos();
+        (sin - u * cos) / (u * u.squared())
+    }
+}
+
+/// `γ(θ) =(1 − (θ/2) cot(θ/2)) / θ²`, the `[ω]×²` coefficient of `J_l⁻¹` on `SO(3)`.
 ///
 /// Smooth on `[0, 2π)`; `γ(π) = 1/π²`. Diverges as `θ → 2π`.
 #[inline(always)]
