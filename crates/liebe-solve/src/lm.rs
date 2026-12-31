@@ -14,6 +14,7 @@
 use liebe::Scalar;
 use liebe::linalg::max_abs;
 
+use crate::alm::Penalty;
 use crate::linear::{DenseLdlt, LinearSolver, NormalMatrix};
 use crate::problem::Problem;
 
@@ -165,31 +166,28 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
     /// If the problem has hard constraints. Use [`crate::AugmentedLagrangian`] for those.
     pub fn solve(&mut self, problem: &mut Problem<S>) -> LmSummary<S> {
         assert_eq!(problem.constraint_dim(), 0, "equality constraints require AugmentedLagrangian");
-        self.solve_augmented(problem, &[], S::ONE, false, None)
+        self.solve_augmented(problem, &Penalty::NONE, None)
     }
 
     pub(crate) fn solve_augmented(
         &mut self,
         problem: &mut Problem<S>,
-        multipliers: &[S],
-        mu: S,
-        mut made_progress: bool,
+        penalty: &Penalty<S>,
         feasibility: Option<S>,
     ) -> LmSummary<S> {
         let o = self.options;
-        let layout = problem.layout();
-        let n = layout.dim();
+        let mut workspace = problem.workspace();
+        let n = workspace.layout.dim();
 
         let mut residuals = vec![S::ZERO; problem.residual_dim()];
         let mut trial_residuals = residuals.clone();
-        let mut workspace = problem.workspace();
-        let mut h = self.solver.allocate(&problem.pattern_for(&layout));
+        let mut h = self.solver.allocate(&problem.pattern_for(&workspace.layout));
         let mut b = vec![S::ZERO; n];
         let mut damping = vec![S::ZERO; n];
         let mut delta = vec![S::ZERO; n];
         let mut trial = problem.values.clone();
 
-        let mut cost = problem.evaluate(&problem.values, &mut residuals, multipliers, mu);
+        let mut cost = problem.evaluate(&problem.values, &mut residuals, penalty);
         // For a tiny rod and a sliding joint, J ∝ 1/ℓ can be representable
         // while JᵀJ is not. A feasible start needs no normal equations.
         let feasible = |c: &[S]| feasibility.is_some_and(|tol| max_abs(c.iter().copied()) <= tol);
@@ -202,7 +200,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 termination: LmTermination::CostTolerance,
             };
         }
-        problem.linearize(&problem.values, &residuals, mu, &layout, &mut workspace, &mut h, &mut b);
+        problem.linearize(&residuals, penalty.mu, &mut workspace, &mut h, &mut b);
         let initial_cost = cost;
         let (mut lambda, mut nu) = (o.initial_lambda, S::TWO);
         let (mut iterations, mut successful_steps) = (0, 0);
@@ -247,19 +245,19 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 continue;
             }
 
-            trial.retract_all(&problem.values, &delta, layout.columns());
-            let trial_cost = problem.evaluate(&trial, &mut trial_residuals, multipliers, mu);
+            trial.retract_all(&problem.values, &delta, workspace.layout.columns());
+            let trial_cost = problem.evaluate(&trial, &mut trial_residuals, penalty);
             let predicted = predicted_decrease(&delta, &b, &damping);
             let gain = (cost - trial_cost) / predicted;
             let cost_limit = o.cost_tolerance * cost;
             let accepted = predicted > S::ZERO && gain > S::ZERO;
+            let made_progress = successful_steps > 0 || penalty.prior_steps > 0;
             let stop = if accepted {
                 core::mem::swap(&mut problem.values, &mut trial);
                 core::mem::swap(&mut residuals, &mut trial_residuals);
                 let decrease = cost - trial_cost;
                 cost = trial_cost;
                 successful_steps += 1;
-                made_progress = true;
                 let ratio = S::TWO * gain - S::ONE;
                 let shrink = S::ONE - ratio * ratio.squared();
                 let floor = S::ONE / S::lit(3.0);
@@ -289,15 +287,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                 break reason;
             }
             if accepted {
-                problem.linearize(
-                    &problem.values,
-                    &residuals,
-                    mu,
-                    &layout,
-                    &mut workspace,
-                    &mut h,
-                    &mut b,
-                );
+                problem.linearize(&residuals, penalty.mu, &mut workspace, &mut h, &mut b);
             } else {
                 (lambda, nu) = raise(lambda, nu);
             }

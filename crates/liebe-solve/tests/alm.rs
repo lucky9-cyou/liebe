@@ -481,3 +481,26 @@ fn nonzero_residuals_can_be_optimal_with_a_free_translation() {
     check(8192.0_f32);
     check(2.0_f64.powi(33));
 }
+
+#[test]
+fn stalled_feasibility_raises_the_penalty_after_updating_the_multiplier() {
+    let mut problem = Problem::new();
+    let x = problem.add_variable(Vector([0.0_f64]));
+    problem.fix(x);
+    problem.add_constraint(Pin(x, Vector([1.0])));
+    let mut solver = AugmentedLagrangian::default();
+    solver.options.max_iterations = 2;
+    solver.options.initial_penalty = 2.0;
+    solver.options.penalty_growth = 4.0;
+    let summary = solver.solve(&mut problem);
+    // c = −1 gives λ = −2 and μ = 8 at the start of the second solve.
+    assert_eq!(summary.inner.initial_cost, 4.0 * (1.0_f64 + 2.0 / 8.0).powi(2));
+}
+
+#[test]
+#[should_panic(expected = "penalty_growth")]
+fn penalty_growth_must_increase_the_penalty() {
+    let mut solver = AugmentedLagrangian::<f64>::default();
+    solver.options.penalty_growth = 1.0;
+    let _ = solver.solve(&mut Problem::new());
+}

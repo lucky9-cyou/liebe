@@ -268,6 +268,15 @@ def test_infeasible_constraints_keep_their_violation_in_the_outer_report():
     assert result.summary.final_cost == 0
 
 
+def test_penalty_growth_scales_the_next_subproblem_for_a_fixed_violation():
+    chain = Chain([Screw.prismatic(X)], IDENTITY)
+    problem = ik.IkProblem(chain).limit(0, 0, 0).constraint(ik.Goal.position(0, X))
+    outer = ik.AlmOptions(max_iterations=2, initial_penalty=2, penalty_growth=4)
+    result = problem.solve_constrained([0], outer=outer)
+    # c = −1 gives λ = −2 and μ = 8 at the start of the second inner solve.
+    assert result.summary.inner.initial_cost == 4 * (1 + 2 / 8) ** 2
+
+
 def test_spherical_wrist_seeds_include_turns_selected_by_the_joint_limits():
     wrist = [0.9, 0, 1.2]
     arm = Chain(
@@ -400,6 +409,10 @@ def problem():
     ),
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(constraint_tolerance=0)),
     lambda p: p.solve_constrained([0], outer=ik.AlmOptions(reduction_ratio=1)),
+    lambda p: p.solve_constrained([0], outer=ik.AlmOptions(penalty_growth=1)),
+    lambda p: p.solve_constrained([0], outer=ik.AlmOptions(penalty_growth=np.inf)),
+    lambda p: p.solve_constrained([0], outer=ik.AlmOptions(penalty_growth=np.nan)),
+    lambda p: p.solve_constrained([0], outer=ik.AlmOptions(penalty_growth=np.complex128(2 + 1j))),
 ])
 def test_invalid_problem_inputs_raise_value_errors(problem, call):
     with pytest.raises(ValueError):
@@ -427,7 +440,7 @@ def test_native_ik_checks_solver_preconditions_before_calling_rust():
     with pytest.raises(ValueError, match="positive weights"):
         problem.goal(goal, 1, 0, ("squared", 1), True)
     with pytest.raises(ValueError, match="ALM"):
-        problem.solve_constrained(np.zeros(2), ik.LmOptions(), (0, 1e-10, 1, 0.25))
+        problem.solve_constrained(np.zeros(2), ik.LmOptions(), (0, 1e-10, 1, 0.25, 10))
 
 
 def test_outer_report_retains_failed_inner_termination(problem):

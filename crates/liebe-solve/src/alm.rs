@@ -58,8 +58,10 @@ pub struct AlmOptions<S> {
     /// constraint curvature when that ratio exceeds one at the starting point
     /// and the resulting penalty is representable.
     pub initial_penalty: S,
-    /// Fraction in `(0, 1)`. Multiply `μ` by ten when violation exceeds this fraction of its previous value.
+    /// Fraction in `(0, 1)`. Increase `μ` when violation exceeds this fraction of its previous value.
     pub reduction_ratio: S,
+    /// Factor multiplying `μ` when feasibility stalls, finite and greater than one.
+    pub penalty_growth: S,
 }
 
 impl<S: Scalar> Default for AlmOptions<S> {
@@ -69,6 +71,7 @@ impl<S: Scalar> Default for AlmOptions<S> {
             constraint_tolerance: S::lit(1e-11).max(S::lit(64.0) * S::EPSILON),
             initial_penalty: S::lit(10.0),
             reduction_ratio: S::lit(0.25),
+            penalty_growth: S::lit(10.0),
         }
     }
 }
@@ -84,6 +87,48 @@ pub enum AlmTermination {
     InnerFailure,
     /// A cost, gradient, constraint, multiplier or penalty became non-finite.
     NonFinite,
+}
+
+impl<S: Scalar> AlmOptions<S> {
+    fn termination(
+        &self,
+        inner: &LmSummary<S>,
+        violation: S,
+        iterations: usize,
+    ) -> Option<AlmTermination> {
+        if !violation.is_finite() || inner.termination == LmTermination::NonFinite {
+            Some(AlmTermination::NonFinite)
+        } else if !inner.converged() {
+            Some(AlmTermination::InnerFailure)
+        } else if violation <= self.constraint_tolerance {
+            Some(AlmTermination::Converged)
+        } else if iterations == self.max_iterations {
+            Some(AlmTermination::MaxIterations)
+        } else {
+            None
+        }
+    }
+}
+
+/// Shifted penalty `μ ‖c + λ/μ‖² / 2` for one inner solve.
+pub(crate) struct Penalty<S> {
+    pub(crate) multipliers: Vec<S>,
+    pub(crate) mu: S,
+    // A new subproblem can start at round-off accuracy after earlier accepted steps.
+    pub(crate) prior_steps: usize,
+}
+
+impl<S: Scalar> Penalty<S> {
+    pub(crate) const NONE: Self = Self { multipliers: Vec::new(), mu: S::ONE, prior_steps: 0 };
+
+    /// `λ ← λ + μ c` with the *current* penalty, before increasing it for the next solve.
+    fn update(&mut self, residuals: &[S], growth: S) -> bool {
+        for (multiplier, &c) in self.multipliers.iter_mut().zip(residuals) {
+            *multiplier = self.mu.mul_add(c, *multiplier);
+        }
+        self.mu *= growth;
+        self.mu.is_finite() && self.multipliers.iter().all(|x| x.is_finite())
+    }
 }
 
 /// The objective and feasibility of the returned point.
@@ -172,63 +217,49 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
     ///
     /// # Panics
     /// If the outer iteration budget is zero, the penalty or tolerance is not
-    /// positive and finite, or the reduction ratio lies outside `(0, 1)`.
+    /// positive and finite, the reduction ratio lies outside `(0, 1)`, or
+    /// the penalty growth is non-finite or at most one.
     pub fn solve(&mut self, problem: &mut Problem<S>) -> AlmSummary<S> {
         let o = self.options;
         assert!(o.max_iterations > 0, "at least one inner solve is required");
         assert!(o.constraint_tolerance > S::ZERO && o.constraint_tolerance.is_finite());
         assert!(o.initial_penalty > S::ZERO && o.initial_penalty.is_finite());
         assert!(o.reduction_ratio > S::ZERO && o.reduction_ratio < S::ONE);
+        assert!(o.penalty_growth > S::ONE && o.penalty_growth.is_finite());
 
-        let (initial_cost, mut mu) = problem.initial_cost_and_penalty(o.initial_penalty);
-        let mut lambda = vec![S::ZERO; problem.constraint_dim()];
-        let mut c = vec![S::ZERO; lambda.len()];
+        let (initial_cost, mu) = problem.initial_cost_and_penalty(o.initial_penalty);
+        let mut penalty =
+            Penalty { multipliers: vec![S::ZERO; problem.constraint_dim()], mu, prior_steps: 0 };
+        let mut c = vec![S::ZERO; problem.constraint_dim()];
         let mut previous = violation(problem, &mut c);
         let mut iterations = 0;
         // Only the first pure feasibility solve has residuals exactly c(x).
         let pure =
             problem.constraint_dim() > 0 && problem.constraint_dim() == problem.residual_dim();
         let mut feasibility = pure.then_some(o.constraint_tolerance);
-        // Keep evidence of accepted steps across multiplier updates. The next
-        // subproblem can start at round-off accuracy before taking its own step.
-        let mut made_progress = false;
-        loop {
+        let (inner, violation, termination) = loop {
             iterations += 1;
-            let inner =
-                self.inner.solve_augmented(problem, &lambda, mu, made_progress, feasibility.take());
-            made_progress |= inner.successful_steps > 0;
+            let inner = self.inner.solve_augmented(problem, &penalty, feasibility.take());
             let violation = violation(problem, &mut c);
-            let termination =
-                if !violation.is_finite() || inner.termination == LmTermination::NonFinite {
-                    AlmTermination::NonFinite
-                } else if !inner.converged() {
-                    AlmTermination::InnerFailure
-                } else if violation <= o.constraint_tolerance {
-                    AlmTermination::Converged
-                } else if iterations == o.max_iterations {
-                    AlmTermination::MaxIterations
-                } else {
-                    // λ ← λ + μ c(x). Only stalled feasibility calls for a stiffer penalty.
-                    for (multiplier, &ci) in lambda.iter_mut().zip(&c) {
-                        *multiplier = mu.mul_add(ci, *multiplier);
-                    }
-                    if violation > o.reduction_ratio * previous {
-                        mu *= S::lit(10.0);
-                    }
-                    previous = violation;
-                    if mu.is_finite() && lambda.iter().all(|x| x.is_finite()) {
-                        continue;
-                    }
-                    AlmTermination::NonFinite
-                };
-            return AlmSummary {
-                initial_cost,
-                final_cost: problem.cost(),
-                violation,
-                iterations,
-                inner,
-                termination,
-            };
+            if let Some(reason) = o.termination(&inner, violation, iterations) {
+                break (inner, violation, reason);
+            }
+
+            let growth =
+                if violation > o.reduction_ratio * previous { o.penalty_growth } else { S::ONE };
+            if !penalty.update(&c, growth) {
+                break (inner, violation, AlmTermination::NonFinite);
+            }
+            penalty.prior_steps += inner.successful_steps;
+            previous = violation;
+        };
+        AlmSummary {
+            initial_cost,
+            final_cost: problem.cost(),
+            violation,
+            iterations,
+            inner,
+            termination,
         }
     }
 }

@@ -329,7 +329,11 @@ capsules. Use `None` for the world anchor. A soft goal accepts
 `.loss(("cauchy", scale))`. Weights multiply residuals before the loss.
 Hard goals require positive weights and squared loss. `AlmOptions.initial_penalty`
 sets the minimum penalty. The solver raises it by the ratio of the squared
-objective and equality Jacobian norms when this ratio exceeds one. Feasibility
+objective and equality Jacobian norms on free coordinates when this ratio
+exceeds one. The minimum applies when the equality Jacobian is zero or the
+scaled penalty would overflow. If the violation exceeds `reduction_ratio`
+times its previous value, the penalty grows by `penalty_growth` (default 10).
+The growth factor must be finite and greater than one. Feasibility
 is measured in the weighted goal units. `solution.residuals`
 lists unweighted goal residuals in insertion order.
 `solution.worst_residual()` returns the largest translation and rotation

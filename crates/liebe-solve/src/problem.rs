@@ -9,7 +9,7 @@ use std::ops::{Index, IndexMut, Range};
 
 use liebe::{Manifold, Scalar};
 
-use crate::alm::Constraint;
+use crate::alm::{Constraint, Penalty};
 use crate::factor::{Factor, Jacobians, Keys};
 use crate::linear::{Block, NormalMatrix};
 use crate::loss::{Loss, total_cost};
@@ -128,6 +128,7 @@ impl Layout {
 
 /// Buffers for one factor's Jacobian blocks and one block of `JᵀWJ`.
 pub(crate) struct Workspace<S> {
+    pub(crate) layout: Layout,
     jacobians: Vec<S>,
     product: Vec<S>,
 }
@@ -257,6 +258,7 @@ impl<S: Scalar> Problem<S> {
     pub(crate) fn workspace(&self) -> Workspace<S> {
         let width = self.values.buckets().map(|(_, width)| width).max();
         Workspace {
+            layout: self.layout(),
             jacobians: self.jacobian_buffer(),
             product: vec![S::ZERO; width.unwrap_or(0).pow(2)],
         }
@@ -278,7 +280,7 @@ impl<S: Scalar> Problem<S> {
         Pattern::new(layout.widths(), couplings)
     }
 
-    pub(crate) fn layout(&self) -> Layout {
+    fn layout(&self) -> Layout {
         let mut dim = 0;
         let mut starts = Vec::new();
         let columns = self
@@ -352,14 +354,14 @@ impl<S: Scalar> Problem<S> {
     }
 
     /// `F(x) + μ/2 ‖c(x) + λ/μ‖²`, with the shifted constraints after the objective residuals.
-    pub(crate) fn evaluate(&self, x: &Values<S>, residuals: &mut [S], lambda: &[S], mu: S) -> S {
+    pub(crate) fn evaluate(&self, x: &Values<S>, residuals: &mut [S], penalty: &Penalty<S>) -> S {
         let (r, c) = residuals.split_at_mut(self.objective_dim);
         let cost = self.objective(x, r);
         self.constraints(x, c);
-        for (ci, &multiplier) in c.iter_mut().zip(lambda) {
-            *ci += multiplier / mu;
+        for (ci, &multiplier) in c.iter_mut().zip(&penalty.multipliers) {
+            *ci += multiplier / penalty.mu;
         }
-        cost + S::HALF * mu * dot(c, c)
+        cost + S::HALF * penalty.mu * dot(c, c)
     }
 
     fn objective(&self, x: &Values<S>, residuals: &mut [S]) -> S {
@@ -377,24 +379,23 @@ impl<S: Scalar> Problem<S> {
     /// `w J_loᵀ J_hi`, ordered so that it lies at or above the diagonal.
     pub(crate) fn linearize<H: NormalMatrix<S>>(
         &self,
-        x: &Values<S>,
         residuals: &[S],
         mu: S,
-        layout: &Layout,
         workspace: &mut Workspace<S>,
         h: &mut H,
         b: &mut [S],
     ) {
         h.fill_zero();
         b.fill(S::ZERO);
-        let (r, c) = residuals.split_at(self.objective_dim);
+        let layout = &workspace.layout;
+        let (r, constraints) = residuals.split_at(self.objective_dim);
         let objective = self.factors.iter().map(|e| {
             let r = &r[e.residual.clone()];
             (e, r, e.loss.weight(dot(r, r)))
         });
-        let equalities = self.constraints.iter().map(|e| (e, &c[e.residual.clone()], mu));
+        let equalities = self.constraints.iter().map(|e| (e, &constraints[e.residual.clone()], mu));
         for (e, r, w) in objective.chain(equalities) {
-            let jacobians = e.jacobians(x, &mut workspace.jacobians);
+            let jacobians = e.jacobians(&self.values, &mut workspace.jacobians);
 
             let block = |k: usize| &jacobians[e.offsets[k]..e.offsets[k + 1]];
 

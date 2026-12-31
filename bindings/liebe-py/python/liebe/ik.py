@@ -36,14 +36,16 @@ class AlmOptions(NamedTuple):
     ratio of objective to equality curvature on the free coordinates.
     If the equality curvature is zero or the penalty would overflow, the
     solver uses ``initial_penalty`` directly.
-    Increase the penalty tenfold when the largest absolute constraint
-    component exceeds ``reduction_ratio`` times its previous value.
+    Multiply the penalty by ``penalty_growth`` when the largest absolute
+    constraint component exceeds ``reduction_ratio`` times its previous
+    value. The growth factor must be finite and greater than one.
     """
 
     max_iterations: int = 30
     constraint_tolerance: float = 1e-11
     initial_penalty: float = 10.0
     reduction_ratio: float = 0.25
+    penalty_growth: float = 10.0
 
 
 class AlmSummary(NamedTuple):
@@ -343,6 +345,7 @@ class IkProblem:
             _scalar(outer.constraint_tolerance, "constraint_tolerance"),
             _scalar(outer.initial_penalty, "initial_penalty"),
             _scalar(outer.reduction_ratio, "reduction_ratio"),
+            _scalar(outer.penalty_growth, "penalty_growth"),
         )
         start = _vector(q0, len(self._native), "q0")
         q, summary, residuals, worst = self._native.solve_constrained(start, _options(options), settings)

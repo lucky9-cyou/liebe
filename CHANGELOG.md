@@ -54,6 +54,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `AlmOptions.penalty_growth` configures the increase in penalty between outer iterations in Rust and Python. It defaults to ten.
 - `Tree::set_limits` returns a checked result. Tree kinematics now visits each body column and reads the corresponding joint position in one callback.
 - IK solves share an immutable tree and compute the position and derivative of each reflected coordinate together.
 - `ClosedDynamics::forward_dynamics` takes a mutable receiver for workspace reuse. Fixed-size constrained steps no longer allocate after construction.

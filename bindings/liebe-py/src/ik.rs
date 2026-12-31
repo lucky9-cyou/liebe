@@ -311,23 +311,37 @@ impl PyProblem {
     }
 }
 
-type OuterOptions = (usize, Real, Real, Real);
+type OuterOptions = (usize, Real, Real, Real, Real);
 
 fn outer_options(options: OuterOptions) -> PyResult<AlmOptions<f64>> {
-    let (max_iterations, Real(constraint_tolerance), Real(initial_penalty), Real(reduction_ratio)) =
-        options;
+    let (
+        max_iterations,
+        Real(constraint_tolerance),
+        Real(initial_penalty),
+        Real(reduction_ratio),
+        Real(penalty_growth),
+    ) = options;
     if max_iterations == 0
         || !constraint_tolerance.is_finite()
         || constraint_tolerance <= 0.0
         || !initial_penalty.is_finite()
         || initial_penalty <= 0.0
         || !(0.0 < reduction_ratio && reduction_ratio < 1.0)
+        || !penalty_growth.is_finite()
+        || penalty_growth <= 1.0
     {
         return Err(PyValueError::new_err(
-            "ALM needs positive iterations, finite positive tolerance and penalty, and 0 < reduction_ratio < 1",
+            "ALM needs positive iterations, finite positive tolerance and penalty, \
+             0 < reduction_ratio < 1 and finite penalty_growth > 1",
         ));
     }
-    Ok(AlmOptions { max_iterations, constraint_tolerance, initial_penalty, reduction_ratio })
+    Ok(AlmOptions {
+        max_iterations,
+        constraint_tolerance,
+        initial_penalty,
+        reduction_ratio,
+        penalty_growth,
+    })
 }
 
 type OuterSummary = (f64, f64, f64, usize, lm::Summary, &'static str);
