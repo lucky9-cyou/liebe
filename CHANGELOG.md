@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `Pinhole` and `Reprojection` support radial and tangential distortion, typed camera poses, analytic derivatives and joint fitting of poses, points and intrinsics.
 - `HandEye` initializes AX=XB and AX=YB from synchronized measurements. It reports degenerate inputs and refines either equation with an analytic `HandEyeFactor` and Levenberg–Marquardt.
 - The optional `clarabel` feature adds `ik::global::GlobalIk` for serial chains with finite joint limits. It brackets the minimum weighted chordal pose distance and can replay the bounds without rerunning the cone solver.
 - `global::SeSync` solves weighted SE(3) pose graphs and reports a verifiable dual lower bound and cost gap. It shares a scale-aware negative-curvature search with Shonan.

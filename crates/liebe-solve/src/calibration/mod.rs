@@ -5,6 +5,9 @@
 //! - [`HandEye::refine`] fits the original equations on `SE(3)`. The same
 //!   [`HandEyeFactor`] can be added to a custom [`Problem`](crate::Problem).
 
+//! - [`camera`] projects a 3D point and fits intrinsics and poses from pixel residuals.
+
+pub mod camera;
 mod hand_eye;
 
 pub use hand_eye::{HandEye, HandEyeError, HandEyeFactor};
