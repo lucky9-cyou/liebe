@@ -1,0 +1,148 @@
+//! Symmetric eigenvalue problems: dense Jacobi for small matrices and Lanczos for the
+//! smallest eigenpair of a large sparse operator.
+
+/// Eigenvalues (ascending) and eigenvectors (columns of the row-major `n × n` result) of a
+/// dense symmetric matrix, by cyclic Jacobi rotations.
+///
+/// Only used on small matrices (the `p × p` Gram matrix of a lifted estimate and the
+/// Lanczos tridiagonal), where its `O(n³)` sweeps are negligible and its accuracy —
+/// small eigenvalues to high relative precision — is the point.
+pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut a = a.to_vec();
+    let mut v: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n))).collect();
+    for _ in 0..64 {
+        let total: f64 = a.iter().map(|x| x * x).sum();
+        let off = total - (0..n).map(|i| a[i * n + i].powi(2)).sum::<f64>();
+        let scale = total;
+        if off <= f64::EPSILON.powi(2) * scale {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p * n + q];
+                if apq == 0.0 {
+                    continue;
+                }
+                // The rotation that zeroes a_pq: t = tan φ, the smaller root of t² + 2τt − 1 = 0.
+                let tau = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
+                let t = 1.0_f64.copysign(tau) / (tau.abs() + tau.hypot(1.0));
+                let c = 1.0 / t.hypot(1.0);
+                let s = t * c;
+                for k in 0..n {
+                    let (akp, akq) = (a[k * n + p], a[k * n + q]);
+                    a[k * n + p] = c * akp - s * akq;
+                    a[k * n + q] = s * akp + c * akq;
+                }
+                for k in 0..n {
+                    let (apk, aqk) = (a[p * n + k], a[q * n + k]);
+                    a[p * n + k] = c * apk - s * aqk;
+                    a[q * n + k] = s * apk + c * aqk;
+                }
+                for k in 0..n {
+                    let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
+                    v[k * n + p] = c * vkp - s * vkq;
+                    v[k * n + q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]));
+    let values = order.iter().map(|&i| a[i * n + i]).collect();
+    let vectors = (0..n * n).map(|k| v[(k / n) * n + order[k % n]]).collect();
+    (values, vectors)
+}
+
+/// The result of [`smallest_eigenpair`].
+#[derive(Clone, Debug)]
+pub struct Eigenpair {
+    /// The Ritz value `θ`, an upper bound on `λ_min`.
+    pub value: f64,
+    /// The unit Ritz vector.
+    pub vector: Vec<f64>,
+    /// `‖A x − θ x‖`.
+    pub residual: f64,
+}
+
+/// The smallest eigenpair of the symmetric operator `apply` on `ℝ^dim`, by Lanczos with
+/// full reorthogonalization and explicit restarts from the current Ritz vector.
+///
+/// A Ritz value is always `≥ λ_min`, so `value < 0` is a proof that the operator is
+/// indefinite and `vector` is a direction of negative curvature, converged or not.
+pub fn smallest_eigenpair(
+    apply: impl Fn(&[f64]) -> Vec<f64>,
+    start: &[f64],
+    basis: usize,
+    restarts: usize,
+    tolerance: f64,
+) -> Eigenpair {
+    let dim = start.len();
+    let basis = basis.clamp(1, dim);
+    let mut x = normalized(start.to_vec());
+    let mut best = Eigenpair { value: f64::INFINITY, vector: x.clone(), residual: f64::INFINITY };
+    for _ in 0..=restarts {
+        let mut vectors: Vec<Vec<f64>> = vec![x.clone()];
+        let (mut alpha, mut beta) = (Vec::new(), Vec::new());
+        let mut last = 0.0;
+        while vectors.len() <= basis {
+            let v = &vectors[vectors.len() - 1];
+            let mut w = apply(v);
+            alpha.push(dot(&w, v));
+            // Full reorthogonalization, twice, keeps the basis orthonormal to rounding.
+            for _ in 0..2 {
+                for u in &vectors {
+                    let c = dot(&w, u);
+                    axpy(&mut w, -c, u);
+                }
+            }
+            last = norm(&w);
+            if vectors.len() == basis
+                || last <= f64::EPSILON * alpha.iter().fold(1.0, |m: f64, a| m.max(a.abs()))
+            {
+                break;
+            }
+            beta.push(last);
+            vectors.push(w.iter().map(|wi| wi / last).collect());
+        }
+        let m = alpha.len();
+        let mut t = vec![0.0; m * m];
+        for k in 0..m {
+            t[k * m + k] = alpha[k];
+            if k + 1 < m {
+                t[k * m + k + 1] = beta[k];
+                t[(k + 1) * m + k] = beta[k];
+            }
+        }
+        let (values, s) = symmetric_eigen(&t, m);
+        let theta = values[0];
+        x = normalized((0..dim).map(|r| (0..m).map(|k| s[k * m] * vectors[k][r]).sum()).collect());
+        let residual = (last * s[(m - 1) * m]).abs();
+        if theta < best.value {
+            best = Eigenpair { value: theta, vector: x.clone(), residual };
+        }
+        if residual <= tolerance * theta.abs().max(1.0) {
+            break;
+        }
+    }
+    best
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+fn norm(a: &[f64]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn axpy(y: &mut [f64], k: f64, x: &[f64]) {
+    for (yi, xi) in y.iter_mut().zip(x) {
+        *yi += k * xi;
+    }
+}
+
+fn normalized(mut v: Vec<f64>) -> Vec<f64> {
+    let n = norm(&v);
+    v.iter_mut().for_each(|x| *x /= n);
+    v
+}

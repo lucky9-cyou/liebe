@@ -1,0 +1,330 @@
+//! Shonan rotation averaging (Dellaert et al. 2020) on the Riemannian staircase of
+//! SE-Sync (Rosen et al. 2019).
+
+use liebe_core::{Mat3, So3};
+
+use super::eigen::{smallest_eigenpair, symmetric_eigen};
+use super::graph::{RotationGraph, anchored, block_transpose, nearest_rotation};
+use super::lifted::{Connection, Lifted};
+use super::trust_region::{self, Stopping};
+use crate::{Block, LinearSolver, NormalMatrix, Pattern, SparseLdlt};
+
+/// Tuning of [`Shonan`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShonanOptions {
+    /// Largest relaxation rank `p` tried before giving up on a certificate.
+    pub max_rank: usize,
+    /// `‖grad f‖_F`, relative to `κ_max √n`, at which a level has converged.
+    pub gradient_tolerance: f64,
+    /// `η`: a solution is certified when `S + η κ_max I ≻ 0`.
+    pub certificate_tolerance: f64,
+    /// Trust-region iterations per level.
+    pub iterations: usize,
+    /// Truncated-CG iterations per trust-region subproblem.
+    pub inner_iterations: usize,
+    /// Lanczos basis size for the minimum-eigenvalue estimate.
+    pub lanczos_basis: usize,
+}
+
+impl Default for ShonanOptions {
+    fn default() -> Self {
+        Self {
+            max_rank: 10,
+            gradient_tolerance: 1e-10,
+            certificate_tolerance: 1e-6,
+            iterations: 1000,
+            inner_iterations: 1000,
+            lanczos_basis: 64,
+        }
+    }
+}
+
+/// Whether a set of rotations is a proven global minimum of the chordal cost.
+///
+/// At a critical point `R` the certificate matrix is `S = L − Λ(R)`, with `L` the connection
+/// Laplacian and `Λ` the block-diagonal Lagrange multipliers. `S ⪰ 0` proves that `R` solves
+/// the semidefinite relaxation, hence the original problem, globally. The test is a sparse
+/// `LDLᵀ` of `S + η I`: it succeeds exactly when `λ_min(S) > −η`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+pub struct Certificate {
+    /// `S + η I` factorized with positive pivots.
+    pub certified: bool,
+    /// Lanczos estimate of `λ_min(S)`: a Ritz value, so an upper bound. Negative values are
+    /// therefore proofs of non-optimality; values near zero are only estimates.
+    pub min_eigenvalue: f64,
+    /// The shift `η` used, in the units of the cost (`certificate_tolerance × κ_max`).
+    pub tolerance: f64,
+}
+
+/// One rung of the staircase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Level {
+    /// Relaxation rank `p` (`Zᵢ ∈ St(3, p)`).
+    pub rank: usize,
+    /// Chordal cost of the critical point found at this rank.
+    pub cost: f64,
+    /// `‖grad f‖_F` there.
+    pub gradient_norm: f64,
+    /// Trust-region iterations spent at this rank.
+    pub iterations: usize,
+    /// Its certificate.
+    pub certificate: Certificate,
+}
+
+/// The result of [`Shonan::solve`].
+#[derive(Clone, Debug, PartialEq)]
+#[must_use]
+pub struct ShonanSolution {
+    /// The rotations, with `R₀ = I`.
+    pub rotations: Vec<So3<f64>>,
+    /// Their chordal cost.
+    pub cost: f64,
+    /// Certificate of `rotations` themselves (at rank 3, after rounding and refinement).
+    pub certificate: Certificate,
+    /// Every rank visited, in order.
+    pub levels: Vec<Level>,
+}
+
+impl ShonanSolution {
+    /// `true` when the returned rotations are a proven global minimum.
+    pub const fn certified(&self) -> bool {
+        self.certificate.certified
+    }
+}
+
+/// Certifiably correct rotation averaging.
+///
+/// Starting from the chordal initialization at rank 3, each level minimizes the chordal cost
+/// over `St(3, p)ⁿ` with a Riemannian trust region and checks the certificate. If it fails,
+/// the eigenvector of `λ_min(S) < 0` is a descent direction at rank `p + 1`, which the next
+/// level starts along. Once certified, the estimate is rounded to `SO(3)ⁿ`, refined locally,
+/// and certified again at rank 3 — that last certificate is the one reported.
+///
+/// The positive-definiteness test runs on a [`LinearSolver`]: [`SparseLdlt`] by default,
+/// `FaerCholesky` (feature `faer`) for large unstructured graphs.
+#[derive(Clone, Debug)]
+pub struct Shonan<L = SparseLdlt<f64>> {
+    options: ShonanOptions,
+    solver: L,
+}
+
+impl Default for Shonan<SparseLdlt<f64>> {
+    fn default() -> Self {
+        Self::new(ShonanOptions::default())
+    }
+}
+
+impl Shonan<SparseLdlt<f64>> {
+    /// Shonan with the given options and the dependency-free sparse solver.
+    pub const fn new(options: ShonanOptions) -> Self {
+        Self { options, solver: SparseLdlt::new() }
+    }
+}
+
+impl<L: LinearSolver<f64>> Shonan<L> {
+    /// Shonan certifying with `solver`.
+    pub const fn with_solver(options: ShonanOptions, solver: L) -> Self {
+        Self { options, solver }
+    }
+
+    /// Solves `graph` globally from its chordal initialization.
+    ///
+    /// # Panics
+    /// If the graph is not connected.
+    pub fn solve(&mut self, graph: &RotationGraph) -> ShonanSolution {
+        let initial = graph.chordal();
+        self.solve_from(graph, &initial)
+    }
+
+    /// Solves `graph` globally starting the staircase at `initial`.
+    ///
+    /// # Panics
+    /// If `initial.len() != graph.len()`.
+    pub fn solve_from(&mut self, graph: &RotationGraph, initial: &[So3<f64>]) -> ShonanSolution {
+        assert_eq!(initial.len(), graph.len(), "one rotation per node");
+        let laplacian = graph.laplacian();
+        let stop = self.stopping(graph);
+        let mut z = Lifted::from_rotations(&initial.iter().map(So3::matrix).collect::<Vec<_>>());
+        let mut levels = Vec::new();
+        loop {
+            let minimum = trust_region::minimize(&laplacian, z, &stop);
+            let (certificate, direction) = self.certify_lifted(graph, &laplacian, &minimum.z);
+            levels.push(Level {
+                rank: minimum.z.p,
+                cost: minimum.cost,
+                gradient_norm: minimum.gradient_norm,
+                iterations: minimum.iterations,
+                certificate,
+            });
+            let escape =
+                direction.filter(|_| !certificate.certified && minimum.z.p < self.options.max_rank);
+            match escape {
+                Some(v) => z = escape_saddle(&laplacian, &minimum.z, &v),
+                None => {
+                    z = minimum.z;
+                    break;
+                }
+            }
+        }
+        let last = levels[levels.len() - 1];
+        // At rank 3 the blocks already are rotations and the level's certificate is theirs;
+        // above it, the rounded estimate is refined and certified anew.
+        let (rotations, certificate) = if last.rank == 3 {
+            (round(&z), last.certificate)
+        } else {
+            let rotations = graph.refine(&round(&z));
+            let certificate = self.certify(graph, &rotations);
+            (rotations, certificate)
+        };
+        ShonanSolution { cost: graph.cost(&rotations), rotations, certificate, levels }
+    }
+
+    /// Certifies `rotations` as a global minimum of `graph`'s chordal cost.
+    ///
+    /// The rotations must be a critical point (the output of [`RotationGraph::refine`] or of a
+    /// converged local solver on the chordal cost); elsewhere the multipliers `Λ` are not
+    /// defined and the test is meaningless.
+    ///
+    /// # Panics
+    /// If `rotations.len() != graph.len()`.
+    pub fn certify(&mut self, graph: &RotationGraph, rotations: &[So3<f64>]) -> Certificate {
+        assert_eq!(rotations.len(), graph.len(), "one rotation per node");
+        let z = Lifted::from_rotations(&rotations.iter().map(So3::matrix).collect::<Vec<_>>());
+        self.certify_lifted(graph, &graph.laplacian(), &z).0
+    }
+
+    fn stopping(&self, graph: &RotationGraph) -> Stopping {
+        Stopping {
+            gradient: graph.gradient_scale(self.options.gradient_tolerance),
+            iterations: self.options.iterations,
+            inner_iterations: self.options.inner_iterations,
+        }
+    }
+
+    /// The certificate of a critical point `z`, and the Lanczos direction of `λ_min(S)`
+    /// when it is negative.
+    fn certify_lifted(
+        &mut self,
+        graph: &RotationGraph,
+        laplacian: &Connection,
+        z: &Lifted,
+    ) -> (Certificate, Option<Vec<f64>>) {
+        let multipliers = laplacian.apply(z).symmetric_products(z);
+        let tolerance = self.options.certificate_tolerance * graph.max_weight();
+        let certified = self.factorizes_shifted(graph, laplacian, &multipliers, tolerance);
+        let apply = |x: &[f64]| {
+            let x = Lifted { p: 1, data: x.to_vec() };
+            laplacian.certificate_apply(&multipliers, &x).data
+        };
+        let pair = smallest_eigenpair(
+            apply,
+            &start_vector(3 * laplacian.len()),
+            self.options.lanczos_basis,
+            8,
+            1e-8,
+        );
+        let certificate = Certificate { certified, min_eigenvalue: pair.value, tolerance };
+        (certificate, (pair.value < 0.0).then_some(pair.vector))
+    }
+
+    /// Whether `S + η I = L − Λ + η I` has an `LDLᵀ` factorization with positive pivots.
+    fn factorizes_shifted(
+        &mut self,
+        graph: &RotationGraph,
+        laplacian: &Connection,
+        multipliers: &[Mat3<f64>],
+        shift: f64,
+    ) -> bool {
+        let n = laplacian.len();
+        let pattern =
+            Pattern::new(core::iter::repeat_n(3, n), graph.edges().iter().map(|e| (e.from, e.to)));
+        let mut s = self.solver.allocate(&pattern);
+        for i in 0..n {
+            let block = Mat3::identity() * laplacian.degree[i] - multipliers[i];
+            s.add(Block { row: 3 * i, col: 3 * i, cols: 3, values: block.as_flattened() });
+        }
+        for e in graph.edges() {
+            // L_from,to = −κ R̃; keep the block at or above the diagonal.
+            let block = e.rotation.matrix() * -e.weight;
+            let (row, col, block) = if e.from < e.to {
+                (e.from, e.to, block)
+            } else {
+                (e.to, e.from, block.transpose())
+            };
+            s.add(Block { row: 3 * row, col: 3 * col, cols: 3, values: block.as_flattened() });
+        }
+        let ones = vec![1.0; 3 * n];
+        let mut x = vec![0.0; 3 * n];
+        self.solver.solve(&s, &vec![shift; 3 * n], &ones, &mut x).is_ok()
+    }
+}
+
+/// Starts rank `p + 1` from `[Z | 0]` moved along the negative-curvature direction `[0 | v]`.
+///
+/// `[Z | 0]` is a critical point at rank `p + 1` too, with the same cost; along `[0 | v]`
+/// the cost falls like `α² vᵀ S v < 0`, so a backtracking search on `α` finds a strict decrease.
+fn escape_saddle(laplacian: &Connection, z: &Lifted, v: &[f64]) -> Lifted {
+    let base = z.widened();
+    let p = base.p;
+    let mut direction = Lifted::zeros(base.blocks(), p);
+    for (row, vi) in direction.data.chunks_exact_mut(p).zip(v) {
+        row[p - 1] = *vi;
+    }
+    let cost = |x: &Lifted| x.dot(&laplacian.apply(x));
+    let f0 = cost(&base);
+    let mut alpha = (base.blocks() as f64).sqrt();
+    for _ in 0..60 {
+        let candidate = base.retract(&direction.scaled(alpha));
+        if cost(&candidate) < f0 {
+            return candidate;
+        }
+        alpha *= 0.5;
+    }
+    base
+}
+
+/// Rounds a lifted estimate to rotations: the best rank-3 approximation `Y = Z B₃` (top
+/// right singular vectors of `Z`), the reflection that makes most blocks proper, then the
+/// nearest rotation of each block.
+fn round(z: &Lifted) -> Vec<So3<f64>> {
+    let (n, p) = (z.blocks(), z.p);
+    let rows = z.data.chunks_exact(p);
+    let mut gram = vec![0.0; p * p];
+    for row in rows.clone() {
+        for a in 0..p {
+            for b in 0..p {
+                gram[a * p + b] += row[a] * row[b];
+            }
+        }
+    }
+    let (_, vectors) = symmetric_eigen(&gram, p);
+    // Columns p−1, p−2, p−3 hold the three largest eigenvalues.
+    let top = |r: usize, k: usize| vectors[r * p + (p - 1 - k)];
+    let mut y: Vec<f64> = rows
+        .flat_map(|row| (0..3).map(move |k| (0..p).map(|r| row[r] * top(r, k)).sum::<f64>()))
+        .collect();
+    let improper =
+        (0..n).filter(|&i| block_transpose(&y[9 * i..9 * i + 9]).determinant() < 0.0).count();
+    if 2 * improper > n {
+        y.as_chunks_mut::<3>().0.iter_mut().for_each(|row| row[2] = -row[2]);
+    }
+    anchored(
+        &(0..n)
+            .map(|i| nearest_rotation(&block_transpose(&y[9 * i..9 * i + 9])))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// A fixed, generic start for Lanczos (no symmetry with the graph's structure).
+fn start_vector(dim: usize) -> Vec<f64> {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    (0..dim)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        })
+        .collect()
+}

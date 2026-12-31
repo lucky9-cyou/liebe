@@ -29,4 +29,6 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | `liebe::kinematics::proximity` | 4b | core | 胶囊和球之间的距离及解析梯度，用于优化 IK 的自碰撞约束 | 不做 GJK/EPA 和通用凸体碰撞（non-goal，需要时用 parry） |
 | `liebe_core::align` | 1 | core（SVD） | Umeyama/Kabsch 配准（SE3、Sim3），对任意 `LieGroup` 泛型的加权 Karcher 均值 | 接口吃切片，不需要分配器；把 `examples/similarity.rs` 里手写的 Umeyama 换成库调用 |
 
-依赖顺序：`align` 和 `proximity` 现在就能开始。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，变分积分器已合并，多刚体动力学现在就能开始；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。`global` 等特征值求解稳定后再开。
+依赖顺序：`align` 和 `proximity` 现在就能开始。闭链等 API 改造阶段 2 完成后开始。`serde`/`nalgebra`/`glam` 等 API 改造阶段 1 完成后开始，变分积分器已合并，多刚体动力学现在就能开始；`urdf` 和 `calib` 等 API 改造阶段 2 完成后开始。`cga` 现在就能开始。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。
+
+`global` 的旋转平均部分已完成：chordal 初始化、Shonan 阶梯和证书。SE-Sync（`SE(3)` 位姿图）要等 `LinearSolver` 支持一次分解、多次求解；凸松弛全局 IK 需要锥 SDP 求解器（候选 Clarabel.rs），接口设计写在 `global` 模块文档里。大图上截断 CG 还缺预条件子。

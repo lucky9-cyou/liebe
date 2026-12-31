@@ -17,6 +17,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
 - `liebe::dynamics`: rigid-body integrators on `SO(3) × ℝ³` behind one `Integrator` trait — `Lgvi` (Lee–Leok–McClamroch Lie-group variational integrator, second order; spatial angular momentum and symmetry momentum maps conserved to round-off, energy error bounded), `RkMk4` (fourth-order Runge–Kutta–Munthe-Kaas) and `CrouchGrossman3`; configuration-dependent `Loads` (torque in the body frame, force in the world frame). About 70 ns per LGVI step.
+- `liebe_solve::global`: certifiably correct rotation averaging. `RotationGraph` with chordal initialization (preconditioned CG on the connection Laplacian) and local refinement; `Shonan` runs the Riemannian staircase over `St(3, p)ⁿ` with a trust region, certifies optimality by an `LDLᵀ` of `S + ηI` (`Certificate`), escapes non-global critical points along the Lanczos eigenvector of `λ_min(S) < 0`, and rounds back to `SO(3)`. On 30 random problems started from the identity, local methods were trapped in 19 (chordal trust region) and 30 (geodesic LM) cases; Shonan certified all 30. A 10,000-rotation small-world graph certifies at rank 3 in about 7 s with `faer`.
 
 ### Changed
 
