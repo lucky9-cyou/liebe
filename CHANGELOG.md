@@ -10,6 +10,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Checked spline queries: `CubicSpline::try_evaluate`/`try_sample`, `SplitSe3Spline::try_evaluate`/`try_sample` and `Knots::try_locate` return `None` outside the domain or for NaN in every build; the plain queries keep their debug-panic / release-clamp behaviour, now documented in one place in the `spline` module docs.
+- `IkProblem::solve_with(q0, &mut LevenbergMarquardt<_, L>)` runs IK on any linear-solver backend (e.g. `SparseLdlt`, `FaerCholesky` for large trees); `solve` keeps the dense default.
 - MIT license (`LICENSE`, `license = "MIT"` in every crate and the Python package).
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
 - `kinematics::analytic`: IK-Geo subproblems SP5 (`rotate_three_onto`) and SP6 (`rotate_pairs_into_planes`), and `real_roots` for quartics by root isolation with safeguarded Newton (accurate on repeated roots).
@@ -21,9 +23,16 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Python `liebe.torch.se3_log` backward inverts the pose in closed form (`[[Rᵀ, −Rᵀp], [0, 1]]`) instead of a general `torch.linalg.inv`.
 - Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 
+- `liebe-solve`: a `VarId` used with a different `Problem` now panics ("VarId used with a different problem") instead of silently reading the variable at the same position. Clones of a problem's `Values` accept its ids.
+- `Chain::tree` keeps the chain's joint limits: `Tree` joints now carry limits (`Tree::set_limits`, `Tree::limits`) and `IkProblem::new(&tree)` enforces them. Previously an IK problem built from `chain.tree()` ignored the limits. `Chain<S, 0>` is now a compile-time error instead of an underflow in `end_effector`.
+- `Mat3::svd` (and so `Rot9D`) works for any representable `‖M‖`. Its squared column norms overflowed or underflowed at extreme scales (f32 `‖M‖ ≳ 1e19`), which skipped the Jacobi rotations and returned wrong singular values; `M` is now pre-scaled by an exact power of two.
+- `Sim3::log` and `Sim3::left_jacobian_inv` stay accurate at large log-scales (f32 up to σ ≈ 88, f64 up to σ ≈ 709). Cramer's rule on `W` overflowed `det W ~ e^{3σ}/σ³` and `sim3_w`'s closed form overflowed `σ·e^σ`, both turning the translation into NaN.
+- `Sim3::left_jacobian`/`left_jacobian_inv` no longer hang on a non-finite twist (the halving loop never terminated); they return a non-finite matrix.
+- `Matrix::max_abs` returns NaN when an entry is NaN; it used to skip NaN entries and report a finite maximum.
 - Sim3 spline fitting used central-difference Jacobians that broke near θ = π (error ~4e5); it now uses the analytic Jacobians.
 - The joint-limit chart could round a joint past its upper limit (about 1% of intervals); NaN no longer turns into a bound.
 - `solve_multistart` no longer keeps a NaN first start, and `worst_error` reports NaN instead of hiding it.

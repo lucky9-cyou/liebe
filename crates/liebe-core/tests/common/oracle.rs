@@ -121,7 +121,7 @@ pub fn assert_ulps(actual: &[f64], exact: &[f64], ulps: f64, what: &str) {
     let scale = exact.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let unit = ulp(if scale > 0.0 { scale } else { 1.0 });
     if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {
-        let worst = actual.iter().zip(exact).map(|(a, e)| (a - e).abs() / unit).fold(0.0, f64::max);
+        let worst = actual.iter().zip(exact).map(|(a, e)| (a - e).abs() / unit).fold(0.0, nan_max);
         eprintln!("oracle: {what}: {worst:.2} ulp (tolerance {ulps})");
     }
     for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
@@ -167,4 +167,10 @@ pub fn blades_from_lean(lean: [f64; 16]) -> [f64; 16] {
 /// Blade coefficients back in `Pga.MV` field order.
 pub fn blades_to_lean(blades: [f64; 16]) -> [f64; 16] {
     LEAN_MV_BLADES.map(|(blade, sign)| sign * blades[blade])
+}
+
+/// `max(m, x)` that keeps NaN, so a NaN replay error fails instead of being skipped. Local
+/// rather than shared: this file is also `#[path]`-included outside `tests/common`.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }

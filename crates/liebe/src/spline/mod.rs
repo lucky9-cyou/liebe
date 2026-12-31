@@ -10,6 +10,17 @@
 //!
 //! Fitting splines to measurements is an optimization problem and lives in
 //! `liebe_solve::fit`; this module only evaluates and differentiates.
+//!
+//! # Querying outside the domain
+//!
+//! A spline is defined on `[start, end]` (see [`Knots`]). Every query method has two forms:
+//!
+//! - `evaluate`, `sample`, `linearize`, … treat an instant outside the domain as a logic error.
+//!   Debug builds panic; release builds clamp it to the nearest end, and a NaN instant gives
+//!   a NaN result. Use these when the instant is known to be in range (e.g. a fitter's own
+//!   knots).
+//! - `try_evaluate`, `try_sample` return `None` outside the domain or for NaN, in every build.
+//!   Use these for instants that come from outside, such as sensor timestamps.
 mod basis;
 mod cubic;
 mod knots;

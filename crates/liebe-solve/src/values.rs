@@ -6,23 +6,33 @@
 //! downcast), with no per-variable boxing and no lookup table. Whole-state
 //! operations such as retracting every variable dispatch once per bucket, not
 //! once per variable.
+//!
+//! Every handle also records which [`Values`] created it (an id drawn from a
+//! global counter), so using a [`VarId`] with another problem panics instead of
+//! silently reading whatever variable sits at the same bucket and slot.
 
 use core::any::Any;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::ops::{Index, IndexMut};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use liebe_core::Scalar;
 
 use crate::manifold::{Manifold, Tangent};
 
-/// Type-erased handle to a variable: its bucket and slot.
+/// Type-erased handle to a variable: the problem that owns it, its bucket and slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Key {
+    pub(crate) owner: u32,
     pub(crate) bucket: usize,
     pub(crate) slot: usize,
 }
+
+/// Source of [`Values`] identities; clones share their original's, so trial copies inside a
+/// solver accept the same handles.
+static NEXT_OWNER: AtomicU32 = AtomicU32::new(0);
 
 /// Typed handle to a variable of manifold type `M`.
 pub struct VarId<M> {
@@ -133,13 +143,29 @@ impl<M: Manifold> Bucket<M::Scalar> for Store<M> {
 }
 
 /// The values of every variable of a [`Problem`](crate::Problem), read with `values[id]`.
+///
+/// # Panics
+/// Reading or writing with a [`VarId`] created by a different problem panics.
 pub struct Values<S> {
+    owner: u32,
     buckets: Vec<Box<dyn Bucket<S>>>,
 }
 
 impl<S: Scalar> Values<S> {
-    pub(crate) const fn new() -> Self {
-        Self { buckets: Vec::new() }
+    pub(crate) fn new() -> Self {
+        Self { owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed), buckets: Vec::new() }
+    }
+
+    /// The identity stamped into every handle this storage creates.
+    #[inline(always)]
+    pub(crate) const fn owner(&self) -> u32 {
+        self.owner
+    }
+
+    /// Panics unless `key` was created by this storage (or by the original it was cloned from).
+    #[inline(always)]
+    pub(crate) fn check(&self, key: Key) {
+        assert!(key.owner == self.owner, "VarId used with a different problem");
     }
 
     pub(crate) fn insert<M: Manifold<Scalar = S>>(&mut self, value: M) -> VarId<M> {
@@ -152,7 +178,10 @@ impl<S: Scalar> Values<S> {
         };
         let store = store_mut::<M>(&mut *self.buckets[bucket]);
         store.0.push(value);
-        VarId { key: Key { bucket, slot: store.0.len() - 1 }, marker: PhantomData }
+        VarId {
+            key: Key { owner: self.owner, bucket, slot: store.0.len() - 1 },
+            marker: PhantomData,
+        }
     }
 
     /// Number of variables.
@@ -166,7 +195,11 @@ impl<S: Scalar> Values<S> {
     }
 
     /// Tangent dimension of the variable at `key`.
+    ///
+    /// # Panics
+    /// If `key` belongs to a different problem.
     pub fn dim(&self, key: Key) -> usize {
+        self.check(key);
         self.buckets[key.bucket].dim()
     }
 
@@ -189,7 +222,7 @@ impl<S: Scalar> Values<S> {
 
 impl<S: Scalar> Clone for Values<S> {
     fn clone(&self) -> Self {
-        Self { buckets: self.buckets.iter().map(|b| b.boxed_clone()).collect() }
+        Self { owner: self.owner, buckets: self.buckets.iter().map(|b| b.boxed_clone()).collect() }
     }
 }
 
@@ -198,6 +231,7 @@ impl<S: Scalar, M: Manifold<Scalar = S>> Index<VarId<M>> for Values<S> {
 
     #[inline]
     fn index(&self, id: VarId<M>) -> &M {
+        self.check(id.key);
         &store::<M>(&*self.buckets[id.key.bucket]).0[id.key.slot]
     }
 }
@@ -205,6 +239,7 @@ impl<S: Scalar, M: Manifold<Scalar = S>> Index<VarId<M>> for Values<S> {
 impl<S: Scalar, M: Manifold<Scalar = S>> IndexMut<VarId<M>> for Values<S> {
     #[inline]
     fn index_mut(&mut self, id: VarId<M>) -> &mut M {
+        self.check(id.key);
         &mut store_mut::<M>(&mut *self.buckets[id.key.bucket]).0[id.key.slot]
     }
 }

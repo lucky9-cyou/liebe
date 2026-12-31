@@ -9,7 +9,7 @@ type Spline = CubicSpline<Rotation, 3>;
 
 /// `‖a − b‖∞` for vectors.
 fn gap<const N: usize>(a: Vector<f64, N>, b: Vector<f64, N>) -> f64 {
-    (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max)
+    (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, nan_max)
 }
 
 /// Geodesic distance between two rotations.
@@ -150,4 +150,27 @@ fn evaluating_at_nan_does_not_invent_a_pose() {
     let knot = spline.knots().locate(f64::NAN);
     assert!(knot.u.is_nan(), "{knot:?}");
     assert!(spline.evaluate(f64::NAN).quaternion().iter().all(|x| x.is_nan()));
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
+}
+
+/// Outside the domain the plain queries clamp in release builds; the checked ones say so.
+#[test]
+fn checked_queries_reject_instants_outside_the_domain() {
+    let points: Vec<_> =
+        (0..6).map(|k| So3::exp(Vector([0.1 * k as f64, -0.05 * k as f64, 0.2]))).collect();
+    let spline = CubicSpline::new(0.0, 0.5, points);
+    let (start, end) = (spline.start(), spline.end());
+    for t in [start, 0.5 * (start + end), end] {
+        assert_eq!(spline.try_evaluate(t), Some(spline.evaluate(t)));
+        assert!(spline.try_sample(t).is_some());
+    }
+    for t in [start - 1e-9, end + 1e-9, f64::NAN, f64::INFINITY] {
+        assert_eq!(spline.try_evaluate(t), None, "t = {t}");
+        assert!(spline.try_sample(t).is_none(), "t = {t}");
+        assert!(spline.knots().try_locate(t).is_none(), "t = {t}");
+    }
 }

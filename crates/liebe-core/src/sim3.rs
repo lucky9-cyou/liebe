@@ -212,11 +212,14 @@ impl<S: Scalar> Blocks<S> {
 /// Halvings `k` that bring `|σ + iθ|²` (`modulus_sq`) to at most `¼`. `ad_ζ` has spectral radius
 /// `|σ + iθ|` on the rotation-scale blocks and enters the translation blocks linearly, so this
 /// bounds every Taylor term.
+///
+/// A non-finite `modulus_sq` takes no halvings (it would never shrink): the Taylor sum of a
+/// non-finite `ζ` is already non-finite, so the Jacobian comes out NaN or infinite, not stuck.
 #[inline(always)]
 fn halvings<S: Scalar>(mut modulus_sq: S) -> u32 {
     let quarter = S::lit(0.25);
     let mut k = 0;
-    while modulus_sq > quarter {
+    while modulus_sq > quarter && modulus_sq.is_finite() {
         modulus_sq *= quarter;
         k += 1;
     }
@@ -297,15 +300,18 @@ fn solve<S: Scalar>(w: &Mat3<S>, t: Vec3<S>) -> Vec3<S> {
     inverse(w) * t
 }
 
-/// `W⁻¹` by Cramer's rule: its rows are `(c₁ × c₂, c₂ × c₀, c₀ × c₁)/det W` for the columns `cᵢ`
-/// of `W`.
+/// `W⁻¹` by Cramer's rule on `W/m`, `m = max |Wᵢⱼ|`: the rows of `(W/m)⁻¹` are
+/// `(c₁ × c₂, c₂ × c₀, c₀ × c₁)/det(W/m)` for its columns `cᵢ`, and `W⁻¹ = (W/m)⁻¹/m`.
 ///
 /// The structured inverse `W⁻¹ = a I + b [ω]× + c [ω]×²` would add another removable singularity
 /// at `θ = 0`; Cramer needs no branch and is well conditioned here, since
-/// `det W = A |φ(σ + iθ)|² > 0` for `θ ≤ π` (see [`sim3_w`]).
+/// `det W = A |φ(σ + iθ)|² > 0` for `θ ≤ π` (see [`sim3_w`]). Unscaled, though, `det W` grows
+/// like `e^{3σ}/σ³` and overflows long before `W` does (`σ ≈ 30` in `f32`, `≈ 236` in `f64`),
+/// which turned `W⁻¹` into zero; scaling by `m` keeps every entry of `W/m` at most one.
 #[inline(always)]
 fn inverse<S: Scalar>(w: &Mat3<S>) -> Mat3<S> {
-    let [c0, c1, c2] = w.transpose().0.map(Vector);
+    let inv_m = S::ONE / w.max_abs();
+    let [c0, c1, c2] = (*w * inv_m).transpose().0.map(Vector);
     let rows = [c1.cross(&c2), c2.cross(&c0), c0.cross(&c1)];
-    Matrix(rows.map(|r| r.0)) * (S::ONE / c0.dot(&rows[0]))
+    Matrix(rows.map(|r| r.0)) * (inv_m / c0.dot(&rows[0]))
 }

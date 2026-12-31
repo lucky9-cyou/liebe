@@ -109,6 +109,19 @@ impl<S: Scalar> SplitSe3Spline<S> {
         Se3::from_rotation_translation(self.rotation.evaluate(t), self.combine(segment, w.position))
     }
 
+    /// `(R(t), p(t))`, or `None` if `t` is outside the domain or NaN (see the
+    /// [module docs](super)).
+    #[inline]
+    pub fn try_evaluate(&self, t: S) -> Option<Se3<S>> {
+        self.knots().contains(t).then(|| self.evaluate(t))
+    }
+
+    /// [`sample`](Self::sample), or `None` if `t` is outside the domain or NaN.
+    #[inline]
+    pub fn try_sample(&self, t: S) -> Option<SplitSample<S>> {
+        self.knots().contains(t).then(|| self.sample(t))
+    }
+
     /// Attitude, position and their derivatives at `t`.
     #[inline]
     pub fn sample(&self, t: S) -> SplitSample<S> {

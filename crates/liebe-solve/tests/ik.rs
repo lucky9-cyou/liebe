@@ -3,6 +3,7 @@
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
 use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem, Loss, Options};
+use liebe_solve::{LevenbergMarquardt, SparseLdlt};
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -256,7 +257,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let squared = goals(Loss::Squared).solve(&rest, &options());
     let huber = goals(Loss::Huber(1e-3)).solve(&rest, &options());
     let worst = |s: &liebe_solve::ik::IkSolution<f64>| {
-        s.errors[..4].iter().map(|e| e.translation.unwrap()).fold(0.0, f64::max)
+        s.errors[..4].iter().map(|e| e.translation.unwrap()).fold(0.0, nan_max)
     };
     assert!(worst(&huber) < worst(&squared), "{} vs {}", worst(&huber), worst(&squared));
 }
@@ -385,4 +386,42 @@ fn chains_reject_inverted_limits_in_release_builds_too() {
 #[should_panic(expected = "empty or NaN joint range")]
 fn chains_reject_nan_limits() {
     let _ = pendulum().with_limits(Vector([f64::NAN]), Vector([1.0]));
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
+}
+
+/// Building the problem from `chain.tree()` used to drop the chain's limits, so the elbow
+/// went past them; the tree now carries them.
+#[test]
+fn a_problem_built_from_the_chain_tree_keeps_the_limits() {
+    let arm = ur5().with_limits(Vector([-3.0, -3.0, -0.5, -3.0, -3.0, -3.0]), Vector([3.0; 6]));
+    let mut q = [0.2, -0.3, -1.5, 0.4, 0.5, 0.6];
+    let target = arm.forward(&Vector(q));
+    q[2] = 0.0;
+    let solution = IkProblem::new(&arm.tree())
+        .position(arm.end_effector(), target.translation(), 1.0)
+        .solve(&q, &options());
+    assert!(solution.q[2] >= -0.5, "elbow at {}", solution.q[2]);
+}
+
+/// `solve` was hardwired to the dense solver; `solve_with` takes any backend and agrees.
+#[test]
+fn ik_can_run_on_a_sparse_linear_solver() {
+    let (tree, tips) = hand();
+    let q = [0.1; 22];
+    let poses = tree.forward(&q);
+    let problem = tips.iter().fold(IkProblem::new(&tree).prior(&[0.0; 22], 1e-5), |p, &tip| {
+        p.position(tip, poses[tip.0].translation(), 1.0)
+    });
+    let options = Options { max_iterations: 1000, ..options() };
+    let dense = problem.solve(&[0.0; 22], &options);
+    let mut lm = LevenbergMarquardt::with_solver(options, SparseLdlt::new());
+    let sparse = problem.solve_with(&[0.0; 22], &mut lm);
+    assert_eq!(dense.summary.termination, sparse.summary.termination);
+    for (d, s) in dense.q.iter().zip(&sparse.q) {
+        assert!((d - s).abs() < 1e-8, "{d} vs {s}");
+    }
 }

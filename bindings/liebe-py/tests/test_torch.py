@@ -87,3 +87,12 @@ def test_trains_toward_a_target_rotation():
         loss.backward()
         optimizer.step()
     assert loss.item() < 1e-6
+
+
+def test_se3_log_backward_uses_the_rigid_inverse():
+    """The backward pass inverts ``T`` in closed form, ``[[Rᵀ, −Rᵀp], [0, 1]]``, which is exact
+    for a rigid motion; a general 4 × 4 inverse only matches it to rounding."""
+    t = lt.se3_exp(double(5, 6, seed=3)).detach()
+    inverse = lt._rigid_inverse(t)
+    assert torch.equal(inverse[..., :3, :3], t[..., :3, :3].mT)
+    assert torch.allclose(inverse @ t, torch.eye(4, dtype=t.dtype).expand_as(t), atol=1e-14)

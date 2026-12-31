@@ -84,6 +84,12 @@ impl<S: Scalar> Knots<S> {
         t >= self.start && t <= self.end()
     }
 
+    /// The segment holding `t`, or `None` if `t` is outside the domain or NaN.
+    #[inline(always)]
+    pub fn try_locate(&self, t: S) -> Option<Knot<S>> {
+        self.contains(t).then(|| self.locate(t))
+    }
+
     /// The segment holding `t`.
     ///
     /// Querying outside the domain is a logic error: debug builds panic,

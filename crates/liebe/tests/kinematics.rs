@@ -406,5 +406,36 @@ fn ur5_far_start_stall_is_covered_by_the_analytic_solver() {
 
 fn max_abs_angle<const N: usize>(d: &Vector<f64, N>) -> f64 {
     use core::f64::consts::{PI, TAU};
-    d.iter().map(|x| ((x + PI).rem_euclid(TAU) - PI).abs()).fold(0.0, f64::max)
+    d.iter().map(|x| ((x + PI).rem_euclid(TAU) - PI).abs()).fold(0.0, nan_max)
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
+}
+
+/// `Chain::tree` used to build an unlimited tree, silently dropping the chain's joint limits.
+#[test]
+fn chain_tree_keeps_the_joint_limits() {
+    let lower = Vector([-1.0, -2.0, -0.5, -3.0, -1.5, -0.25]);
+    let upper = Vector([1.0, 0.5, 2.0, 3.0, 1.5, 0.25]);
+    let tree = ur5().with_limits(lower, upper).tree();
+    for j in 0..6 {
+        assert_eq!(tree.limits(JointId(j)), (lower[j], upper[j]));
+    }
+}
+
+#[test]
+fn tree_joints_start_unlimited() {
+    let mut tree = Tree::<f64>::new();
+    let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY);
+    assert_eq!(tree.limits(joint), (f64::NEG_INFINITY, f64::INFINITY));
+}
+
+#[test]
+#[should_panic(expected = "empty or NaN joint range")]
+fn tree_rejects_an_empty_joint_range() {
+    let mut tree = Tree::<f64>::new();
+    let joint = tree.add(None, Screw::prismatic(Vec3::new(0.0, 0.0, 1.0)), Se3::IDENTITY);
+    tree.set_limits(joint, 1.0, -1.0);
 }

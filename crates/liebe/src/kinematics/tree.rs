@@ -15,13 +15,17 @@ struct Joint<S: Scalar> {
     parent: Option<JointId>,
     screw: Screw<S>,
     home: Se3<S>,
+    lower: S,
+    upper: S,
 }
 
 /// A tree of one-DoF joints. Link `i` sits at `T_i(q) = P_i(q) M_i`, where the prefix
 /// `P_i = P_parent · exp(S_i q_i)` runs over the joint's ancestors; screws and home poses
 /// are all given in the space frame at `q = 0`.
 ///
-/// Joints are stored parents-first, so one forward pass computes every link pose.
+/// Joints are stored parents-first, so one forward pass computes every link pose. Each joint
+/// carries limits `lower ≤ q ≤ upper` (unlimited unless set with [`Tree::set_limits`]), which
+/// IK built on the tree enforces.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree<S: Scalar> {
     joints: Vec<Joint<S>>,
@@ -33,12 +37,29 @@ impl<S: Scalar> Tree<S> {
         Self { joints: Vec::new() }
     }
 
-    /// Adds a joint under `parent` (`None` for a root) moving a link whose pose at `q = 0`
-    /// is `home`. Panics if `parent` does not exist yet, which keeps joints parents-first.
+    /// Adds an unlimited joint under `parent` (`None` for a root) moving a link whose pose at
+    /// `q = 0` is `home`. Panics if `parent` does not exist yet, which keeps joints parents-first.
     pub fn add(&mut self, parent: Option<JointId>, screw: Screw<S>, home: Se3<S>) -> JointId {
         assert!(parent.is_none_or(|p| p.0 < self.joints.len()), "unknown parent joint");
-        self.joints.push(Joint { parent, screw, home });
+        let infinity = S::lit(f64::INFINITY);
+        self.joints.push(Joint { parent, screw, home, lower: -infinity, upper: infinity });
         JointId(self.joints.len() - 1)
+    }
+
+    /// Limits `lower ≤ q ≤ upper` on `joint`; an infinite bound means none on that side.
+    ///
+    /// # Panics
+    /// If `lower > upper` or a bound is NaN, like [`Chain::with_limits`](crate::kinematics::Chain::with_limits).
+    pub fn set_limits(&mut self, joint: JointId, lower: S, upper: S) {
+        assert!(lower <= upper, "empty or NaN joint range");
+        let joint = &mut self.joints[joint.0];
+        (joint.lower, joint.upper) = (lower, upper);
+    }
+
+    /// The limits `(lower, upper)` of `joint`; infinite where it is unlimited.
+    pub fn limits(&self, joint: JointId) -> (S, S) {
+        let joint = &self.joints[joint.0];
+        (joint.lower, joint.upper)
     }
 
     /// Number of joints, which is also the length of `q`.

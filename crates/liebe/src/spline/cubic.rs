@@ -20,7 +20,8 @@ use crate::spline::segment::{Linearization, MotionLinearization, Sample, Segment
 ///
 /// **Domain.** `n` control points give `n − 3` segments on `[start, end]`.
 /// Querying outside it is a logic error: debug builds panic, release builds
-/// clamp `t` to the domain.
+/// clamp `t` to the domain. The `try_*` methods return `None` instead; see the
+/// [module docs](super).
 ///
 /// **Branches.** `Ω` is the principal logarithm, so consecutive control points
 /// must be less than a half turn apart. The double cover of a quaternion or
@@ -109,6 +110,12 @@ impl<G: LieGroup<DOF>, const DOF: usize> CubicSpline<G, DOF> {
         let (segment, u) = self.segment(t);
         segment.evaluate(u)
     }
+
+    /// `T(t)`, or `None` if `t` is outside the domain or NaN (see the [module docs](super)).
+    #[inline]
+    pub fn try_evaluate(&self, t: G::Scalar) -> Option<G> {
+        self.knots.contains(t).then(|| self.evaluate(t))
+    }
 }
 
 impl<G: LieAlgebra<DOF>, const DOF: usize> CubicSpline<G, DOF> {
@@ -117,6 +124,12 @@ impl<G: LieAlgebra<DOF>, const DOF: usize> CubicSpline<G, DOF> {
     pub fn sample(&self, t: G::Scalar) -> Sample<G, DOF> {
         let (segment, u) = self.segment(t);
         segment.sample(u, self.step())
+    }
+
+    /// [`sample`](Self::sample), or `None` if `t` is outside the domain or NaN.
+    #[inline]
+    pub fn try_sample(&self, t: G::Scalar) -> Option<Sample<G, DOF>> {
+        self.knots.contains(t).then(|| self.sample(t))
     }
 }
 

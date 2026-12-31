@@ -15,7 +15,7 @@ pub const fn ulps(k: f64) -> f64 {
 /// Asserts `|a − b|∞ ≤ tol`, printing both sides on failure.
 #[track_caller]
 pub fn assert_close<const N: usize>(a: [f64; N], b: [f64; N], tol: f64) {
-    let err = (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
+    let err = (0..N).map(|i| (a[i] - b[i]).abs()).fold(0.0, nan_max);
     assert!(err <= tol, "|a − b|∞ = {err:e} > {tol:e}\n  a = {a:?}\n  b = {b:?}");
 }
 
@@ -146,4 +146,9 @@ pub fn magnitude() -> impl Strategy<Value = f64> {
 /// A vector with direction uniform-ish and length from [`magnitude`].
 pub fn wide_vector() -> impl Strategy<Value = Vec3<f64>> {
     (unit_axis(), magnitude()).prop_map(|(axis, r)| axis * r)
+}
+
+/// `max(m, x)` that keeps NaN: `f64::max` ignores it, which would let a NaN error pass a check.
+pub fn nan_max(m: f64, x: f64) -> f64 {
+    if x.is_nan() || x > m { x } else { m }
 }
