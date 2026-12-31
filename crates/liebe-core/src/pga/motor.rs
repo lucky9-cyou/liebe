@@ -84,19 +84,19 @@ impl<S: Scalar> Motor<S> {
     ///
     /// Keeps interpolated or filtered sequences on the shortest path.
     #[inline]
-    pub fn align_hemisphere(self, reference: &Self) -> Self {
+    pub fn align_hemisphere(&self, reference: &Self) -> Self {
         let dot = (0..4).fold(S::ZERO, |acc, i| self.p1[i].mul_add(reference.p1[i], acc));
-        if dot < S::ZERO { -self } else { self }
+        if dot < S::ZERO { -*self } else { *self }
     }
 
     /// The canonical representative of `±M` used by [`Motor::log`] (`docs/decisions.md`).
     ///
     /// Flip when `w < 0`; at exactly `w = 0`, make the first nonzero of `(x, y, z) = −b` positive.
     #[inline]
-    pub fn canonical(self) -> Self {
+    pub fn canonical(&self) -> Self {
         let [s, b1, b2, b3] = self.p1;
         let key = [s, -b1, -b2, -b3].into_iter().find(|&k| k != S::ZERO).unwrap_or(S::ONE);
-        if key < S::ZERO { -self } else { self }
+        if key < S::ZERO { -*self } else { *self }
     }
 
     /// `exp(B)` of a bivector `B = d·e_jk + m·e0i`, with `u = ‖d‖` and `w = d·m`:

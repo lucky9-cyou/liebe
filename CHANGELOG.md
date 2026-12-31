@@ -31,6 +31,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `Motor::canonical(self)` and `align_hemisphere(self, …)` → shared `&self` receivers.
+
 - PGA `Point::direction(x, y, z)` → `Point::ideal(x, y, z)` for a point of weight zero.
 
 - PGA `Line::from_plucker` → `Line::try_from_plucker`. The orthogonality check now handles extreme scales and rejects non-finite inputs.
