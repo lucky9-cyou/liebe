@@ -121,7 +121,13 @@ impl<S: Scalar> SevenSrs<S> {
     /// branch is selected modulo full turns, including at a spherical singularity.
     /// A joint interval shorter than one full turn keeps distinct numerical
     /// bends near an extremum. A joint limit can distinguish them even if an
-    /// unbounded solve would report a double root.
+    /// unbounded solve would report a double root. Locking all three shoulder
+    /// or wrist angles fixes the elbow from a vector, including at full reach.
+    /// If neither rounded bend fits the bounds, a double root is accepted
+    /// only when it reproduces the reach within its roundoff budget.
+    /// Near coincident centres or a spherical singularity, pose roundoff
+    /// can perturb a joint angle by more than its allowed interval. A
+    /// forward-generated target can then lose a feasible branch.
     pub fn solve_with_limits(
         &self,
         target: &Se3<S>,
@@ -132,13 +138,14 @@ impl<S: Scalar> SevenSrs<S> {
         if !psi.is_finite() {
             return roots;
         }
-        for branch in self.branches(target, limits) {
-            let (left, right) = branch.angles(psi);
-            for [q1, q2, q3] in left {
-                for [q5, q6, q7] in right {
-                    roots.push([q1, q2, q3, branch.q4, q5, q6, q7]);
-                }
-            }
+        let branches = self.branches(target, limits);
+        for branch in branches.regular {
+            branch.append(psi, &mut roots);
+        }
+        if roots.is_empty()
+            && let Some(tangent) = branches.tangent
+        {
+            tangent.append(psi, &mut roots);
         }
         roots
     }
@@ -149,7 +156,9 @@ impl<S: Scalar> SevenSrs<S> {
     ///
     /// Every joint-limit crossing and spherical branch endpoint solves a linear harmonic
     /// equation. The set of feasible branches is constant between successive roots, so a
-    /// single test per interval suffices, regardless of its width.
+    /// single test per interval suffices, regardless of its width. A limiting
+    /// double root contributes its own crossings when floating-point reach
+    /// cannot distinguish it from the two regular branches.
     pub fn feasible_psi(
         &self,
         target: &Se3<S>,
@@ -203,30 +212,46 @@ impl<S: Scalar> SevenSrs<S> {
         &self,
         target: &Se3<S>,
         limits: (Vector<S, 7>, Vector<S, 7>),
-    ) -> Solutions<Branch<S>, 2> {
-        let mut branches = Solutions::new(Fit::Exact);
+    ) -> Candidates<Branch<S>> {
+        let mut branches = Candidates::new();
         let (rotation, direction) = self.target_geometry(target);
         let bound = |i| Limit { lo: limits.0[i], hi: limits.1[i] };
         let shoulder_limits = [0, 1, 2].map(bound);
         let wrist_limits = [4, 5, 6].map(bound);
-        // Even a tiny difference in bend can decide whether one of the
-        // outer joints is feasible. Keep both branches under restrictions.
-        let full_turns = (0..7).all(|i| limits.1[i] - limits.0[i] >= S::TWO * S::PI);
-        let resolution = if full_turns { S::lit(8.0) * S::EPSILON } else { S::ZERO };
-        for q4 in self.elbow.bends(direction.norm(), bound(3), resolution) {
-            let turn = So3::from_axis_angle(self.elbow.hinge, q4);
-            let reach = self.elbow.reach(q4);
+        let distance = direction.norm();
+        if !distance.is_finite() || distance <= self.elbow.precision {
+            return branches;
+        }
+        let fixed_shoulder = locked(shoulder_limits).map(|q| self.shoulder.product(q));
+        let fixed_arm = locked(wrist_limits).map(|q| rotation * self.wrist.product(q).inverse());
+        // A locked triple gives the reach in the frame before or after the
+        // elbow. SP1 then remains regular where the length equation is tangent.
+        let elbow = self.elbow;
+        let bends = if let Some(shoulder) = fixed_shoulder {
+            let lower = shoulder.inverse() * direction - elbow.upper;
+            elbow.bend_from_vector(elbow.lower, lower, bound(3))
+        } else if let Some(arm) = fixed_arm {
+            let upper = arm.inverse() * direction - elbow.lower;
+            elbow.bend_from_vector(upper, elbow.upper, bound(3))
+        } else {
+            // A joint limit can distinguish two otherwise coincident bends.
+            let full_turns = (0..7).all(|i| limits.1[i] - limits.0[i] >= S::TWO * S::PI);
+            let resolution = if full_turns { S::lit(8.0) * S::EPSILON } else { S::ZERO };
+            elbow.bends(distance, bound(3), resolution)
+        };
+        let branch = |q4| {
+            let turn = So3::from_axis_angle(elbow.hinge, q4);
+            let reach = elbow.reach(q4);
+            if reach.norm() <= elbow.precision {
+                return None;
+            }
             let local = reach.normalized();
-            // A locked triple fixes the shoulder orientation. Use its reach directly:
-            // normalizing the target's short reach near a folded elbow loses direction.
-            let prescribed =
-                locked(shoulder_limits).map(|q| self.shoulder.product(q)).or_else(|| {
-                    locked(wrist_limits)
-                        .map(|q| rotation * (turn * self.wrist.product(q)).inverse())
-                });
+            // Normalizing a short reach near a fold loses its direction.
+            let prescribed = fixed_shoulder.or_else(|| fixed_arm.map(|arm| arm * turn.inverse()));
             let u = if let Some(shoulder) = prescribed {
-                if (shoulder * reach - direction).norm() > self.elbow.precision {
-                    continue;
+                let residual = (shoulder * reach - direction).norm();
+                if !residual.is_finite() || residual > elbow.precision {
+                    return None;
                 }
                 shoulder * local
             } else {
@@ -238,7 +263,7 @@ impl<S: Scalar> SevenSrs<S> {
                     * frame(local, self.elbow.reference(local)).transpose()),
             );
             let inverse = (shoulder * turn).inverse();
-            branches.push(Branch {
+            Some(Branch {
                 shoulder: Orbit {
                     ball: self.shoulder,
                     axis: u,
@@ -252,8 +277,14 @@ impl<S: Scalar> SevenSrs<S> {
                     home: inverse * rotation,
                     limits: wrist_limits,
                 },
-            });
+            })
+        };
+        for q4 in bends.regular {
+            if let Some(solution) = branch(q4) {
+                branches.regular.push(solution);
+            }
         }
+        branches.tangent = bends.tangent.and_then(branch);
         branches
     }
 }
@@ -345,8 +376,19 @@ impl<S: Scalar> Elbow<S> {
         transport(upper, pole, u)
     }
 
+    /// `R₄ from = to`. The full reach residual is checked in the base frame.
+    fn bend_from_vector(&self, from: Vec3<S>, to: Vec3<S>, limit: Limit<S>) -> Candidates<S> {
+        let mut bends = Candidates::new();
+        if limit.lo == limit.hi && limit.lo.is_finite() {
+            bends.regular.push(limit.lo);
+        } else if let Some(q4) = limit.lift(rotate_onto(self.hinge, from, to).0) {
+            bends.regular.push(q4);
+        }
+        bends
+    }
+
     /// SP3 written in half angles, so nearly folded arms retain the small reach directly.
-    pub(super) fn bends(&self, distance: S, limit: Limit<S>, resolution: S) -> Solutions<S, 2> {
+    pub(super) fn bends(&self, distance: S, limit: Limit<S>, resolution: S) -> Candidates<S> {
         let k = self.hinge;
         let height = k.dot(&self.lower);
         let radius = self.lower - k * height;
@@ -359,7 +401,7 @@ impl<S: Scalar> Elbow<S> {
             || distance < min - precision
             || distance > max + precision
         {
-            return Solutions::new(Fit::Exact);
+            return Candidates::new();
         }
         let phase = rotate_onto(k, radius, self.upper).0;
         // Two point actions and a norm can lose several ulps of reach.
@@ -373,25 +415,33 @@ impl<S: Scalar> Elbow<S> {
             let cos = ((distance - min) * (distance + min)).sqrt();
             S::TWO * sin.atan2(cos)
         };
-        let mut bends = Solutions::new(Fit::Exact);
+        let mut bends = Candidates::new();
         for bend in [wrap(phase + spread), wrap(phase - spread)] {
             if let Some(q4) = limit.lift(bend) {
-                bends.push(q4);
+                bends.regular.push(q4);
             }
             if spread == S::ZERO || spread == S::PI {
                 break;
             }
         }
+        let fits = |q: S| q.is_finite() && (self.reach(q).norm() - distance).abs() <= precision;
+        // A single bound on the shoulder or wrist can reject both rounded
+        // bends but admit the tangent configuration. Check the same reach
+        // residual as at a locked elbow before retaining that representative.
+        if resolution == S::ZERO && spread != S::ZERO && spread != S::PI {
+            let extremum =
+                if max - distance < distance - min { phase } else { wrap(phase + S::PI) };
+            bends.tangent = limit.lift(extremum).filter(|&q4| fits(q4));
+        }
         // Rounding at a double root can move both bends out of the box.
         // When reach cannot distinguish the endpoints, the midpoint minimizes
         // the worst angular error. Check it in reach space as well.
-        if bends.is_empty() && limit.lo <= limit.hi {
-            let fits = |q: S| q.is_finite() && (self.reach(q).norm() - distance).abs() <= precision;
+        if bends.regular.is_empty() && limit.lo <= limit.hi {
             if fits(limit.lo) {
                 let mid = limit.lo + (limit.hi - limit.lo) * S::HALF;
-                bends.push(if fits(limit.hi) && fits(mid) { mid } else { limit.lo });
+                bends.regular.push(if fits(limit.hi) && fits(mid) { mid } else { limit.lo });
             } else if fits(limit.hi) {
-                bends.push(limit.hi);
+                bends.regular.push(limit.hi);
             }
         }
         bends
@@ -529,6 +579,24 @@ impl<S: Scalar> Ball<S> {
 
 type Triples<S> = Solutions<[S; 3], 2>;
 
+/// Two regular elbow bends and the double root used only if neither fits.
+#[derive(Clone, Copy)]
+pub(super) struct Candidates<T> {
+    /// Branches admitted by the reach equation and the elbow interval.
+    pub(super) regular: Solutions<T, 2>,
+    tangent: Option<T>,
+}
+
+impl<T: Copy> Candidates<T> {
+    const fn new() -> Self {
+        Self { regular: Solutions::new(Fit::Exact), tangent: None }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        self.regular.iter().chain(self.tangent)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Branch<S: Scalar> {
     shoulder: Orbit<S>,
@@ -537,6 +605,15 @@ struct Branch<S: Scalar> {
 }
 
 impl<S: Scalar> Branch<S> {
+    fn append(&self, psi: S, roots: &mut Solutions<[S; 7], 8>) {
+        let (left, right) = self.angles(psi);
+        for [q1, q2, q3] in left {
+            for [q5, q6, q7] in right {
+                roots.push([q1, q2, q3, self.q4, q5, q6, q7]);
+            }
+        }
+    }
+
     fn angles(&self, psi: S) -> (Triples<S>, Triples<S>) {
         (self.shoulder.angles(psi), self.wrist.angles(psi))
     }
@@ -686,9 +763,10 @@ impl<S: Scalar> Orbit<S> {
     }
 }
 
-/// Two elbow branches, two spherical triples, eight height equations (up to two
-/// roots and the extremum at tangency), four limit pairs at a pole, two cut ends.
-const MAX_CUTS: usize = 2 * 2 * (8 * 3 + 4) + 2;
+/// Two bends and one limiting tangent, each with two spherical triples.
+/// Each triple has eight height equations (two roots plus tangency) and
+/// four limit pairs at a pole. The swivel domain adds two cut ends.
+const MAX_CUTS: usize = 3 * 2 * (8 * 3 + 4) + 2;
 
 struct Cuts<S> {
     angles: [S; MAX_CUTS],

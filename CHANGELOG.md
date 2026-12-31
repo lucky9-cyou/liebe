@@ -63,6 +63,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- SRS swivel intervals retain isolated points under locked shoulder, elbow or wrist limits. The fixed cut capacity increases from 114 to 170.
 - `So3::from_axis_angle` and SRS swivel queries avoid angle-squared overflow. Tests include extreme axes and large finite joint angles.
 - Straight SRS elbows no longer produce pairs of nearly identical roots. Tests retain distinct bends in narrow joint intervals.
 - For SRS arms with axial offsets, recompute saved swivel angles. Parallel transport removes a half-turn discontinuity and a duplicate feasible interval near folding.

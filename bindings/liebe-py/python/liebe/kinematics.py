@@ -403,6 +403,10 @@ class SevenSrs:
 
         If a joint has less than one full turn available, keep distinct bends
         near extension or folding as the limits may distinguish them.
+        When both rounded bends violate the limits, a double root within
+        the reach roundoff budget can still satisfy them.
+        Locking all three shoulder or wrist joints determines the bend
+        from the full reach vector, even at extension.
         """
         roots = self._native.solve(_vector(target, 7, "target"), _scalar(psi, "psi"), True)
         return _solutions(roots, 7)

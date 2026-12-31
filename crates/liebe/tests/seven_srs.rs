@@ -510,3 +510,62 @@ fn the_wrist_cannot_change_the_swivel_by_distorting_the_chart_direction() {
     q[6] = 1e100;
     assert_eq!(solver.psi(&q), Some(psi));
 }
+
+#[test]
+fn a_locked_shoulder_or_wrist_determines_the_bend_at_full_extension() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let q = Vector([-2.0, -2.2, 0.0, 0.0, -0.5, 0.4, 0.2]);
+    let target = arm.forward(&q);
+    let psi = solver.psi(&q).unwrap();
+    for locked in [0..3, 4..7] {
+        let margin = Vector::from_fn(|i| if locked.contains(&i) { 0.0 } else { 0.5 });
+        let limits = (q - margin, q + margin);
+        let roots = solver.solve_with_limits(&target, psi, limits);
+        assert_eq!(roots.len(), 1);
+        // A fixed spherical joint supplies a vector, resolving the angle
+        // linearly, even where reach length has zero derivative.
+        let tolerance = 256.0 * f64::EPSILON;
+        assert!((Vector(roots.get(0).unwrap()) - q).norm() <= tolerance);
+        let ranges = solver.feasible_psi(&target, limits);
+        assert_eq!(ranges.len(), 1);
+        let (lo, hi) = ranges.get(0).unwrap();
+        assert_eq!(lo, hi);
+        assert!((lo - psi).abs() <= tolerance);
+    }
+}
+
+#[test]
+fn a_locked_triple_does_not_override_an_incompatible_elbow_limit() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let q = Vector([0.2, 0.4, -0.8, 0.0, -0.5, 0.4, 0.2]);
+    let target = arm.forward(&q);
+    let mut limits = arm.limits();
+    limits.0.set_segment(0, &q.segment::<3>(0));
+    limits.1.set_segment(0, &q.segment::<3>(0));
+    limits.0[3] = 0.01;
+    limits.1[3] = 0.01;
+    assert!(solver.solve_with_limits(&target, solver.psi(&q).unwrap(), limits).is_empty());
+    assert!(solver.feasible_psi(&target, limits).is_empty());
+}
+
+#[test]
+fn an_individual_joint_can_select_only_the_double_root_at_extension() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let q = Vector([-2.0, -2.2, -2.2, 0.0, -0.5, 0.4, 0.2]);
+    let target = arm.forward(&q);
+    let psi = solver.psi(&q).unwrap();
+    for joint in 0..7 {
+        let mut margin = Vector([0.5; 7]);
+        margin[joint] = 0.0;
+        let limits = (q - margin, q + margin);
+        let roots = solver.solve_with_limits(&target, psi, limits);
+        assert!(roots.iter().any(|root| same_angles(q, root)), "joint {joint}");
+        let ranges = solver.feasible_psi(&target, limits);
+        // A single joint bound reduces a branch to a harmonic crossing.
+        let tolerance = 256.0 * f64::EPSILON;
+        assert!(ranges.iter().any(|(lo, hi)| lo <= psi + tolerance && psi <= hi + tolerance));
+    }
+}
