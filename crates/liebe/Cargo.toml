@@ -1,6 +1,6 @@
 [package]
 name = "liebe"
-description = "Singularity-free 3D spatial computing: PGA, Lie groups, typed frames"
+description = "Singularity-free 3D spatial computing: PGA, Lie groups, typed frames, splines, kinematics"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -9,15 +9,21 @@ publish.workspace = true
 
 [features]
 default = ["std"]
-std = ["liebe-core/std", "liebe-frames/std", "liebe-spline/std", "liebe-kinematics/std", "dep:liebe-optim"]
-libm = ["liebe-core/libm", "liebe-frames/libm", "liebe-spline/libm", "liebe-kinematics/libm"]
+std = ["liebe-core/std"]
+libm = ["liebe-core/libm"]
+# Nightly `portable_simd` lanes for the `batch` kernels.
+simd = ["liebe-core/simd"]
 
 [dependencies]
-liebe-core.workspace = true
-liebe-frames.workspace = true
-liebe-spline.workspace = true
-liebe-kinematics.workspace = true
-liebe-optim = { workspace = true, optional = true }
+liebe-core = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+# Differential tests (tests/*_nalgebra.rs, tests/so3_glam.rs). Exact pins: a reference
+# library changing its rounding must not move our baselines.
+nalgebra = "=0.34.2"
+glam = "=0.30.10"
 
 [lints]
 workspace = true

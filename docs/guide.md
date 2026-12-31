@@ -26,7 +26,7 @@ and the result keeps the outer ones:
                                      must match
 ```
 
-`liebe-frames` turns the "must match" into a type check: `rig_from_camera * world_from_rig`
+`liebe_core::frames` turns the "must match" into a type check: `rig_from_camera * world_from_rig`
 does not compile, and neither does adding a `Camera` point to a `World` point. When the
 frames are only known at runtime (a robot description, a scene graph), a `FrameTree`
 composes them by name and `try_into_static` returns to typed transforms after one check.

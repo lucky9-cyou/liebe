@@ -5,7 +5,7 @@
 
 use core::f64::consts::FRAC_PI_2;
 
-use liebe::core::{Line, Motor, Plane, Point, Reflect, So3, Vec3};
+use liebe::{Line, Motor, Plane, Point, Reflect, So3, Vec3};
 
 fn main() {
     meets_and_joins();

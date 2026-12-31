@@ -22,17 +22,19 @@ Status: pre-alpha (milestone M1). APIs will change.
 | Frames | `Transform<Src, Dst>`, `In<F, X>`, runtime `FrameTree` | ✅ |
 | Trajectories | Cumulative cubic B-splines: pose, body velocity/acceleration, control-point Jacobians | ✅ |
 | Optimization | Manifold Levenberg–Marquardt, Huber/Cauchy, `S²`, inverse depth | ✅ |
-| Fitting & sparse | Spline fitting from async sensors, sparse `faer` backend | 🚧 |
+| Fitting & sparse | Spline fitting from async sensors and IMUs, block-sparse LDLᵀ, `faer` backend | ✅ |
 | Kinematics | PoE chains and trees, space/body Jacobians, damped IK | ✅ |
+| Inverse kinematics | Closed-form Paden–Kahan for UR and spherical-wrist arms; IK as manifold least squares with limits | ✅ |
+| Batches | SoA kernels for rotations and motors, optional nightly `portable_simd` | ✅ |
 | Python | Batched NumPy kernels, PyTorch autograd (`gradcheck`-verified) | ✅ |
-| Proofs | Lean 4 checks of the algebra, group laws, spline and VJP formulas | ✅ |
+| Proofs | Lean 4 checks of the algebra, group laws, spline and VJP formulas, replayed by Rust through a golden-fixture oracle | ✅ |
 
 ## A taste
 
 ```rust
-use liebe::core::{LieGroup, Plane, So3, Vec3};
 use liebe::frames::{self, Transform, frames};
 use liebe::spline::CubicSpline;
+use liebe::{LieGroup, Plane, So3, Vec3};
 
 frames!(World, Camera);
 
@@ -62,18 +64,20 @@ cargo run -p liebe --example similarity     # Sim(3) alignment of a wrongly scal
 
 ## Crates
 
-| Crate | Layer | Contents |
-| :--- | :--- | :--- |
-| [`liebe-core`](crates/liebe-core) | 1 | `Scalar`, `Vector`/`Matrix`, PGA, `So3`/`Se3`/`Sim3`, `series`, `rot` |
-| [`liebe-frames`](crates/liebe-frames) | 2 | `frames!`, `In`, `Transform`, `FrameTree` (`dyn-frame`) |
-| [`liebe-spline`](crates/liebe-spline) | 3 | `CubicSpline`, `Sample`, `Linearization` |
-| [`liebe-optim`](crates/liebe-optim) | 4 | `Manifold`, `Problem`, `Factor`, `Loss`, `LevenbergMarquardt` |
-| [`liebe-kinematics`](crates/liebe-kinematics) | 4 | `Screw`, `Chain`, `Tree`, `solve_ik` |
-| [`liebe`](crates/liebe) | facade | re-exports `core`, `frames`, `spline`, `kinematics`, `optim` (std) |
-| [`bindings/liebe-py`](bindings/liebe-py) | — | PyO3 extension and the `liebe` Python package |
-| [`proofs`](proofs) | — | Lean 4 formula checks |
+A crate boundary marks a change of environment or of dependencies; everything else is a
+module.
 
-Spline fitting, the sparse solver and `Se3` examples land next.
+| Crate | Needs | Contents |
+| :--- | :--- | :--- |
+| [`liebe-core`](crates/liebe-core) | `no_std`, no allocator, no dependencies | `Scalar`, `Vector`/`Matrix`, PGA, `So3`/`Se3`/`Sim3`, `series`, `rot`, `frames` (`FrameTree` with `alloc`), `batch` (`alloc`, `simd`) |
+| [`liebe`](crates/liebe) | `no_std` + `alloc` | everything in `liebe-core` at the root, plus `spline` and `kinematics` (incl. `analytic`) |
+| [`liebe-solve`](crates/liebe-solve) | `std`, optional `faer` | `Manifold`, `Problem`, `Factor`, `Loss`, `LevenbergMarquardt`, sparse solvers, `fit`, `ik` |
+| [`bindings/liebe-py`](bindings/liebe-py) | Python ≥ 3.10 | PyO3 extension and the `liebe` Python package |
+| [`proofs`](proofs) | Lean 4 | formula checks and the golden-fixture oracle |
+
+Features: `liebe-core` has `std` (default, implies `alloc`), `alloc`, `libm` and `simd`;
+`liebe` forwards `std`, `libm` and `simd`; `liebe-solve` has `faer`. A `no_std` build needs
+`libm`.
 
 ## Correctness and speed
 
@@ -98,7 +102,7 @@ Nightly Rust (pinned by `rust-toolchain.toml`):
 
 ```bash
 cargo test --workspace --all-features
-cargo build -p liebe-core --no-default-features --features libm   # no_std
+cargo build -p liebe --no-default-features --features libm        # no_std
 cd proofs && lake build                                            # Lean proofs
 ```
 
@@ -115,5 +119,6 @@ bindings/liebe-py/.venv/bin/python -m pytest bindings/liebe-py/tests
 - [`docs/guide.md`](docs/guide.md): the conventions explained, with pictures.
 - [`docs/decisions.md`](docs/decisions.md): the source of truth for storage, conventions,
   thresholds, code style and commit format.
+- [`docs/roadmap.md`](docs/roadmap.md): what is done and what comes next.
 - [`docs/design.md`](docs/design.md) and [`docs/design-audit.md`](docs/design-audit.md):
   the technical design and the audit that revised it.

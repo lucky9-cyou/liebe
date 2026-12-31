@@ -7,8 +7,8 @@
 
 use core::f64::consts::FRAC_PI_2;
 
-use liebe::core::{Sim3, So3, Vec3};
 use liebe::frames::{self, FrameTree, Transform, frames};
+use liebe::{Sim3, So3, Vec3};
 
 frames!(World, Rig, Camera, Marker);
 

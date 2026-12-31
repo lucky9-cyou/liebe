@@ -1,18 +1,24 @@
 //! `liebe`: singularity-free 3D spatial computing.
 //!
-//! One crate to depend on, re-exporting the layers:
+//! The crate to depend on. It re-exports all of [`liebe_core`] at the root and adds the parts
+//! that need an allocator:
 //!
-//! - [`core`]: plane-based PGA `R(3,0,1)`, the Lie groups `SO(3)` / `SE(3)` / `Sim(3)` with
-//!   closed-form Jacobians, and the `Rot6D` / `Rot9D` learning representations.
-//! - [`frames`]: zero-cost compile-time coordinate frames.
-//! - [`spline`]: continuous-time cumulative B-splines on any Lie group.
+//! - the core: plane-based PGA `R(3,0,1)`, the Lie groups `SO(3)` / `SE(3)` / `Sim(3)` with
+//!   closed-form Jacobians, the `Rot6D` / `Rot9D` learning representations and the
+//!   zero-cost coordinate [`frames`];
+//! - [`spline`]: continuous-time cumulative B-splines on any Lie group;
+//! - [`kinematics`]: product-of-exponentials chains and trees, damped IK and closed-form
+//!   Paden–Kahan IK.
+//!
+//! Solvers that need `std` — manifold Levenberg–Marquardt, sparse normal equations, spline
+//! fitting and optimization-based IK — live in the `liebe-solve` crate.
 //!
 //! ```
 //! use core::f64::consts::PI;
 //!
-//! use liebe::core::{LieGroup, Plane, Point, So3, Vec3};
 //! use liebe::frames::{self, Transform, frames};
 //! use liebe::spline::CubicSpline;
+//! use liebe::{LieGroup, Plane, Point, So3, Vec3};
 //!
 //! // Rotations: the logarithm stays exact through the half turn.
 //! let half_turn = So3::exp(Vec3::new(0.0, 0.0, PI));
@@ -44,9 +50,13 @@
 //! in `docs/decisions.md` and summarized in `docs/guide.md`.
 #![no_std]
 
-pub use liebe_core as core;
-pub use liebe_frames as frames;
-pub use liebe_kinematics as kinematics;
-#[cfg(feature = "std")]
-pub use liebe_optim as optim;
-pub use liebe_spline as spline;
+extern crate alloc;
+// Unit tests replay Lean oracle fixtures from disk.
+#[cfg(test)]
+#[macro_use]
+extern crate std;
+
+pub use liebe_core::*;
+
+pub mod kinematics;
+pub mod spline;

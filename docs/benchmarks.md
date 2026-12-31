@@ -81,7 +81,7 @@ ns per operation, generic target:
 
 The `f32` Jacobian slowdown came from LLVM's SLP vectorizer, which packed the 3-wide rows of the `k * k` matrix product into shuffle-heavy SSE code with stack spills. Expanding the square through the outer product avoids the matrix product entirely.
 
-## Sparse normal equations (liebe-optim)
+## Sparse normal equations (liebe-solve)
 
 Time per Levenberg–Marquardt iteration (assemble `H = JᵀWJ`, factorize, solve,
 evaluate the trial step) on a synthetic SE(3) grid pose graph: `rows × cols`
@@ -109,5 +109,5 @@ Machine: AMD EPYC 9K65 (single thread, `Par::Seq`), rustc 1.103.0-nightly
 (2026-12-29), `--release`, no `target-cpu=native`, 2026-12-31. Reproduce with
 
 ```text
-cargo test --release -p liebe-optim --features faer --test scaling -- --ignored --nocapture
+cargo test --release -p liebe-solve --features faer --test scaling -- --ignored --nocapture
 ```
