@@ -35,13 +35,12 @@ fn solve_with<L: LinearSolver<f64>>(solver: L, fix_gauge: bool, lambda: f64) -> 
 }
 
 fn summaries(fix_gauge: bool, lambda: f64) -> Vec<Summary<f64>> {
-    let mut all = vec![
-        solve_with(DenseLdlt::new(), fix_gauge, lambda),
-        solve_with(SparseLdlt::new(), fix_gauge, lambda),
-    ];
+    let dense = solve_with(DenseLdlt::new(), fix_gauge, lambda);
+    let sparse = solve_with(SparseLdlt::new(), fix_gauge, lambda);
     #[cfg(feature = "faer")]
-    all.push(solve_with(liebe_solve::FaerCholesky::new(), fix_gauge, lambda));
-    all
+    return vec![dense, sparse, solve_with(liebe_solve::FaerCholesky::new(), fix_gauge, lambda)];
+    #[cfg(not(feature = "faer"))]
+    vec![dense, sparse]
 }
 
 fn assert_same_outcome(all: &[Summary<f64>]) {
