@@ -6,17 +6,25 @@
 //! optimality drives the second-order model. Each subproblem is solved by truncated
 //! conjugate gradients (Steihaug–Toint).
 
+use liebe::Mat3;
+
+use super::graph::block_transpose;
 use super::lifted::{Connection, Lifted};
+use super::preconditioner::Preconditioner;
 
 /// When the trust region stops.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct Stopping {
-    /// `‖grad f‖_F` at which the estimate counts as a critical point.
+    /// Unit of cost `κ_max` for both stopping tests and the model reduction.
+    pub(super) weight_scale: f64,
+    /// `‖grad f‖_F / κ_max` at which the estimate counts as a critical point.
     pub(crate) gradient: f64,
     /// Outer iterations.
     pub(crate) iterations: usize,
     /// Truncated-CG iterations per subproblem.
     pub(crate) inner_iterations: usize,
+    /// Shared by all ranks of the staircase.
+    pub(super) preconditioner: Option<Preconditioner>,
 }
 
 /// A critical point and how it was reached.
@@ -26,50 +34,63 @@ pub(crate) struct Minimum {
     pub(crate) cost: f64,
     pub(crate) gradient_norm: f64,
     pub(crate) iterations: usize,
+    pub(crate) inner_iterations: usize,
 }
 
-/// The objective `f(Z) = tr(Zᵀ L Z)` and its derivatives at one point.
+/// The model for `f(Z) / κ_max`, retaining multipliers in the units of `L`.
 struct Point {
     z: Lifted,
     cost: f64,
     gradient: Lifted,
-    multipliers: Vec<liebe::Mat3<f64>>,
+    multipliers: Vec<Mat3<f64>>,
+    weight_scale: f64,
 }
 
 impl Point {
-    fn new(laplacian: &Connection, z: Lifted) -> Self {
+    fn new(laplacian: &Connection, z: Lifted, weight_scale: f64) -> Self {
         let lz = laplacian.apply(&z);
-        let cost = z.dot(&lz);
+        let cost = z.dot(&lz) / weight_scale;
         let multipliers = lz.symmetric_products(&z);
-        let mut gradient = lz.scaled(2.0);
-        gradient.project_onto_tangent(&z);
-        Self { z, cost, gradient, multipliers }
+        let gradient = Self::derivative(lz, &z, weight_scale);
+        Self { z, cost, gradient, multipliers, weight_scale }
     }
 
-    /// `Hess f[ξ] = P_Z(2 (L − Λ) ξ)`.
+    /// `Hess f[ξ] / κ_max = P_Z(2 (L − Λ) ξ / κ_max)`.
     fn hessian(&self, laplacian: &Connection, xi: &Lifted) -> Lifted {
-        let mut h = laplacian.certificate_apply(&self.multipliers, xi).scaled(2.0);
-        h.project_onto_tangent(&self.z);
-        h
+        let sx = laplacian.certificate_apply(&self.multipliers, xi);
+        Self::derivative(sx, &self.z, self.weight_scale)
+    }
+
+    /// `P_Z(2 X / κ_max)`. Divide before taking norms or inner products so
+    /// that rescaling every edge does not square or cube the unit of weight.
+    fn derivative(mut x: Lifted, z: &Lifted, weight_scale: f64) -> Lifted {
+        for a in &mut x.data {
+            *a = 2.0 * (*a / weight_scale);
+        }
+        x.project_onto_tangent(z);
+        x
     }
 }
 
 /// Minimizes `tr(Zᵀ L Z)` over `St(3, p)ⁿ` from `z`.
 pub(crate) fn minimize(laplacian: &Connection, z: Lifted, stop: &Stopping) -> Minimum {
-    let mut point = Point::new(laplacian, z);
+    let mut point = Point::new(laplacian, z, stop.weight_scale);
     let mut radius = (point.z.blocks() as f64).sqrt();
     let max_radius = 8.0 * radius;
     let mut iterations = 0;
+    let mut inner_iterations = 0;
     let mut stalled = 0;
     while iterations < stop.iterations && point.gradient.norm() > stop.gradient && stalled < 10 {
         iterations += 1;
-        let (step, hessian_step) = truncated_cg(laplacian, &point, radius, stop.inner_iterations);
-        let candidate = Point::new(laplacian, point.z.retract(&step));
+        let (step, hessian_step, count) = truncated_cg(laplacian, &point, radius, stop);
+        inner_iterations += count;
+        let candidate = Point::new(laplacian, point.z.retract(&step), stop.weight_scale);
         let predicted = -(point.gradient.dot(&step) + 0.5 * step.dot(&hessian_step));
         let actual = point.cost - candidate.cost;
         // Near convergence the decrease sinks below the rounding of f itself; the ratio is
         // noise then, and the gradient — which still has digits — decides instead.
-        let negligible = predicted <= 1e3 * f64::EPSILON * point.cost.abs().max(1.0);
+        let cost_scale = if point.cost.abs() < 1.0 { 1.0 } else { point.cost.abs() };
+        let negligible = predicted <= 1e3 * f64::EPSILON * cost_scale;
         let (rho, accept) = if negligible {
             let better = candidate.gradient.norm() < point.gradient.norm();
             (if better { 1.0 } else { 0.0 }, better)
@@ -91,51 +112,138 @@ pub(crate) fn minimize(laplacian: &Connection, z: Lifted, stop: &Stopping) -> Mi
             break;
         }
     }
-    let gradient_norm = point.gradient.norm();
-    Minimum { z: point.z, cost: point.cost, gradient_norm, iterations }
+    let gradient_norm = stop.weight_scale * point.gradient.norm();
+    let cost = stop.weight_scale * point.cost;
+    Minimum { z: point.z, cost, gradient_norm, iterations, inner_iterations }
+}
+
+/// At rank three the gradient has the form `gᵢ = Zᵢ Ωᵢ`, with `Σᵢ Ωᵢ = 0`
+/// by invariance under a common rotation. Remove roundoff in these constraints
+/// before an inverse Laplacian can turn it into a large gauge step.
+fn horizontal_gradient(z: &Lifted, g: &mut Lifted) {
+    let mut sum = Mat3::zeros();
+    for i in 0..z.blocks() {
+        let a = block_transpose(z.block(i)) * block_transpose(g.block(i)).transpose();
+        let omega = (a - a.transpose()) * 0.5;
+        sum += omega;
+        g.block_mut(i).copy_from_slice(omega.as_flattened());
+    }
+    let mean = sum * (1.0 / z.blocks() as f64);
+    for i in 0..z.blocks() {
+        let omega = block_transpose(g.block(i)).transpose() - mean;
+        let tangent = block_transpose(z.block(i)).transpose() * omega;
+        g.block_mut(i).copy_from_slice(tangent.as_flattened());
+    }
 }
 
 /// Approximately minimizes the model `f + ⟨g, η⟩ + ½⟨η, Hess η⟩` over `‖η‖ ≤ radius`,
-/// returning `η` and `Hess η`.
+/// returning `η`, `Hess η` and the number of Hessian products.
 fn truncated_cg(
     laplacian: &Connection,
     point: &Point,
     radius: f64,
-    iterations: usize,
-) -> (Lifted, Lifted) {
+    stop: &Stopping,
+) -> (Lifted, Lifted, usize) {
     let (n, p) = (point.z.blocks(), point.z.p);
     let mut eta = Lifted::zeros(n, p);
     let mut h_eta = Lifted::zeros(n, p);
     let mut r = point.gradient.clone();
-    let mut d = r.scaled(-1.0);
-    let mut rr = r.dot(&r);
-    let r0 = rr.sqrt();
-    for _ in 0..iterations {
+    if stop.preconditioner.is_some() && p == 3 {
+        horizontal_gradient(&point.z, &mut r);
+    }
+    let r0 = r.norm();
+    let mut work = vec![0.0; n];
+    let mut precondition = |r: &Lifted, z: &mut Lifted| match &stop.preconditioner {
+        Some(m) => m.apply(&point.z, r, z, &mut work),
+        None => z.data.copy_from_slice(&r.data),
+    };
+    let mut z = Lifted::zeros(n, p);
+    precondition(&r, &mut z);
+    let mut d = z.scaled(-1.0);
+    let mut rz = r.dot(&z);
+    let mut iterations = 0;
+    while iterations < stop.inner_iterations && rz != 0.0 {
+        iterations += 1;
         let hd = point.hessian(laplacian, &d);
         let curvature = d.dot(&hd);
-        let alpha = rr / curvature;
-        let mut next = eta.clone();
-        next.add_scaled(alpha, &d);
-        if curvature <= 0.0 || next.norm() >= radius {
+        let alpha = rz / curvature;
+        let next_norm = || {
+            eta.data.iter().zip(&d.data).map(|(e, di)| (e + alpha * di).powi(2)).sum::<f64>().sqrt()
+        };
+        if curvature <= 0.0 || next_norm() >= radius {
             // Follow d to the boundary: ‖η + τ d‖ = radius.
             let (ed, dd, ee) = (eta.dot(&d), d.dot(&d), eta.dot(&eta));
             let tau = ((ed * ed + dd * (radius * radius - ee)).sqrt() - ed) / dd;
             eta.add_scaled(tau, &d);
             h_eta.add_scaled(tau, &hd);
-            return (eta, h_eta);
-        }
-        eta = next;
-        h_eta.add_scaled(alpha, &hd);
-        r.add_scaled(alpha, &hd);
-        let rr_next = r.dot(&r);
-        // Superlinear stopping rule ‖r‖ ≤ ‖r₀‖ min(‖r₀‖, 0.1).
-        if rr_next.sqrt() <= r0 * r0.min(0.1) {
             break;
         }
-        let beta = rr_next / rr;
-        d = d.scaled(beta);
-        d.add_scaled(-1.0, &r);
-        rr = rr_next;
+        eta.add_scaled(alpha, &d);
+        h_eta.add_scaled(alpha, &hd);
+        r.add_scaled(alpha, &hd);
+        // Keep the forcing term in the original Frobenius norm.
+        if r.norm() <= r0 * r0.min(0.1) {
+            break;
+        }
+        precondition(&r, &mut z);
+        let rz_next = r.dot(&z);
+        let beta = rz_next / rz;
+        for (di, zi) in d.data.iter_mut().zip(&z.data) {
+            *di = beta * *di - zi;
+        }
+        rz = rz_next;
     }
-    (eta, h_eta)
+    (eta, h_eta, iterations)
+}
+
+#[cfg(test)]
+mod tests {
+    use liebe::{LieGroup, So3, Vec3};
+
+    use super::*;
+    use crate::global::{RotationGraph, ShonanOptions};
+
+    #[test]
+    fn rank_three_gradient_projection_removes_common_rotation_and_normal_components() {
+        let z = Lifted::from_rotations(&[
+            Mat3::identity(),
+            So3::exp(Vec3::new(0.5, 0.2, -0.4)).to_matrix(),
+        ]);
+        let gauge = Vec3::new(0.5, 0.25, 1.0).skew();
+        let omega = Vec3::new(0.25, -0.5, 0.5).skew();
+        let mut g = Lifted::zeros(2, 3);
+        let mut expected = Lifted::zeros(2, 3);
+        for (i, relative) in [omega, -omega].into_iter().enumerate() {
+            let zi = block_transpose(z.block(i)).transpose();
+            let contaminated = zi * (Mat3::identity() + gauge + relative);
+            g.block_mut(i).copy_from_slice(contaminated.as_flattened());
+            expected.block_mut(i).copy_from_slice((zi * relative).as_flattened());
+        }
+        horizontal_gradient(&z, &mut g);
+        g.add_scaled(-1.0, &expected);
+        // Three short matrix products on unit-scale blocks.
+        assert!(g.norm() <= 32.0 * f64::EPSILON);
+    }
+
+    #[test]
+    fn preconditioned_negative_curvature_reaches_the_frobenius_boundary() {
+        // f(θ) = 4(1 − cos θ) has f″(θ) < 0 here. A unit relative turn
+        // split equally across the two blocks has unit Frobenius norm.
+        let theta = 3.0;
+        let rotation = So3::exp(Vec3::unit(2) * theta);
+        let mut graph = RotationGraph::new(2);
+        graph.add(0, 1, So3::IDENTITY, 1.0);
+        let laplacian = graph.laplacian();
+        let z = Lifted::from_rotations(&[Mat3::identity(), rotation.to_matrix()]);
+        let point = Point::new(&laplacian, z, graph.weight_scale());
+        let stop = ShonanOptions::default().stopping(&graph);
+        let radius = 0.5;
+        let (step, hessian_step, count) = truncated_cg(&laplacian, &point, radius, &stop);
+        assert_eq!(count, 1);
+        assert!(point.gradient.dot(&step) < 0.0);
+        assert!((step.norm() - radius).abs() <= 8.0 * f64::EPSILON);
+        let expected = 4.0 * theta.cos() * radius * radius;
+        // Projection, normalizing the step and forming the two-block Hessian product.
+        assert!((step.dot(&hessian_step) - expected).abs() <= 64.0 * f64::EPSILON);
+    }
 }

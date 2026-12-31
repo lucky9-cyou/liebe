@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Between, Rng, angle_between};
-use liebe::{LieGroup, So3};
+use liebe::{LieGroup, So3, Vec3};
 use liebe_solve::global::{
     RotationGraph, Shonan, ShonanOptions, smallest_eigenpair, symmetric_eigen,
 };
@@ -47,6 +47,93 @@ fn exact_measurements_are_recovered_and_certified() {
     assert!(solution.certified(), "{:?}", solution.levels);
     assert!(solution.cost < 1e-16, "cost {}", solution.cost);
     assert!(max_error(&truth, &solution.rotations) < 1e-9);
+}
+
+#[test]
+fn weighted_hub_recovers_known_rotations_from_a_perturbed_start() {
+    let (n, hub) = (65, 32);
+    let mut rng = Rng::new(17);
+    let truth: Vec<_> = (0..n).map(|_| rng.rotation()).collect();
+    let mut graph = RotationGraph::new(n);
+    for i in 0..n {
+        if i != hub {
+            let weight = if i % 2 == 0 { 8.0 } else { 1.0 };
+            graph.add(i, hub, truth[i].inverse() * truth[hub], weight);
+        }
+    }
+    let initial: Vec<_> = truth.iter().map(|&r| r * So3::exp(rng.gaussian(0.1))).collect();
+    let options = ShonanOptions { gradient_tolerance: 1e-13, ..ShonanOptions::default() };
+    let solution = Shonan::new(options).solve_from(&graph, &initial);
+    assert!(solution.certified());
+    assert!(solution.levels[0].inner_iterations > 0);
+    // Each leaf gradient has norm 2√2 κ |sin θ|. Anchoring at leaf 0
+    // combines at most two such errors, with κ ≥ 1.
+    let target = options.gradient_tolerance * 8.0 * (n as f64).sqrt();
+    assert!(max_error(&truth, &solution.rotations) < target);
+}
+
+#[test]
+fn weak_edges_do_not_amplify_gauge_roundoff_into_a_stalled_step() {
+    let measurement = So3::exp(Vec3::new(1.0, 1.5, 0.5));
+    let mut initial = [So3::IDENTITY; 4];
+    initial[1] = So3::exp(Vec3::new(0.4, 0.5, 0.3));
+    let options = ShonanOptions { max_rank: 3, ..ShonanOptions::default() };
+    for (connected, weight) in [(true, 1e-22), (false, 1e-13), (true, 1e-300)] {
+        let mut graph = RotationGraph::new(4);
+        graph.add(0, 1, measurement, 1.0);
+        graph.add(2, 3, So3::IDENTITY, weight);
+        if connected {
+            graph.add(1, 2, So3::IDENTITY, weight);
+        }
+        let solution = Shonan::new(options).solve_from(&graph, &initial);
+        let level = solution.levels[0];
+        // With n = 4 and κ_max = 1 the gradient target is 2 times the tolerance.
+        let target = 2.0 * options.gradient_tolerance;
+        assert!(level.gradient_norm <= target, "connected={connected}, κ={weight:e}: {level:?}");
+        assert!(solution.certified());
+        let local = graph.refine(&initial);
+        assert!(angle_between(local[0] * measurement, local[1]) <= target);
+    }
+}
+
+#[test]
+fn uniform_weight_scaling_preserves_trust_region_convergence() {
+    for precondition in [false, true] {
+        let options = ShonanOptions { max_rank: 3, precondition, ..ShonanOptions::default() };
+        for theta in [2.99, 1.5] {
+            let mut initial = [So3::IDENTITY; 3];
+            initial[1] = So3::exp(Vec3::unit(2) * theta);
+            let solve = |weight| {
+                let mut graph = RotationGraph::new(3);
+                graph.add(0, 1, So3::IDENTITY, weight);
+                graph.add(1, 2, So3::IDENTITY, weight);
+                let solution = Shonan::new(options).solve_from(&graph, &initial);
+                let level = solution.levels[0];
+                let target = options.gradient_tolerance * 3.0_f64.sqrt();
+                assert!(
+                    level.gradient_norm / weight <= target,
+                    "κ={weight:e}, θ={theta}, precondition={precondition}, {level:?}"
+                );
+                assert!(solution.certified());
+                assert_eq!(solution.certificate.tolerance, options.certificate_tolerance * weight);
+                // The identity measurements give an independent zero-cost solution.
+                assert!(solution.rotations.iter().all(|r| r.angle() <= target));
+                level
+            };
+            let unit = solve(1.0);
+            for weight in [1e-14, 1e-10, 1e14] {
+                solve(weight);
+            }
+            // Binary rescaling is exact, including the entire iteration history.
+            for weight in [2.0_f64.powi(-500), 2.0_f64.powi(500)] {
+                let scaled = solve(weight);
+                assert_eq!(scaled.iterations, unit.iterations);
+                assert_eq!(scaled.inner_iterations, unit.inner_iterations);
+                assert_eq!(scaled.cost / weight, unit.cost);
+                assert_eq!(scaled.gradient_norm / weight, unit.gradient_norm);
+            }
+        }
+    }
 }
 
 #[test]
@@ -244,14 +331,34 @@ fn ring_problem(n: usize, long: bool, noise: f64, seed: u64) -> RotationGraph {
     graph
 }
 
+#[test]
+fn preconditioning_reduces_cg_work_at_the_same_certified_ring_minimum() {
+    let graph = ring_problem(256, false, 0.05, 70);
+    let initial = graph.chordal();
+    let plain = Shonan::new(ShonanOptions { precondition: false, ..ShonanOptions::default() })
+        .solve_from(&graph, &initial);
+    let accelerated = Shonan::default().solve_from(&graph, &initial);
+    assert!(plain.certified() && accelerated.certified());
+    assert_eq!(plain.certificate.tolerance, accelerated.certificate.tolerance);
+    assert_eq!(plain.levels.len(), 1);
+    assert_eq!(accelerated.levels.len(), 1);
+    // A sum of two terms per vertex, independently rounded in each run.
+    let budget = 4.0 * graph.len() as f64 * f64::EPSILON * plain.cost;
+    assert!((plain.cost - accelerated.cost).abs() <= budget);
+    let (before, after) = (plain.levels[0], accelerated.levels[0]);
+    assert!(after.inner_iterations < before.inner_iterations, "{before:?} → {after:?}");
+    let target = ShonanOptions::default().gradient_tolerance * (graph.len() as f64).sqrt();
+    assert!(after.gradient_norm <= target, "{after:?}");
+}
+
 #[cfg(feature = "faer")]
-fn scaling_solver() -> Shonan<liebe_solve::FaerCholesky<f64>> {
-    Shonan::with_solver(ShonanOptions::default(), liebe_solve::FaerCholesky::default())
+fn scaling_solver(options: ShonanOptions) -> Shonan<liebe_solve::FaerCholesky<f64>> {
+    Shonan::with_solver(options, liebe_solve::FaerCholesky::default())
 }
 
 #[cfg(not(feature = "faer"))]
-fn scaling_solver() -> Shonan {
-    Shonan::default()
+const fn scaling_solver(options: ShonanOptions) -> Shonan {
+    Shonan::new(options)
 }
 
 #[test]
@@ -262,18 +369,23 @@ fn shonan_scaling() {
         let start = std::time::Instant::now();
         let chordal = graph.chordal();
         let chordal_time = start.elapsed();
-        let start = std::time::Instant::now();
-        let solution = scaling_solver().solve_from(&graph, &chordal);
-        let total = start.elapsed();
-        let level = solution.levels[solution.levels.len() - 1];
-        println!(
-            "n = {n:>6} {}: chordal {chordal_time:.2?}, shonan {total:.2?}, certified {}, ranks {:?}, \
-             iterations {}, λ_min ≈ {:.1e}",
-            if long { "small world" } else { "ring       " },
-            solution.certified(),
-            solution.levels.iter().map(|l| l.rank).collect::<Vec<_>>(),
-            level.iterations,
-            solution.certificate.min_eigenvalue,
-        );
+        for precondition in [false, true] {
+            let options = ShonanOptions { precondition, ..ShonanOptions::default() };
+            let start = std::time::Instant::now();
+            let solution = scaling_solver(options).solve_from(&graph, &chordal);
+            let total = start.elapsed();
+            let iterations: usize = solution.levels.iter().map(|level| level.iterations).sum();
+            let inner: usize = solution.levels.iter().map(|level| level.inner_iterations).sum();
+            println!(
+                "n = {n:>6} {}: precondition {precondition}, chordal {chordal_time:.2?}, \
+                 shonan {total:.2?}, certified {}, ranks {:?}, iterations {iterations}, \
+                 CG {inner}, cost {:.12e}, λ_min ≈ {:.1e}",
+                if long { "small world" } else { "ring       " },
+                solution.certified(),
+                solution.levels.iter().map(|l| l.rank).collect::<Vec<_>>(),
+                solution.cost,
+                solution.certificate.min_eigenvalue,
+            );
+        }
     }
 }

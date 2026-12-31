@@ -32,6 +32,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Shonan and `RotationGraph::refine` reuse a graph preconditioner and normalize trust-region arithmetic by edge weight. Complete `ShonanOptions` literals need `precondition` (true by default). `Level.inner_iterations` reports the work per rank.
 - `So3Batch::exp` now uses explicit SIMD chunks with scalar trigonometric functions. Throughput improved by 1.19–1.39× on the measured workloads with bitwise agreement.
 - The rotation benchmarks isolate stack copies in native Jacobian timings. Both input conventions are available to reproduce the difference without changing the math kernels.
 - `SparseLdlt` now orders blocks by minimum scalar degree. `SparseLdlt::natural_order()` keeps insertion order. Assembly, damping and solutions stay in the original coordinates.

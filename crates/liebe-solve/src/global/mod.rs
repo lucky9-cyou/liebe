@@ -40,6 +40,7 @@
 mod eigen;
 mod graph;
 mod lifted;
+mod preconditioner;
 mod shonan;
 mod trust_region;
 

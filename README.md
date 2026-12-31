@@ -53,7 +53,7 @@ The last line uses the [PGA incidence product](docs/guide.md#build-flat-geometry
 - **Coordinate frames.** [Seven compile-fail examples](crates/liebe-core/src/frames) check invalid compositions, mixed frames and incompatible motion and force types.
 - **Formula verification.** [Lean generates 551 cases across 21 fixture files](proofs/fixtures), including exact half turns, Jacobians and extended poses.
 - **Inverse kinematics.** [Analytic solvers](crates/liebe/src/kinematics/analytic), [constrained optimization](crates/liebe-solve/src/ik), [up to 16 solutions for a general 6R arm](crates/liebe-solve/src/ik/general.rs) and [bounded differential IK](docs/benchmarks.md#robot-control-and-rotation-averaging) cover tasks from pose queries to a measured **5.22 µs** seven-joint, three-task step.
-- **Global optimization.** [Shonan certified a 10,000-rotation graph](docs/benchmarks.md#robot-control-and-rotation-averaging) at rank 3 in 19 iterations.
+- **Global optimization.** [Shonan certified a 10,000-rotation graph](docs/benchmarks.md#robot-control-and-rotation-averaging) at rank 3 in 4 trust-region steps and 16 CG iterations.
 
 `Transform<Dst, Src>` reads as `dst_from_src`. This example must fail to compile because the camera and tool are different [frames](docs/guide.md#read-a-transform-from-right-to-left).
 

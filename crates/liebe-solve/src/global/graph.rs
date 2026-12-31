@@ -4,6 +4,7 @@ use liebe::rot::Rot9D;
 use liebe::{LieGroup, Mat3, So3};
 
 use super::lifted::{Connection, Lifted};
+use super::shonan::ShonanOptions;
 use super::trust_region::{self, Stopping};
 
 /// A relative-rotation measurement `R̃ ≈ R_from⁻¹ R_to` with confidence `weight`.
@@ -118,20 +119,25 @@ impl RotationGraph {
     }
 
     /// Locally minimizes the chordal cost from `initial` (Riemannian trust region on
-    /// `SO(3)ⁿ`), with `R₀ = I` in the result. A local method: from a poor start it can
-    /// stop at a non-global critical point — [`Shonan`](super::Shonan) certifies or escapes.
+    /// `SO(3)ⁿ`), with `R₀ = I` in the result. It uses the preconditioned truncated CG
+    /// of [`Shonan`](super::Shonan) with default settings. From a poor start it can stop
+    /// at a non-global critical point. Shonan certifies the result or escapes.
     ///
     /// # Panics
     /// If `initial.len() != self.len()`.
     pub fn refine(&self, initial: &[So3<f64>]) -> Vec<So3<f64>> {
         assert_eq!(initial.len(), self.len, "one rotation per node");
-        let stop = Stopping {
-            gradient: self.gradient_scale(1e-10),
-            iterations: 1000,
-            inner_iterations: 1000,
-        };
+        self.refine_with(initial, &self.laplacian(), &ShonanOptions::default().stopping(self))
+    }
+
+    pub(super) fn refine_with(
+        &self,
+        initial: &[So3<f64>],
+        laplacian: &Connection,
+        stop: &Stopping,
+    ) -> Vec<So3<f64>> {
         let z = Lifted::from_rotations(&initial.iter().map(So3::to_matrix).collect::<Vec<_>>());
-        let minimum = trust_region::minimize(&self.laplacian(), z, &stop);
+        let minimum = trust_region::minimize(laplacian, z, stop);
         anchored(
             &(0..self.len)
                 .map(|i| nearest_rotation(&block_transpose(minimum.z.block(i))))
@@ -150,10 +156,9 @@ impl RotationGraph {
         self.edges.iter().map(|e| e.weight).fold(0.0, f64::max)
     }
 
-    /// `tolerance × κ_max × √n`: a gradient threshold in the units of `‖grad f‖_F`, which
-    /// sums `n` blocks, so a fixed per-block accuracy stays reachable as the graph grows.
-    pub(crate) fn gradient_scale(&self, tolerance: f64) -> f64 {
-        tolerance * self.max_weight() * (self.len as f64).sqrt()
+    /// Cost unit for trust-region arithmetic, including an edgeless graph.
+    pub(super) fn weight_scale(&self) -> f64 {
+        if self.edges.is_empty() { 1.0 } else { self.max_weight() }
     }
 
     pub(crate) fn is_connected(&self) -> bool {

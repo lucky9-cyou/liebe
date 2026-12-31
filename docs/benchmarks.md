@@ -248,13 +248,25 @@ kinematics, linearizes a pose, a pointing task and a joint posture, then solves
 the bounded velocity QP. The control interval is 2 ms. Measurements exclude
 sensor I/O and scheduling delays.
 
-The [Shonan scaling test](../crates/liebe-solve/tests/global.rs) certified
-a 10,000-rotation small-world graph at rank 3 in 19 iterations. In two
-release runs, chordal initialization took 103–106 ms and the subsequent
-solve with `faer` took 7.46–8.74 s. The test uses the same seeded graph
-in each run. Other graphs can require higher ranks.
+The [Shonan scaling test](../crates/liebe-solve/tests/global.rs) runs both
+settings of `ShonanOptions::precondition` from the same chordal initialization.
+Each solve includes certification with sequential `faer`. The default also
+includes building one incomplete LDLᵀ factor of the scalar graph Laplacian.
+The iteration columns show the change from plain CG to preconditioned CG.
+
+| Graph | Chordal | Plain solve | Default solve | Trust-region steps | CG iterations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,000 ring | 41.26 ms | 489.41 ms | 287.40 ms | 4 → 4 | 1,456 → 16 |
+| 1,000 small world | 8.99 ms | 66.08 ms | 62.93 ms | 4 → 4 | 42 → 20 |
+| 10,000 small world | 104.99 ms | 7.58 s | 6.10 s | 19 → 4 | 785 → 16 |
+
+All six solves certified at rank 3. Each pair agreed on the cost to 13
+significant digits. Timings are medians of three runs on logical CPU 214
+of the same EPYC host, using generic x86-64 release builds. The seed is 70.
+The ring joins each node to its next two neighbors. The small-world cases
+add one random long edge per node. Different graphs can require higher ranks.
 
 ```bash
 cargo bench --locked -p liebe --bench differential
-cargo test --locked --release -p liebe-solve --all-features --test global shonan_scaling -- --ignored --nocapture
+taskset -c 214 cargo test --locked --release -p liebe-solve --all-features --test global shonan_scaling -- --ignored --nocapture
 ```

@@ -6,6 +6,7 @@ use liebe::{Mat3, So3};
 use super::eigen::{smallest_eigenpair, symmetric_eigen};
 use super::graph::{RotationGraph, anchored, block_transpose, nearest_rotation};
 use super::lifted::{Connection, Lifted};
+use super::preconditioner::Preconditioner;
 use super::trust_region::{self, Stopping};
 use crate::{Block, LinearSolver, NormalMatrix, Pattern, SparseLdlt};
 
@@ -22,6 +23,9 @@ pub struct ShonanOptions {
     pub iterations: usize,
     /// Truncated-CG iterations per trust-region subproblem.
     pub inner_iterations: usize,
+    /// Use an incomplete factorization of the weighted graph Laplacian in
+    /// truncated CG (default `true`). Set to `false` for ordinary truncated CG.
+    pub precondition: bool,
     /// Lanczos basis size for the minimum-eigenvalue estimate.
     pub lanczos_basis: usize,
 }
@@ -34,7 +38,28 @@ impl Default for ShonanOptions {
             certificate_tolerance: 1e-6,
             iterations: 1000,
             inner_iterations: 1000,
+            precondition: true,
             lanczos_basis: 64,
+        }
+    }
+}
+
+impl ShonanOptions {
+    pub(super) fn stopping(&self, graph: &RotationGraph) -> Stopping {
+        self.stopping_with(graph, self.precondition.then(|| Preconditioner::new(graph)))
+    }
+
+    fn stopping_with(
+        &self,
+        graph: &RotationGraph,
+        preconditioner: Option<Preconditioner>,
+    ) -> Stopping {
+        Stopping {
+            weight_scale: graph.weight_scale(),
+            gradient: self.gradient_tolerance * (graph.len() as f64).sqrt(),
+            iterations: self.iterations,
+            inner_iterations: self.inner_iterations,
+            preconditioner,
         }
     }
 }
@@ -68,6 +93,8 @@ pub struct Level {
     pub gradient_norm: f64,
     /// Trust-region iterations spent at this rank.
     pub iterations: usize,
+    /// Total truncated-CG iterations across the trust-region steps at this rank.
+    pub inner_iterations: usize,
     /// Its certificate.
     pub certificate: Certificate,
 }
@@ -101,8 +128,35 @@ impl ShonanSolution {
 /// level starts along. Once certified, the estimate is rounded to `SO(3)ⁿ`, refined locally,
 /// and certified again at rank 3 — that last certificate is the one reported.
 ///
+/// Trust-region tests use `κ_max` as the unit of cost so that changing every
+/// weight by the same factor preserves their meaning. Level costs, gradients
+/// and certificates are reported in the original weight units.
+///
+/// By default the trust region reuses one incomplete LDLᵀ factor of the scalar
+/// graph across all levels. Its storage is linear in the nodes and edges.
+/// [Disabling preconditioning](ShonanOptions::precondition) leaves the objective,
+/// trust-region norm, gradient tolerance and certificate test unchanged.
+///
 /// The positive-definiteness test runs on a [`LinearSolver`]: [`SparseLdlt`] by default,
 /// `FaerCholesky` (feature `faer`) for large unstructured graphs.
+///
+/// Both modes can be run from the same initial rotations to compare CG counts.
+///
+/// ```
+/// use liebe::{LieGroup, So3, Vec3};
+/// use liebe_solve::global::{RotationGraph, Shonan, ShonanOptions};
+///
+/// let mut graph = RotationGraph::new(3);
+/// graph.add(0, 1, So3::IDENTITY, 1.0);
+/// graph.add(1, 2, So3::IDENTITY, 2.0);
+/// let initial = [So3::IDENTITY, So3::exp(Vec3::unit(2) * 0.1), So3::IDENTITY];
+/// for precondition in [false, true] {
+///     let options = ShonanOptions { precondition, ..ShonanOptions::default() };
+///     let solution = Shonan::new(options).solve_from(&graph, &initial);
+///     assert!(solution.certified());
+///     assert!(solution.levels[0].inner_iterations > 0);
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct Shonan<L = SparseLdlt<f64>> {
     options: ShonanOptions,
@@ -144,7 +198,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
     pub fn solve_from(&mut self, graph: &RotationGraph, initial: &[So3<f64>]) -> ShonanSolution {
         assert_eq!(initial.len(), graph.len(), "one rotation per node");
         let laplacian = graph.laplacian();
-        let stop = self.stopping(graph);
+        let stop = self.options.stopping(graph);
         let mut z = Lifted::from_rotations(&initial.iter().map(So3::to_matrix).collect::<Vec<_>>());
         let mut levels = Vec::new();
         loop {
@@ -155,6 +209,7 @@ impl<L: LinearSolver<f64>> Shonan<L> {
                 cost: minimum.cost,
                 gradient_norm: minimum.gradient_norm,
                 iterations: minimum.iterations,
+                inner_iterations: minimum.inner_iterations,
                 certificate,
             });
             let escape =
@@ -173,7 +228,9 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         let (rotations, certificate) = if last.rank == 3 {
             (round(&z), last.certificate)
         } else {
-            let rotations = graph.refine(&round(&z));
+            // Preserve the standalone refinement tolerances while reusing the graph factor.
+            let refine = ShonanOptions::default().stopping_with(graph, stop.preconditioner);
+            let rotations = graph.refine_with(&round(&z), &laplacian, &refine);
             let certificate = self.certify(graph, &rotations);
             (rotations, certificate)
         };
@@ -192,14 +249,6 @@ impl<L: LinearSolver<f64>> Shonan<L> {
         assert_eq!(rotations.len(), graph.len(), "one rotation per node");
         let z = Lifted::from_rotations(&rotations.iter().map(So3::to_matrix).collect::<Vec<_>>());
         self.certify_lifted(graph, &graph.laplacian(), &z).0
-    }
-
-    fn stopping(&self, graph: &RotationGraph) -> Stopping {
-        Stopping {
-            gradient: graph.gradient_scale(self.options.gradient_tolerance),
-            iterations: self.options.iterations,
-            inner_iterations: self.options.inner_iterations,
-        }
     }
 
     /// The certificate of a critical point `z`, and the Lanczos direction of `λ_min(S)`
