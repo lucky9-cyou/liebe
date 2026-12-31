@@ -43,7 +43,7 @@ use crate::{
 ///     .solve(&[0.0, 0.5], &LmOptions::default());
 ///
 /// assert!(solution.summary.converged());
-/// assert!(solution.errors[0].translation.unwrap() < 1e-9);
+/// assert!(solution.residuals[0].translation.unwrap() < 1e-9);
 /// assert!(solution.q[1] >= 0.0);
 /// ```
 #[derive(Clone, Debug)]
@@ -55,15 +55,15 @@ pub struct IkProblem<S: Scalar> {
     prior: Option<(Vec<S>, S)>,
 }
 
-/// The joint values an [`IkProblem`] found, with the solver summary and per-goal errors.
+/// The joint values an [`IkProblem`] found, with the solver summary and per-goal residuals.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IkSolution<S: Scalar, Report = LmSummary<S>> {
     /// Joint values, always inside the limits.
     pub q: Vec<S>,
     /// The solver summary, [`LmSummary`] or [`AlmSummary`] for a constrained solve.
     pub summary: Report,
-    /// The error of every goal, in the order they were added.
-    pub errors: Vec<GoalResidual<S>>,
+    /// Unweighted residuals for goals and hard constraints in insertion order.
+    pub residuals: Vec<GoalResidual<S>>,
 }
 
 impl<S: Scalar> IkProblem<S> {
@@ -248,7 +248,7 @@ impl<S: Scalar> IkProblem<S> {
 
     /// Minimizes the soft goals subject to [`constraint`](Self::constraint) equalities.
     ///
-    /// The per-goal errors include constraints in their insertion order. Check
+    /// The per-goal residuals include constraints in their insertion order. Check
     /// [`AlmSummary::converged`] before using the result as a feasible configuration.
     ///
     /// # Panics
@@ -307,8 +307,8 @@ impl<S: Scalar> IkProblem<S> {
         let q = (0..self.tree.len()).map(|j| model.charts[j].joint(x[model.variables[j]][0]));
         let q: Vec<S> = q.collect();
         let poses = self.tree.forward(&q);
-        let errors = self.goals.iter().map(|g| g.target.error(&poses)).collect();
-        IkSolution { q, summary, errors }
+        let residuals = self.goals.iter().map(|g| g.target.residual(&poses)).collect();
+        IkSolution { q, summary, residuals }
     }
 }
 
@@ -429,10 +429,14 @@ impl<S: Scalar, Report> IkSolution<S, Report> {
         Vector::from_fn(|i| self.q[i])
     }
 
-    /// The largest translation and rotation errors over all goals; NaN if any error is NaN.
-    pub fn worst_error(&self) -> (S, S) {
-        let translation = liebe::linalg::max_abs(self.errors.iter().filter_map(|e| e.translation));
-        let rotation = liebe::linalg::max_abs(self.errors.iter().filter_map(|e| e.rotation));
+    /// The largest translation and rotation residuals over all goals.
+    ///
+    /// Each component propagates NaN independently and defaults to zero if absent.
+    /// Separation goals report signed distances only in [`Self::residuals`].
+    pub fn worst_residual(&self) -> (S, S) {
+        let translation =
+            liebe::linalg::max_abs(self.residuals.iter().filter_map(|r| r.translation));
+        let rotation = liebe::linalg::max_abs(self.residuals.iter().filter_map(|r| r.rotation));
         (translation, rotation)
     }
 }

@@ -47,7 +47,7 @@ fn axis_locks_position_and_direction_but_leaves_roll_free() {
         let pose = arm.forward(&solution.joints());
         assert!((pose.translation() - target.translation()).norm() < TOLERANCE);
         assert!((pose.rotation() * Vec3::unit(2) - axis).norm() < TOLERANCE);
-        assert!(solution.errors[0].rotation.unwrap() < TOLERANCE);
+        assert!(solution.residuals[0].rotation.unwrap() < TOLERANCE);
         pose.rotation()
     });
     assert!((a.inverse() * b).angle() > 1.0);
@@ -81,8 +81,8 @@ fn look_at_tracks_the_bearing_from_the_moving_origin() {
     let bearing = (point - pose.translation()).normalized();
     assert!(solution.summary.converged());
     assert!((pose.rotation() * local.normalized() - bearing).norm() < TOLERANCE);
-    assert!(solution.errors[0].rotation.unwrap() < TOLERANCE);
-    assert_eq!(solution.errors[0].translation, None);
+    assert!(solution.residuals[0].rotation.unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals[0].translation, None);
 }
 
 #[test]
@@ -97,8 +97,8 @@ fn displaced_tool_point_reaches_a_world_line() {
     let placed = arm.forward(&solution.joints()) * local;
     assert!(solution.summary.converged());
     assert!((placed - point).cross(&axis.normalized()).norm() < TOLERANCE);
-    assert!(solution.errors[0].translation.unwrap() < TOLERANCE);
-    assert_eq!(solution.errors[0].rotation, None);
+    assert!(solution.residuals[0].translation.unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals[0].rotation, None);
 }
 
 #[test]
@@ -112,8 +112,8 @@ fn displaced_tool_point_reaches_a_world_plane() {
     let placed = arm.forward(&solution.joints()) * local;
     assert!(solution.summary.converged());
     assert!((placed[2] - 0.7).abs() < TOLERANCE);
-    assert!(solution.errors[0].translation.unwrap() < TOLERANCE);
-    assert_eq!(solution.errors[0].rotation, None);
+    assert!(solution.residuals[0].translation.unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals[0].rotation, None);
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn undefined_geometric_targets_do_not_report_success() {
     for goal in goals {
         let solution = IkProblem::from(&arm).goal(goal).solve(&[0.0], &LmOptions::default());
         assert_eq!(solution.summary.termination, LmTermination::NonFinite);
-        let (t, r) = solution.worst_error();
+        let (t, r) = solution.worst_residual();
         assert!(t.is_nan() || r.is_nan());
     }
 }

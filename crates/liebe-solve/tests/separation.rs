@@ -53,16 +53,16 @@ fn avoid<Q: DistanceQuery<f64> + Send + Sync + 'static>(obstacle: impl Fn(Vec3<f
             obstacle(midpoint).query(&forearm_pose(&arm, s), &Se3::IDENTITY, f64::INFINITY);
         contact.unwrap().distance
     };
-    assert!(free.worst_error().0 < 1e-6, "{free:?}");
+    assert!(free.worst_residual().0 < 1e-6, "{free:?}");
     assert!(distance(&free) < 0.0, "the obstacle must sit on the free solution's forearm");
 
     let constrained = reach
         .separation(arm.joint(FOREARM).unwrap(), Anchor::World, obstacle(midpoint), MARGIN)
         .solve_multistart(starts(), &options);
-    let (translation, rotation) = constrained.worst_error();
+    let (translation, rotation) = constrained.worst_residual();
     assert!(translation < 1e-6 && rotation < 1e-6, "{constrained:?}");
     assert!(distance(&constrained) >= MARGIN - 1e-6, "clearance {}", distance(&constrained));
-    let reported = constrained.errors[1].distance.unwrap();
+    let reported = constrained.residuals[1].distance.unwrap();
     assert!((reported - distance(&constrained)).abs() < 1e-12);
 }
 

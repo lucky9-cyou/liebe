@@ -27,7 +27,7 @@ fn analytic_swivel_recovers_the_configuration_chosen_by_lm() {
     let problem = IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0);
     for start in [[0.1; 7], [0.5, -0.3, 0.2, -0.9, -0.7, 0.5, -0.4]] {
         let solution = problem.solve(&start, &Default::default());
-        let (translation, rotation) = solution.worst_error();
+        let (translation, rotation) = solution.worst_residual();
         assert!(translation < 1e-9 && rotation < 1e-9);
         let q = Vector::from_fn(|i| solution.q[i]);
         assert!(recovered(&solver, &target, q));

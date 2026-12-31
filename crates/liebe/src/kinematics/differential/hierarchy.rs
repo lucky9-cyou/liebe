@@ -5,7 +5,7 @@ use liebe_core::{Scalar, Vector};
 use super::qp::Equalities;
 use super::{DifferentialError, DifferentialIk, Objective};
 
-/// Tasks sharing one priority and trading errors according to their weights.
+/// Tasks sharing one priority, with weights that trade off their residuals.
 pub type Level<'a, S, const N: usize> = &'a [Objective<'a, S, N>];
 
 impl<S: Scalar, const N: usize> DifferentialIk<'_, S, N> {

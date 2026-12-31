@@ -80,7 +80,7 @@ proptest! {
         let expected = free.clamp(-0.4, 0.6).clamp((-1.0 - q) / DT, (1.0 - q) / DT);
         prop_assert!((v[0] - expected).abs() <= 16.0 * f64::EPSILON);
         prop_assert!(v[0] >= -0.4 && v[0] <= 0.6);
-        prop_assert_eq!(report.task_errors(), Vector([(q - target).abs(), q.abs()]));
+        prop_assert_eq!(report.task_residuals(), Vector([(q - target).abs(), q.abs()]));
         prop_assert!(report.iterations() > 0);
     }
 }
@@ -103,7 +103,7 @@ fn seven_axis_arm_tracks_a_smooth_pose_path_without_jumps() {
         let (v, report) = step.solve(&[pose.objective().gain(40.0)]).unwrap();
 
         // A 40 s⁻¹ servo following a path at < 0.4 units/s lags by < 0.01.
-        assert!(report.task_errors()[0] < 0.01, "{i}: {report:?}");
+        assert!(report.task_residuals()[0] < 0.01, "{i}: {report:?}");
         assert!(v.iter().all(|x| x.abs() <= 0.4));
         assert!((v - previous).iter().all(|x| x.abs() <= 5.0 * DT + f64::EPSILON));
         let next = q + v * DT;

@@ -20,7 +20,7 @@ fn fixing_the_optimized_last_joint_recovers_the_lm_solution() {
     let problem = IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0);
     for start in [[0.1, -0.4, 0.4, -1.2, 0.5, 1.2, 0.0], [0.6, -0.8, -0.2, -1.6, -0.2, 1.6, 0.1]] {
         let solution = problem.solve(&start, &Default::default());
-        let (translation, rotation) = solution.worst_error();
+        let (translation, rotation) = solution.worst_residual();
         // On this metre-scale arm the pose budget is ten times the f64
         // LM step tolerance. Inverting the wrist can amplify it in q.
         assert!(translation < 1e-9 && rotation < 1e-9);

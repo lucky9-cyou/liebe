@@ -87,15 +87,15 @@ impl From<QpError> for DifferentialError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct Report<S, const M: usize> {
-    errors: Vector<S, M>,
+    residuals: Vector<S, M>,
     active_count: usize,
     iterations: usize,
 }
 
 impl<S: Scalar, const M: usize> Report<S, M> {
     /// Unweighted residual norms `‖rᵢ(q)‖` before integration, in input order.
-    pub const fn task_errors(&self) -> Vector<S, M> {
-        self.errors
+    pub const fn task_residuals(&self) -> Vector<S, M> {
+        self.residuals
     }
 
     /// Number of tight inequalities and joints at a velocity bound.
@@ -207,7 +207,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
 
     /// Minimize `Σ wᵢ ‖Jᵢ v + kᵢ rᵢ‖² + λ ‖v‖²` subject to all velocity constraints.
     ///
-    /// Returns the velocity and task errors. Advance with `q += v * dt` and rebuild
+    /// Returns the velocity and task residual norms. Advance with `q += v * dt` and rebuild
     /// the linearizations at the next configuration.
     ///
     /// # Errors
@@ -220,11 +220,11 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
         tasks: &[Objective<'_, S, N>; M],
     ) -> Result<(Vector<S, N>, Report<S, M>), DifferentialError> {
         let bounds = self.bounds()?;
-        let mut errors = Vector::zeros();
+        let mut residuals = Vector::zeros();
         let solution =
-            self.minimize(tasks, &bounds, &[], None, |index, error| errors[index] = error)?;
+            self.minimize(tasks, &bounds, &[], None, |index, norm| residuals[index] = norm)?;
         let report = Report {
-            errors,
+            residuals,
             active_count: solution.active_count(),
             iterations: solution.iterations(),
         };
@@ -331,7 +331,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             if !w.is_finite() || !k.is_finite() || w < S::ZERO || k < S::ZERO {
                 return Err(DifferentialError::Coefficient);
             }
-            let mut error_squared = S::ZERO;
+            let mut residual_squared = S::ZERO;
             for (&r, &row) in task.residual.iter().zip(task.jacobian) {
                 let j = Vector(row);
                 h += j.outer(&j) * w;
@@ -341,12 +341,12 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
                 let gradient = j * (w * k * r);
                 g += gradient;
                 g_error += gradient.map(S::abs) * S::EPSILON + g.map(S::abs) * S::EPSILON;
-                error_squared += r.squared();
+                residual_squared += r.squared();
             }
-            if !error_squared.is_finite() {
+            if !residual_squared.is_finite() {
                 return Err(QpError::NonFinite.into());
             }
-            report(index, error_squared.sqrt());
+            report(index, residual_squared.sqrt());
         }
         let constraints = qp::Constraints {
             lower: &bounds.lower,

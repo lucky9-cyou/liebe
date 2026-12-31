@@ -288,7 +288,7 @@ spacing = ik.Goal.relative(a, b, [1, 0, 0, 0, 0.75, 0, 0])
 soft = problem.goal(spacing.weight(3)).prior([0.5, 0.5], 0.1)
 best = soft.solve_multistart([[0, 1], [1, 0]])
 assert best.summary.converged()
-assert best.errors[2].translation > 0.09
+assert best.residuals[2].translation > 0.09
 
 rigid = problem.constraint(spacing).solve_constrained([0.25, 0.75])
 assert rigid.summary.converged()
@@ -312,9 +312,12 @@ capsules. Use `None` for the world anchor. A soft goal accepts
 Hard goals require positive weights and squared loss. `AlmOptions.initial_penalty`
 sets the minimum penalty. The solver raises it by the ratio of the squared
 objective and equality Jacobian norms when this ratio exceeds one. Feasibility
-is measured in the weighted goal units. `solution.errors` lists unweighted
-measurements in insertion order. Check those values even when
-`solution.summary.converged()` is true, as goals may conflict.
+is measured in the weighted goal units. `solution.residuals`
+lists unweighted goal residuals in insertion order.
+`solution.worst_residual()` returns the largest translation and rotation
+residuals separately. Check the signed distances of separation goals in
+`solution.residuals` as well. Goals can conflict even when
+`solution.summary.converged()` is true.
 
 ## Differentiate a rotation loss
 
@@ -324,8 +327,8 @@ import liebe.torch as lt
 
 target = lt.so3_exp_matrix(torch.tensor([0.1, -0.2, 0.3]))
 a = torch.tensor([1., 0., 0., 0., 1., 0.], requires_grad=True)
-error = lt.so3_log_matrix(lt.rot6d_to_matrix(a).mT @ target)
-error.square().sum().backward()
+residual = lt.so3_log_matrix(target.mT @ lt.rot6d_to_matrix(a))
+residual.square().sum().backward()
 assert torch.isfinite(a.grad).all()
 ```
 

@@ -29,8 +29,9 @@ pub(crate) struct Pose<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G,
 }
 
 impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Pose<G, DOF, P> {
+    /// `r = log(T*⁻¹ T)` before weighting by the square-root information.
     #[inline]
-    fn error(&self, pose: G) -> Vector<G::Scalar, DOF> {
+    fn unweighted_residual(&self, pose: G) -> Vector<G::Scalar, DOF> {
         (self.measured_inverse * pose).log()
     }
 }
@@ -43,14 +44,15 @@ impl<G: SplineGroup<DOF>, const DOF: usize, P: ControlPoint<G, DOF>> Factor<G::S
     }
 
     fn residual(&self, x: &Values<G::Scalar>) -> Vector<G::Scalar, DOF> {
-        self.sqrt_information
-            * self.error(Segment::from_points(read(x, &self.window).map(P::group)).evaluate(self.u))
+        let pose = Segment::from_points(read(x, &self.window).map(P::group)).evaluate(self.u);
+        self.sqrt_information * self.unweighted_residual(pose)
     }
 
-    /// `∂r/∂δₖ = W J_r⁻¹(e) ∂T/∂δₖ`.
+    /// `∂(W r)/∂δₖ = W Jᵣ⁻¹(r) ∂T/∂δₖ`.
     fn jacobians(&self, x: &Values<G::Scalar>, j: &mut Jacobians<'_, G::Scalar, DOF>) {
         let linear = G::linearize(read(x, &self.window).map(P::group), self.u);
-        let chain = self.sqrt_information * G::right_jacobian_inv(self.error(linear.pose));
+        let r = self.unweighted_residual(linear.pose);
+        let chain = self.sqrt_information * G::right_jacobian_inv(r);
         for (id, block) in self.window.iter().zip(linear.pose_jacobians) {
             j.set(*id, chain * block);
         }

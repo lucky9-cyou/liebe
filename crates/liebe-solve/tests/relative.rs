@@ -30,8 +30,8 @@ fn both_hands_track_a_box_without_changing_the_grasp() {
             .relative(left, right, left_from_right, 1.0)
             .solve(&q, &options);
         assert!(solution.summary.converged());
-        assert!(solution.errors[1].translation.unwrap() < 1e-9);
-        assert!(solution.errors[1].rotation.unwrap() < 1e-9);
+        assert!(solution.residuals[1].translation.unwrap() < 1e-9);
+        assert!(solution.residuals[1].rotation.unwrap() < 1e-9);
         q = solution.q;
         let hands = tree.forward(&q);
         for (hand, grip) in [(left, left_from_box), (right, right_from_box)] {
@@ -42,16 +42,16 @@ fn both_hands_track_a_box_without_changing_the_grasp() {
 }
 
 #[test]
-fn relative_error_and_jacobians_are_invariant_to_a_change_of_world_frame() {
+fn relative_residual_and_jacobians_are_invariant_to_a_change_of_world_frame() {
     let a = Se3::exp(Vector([0.3, -0.4, 0.5, 0.2, 0.5, 0.4]));
     let b = Se3::exp(Vector([-0.3, 0.2, -0.1, 0.6, -0.2, 0.1]));
     let change = Se3::exp(Vector([0.5, 0.1, 0.3, 0.2, -0.8, 0.7]));
     let target = Se3::<f64>::exp(Vector([0.7, -0.1, 0.3, 0.3, -0.1, 0.2]));
-    let (error, j_a, j_b) = task::relative(&a, &b, &target);
+    let (r, j_a, j_b) = task::relative(&a, &b, &target);
     let (changed, left, right) = task::relative(&(change * a), &(change * b), &target);
     // Unit-scale products of a few rigid motions accumulate a few dozen ulp.
     let tolerance = 64.0 * f64::EPSILON;
-    assert!((error - changed).norm() < tolerance);
+    assert!((r - changed).norm() < tolerance);
     assert!((j_a - left).max_abs() < tolerance);
     assert!((j_b - right).max_abs() < tolerance);
     let shared = j_a * a.inverse().adjoint() + j_b * b.inverse().adjoint();

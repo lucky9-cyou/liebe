@@ -37,7 +37,7 @@ use liebe::{Scalar, Se3, Vector};
 /// let solution = IkProblem::from(&arm)
 ///     .pose(arm.end_effector(), target, 1.0)
 ///     .solve_multistart(seeds.starts(&target), &LmOptions::default());
-/// assert!(solution.worst_error().0 < 1e-9);
+/// assert!(solution.worst_residual().0 < 1e-9);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnalyticSeeds<S: Scalar> {

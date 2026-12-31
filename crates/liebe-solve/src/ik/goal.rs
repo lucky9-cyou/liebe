@@ -186,13 +186,13 @@ impl<S: Scalar> Goal<S> {
     }
 }
 
-/// How far a solution is from one goal; `None` where the goal does not constrain it.
+/// Unweighted residuals for one goal, with `None` for each unconstrained component.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct GoalResidual<S> {
-    /// Euclidean position error, including the distance to a target line or plane.
+    /// Euclidean position residual, including the distance to a target line or plane.
     pub translation: Option<S>,
-    /// Angular error in radians, using only the direction for axis and look-at goals.
+    /// Angular residual in radians, using only the direction for axis and look-at goals.
     pub rotation: Option<S>,
     /// The signed distance between the two shapes for separation goals.
     pub distance: Option<S>,
@@ -216,23 +216,23 @@ impl<S: Scalar> Target<S> {
         first.into_iter().chain(second)
     }
 
-    /// The error at the link poses `poses`.
-    pub(crate) fn error(&self, poses: &[Se3<S>]) -> GoalResidual<S> {
+    /// The unweighted residual at the link poses `poses`.
+    pub(crate) fn residual(&self, poses: &[Se3<S>]) -> GoalResidual<S> {
         let none = GoalResidual { translation: None, rotation: None, distance: None };
         let translation = |pose: &Se3<S>, p: &Vec3<S>| {
             let (r, _) = task::position(pose, *p);
             Some(r.norm())
         };
         let rotation = |pose: &Se3<S>, r: &So3<S>| Some((r.inverse() * pose.rotation()).angle());
-        let pose_error = |pose: &Se3<S>, target: &Se3<S>| GoalResidual {
+        let pose_residual = |pose: &Se3<S>, target: &Se3<S>| GoalResidual {
             translation: translation(pose, &target.translation()),
             rotation: rotation(pose, &target.rotation()),
             ..none
         };
         match self {
-            Self::Pose(link, t) => pose_error(&poses[link.index()], t),
+            Self::Pose(link, t) => pose_residual(&poses[link.index()], t),
             Self::Relative { a, b, a_from_b } => {
-                pose_error(&(poses[a.index()].inverse() * poses[b.index()]), a_from_b)
+                pose_residual(&(poses[a.index()].inverse() * poses[b.index()]), a_from_b)
             }
             Self::Position(link, p) => {
                 GoalResidual { translation: translation(&poses[link.index()], p), ..none }

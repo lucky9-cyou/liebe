@@ -42,11 +42,11 @@ def test_weighted_branches_relative_pose_and_prior_match_direct_least_squares():
     np.testing.assert_allclose(solution.q, q, atol=LM_TOL, rtol=0)
     residual = matrix @ solution.q - rhs
     np.testing.assert_allclose(
-        [e.translation for e in solution.errors], np.abs(residual[:3]) / [2, 3, 1],
+        [r.translation for r in solution.residuals], np.abs(residual[:3]) / [2, 3, 1],
         atol=8 * np.finfo(float).eps, rtol=0,
     )
-    assert [e.rotation for e in solution.errors] == [None, 0.0, None]
-    assert solution.worst_error() == (solution.errors[2].translation, 0.0)
+    assert [r.rotation for r in solution.residuals] == [None, 0.0, None]
+    assert solution.worst_residual() == (solution.residuals[2].translation, 0.0)
     assert solution.summary.initial_cost == rhs @ rhs / 2
     assert solution.summary.final_cost == pytest.approx(residual @ residual / 2, rel=2e-15, abs=0)
 
@@ -88,7 +88,7 @@ def test_tree_and_target_snapshots_survive_later_edits():
     tree.set_limits(a, 0.5, 0.5)
     tree.add(b, Screw.prismatic(Z), IDENTITY)
     start = np.array([10, -2], dtype=np.float32)
-    assert original.solve(start).errors == (ik.GoalResidual(0.75, None, None),)
+    assert original.solve(start).residuals == (ik.GoalResidual(0.75, None, None),)
     updated = original.limit(a, -np.inf, np.inf).limit(b, -1, np.inf)
     np.testing.assert_allclose(updated.solve(start).q, [1, -1], atol=LM_TOL, rtol=0)
     np.testing.assert_array_equal(original.solve(start).q, [0.25, -2])
@@ -123,7 +123,7 @@ def test_limited_planar_arm_multistart_keeps_lowest_cost_solve():
     best = problem.solve_multistart(starts)
     np.testing.assert_array_equal(best.q, expected.q)
     assert best.summary == expected.summary
-    assert best.errors == expected.errors
+    assert best.residuals == expected.residuals
     np.testing.assert_allclose(best.q, [0, np.pi / 2], atol=LM_TOL, rtol=0)
     np.testing.assert_array_equal(starts, before)
 
@@ -140,14 +140,16 @@ def test_multistart_prefers_numeric_cost_and_keeps_first_start_on_ties():
     assert not undefined.summary.converged()
     assert undefined.summary.termination == "non_finite"
     assert np.isnan(undefined.summary.final_cost)
-    assert np.isnan(undefined.worst_error()[1])
+    assert np.isnan(undefined.worst_residual()[1])
+    assert undefined.worst_residual()[0] == 0.0
 
 
 def test_empty_tree_has_a_unique_empty_configuration():
     solution = ik.IkProblem(Tree()).solve_multistart(np.empty((2, 0)))
     assert solution.q.shape == (0,)
     assert solution.summary.converged()
-    assert solution.errors == ()
+    assert solution.residuals == ()
+    assert solution.worst_residual() == (0.0, 0.0)
 
 
 @pytest.mark.parametrize("loss", ["squared", ("huber", 2), ("cauchy", 2)])
@@ -165,7 +167,7 @@ def test_robust_loss_applies_after_separate_pose_weights(loss):
     assert result.summary.termination == "max_iterations"
     assert not result.summary.converged()
     assert result.summary.final_cost == pytest.approx(expected / 2, rel=2e-15, abs=0)
-    np.testing.assert_allclose(result.worst_error(), [2, angle], atol=2e-15, rtol=0)
+    np.testing.assert_allclose(result.worst_residual(), [2, angle], atol=2e-15, rtol=0)
 
 
 @pytest.mark.parametrize("scale", [1e156, 1e-156])
@@ -205,7 +207,7 @@ def test_quarter_turn_aligns_the_selected_axis(kind):
     solution = problem.solve([0])
     assert solution.summary.converged()
     np.testing.assert_allclose(solution.q, [np.pi / 2], atol=LM_TOL, rtol=0)
-    assert solution.errors[0].rotation < LM_TOL
+    assert solution.residuals[0].rotation < LM_TOL
 
 
 def test_local_point_meets_a_line_and_plane_at_their_intersection():
@@ -216,7 +218,7 @@ def test_local_point_meets_a_line_and_plane_at_their_intersection():
     problem = ik.IkProblem(chain).goal(ik.Goal.on_line(2, local, line))
     result = problem.goal(ik.Goal.on_plane(2, local, plane)).solve([0, 0, 0])
     np.testing.assert_allclose(result.q + local, [4, 2, 3], atol=LM_TOL, rtol=0)
-    assert result.worst_error()[0] < LM_TOL
+    assert result.worst_residual()[0] < LM_TOL
 
 
 def test_capsule_and_world_sphere_report_signed_distance_and_hinge_cost():
@@ -227,7 +229,7 @@ def test_capsule_and_world_sphere_report_signed_distance_and_hinge_cost():
     solution = ik.IkProblem(chain).position(0, X).goal(goal).solve([0])
     # The active objective is ((q − 1)² + 4(q − 0.5)²)/2.
     np.testing.assert_allclose(solution.q, [0.6], atol=LM_TOL, rtol=0)
-    assert solution.errors[1].distance == pytest.approx(0.1, abs=LM_TOL, rel=0)
+    assert solution.residuals[1].distance == pytest.approx(0.1, abs=LM_TOL, rel=0)
     assert solution.summary.final_cost == pytest.approx(0.1, rel=2e-15, abs=0)
 
 
@@ -238,7 +240,7 @@ def test_hard_relative_pose_preserves_spacing_despite_conflicting_soft_goals():
     result = problem.solve_constrained([0, 0])
     assert result.summary.converged() and result.summary.inner.converged()
     assert result.summary.violation <= ik.AlmOptions().constraint_tolerance
-    assert result.errors[1].translation == result.summary.violation
+    assert result.residuals[1].translation == result.summary.violation
     # Minimizing (a − 1)² + b² along b = a + 0.75 gives a = 0.125.
     np.testing.assert_allclose(result.q, [0.125, 0.875], atol=LM_TOL, rtol=0)
     assert result.summary.final_cost == pytest.approx(0.875**2, abs=LM_TOL, rel=0)

@@ -20,7 +20,7 @@ fn an_equality_overrides_the_prior_inside_joint_limits() {
         .solve_constrained(&[2.0], &mut AugmentedLagrangian::default());
     assert!(solution.summary.converged(), "{solution:?}");
     assert!((solution.joints::<1>()[0] - 0.5).abs() < 1e-10);
-    assert!(solution.worst_error().0 < 1e-10);
+    assert!(solution.worst_residual().0 < 1e-10);
 }
 
 #[test]

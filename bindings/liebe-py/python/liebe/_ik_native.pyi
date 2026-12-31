@@ -14,9 +14,9 @@ _Outer: TypeAlias = tuple[
     float, float, float, int, _Inner,
     Literal["converged", "max_iterations", "inner_failure", "non_finite"],
 ]
-_Residual: TypeAlias = tuple[float | None, float | None, float | None]
+_GoalResidual: TypeAlias = tuple[float | None, float | None, float | None]
 _Report = TypeVar("_Report")
-_Solution: TypeAlias = tuple[_Array, _Report, list[_Residual], tuple[float, float]]
+_Solution: TypeAlias = tuple[_Array, _Report, list[_GoalResidual], tuple[float, float]]
 
 class Shape:
     @staticmethod

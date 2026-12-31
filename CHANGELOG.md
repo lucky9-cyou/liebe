@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Rust and Python `IkSolution.errors` → `residuals`, `worst_error` → `worst_residual`, differential `task_errors` → `task_residuals` and fit `Pose::error` → `unweighted_residual`.
 - Batch `Transform` → `Affine` with named linear and translation components. `Lanes::lt` and `Lanes::eq` → `less_than` and `equals`.
 - `DynTransform::try_apply` → `try_mul`. Disconnection errors now list the destination before the source.
 - `Plane::from_parts` → `from_normal`, `Point::from_parts` → `from_homogeneous`, `Screw::from_parts` → `new`. For raw motors use `Motor::from_array` in place of `Motor::from_parts`.

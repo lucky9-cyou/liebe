@@ -336,6 +336,7 @@ let step = DifferentialIk::new(&slide, &q, dt);
 let task = step.linearize(&Se3::from_translation(x * 2.0));
 let (rate, report) = step.solve(&[task.objective()]).unwrap();
 assert_eq!(report.active_count(), 1);
+assert!((report.task_residuals()[0] - 1.1).abs() < 1e-15);
 assert!((rate[0] - 0.5).abs() < 1e-15);
 assert!(((q + rate * dt)[0] - 1.0).abs() < 1e-15);
 ```
@@ -357,8 +358,10 @@ range. Recovery can take several cycles. A joint at or beyond a stop cannot
 move farther out. If that conflicts with the acceleration window, the solver
 returns `QpError::Infeasible` through `DifferentialError::QuadraticProgram`.
 
-Weights trade off task errors in a single solve. With `solve_hierarchy`, each
-lower level must preserve the task velocities achieved at higher levels.
+The report gives the unweighted task residual norms before integration,
+in input order. Weights trade off task residuals in a single solve. With
+`solve_hierarchy`, each lower level must preserve the task velocities
+achieved at higher levels.
 
 ## Predict motion from a body-mounted IMU
 

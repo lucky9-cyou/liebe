@@ -64,7 +64,7 @@ class AlmSummary(NamedTuple):
 
 
 class GoalResidual(NamedTuple):
-    """Unweighted position error, angle in radians and signed shape distance.
+    """Unweighted position residual, angle in radians and signed shape distance.
 
     A component is ``None`` for goals that do not measure it.
     """
@@ -79,15 +79,19 @@ _Summary = TypeVar("_Summary", LmSummary, AlmSummary)
 
 @dataclass(frozen=True, slots=True)
 class IkSolution(Generic[_Summary]):
-    """Joint coordinates, solver diagnostics and errors in goal insertion order."""
+    """Joint coordinates, solver diagnostics and residuals in goal insertion order."""
 
     q: _Array
     summary: _Summary
-    errors: tuple[GoalResidual, ...]
+    residuals: tuple[GoalResidual, ...]
     _worst: tuple[float, float] = field(repr=False)
 
-    def worst_error(self) -> tuple[float, float]:
-        """Largest translation and rotation errors, propagating NaN per component."""
+    def worst_residual(self) -> tuple[float, float]:
+        """Largest translation and rotation residuals across goals.
+
+        Each component propagates NaN independently and is zero if absent.
+        Signed separation distances are available in ``residuals``.
+        """
         return self._worst
 
 
@@ -298,8 +302,10 @@ class IkProblem:
     def solve(self, q0: ArrayLike, options: LmOptions = LmOptions()) -> IkSolution[LmSummary]:
         """Minimize the soft objectives from one start, moved inside the joint limits."""
         start = _vector(q0, len(self._native), "q0")
-        q, summary, errors, worst = self._native.solve(start, _options(options))
-        return IkSolution(q, LmSummary(*summary), tuple(GoalResidual(*e) for e in errors), worst)
+        q, summary, residuals, worst = self._native.solve(start, _options(options))
+        return IkSolution(
+            q, LmSummary(*summary), tuple(GoalResidual(*r) for r in residuals), worst,
+        )
 
     def solve_multistart(
         self, starts: ArrayLike, options: LmOptions = LmOptions(),
@@ -312,8 +318,10 @@ class IkProblem:
         rows = float64_array(starts, "starts")
         if rows.ndim != 2:
             raise ValueError(f"expected starts of shape (k, {len(self._native)}), got {rows.shape}")
-        q, summary, errors, worst = self._native.solve_multistart(rows, _options(options))
-        return IkSolution(q, LmSummary(*summary), tuple(GoalResidual(*e) for e in errors), worst)
+        q, summary, residuals, worst = self._native.solve_multistart(rows, _options(options))
+        return IkSolution(
+            q, LmSummary(*summary), tuple(GoalResidual(*r) for r in residuals), worst,
+        )
 
     def solve_constrained(
         self, q0: ArrayLike, options: LmOptions = LmOptions(), outer: AlmOptions = AlmOptions(),
@@ -335,10 +343,10 @@ class IkProblem:
             _scalar(outer.reduction_ratio, "reduction_ratio"),
         )
         start = _vector(q0, len(self._native), "q0")
-        q, summary, errors, worst = self._native.solve_constrained(start, _options(options), settings)
+        q, summary, residuals, worst = self._native.solve_constrained(start, _options(options), settings)
         initial, final, violation, count, inner, termination = summary
         report = AlmSummary(initial, final, violation, count, LmSummary(*inner), termination)
-        return IkSolution(q, report, tuple(GoalResidual(*e) for e in errors), worst)
+        return IkSolution(q, report, tuple(GoalResidual(*r) for r in residuals), worst)
 
 
 class AnalyticSeeds:

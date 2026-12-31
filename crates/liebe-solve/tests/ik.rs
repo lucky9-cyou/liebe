@@ -53,7 +53,7 @@ struct Tally {
     multistart: usize,
     dls: usize,
     dls_iterations: usize,
-    worst_error: f64,
+    worst_residual: f64,
 }
 
 fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> Tally {
@@ -69,17 +69,17 @@ fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> T
 
         let single = problem.solve(&starts[0], &options());
         assert!(inside(&single.q), "optimization IK left the joint limits");
-        if reached(single.worst_error()) {
+        if reached(single.worst_residual()) {
             tally.single += 1;
             tally.single_iterations += single.summary.iterations;
         }
 
         let best = problem.solve_multistart(&starts, &options());
         assert!(inside(&best.q), "optimization IK left the joint limits");
-        if reached(best.worst_error()) {
+        if reached(best.worst_residual()) {
             tally.multistart += 1;
-            let (t, r) = best.worst_error();
-            tally.worst_error = Vector([tally.worst_error, t, r]).max_abs();
+            let (t, r) = best.worst_residual();
+            tally.worst_residual = Vector([tally.worst_residual, t, r]).max_abs();
         }
 
         let mut q = Vector(starts[0]);
@@ -92,11 +92,11 @@ fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> T
     let mean = |sum: usize, n: usize| sum as f64 / n.max(1) as f64;
     eprintln!(
         "{N}-DoF over {trials} targets: optim {} (mean {:.1} it), {STARTS}-start optim {} \
-         (worst error {:.1e}), DLS {} (mean {:.1} it)",
+         (worst residual {:.1e}), DLS {} (mean {:.1} it)",
         tally.single,
         mean(tally.single_iterations, tally.single),
         tally.multistart,
-        tally.worst_error,
+        tally.worst_residual,
         tally.dls,
         mean(tally.dls_iterations, tally.dls),
     );
@@ -139,7 +139,7 @@ fn without_limits_one_start_reaches_every_target_of_the_redundant_arm() {
         let q0 = samples.joints(&-range, &range);
         let solution =
             IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0).solve(&q0.0, &options());
-        let (t, r) = solution.worst_error();
+        let (t, r) = solution.worst_residual();
         assert!(Vector([t, r]).max_abs() < REACHED, "{t:e}, {r:e}");
     }
 }
@@ -153,8 +153,8 @@ fn a_prior_selects_the_redundant_solution_closest_to_rest() {
         .pose(arm.end_effector(), target, 1.0)
         .prior(&rest, 0.1)
         .solve(&[0.0; 7], &options());
-    let (t, r) = solution.worst_error();
-    assert!(Vector([t, r]).max_abs() < 1e-8, "pose error {t:e}, {r:e}");
+    let (t, r) = solution.worst_residual();
+    assert!(Vector([t, r]).max_abs() < 1e-8, "pose residual {t:e}, {r:e}");
     let distance: f64 = solution.q.iter().zip(&rest).map(|(a, b)| (a - b).abs()).sum();
     assert!(distance < 1e-9, "the prior picks the rest configuration itself, off by {distance:e}");
 }
@@ -240,9 +240,9 @@ fn a_hand_reaches_five_fingertip_targets_at_once() {
     // directions slow (~450 accepted steps here), hence the larger budget.
     let budget = LmOptions { max_iterations: 1000, ..options() };
     let solution = problem.prior(&rest, 1e-5).solve(&rest, &budget);
-    let (t, _) = solution.worst_error();
-    assert!(t < 1e-7, "worst fingertip error {t:e}");
-    assert_eq!(solution.errors.len(), 5);
+    let (t, _) = solution.worst_residual();
+    assert!(t < 1e-7, "worst fingertip residual {t:e}");
+    assert_eq!(solution.residuals.len(), 5);
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let squared = goals(Loss::Squared).solve(&rest, &options());
     let huber = goals(Loss::Huber(1e-3)).solve(&rest, &options());
     let worst = |s: &liebe_solve::ik::IkSolution<f64>| {
-        liebe::linalg::max_abs(s.errors[..4].iter().map(|e| e.translation.unwrap()))
+        liebe::linalg::max_abs(s.residuals[..4].iter().map(|r| r.translation.unwrap()))
     };
     assert!(worst(&huber) < worst(&squared), "{} vs {}", worst(&huber), worst(&squared));
 }
@@ -273,8 +273,8 @@ fn orientation_goals_leave_position_free() {
     let solution = IkProblem::from(&arm)
         .orientation(arm.end_effector(), target, 1.0)
         .solve(&[0.3; 6], &options());
-    assert!(solution.errors[0].rotation.unwrap() < 1e-9);
-    assert_eq!(solution.errors[0].translation, None);
+    assert!(solution.residuals[0].rotation.unwrap() < 1e-9);
+    assert_eq!(solution.residuals[0].translation, None);
 }
 
 /// How analytic seeds compare with random starts on one arm.
@@ -294,7 +294,7 @@ fn compare_seeding(chain: &Chain<f64, 6>, trials: usize, seed: u64) -> Seeding {
     let (lower, upper) = chain.limits();
     let seeds = AnalyticSeeds::new(chain).expect("a closed-form arm");
     let reached = |s: &liebe_solve::ik::IkSolution<f64>| {
-        let (t, r) = s.worst_error();
+        let (t, r) = s.worst_residual();
         Vector([t, r]).max_abs() < REACHED
     };
     let mut samples = Samples(seed);
@@ -418,7 +418,7 @@ fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
 
             assert_eq!(actual, expected);
             let bits = |solution: &liebe_solve::ik::IkSolution<f64>| {
-                let goal = solution.errors[0];
+                let goal = solution.residuals[0];
                 (
                     solution.joints::<6>().0.map(f64::to_bits),
                     solution.summary.initial_cost.to_bits(),
@@ -444,16 +444,17 @@ fn multistart_ignores_a_start_that_diverges_to_nan() {
     let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
     let solution = problem.solve_multistart([[f64::NAN], [0.0]], &options());
     assert!(solution.q[0].is_finite(), "q = {:?}", solution.q);
-    let (translation, _) = solution.worst_error();
-    assert!(translation < 1e-9, "worst translation error {translation}");
+    let (translation, _) = solution.worst_residual();
+    assert!(translation < 1e-9, "worst translation residual {translation}");
 }
 
 #[test]
-fn worst_error_reports_nan_instead_of_hiding_it() {
+fn worst_residual_propagates_nan_per_component() {
     let arm = pendulum();
     let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
     let solution = problem.solve(&[f64::NAN], &options());
-    assert!(solution.worst_error().0.is_nan(), "{:?}", solution.worst_error());
+    assert!(solution.worst_residual().0.is_nan(), "{:?}", solution.worst_residual());
+    assert_eq!(solution.worst_residual().1, 0.0);
 }
 
 #[test]
