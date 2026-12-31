@@ -109,6 +109,25 @@ fn sphere_step_stays_unit_length() {
     }
 }
 
+/// Next to the antipode the old code returned the fixed `[π, 0]` whenever
+/// `sin ≤ ε`, an absolute threshold, discarding the actual direction of approach.
+/// Only the exact antipode is ambiguous; just short of it `⊟` must still point
+/// along the geodesic that `⊞` follows.
+#[test]
+fn sphere_boxminus_keeps_the_direction_next_to_the_antipode() {
+    let y = S2::new(Vec3::new(0.0, 0.0, 1.0));
+    for angle in [core::f64::consts::PI - 1e-7, core::f64::consts::PI - 1e-12] {
+        for direction in [[0.0, 1.0], [-1.0, 0.0], [0.6, -0.8]] {
+            let delta = Vector(direction) * angle;
+            let back = y.boxplus(delta).boxminus(&y);
+            let rel = (back - delta).norm() / angle;
+            assert!(rel < 1e-3, "angle {angle}, direction {direction:?}: {back:?}");
+        }
+    }
+    let antipode = S2::new(Vec3::new(0.0, 0.0, -1.0));
+    assert_eq!(antipode.boxminus(&y).norm(), core::f64::consts::PI);
+}
+
 /// `r = x² − 2`: a nonlinear residual whose gradient at the root is only as
 /// small as `f32` rounding allows (about 1e-7), far above the `f64` tolerance.
 struct Square<S> {

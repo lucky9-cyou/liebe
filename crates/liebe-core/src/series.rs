@@ -64,10 +64,12 @@ pub fn jl_inv_gamma<S: Scalar>(theta: S) -> S {
     }
 }
 
-/// `atan2(y, x) / y` for `y ≥ 0`, `x ≥ 0`, not both zero.
+/// `atan2(y, x) / y` for `y ≥ 0`, not both zero; `x` may be negative.
 ///
 /// The quaternion logarithm reads `θ/‖u‖ = 2 atan2(‖u‖, w)/‖u‖`; this is its
 /// removable singularity at `‖u‖ = 0`, expanded in `r = y/x` as `(1 − r²/3 + r⁴/5)/x`.
+/// For `x < 0` the angle tends to `π` and nothing cancels, so the closed form is
+/// used; `y = 0` there is a true singularity (`+∞`, the antipode of a sphere log).
 #[inline(always)]
 pub fn atan2_over_y<S: Scalar>(y: S, x: S) -> S {
     if y < S::SMALL_EPS_LOW * x {
@@ -232,6 +234,10 @@ mod tests {
         assert!((below - above).abs() / above < 1e-12);
         assert!((atan2_over_y(0.0, 2.0) - 0.5).abs() < 1e-16);
         assert!((atan2_over_y(1.0, 0.0) - core::f64::consts::FRAC_PI_2).abs() < 1e-16);
+        // x < 0: the closed form, approaching π/y next to the antipode.
+        assert!((atan2_over_y(1.0, -1.0) - 0.75 * core::f64::consts::PI).abs() < 1e-15);
+        assert!((atan2_over_y(1e-300, -1.0) * 1e-300 - core::f64::consts::PI).abs() < 1e-15);
+        assert_eq!(atan2_over_y(0.0, -1.0), f64::INFINITY);
     }
 
     #[test]

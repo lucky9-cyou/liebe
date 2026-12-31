@@ -216,15 +216,12 @@ impl<S: Scalar> Manifold for S2<S> {
         let cos = y.dot(&x);
         let u = x - y * cos;
         let sin = u.norm();
-        let log = if cos >= S::ZERO {
-            u * atan2_over_y(sin, cos)
-        } else if sin > S::EPSILON {
-            u * (sin.atan2(cos) / sin)
-        } else {
-            // Antipodal: every direction is a shortest geodesic; take the first basis vector.
+        if sin == S::ZERO && cos < S::ZERO {
+            // Exactly antipodal, the cut locus: every direction is a shortest geodesic,
+            // so take the first basis vector. Any `sin > 0` has a well-defined direction.
             return Vector([S::PI, S::ZERO]);
-        };
-        other.basis().transpose() * log
+        }
+        other.basis().transpose() * (u * atan2_over_y(sin, cos))
     }
 }
 
