@@ -1,3 +1,5 @@
+> 历史文档。文中的 API 草图已经过时，请以 rustdoc 和 [decisions.md](decisions.md) 为准。
+
 # `liebe` 技术设计文档对抗性深度审计报告
 
 > **审计对象**：[`design.md`](design.md)  

@@ -24,12 +24,20 @@ use crate::linalg::{Vec3, Vector};
 use crate::scalar::power_of_two_near;
 
 /// The plane `ax + by + cz + d = 0`, stored as `[d, a, b, c]`.
+///
+/// ```
+/// use liebe_core::{Plane, Point};
+///
+/// let floor = Plane::new(0.0, 0.0, 1.0, -2.0);
+/// assert_eq!(floor ^ Point::new(3.0, 0.0, 2.0), 0.0);
+/// assert_eq!(floor ^ Point::new(3.0, 0.0, 2.5), 0.5);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
 #[must_use]
 pub struct Plane<S: Scalar>([S; 4]);
 
-/// A general bivector: a screw axis or a line with a pitch. Lines are the simple ones.
+/// A general bivector represents a screw axis. Its simple elements are [`Line`]s.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 #[must_use]
@@ -40,22 +48,49 @@ pub struct Bivector<S: Scalar> {
     ideal: Vec3<S>,
 }
 
-/// A line: a simple bivector, `direction · moment = 0`.
+/// A simple bivector with `direction · moment = 0`.
 ///
 /// Built by joining points, meeting planes, [`Line::through`] or the checked
 /// [`Line::try_from_plucker`].
+///
+/// ```
+/// use liebe_core::{Line, Plane, Point, Vec3};
+///
+/// let vertical: Line<_> = Point::new(1.0, 2.0, 0.0) & Point::new(1.0, 2.0, 1.0);
+/// let ceiling = Plane::new(0.0, 0.0, 1.0, -3.0);
+/// assert_eq!((ceiling ^ vertical).xyz(), Vec3::new(1.0, 2.0, 3.0));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
 #[must_use]
 pub struct Line<S: Scalar>(Bivector<S>);
 
 /// The homogeneous point `x e032 + y e013 + z e021 + w e123`, stored as `[x, y, z, w]`.
+///
+/// ```
+/// use liebe_core::{Point, Se3, Vec3};
+///
+/// let shift = Se3::from_translation(Vec3::new(3.0, 0.0, 0.0));
+/// let direction = Point::ideal(1.0, 0.0, 0.0);
+/// assert_eq!(shift * direction, direction);
+/// assert_eq!(shift * Point::new(1.0, 0.0, 0.0), Point::new(4.0, 0.0, 0.0));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(transparent)]
 #[must_use]
 pub struct Point<S: Scalar>([S; 4]);
 
-/// An element of the even subalgebra; a rigid motion when `M M̃ = 1`.
+/// An element of the even subalgebra representing a rigid motion when `M M̃ = 1`.
+///
+/// ```
+/// use liebe_core::{Motor, Plane, Point, So3, Vec3};
+///
+/// let lift = Motor::new(So3::IDENTITY, Vec3::new(0.0, 0.0, 2.0));
+/// let floor = Plane::new(0.0, 0.0, 1.0, 0.0);
+/// let foot = Point::new(1.0, 0.0, 0.0);
+/// assert_eq!((lift * floor) ^ (lift * foot), 0.0);
+/// assert_eq!(lift.reverse() * (lift * foot), foot);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 #[must_use]

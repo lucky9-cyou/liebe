@@ -69,7 +69,7 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
         Self([S::ZERO; N])
     }
 
-    /// The `i`-th standard basis vector.
+    /// The `i`-th standard basis vector, or zero if `i >= N`.
     #[inline(always)]
     pub fn unit(i: usize) -> Self {
         Self::from_fn(|k| if k == i { S::ONE } else { S::ZERO })
@@ -88,12 +88,20 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
     }
 
     /// The sub-vector of length `M` starting at `start`.
+    ///
+    /// # Panics
+    ///
+    /// If any requested entry is outside the vector.
     #[inline(always)]
     pub fn segment<const M: usize>(&self, start: usize) -> Vector<S, M> {
         Vector::from_fn(|i| self[start + i])
     }
 
     /// Overwrites the sub-vector starting at `start` with `src`.
+    ///
+    /// # Panics
+    ///
+    /// If the destination range `start..start + M` is outside the vector.
     #[inline(always)]
     pub fn set_segment<const M: usize>(&mut self, start: usize, src: &Vector<S, M>) {
         self[start..start + M].copy_from_slice(&src.0);
@@ -160,12 +168,20 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
     }
 
     /// Column `j`.
+    ///
+    /// # Panics
+    ///
+    /// If `j >= C` and the matrix has at least one row.
     #[inline(always)]
     pub fn column(&self, j: usize) -> Vector<S, R> {
         Vector::from_fn(|i| self[i][j])
     }
 
     /// The `BR × BC` block at `(r0, c0)`.
+    ///
+    /// # Panics
+    ///
+    /// If any requested entry is outside the matrix.
     #[inline(always)]
     pub fn block<const BR: usize, const BC: usize>(
         &self,
@@ -176,6 +192,10 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
     }
 
     /// Overwrites the block at `(r0, c0)` with `src`.
+    ///
+    /// # Panics
+    ///
+    /// If the destination rows exceed `0..R` or a written column range exceeds `0..C`.
     #[inline(always)]
     pub fn set_block<const BR: usize, const BC: usize>(
         &mut self,

@@ -14,8 +14,12 @@ use crate::{So3, Vector};
 pub struct So3Batch<S>(Columns<S, 4>);
 
 impl<S: BatchScalar> So3Batch<S> {
-    /// From interleaved quaternions `[w₀, x₀, y₀, z₀, w₁, …]`, each normalized like
-    /// [`So3::from_quaternion`]; panics unless the length is a multiple of 4.
+    /// Rotations from interleaved `[w₀, x₀, y₀, z₀, w₁, …]`, normalized by [`So3::from_quaternion`].
+    ///
+    /// # Panics
+    ///
+    /// If `aos.len()` is not a multiple of 4. In debug builds, a quaternion whose squared
+    /// norm is zero or NaN also triggers a panic. Release builds skip the norm check.
     pub fn from_aos(aos: &[S]) -> Self {
         super::rows::<S, 4>(aos).iter().map(|&q| So3::from_quaternion(q)).collect()
     }
@@ -36,11 +40,20 @@ impl<S: BatchScalar> So3Batch<S> {
     }
 
     /// The quaternion `[w, x, y, z]` of the `i`-th rotation, exactly as stored.
+    ///
+    /// # Panics
+    ///
+    /// If `i >= self.len()`.
     pub fn quaternion(&self, i: usize) -> [S; 4] {
         self.0.row(i)
     }
 
     /// The `i`-th rotation.
+    ///
+    /// # Panics
+    ///
+    /// If `i >= self.len()`. In debug builds, [`So3::from_quaternion`] also panics if
+    /// the stored quaternion has zero or NaN squared norm. Release builds skip the norm check.
     pub fn get(&self, i: usize) -> So3<S> {
         So3::from_quaternion(self.quaternion(i))
     }
@@ -78,6 +91,10 @@ impl<S: BatchScalar> FromIterator<So3<S>> for So3Batch<S> {
 }
 
 /// Element-wise Hamilton product `qᵢ · rᵢ`.
+///
+/// # Panics
+///
+/// If the batches differ in length.
 impl<S: BatchScalar> Mul for &So3Batch<S> {
     type Output = So3Batch<S>;
 
@@ -89,6 +106,10 @@ impl<S: BatchScalar> Mul for &So3Batch<S> {
 }
 
 /// `qᵢ ← qᵢ · rᵢ` in place.
+///
+/// # Panics
+///
+/// If the batches differ in length.
 impl<S: BatchScalar> MulAssign<&So3Batch<S>> for So3Batch<S> {
     fn mul_assign(&mut self, rhs: &So3Batch<S>) {
         assert_eq!(self.len(), rhs.len(), "batch lengths differ");
@@ -103,6 +124,10 @@ impl<S: BatchScalar> Vec3Batch<S> {
     }
 
     /// `vᵢ ← Rᵢ vᵢ`, bit for bit `rᵢ * vᵢ`.
+    ///
+    /// # Panics
+    ///
+    /// If the number of rotations differs from the number of vectors.
     pub fn rotate_each(&mut self, r: &So3Batch<S>) {
         assert_eq!(self.len(), r.len(), "batch lengths differ");
         run(&RotateEach, self.0.slices_mut(), r.0.slices());

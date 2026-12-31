@@ -11,9 +11,17 @@ mod sealed {
 
 /// Floating-point scalar, implemented only for `f32` and `f64`.
 ///
-/// Small-angle thresholds are graded by the order of the series they guard (§3.4):
-/// [`SMALL_EPS_LOW`](Scalar::SMALL_EPS_LOW) for `θ¹..θ³` denominators and
-/// [`SMALL_EPS_HIGH`](Scalar::SMALL_EPS_HIGH) for `θ⁴..θ⁵` denominators (`γ(θ)`, Barfoot `Q`).
+/// [`crate::series`] selects Taylor expansions by the cancellation error of the closed form.
+/// The switches use the absolute value of the argument.
+///
+/// | Constant | `f64` | `f32` | Use |
+/// | --- | --- | --- | --- |
+/// | [`SMALL_EPS_LOW`](Self::SMALL_EPS_LOW) | `1e-4` | `1e-2` | Avoid `0/0` in stable ratios such as `sin θ / θ`. |
+/// | [`SMALL_EPS_HIGH`](Self::SMALL_EPS_HIGH) | `1e-1` | `5e-1` | Avoid cancellation in `(θ − sin θ)/θ³` and `γ(θ)`. |
+/// | [`STUDY_TOL`](Self::STUDY_TOL) | `1e-11` | `1e-5` | Bound each Study residual in [`Se3::try_from_motor`](crate::Se3::try_from_motor). |
+///
+/// The more sensitive `c₃` and `c₄` in [`se3_q`](crate::series::se3_q) use series for
+/// `|θ| < 1`. [`sim3_w`](crate::series::sim3_w) uses a joint expansion for `σ² + θ² < 1`.
 pub trait Scalar:
     sealed::Sealed
     + Copy
@@ -49,9 +57,9 @@ pub trait Scalar:
     const MIN_POSITIVE: Self;
     /// Largest finite value.
     const MAX: Self;
-    /// Series switch for `θ¹..θ³` denominators.
+    /// Series switch for ratios whose only hazard near zero is division by zero.
     const SMALL_EPS_LOW: Self;
-    /// Series switch for `θ⁴..θ⁵` denominators.
+    /// Series switch for coefficients whose relative error grows as `ε/θ²`.
     const SMALL_EPS_HIGH: Self;
     /// Tolerance on Motor Study-condition residuals.
     const STUDY_TOL: Self;

@@ -19,13 +19,34 @@ use svd::orthonormal_to;
 use crate::Scalar;
 use crate::linalg::{Mat3, Vec3, Vector};
 
-/// The 6D representation `[a₁; a₂]`: two unnormalized columns of a rotation matrix.
+/// The 6D representation stores two unnormalized columns `[a₁; a₂]` of a rotation matrix.
+///
+/// ```
+/// use liebe_core::{Rot6D, Vec3};
+///
+/// let columns = Rot6D::new(Vec3::new(0.0, 2.0, 0.0), Vec3::new(-1.0, 1.0, 0.0));
+/// let rotation = columns.to_matrix();
+/// assert_eq!(rotation.column(0), Vec3::new(0.0, 1.0, 0.0));
+/// assert_eq!(rotation.column(1), Vec3::new(-1.0, 0.0, 0.0));
+/// assert_eq!(rotation.determinant(), 1.0);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 #[repr(transparent)]
 pub struct Rot6D<S: Scalar>(pub Vector<S, 6>);
 
-/// The 9D representation: an arbitrary 3 × 3 matrix to be projected onto `SO(3)`.
+/// The 9D representation projects an arbitrary 3 × 3 matrix onto `SO(3)`.
+///
+/// ```
+/// use liebe_core::{Mat3, Rot9D, Vec3};
+///
+/// let scaled = Mat3::diagonal(&Vec3::new(3.0, 2.0, -1.0));
+/// let projection = Rot9D(scaled).project();
+/// assert_eq!(projection.rotation(), Mat3::identity());
+///
+/// // Reuse the same SVD to differentiate the projected trace.
+/// assert_eq!(projection.vjp(&Mat3::identity()), Mat3::zeros());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 #[repr(transparent)]

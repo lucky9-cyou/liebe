@@ -148,7 +148,11 @@ fn sweep<S: BatchScalar, V: Lanes<Scalar = S>, const K: usize, const I: usize>(
 pub struct Vec3Batch<S>(Columns<S, 3>);
 
 impl<S: BatchScalar> Vec3Batch<S> {
-    /// From interleaved `[x₀, y₀, z₀, x₁, …]`; panics unless the length is a multiple of 3.
+    /// Vectors from interleaved `[x₀, y₀, z₀, x₁, …]`.
+    ///
+    /// # Panics
+    ///
+    /// If `aos.len()` is not a multiple of 3.
     pub fn from_aos(aos: &[S]) -> Self {
         Self(Columns::from_aos(aos))
     }
@@ -169,6 +173,10 @@ impl<S: BatchScalar> Vec3Batch<S> {
     }
 
     /// The `i`-th vector.
+    ///
+    /// # Panics
+    ///
+    /// If `i >= self.len()`.
     pub fn get(&self, i: usize) -> Vec3<S> {
         Vec3::from(self.0.row(i))
     }

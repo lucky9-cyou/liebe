@@ -1,18 +1,51 @@
-//! `liebe-core`: Layer 1 math kernel (design doc §3).
+//! Fixed-size 3D geometry and Lie groups for `f32` and `f64`, usable without an allocator.
 //!
-//! - [`pga`]: plane-based 3D PGA `R(3,0,1)` — planes, lines, points, motors.
-//! - `cga` (feature `cga`, on by default): 3D conformal GA `R(4,1)` — spheres, circles, point
-//!   pairs, inversions, similarity versors.
-//! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
-//! - [`manifold`]: right perturbations on Lie groups and additive updates on vectors.
-//! - [`numeric`]: central differences of vector and manifold-valued functions.
-//! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
-//! - [`align`]: Kabsch/Umeyama registration of paired points and means of group elements.
-//! - [`frames`]: zero-cost compile-time coordinate frames; `FrameTree` with feature `alloc`.
-//! - `batch` (feature `alloc`): structure-of-arrays kernels, SIMD with feature `simd`.
+//! # Move a point between coordinate systems
 //!
-//! Conventions are fixed in `docs/decisions.md`; read it before touching the math.
+//! A camera sits two metres above the origin, rotated a quarter turn about the world z-axis.
+//! A point one metre along its x-axis has world coordinates `(0, 1, 2)`.
+//!
+//! ```
+//! use liebe_core::{LieGroup, Point, Se3, So3, Vec3};
+//!
+//! let yaw = Vec3::new(0.0, 0.0, core::f64::consts::FRAC_PI_2);
+//! let world_from_camera = Se3::new(So3::exp(yaw), Vec3::new(0.0, 0.0, 2.0));
+//! let camera_point = Point::new(1.0, 0.0, 0.0);
+//! let world_point = world_from_camera * camera_point;
+//! assert!((world_point.xyz() - Vec3::new(0.0, 1.0, 2.0)).norm() < 1e-15);
+//!
+//! let recovered = world_from_camera.inverse() * world_point;
+//! assert!((recovered.xyz() - camera_point.xyz()).norm() < 1e-15);
+//! ```
+//!
+//! # Modules
+//!
+//! - [`so3`], [`se3`] and [`sim3`] implement the [Lie group traits](lie) for rotations,
+//!   rigid motions and similarities. [`manifold`] defines right perturbations.
+//! - [`frames`] checks coordinate systems at compile time.
+//! - [`pga`] provides planes, lines, points and motors.
+//! - `cga` adds conformal geometry for spheres, circles, point pairs and inversions.
+//! - `batch` applies rotations and motors to columns of coordinates.
+//! - [`align`] registers paired point sets and computes weighted means of group elements.
+//! - [`rot`] provides [`Rot6D`] and [`Rot9D`] with analytic vector–Jacobian products.
+//! - [`linalg`] supplies vectors and row-major matrices. [`numeric`] computes central differences.
+//! - [`scalar`] defines precision thresholds. [`series`] evaluates coefficients near removable
+//!   singularities using the same [`lanes`] operations on scalars and batches.
+//!
+//! # Features
+//!
+//! Enable at least one of `std` and `libm`. For an allocator-free build, disable the default
+//! features and enable `libm`.
+//!
+//! | Feature | Default | Effect |
+//! | --- | --- | --- |
+//! | `std` | Yes | Uses standard library math and enables `alloc`. |
+//! | `alloc` | Via `std` | Enables `batch` and the runtime `frames::FrameTree`. |
+//! | `libm` | No | Provides math functions when `std` is off. |
+//! | `simd` | No | Enables nightly portable SIMD for lane operations and batch kernels. |
+//! | `cga` | Yes | Enables the `cga` module for conformal geometry in `R(4,1)`. |
 #![no_std]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(feature = "simd", feature(portable_simd))]
 
 #[cfg(not(any(feature = "std", feature = "libm")))]

@@ -1,3 +1,5 @@
+> 历史文档。文中的 API 草图已经过时，请以 rustdoc 和 [decisions.md](decisions.md) 为准。
+
 # `liebe` 技术设计文档：通用 3D 空间计算、射影几何代数与流形优化库
 
 > **项目名**：`liebe`（Lie + Liebe）

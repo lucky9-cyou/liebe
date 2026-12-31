@@ -84,6 +84,12 @@ impl core::error::Error for PointError {}
 impl<S: Scalar> TryFrom<pga::Point<S>> for Point<S> {
     type Error = PointError;
 
+    /// Embeds a homogeneous PGA point and preserves its weight.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PointError::NonFinite`] if any input component is non-finite,
+    /// or [`PointError::Ideal`] for a finite input of weight zero.
     #[inline]
     fn try_from(point: pga::Point<S>) -> Result<Self, PointError> {
         let (v, w) = point.parts();

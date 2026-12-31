@@ -19,6 +19,20 @@
 //! Solvers that need `std` — manifold Levenberg–Marquardt, sparse normal equations, spline
 //! fitting and optimization-based IK — live in the `liebe-solve` crate.
 //!
+//! # Features
+//!
+//! | Feature | Default | What it enables |
+//! | --- | --- | --- |
+//! | `std` | yes | Standard floating-point functions |
+//! | `libm` | no | Math functions on targets without `std` |
+//! | `cga` | yes | Conformal geometry in `liebe::cga` |
+//! | `simd` | no | Portable SIMD for the batch kernels |
+//!
+//! This crate always enables `liebe-core/alloc`. For bare-metal builds with no allocator,
+//! use `liebe-core` with `default-features = false` and `features = ["libm"]`.
+//!
+//! # Example
+//!
 //! ```
 //! use core::f64::consts::PI;
 //!
@@ -55,6 +69,7 @@
 //! Conventions — storage orders, tangent order `[v; ω; σ]`, right perturbation — are fixed
 //! in `docs/decisions.md` and summarized in `docs/guide.md`.
 #![no_std]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 extern crate alloc;
 // Unit tests replay Lean oracle fixtures from disk.
@@ -67,3 +82,7 @@ pub use liebe_core::*;
 pub mod dynamics;
 pub mod kinematics;
 pub mod spline;
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+mod readme {}

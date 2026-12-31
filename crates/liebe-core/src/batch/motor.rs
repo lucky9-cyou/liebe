@@ -14,8 +14,11 @@ use crate::{Vec3, Vector};
 pub struct MotorBatch<S>(Columns<S, 8>);
 
 impl<S: BatchScalar> MotorBatch<S> {
-    /// From interleaved motors `[s₀, e23₀, …, e03₀, s₁, …]`, taken as they are;
-    /// panics unless the length is a multiple of 8.
+    /// Motors from interleaved `[s₀, e23₀, …, e03₀, s₁, …]` without normalization.
+    ///
+    /// # Panics
+    ///
+    /// If `aos.len()` is not a multiple of 8.
     pub fn from_aos(aos: &[S]) -> Self {
         Self(Columns::from_aos(aos))
     }
@@ -36,6 +39,10 @@ impl<S: BatchScalar> MotorBatch<S> {
     }
 
     /// The `i`-th motor.
+    ///
+    /// # Panics
+    ///
+    /// If `i >= self.len()`.
     pub fn get(&self, i: usize) -> Motor<S> {
         Motor::from_array(self.0.row(i))
     }
@@ -63,6 +70,10 @@ impl<S: BatchScalar> Vec3Batch<S> {
     }
 
     /// `pᵢ ← Mᵢ pᵢ M̃ᵢ` for unit motors, bit for bit the vector part of `mᵢ * Point::new(pᵢ)`.
+    ///
+    /// # Panics
+    ///
+    /// If the number of motors differs from the number of points.
     pub fn transform_each(&mut self, m: &MotorBatch<S>) {
         assert_eq!(self.len(), m.len(), "batch lengths differ");
         run(&TransformEach, self.0.slices_mut(), m.0.slices());

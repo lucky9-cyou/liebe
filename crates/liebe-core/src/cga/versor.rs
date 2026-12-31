@@ -97,7 +97,7 @@ impl<S: Scalar> Similarity<S> {
     ///
     /// # Panics
     ///
-    /// In debug builds, if `scale` is not positive and finite.
+    /// In debug builds, if `scale` is not positive and finite. Release builds skip this check.
     #[inline]
     pub fn dilator(scale: S) -> Self {
         debug_assert!(scale > S::ZERO && scale.is_finite(), "dilator scale must be positive");

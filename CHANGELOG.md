@@ -10,6 +10,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Core geometry and rotation types have runnable examples. The Rust guide in the README runs as a doctest. Crate documentation now lists each feature, checked input and panic condition.
+
 - `Rot6D` and `Rot9D` are available at the roots of `liebe_core` and `liebe`.
 
 - The shared `liebe_core::numeric::central_difference` computes Jacobians in local coordinates. `check::max_jacobian_error` now propagates NaN.
