@@ -181,6 +181,8 @@ fn split_helix_from_poses_gyroscope_and_accelerometer() {
         fitter.add_pose(t, helix(t).boxplus(error), whitening(sigma), Loss::Huber(2.0));
     }
     for t in instants(30.0, duration) {
+        // Acceleration needs a second derivative. In this three-point stencil
+        // h ≈ ε^(1/4) balances O(h²) truncation with O(ε/h²) cancellation.
         let h = 1e-4;
         let p = |t: f64| helix(t).translation();
         let acceleration = (p(t + h) - p(t) * 2.0 + p(t - h)) * (1.0 / (h * h));

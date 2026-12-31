@@ -117,8 +117,11 @@ proptest! {
 
     #[test]
     fn ad_is_the_derivative_of_the_adjoint(xi in tangent(stress_angle())) {
-        let numeric = (Se23::exp(xi * H).adjoint() - Se23::exp(xi * -H).adjoint()) * (0.5 / H);
-        assert_close!(Se23::ad(xi), numeric, DIFFERENCE_TOLERANCE);
+        let ad = Se23::ad(xi);
+        for k in 0..9 {
+            let column = |Vector([t])| Se23::exp(xi * t).adjoint().column(k);
+            assert_close!(ad.column(k), central_difference(column, H).column(0), DIFFERENCE_TOLERANCE);
+        }
     }
 
     #[test]

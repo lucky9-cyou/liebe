@@ -141,6 +141,9 @@ fn axpy(x: &[f64], h: f64, d: &[f64]) -> Vec<f64> {
 }
 
 /// Fourth-order central difference `(−f(2h) + 8f(h) − 8f(−h) + f(−2h)) / 12h`.
+///
+/// The five-point stencil cancels the O(h²) term of `central_difference`.
+/// At h = 10⁻³ this keeps truncation on the scale of ε/h before summing link torques.
 fn derivative(f: impl Fn(f64) -> Vec<f64>, h: f64) -> Vec<f64> {
     let (a, b, c, d) = (f(2.0 * h), f(h), f(-h), f(-2.0 * h));
     (0..a.len()).map(|i| (-a[i] + 8.0 * b[i] - 8.0 * c[i] + d[i]) / (12.0 * h)).collect()
