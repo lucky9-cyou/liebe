@@ -1,11 +1,9 @@
 //! Structure-of-arrays batches and their kernels.
 //!
-//! A batch stores each coordinate in its own column, so a kernel loads the same
-//! coordinate of [`Lanes::WIDTH`] elements into one register and evaluates the
-//! scalar formula on whole registers. Kernels are written once, generic over
-//! [`Lanes`]: full chunks run on [`BatchScalar::Wide`], the tail on the scalar
-//! itself. With the `simd` feature `Wide` is one 256-bit (AVX) or 128-bit vector;
-//! without it `Wide` is the scalar, so the API and the results are the same.
+//! A batch stores each coordinate in its own column. Every kernel is generic
+//! over [`Lanes`]. Most use the scalar loop so LLVM can choose the vector width.
+//! With `simd`, [`So3Batch::log`] processes full chunks on [`BatchScalar::Wide`]
+//! (256 bits with AVX, 128 bits otherwise) and the remaining elements one by one.
 //!
 //! Results agree bit for bit with the scalar types ([`So3`], [`Motor`]) for the
 //! element-wise kernels; transforming by a single rotation or motor goes through
@@ -86,9 +84,8 @@ fn rows<S, const K: usize>(aos: &[S]) -> &[[S; K]] {
 /// A lane-generic element-wise kernel: `K` state columns updated from `I` inputs.
 trait Kernel<S: BatchScalar, const K: usize, const I: usize> {
     /// Run on explicit [`BatchScalar::Wide`] lanes rather than leaving the scalar loop to
-    /// LLVM. Its autovectorizer does better on short branch-free kernels (it picks the
-    /// width and unrolls), but gives up on lane-wise selects around transcendental calls
-    /// and on loops with more columns than its runtime alias-check budget.
+    /// LLVM. Its autovectorizer chooses the width and unrolling for arithmetic kernels,
+    /// but struggles with lane-wise selects around transcendental calls in `log`.
     const EXPLICIT_LANES: bool = false;
 
     /// The new state of one register's worth of elements.

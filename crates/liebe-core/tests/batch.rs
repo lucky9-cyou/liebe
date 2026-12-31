@@ -194,3 +194,16 @@ fn f32_kernels_are_bitwise_scalar() {
         assert_eq!(points.get(i), *r * (omegas[i] * 3.0));
     }
 }
+
+#[test]
+fn f32_transform_each_matches_scalar_bits_including_the_tail() {
+    let points: Vec<_> = (0..37).map(|i| Vec3::new(0.17 * i as f32, -0.31, -0.0)).collect();
+    let motors: MotorBatch<_> =
+        points.iter().map(|&p| Motor::new(So3::exp(Vec3::new(0.5, p[0], 0.3)), p)).collect();
+    let mut batch: Vec3Batch<_> = points.iter().copied().collect();
+    batch.transform_each(&motors);
+    for (i, Vector([x, y, z])) in points.into_iter().enumerate() {
+        let Vector(expected) = (motors.get(i) * Point::new(x, y, z)).parts().0;
+        assert_eq!(batch.get(i).0.map(f32::to_bits), expected.map(f32::to_bits));
+    }
+}
