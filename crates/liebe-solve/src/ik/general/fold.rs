@@ -32,7 +32,7 @@ pub(super) fn resolve<S: Scalar>(
     let center = q + step.segment::<6>(0);
     // If both branches already agree to the rounding error of six motions, there is
     // insufficient precision to distinguish a double root from two nearby roots.
-    let tolerance = S::lit(8.0) * S::EPSILON * (S::ONE + target.translation().norm());
+    let tolerance = pose_tolerance(target);
     if (chain.forward(&center).inverse() * *target).log().norm() <= tolerance {
         roots.push(wrap(center));
         return roots;
@@ -41,7 +41,7 @@ pub(super) fn resolve<S: Scalar>(
     if half_gap_squared.is_finite() && half_gap_squared > S::ZERO {
         let offset = v * half_gap_squared.sqrt();
         for seed in [center + offset, center - offset] {
-            if let Some(root) = polish(chain, target, seed, tolerance) {
+            if let Some(root) = polish(chain, target, seed) {
                 roots.push(root);
             }
         }
@@ -74,12 +74,12 @@ fn drift<S: Scalar>(j: Matrix<S, 6, 6>, v: Vector<S, 6>) -> Vector<S, 6> {
 }
 
 /// Real Newton correction `J δ = log(T(q)⁻¹ T*)` without squaring the condition number.
-fn polish<S: Scalar>(
+pub(super) fn polish<S: Scalar>(
     chain: &Chain<S, 6>,
     target: &Se3<S>,
     mut q: Vector<S, 6>,
-    tolerance: S,
 ) -> Option<Vector<S, 6>> {
+    let tolerance = pose_tolerance(target);
     for _ in 0..6 {
         let residual = (chain.forward(&q).inverse() * *target).log();
         if residual.norm() <= tolerance {
@@ -94,6 +94,10 @@ fn polish<S: Scalar>(
 fn solve<S: Scalar, const N: usize>(a: Matrix<S, N, N>, b: Vector<S, N>) -> Option<Vector<S, N>> {
     let (x, _) = solve_linear(&a.0.map(|row| row.map(Complex::real)), &b.0.map(Complex::real))?;
     x.iter().all(|z| z.is_finite()).then(|| Vector(x.map(|z| z.re)))
+}
+
+fn pose_tolerance<S: Scalar>(target: &Se3<S>) -> S {
+    S::lit(8.0) * S::EPSILON * (S::ONE + target.translation().norm())
 }
 
 fn wrap<S: Scalar>(q: Vector<S, 6>) -> Vector<S, 6> {

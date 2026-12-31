@@ -177,9 +177,32 @@ impl<S: Scalar> General6R<S> {
     ///
     /// At a simple fold, the Cauchy integral gives the mean of two branches. A bordered
     /// solve separates them before real Newton refinement. When the midpoint itself fits
-    /// within forward-kinematics roundoff the two branches are indistinguishable and
-    /// return one representative. Higher multiplicities can remain unresolved.
+    /// within forward-kinematics roundoff, the pair returns one representative. This
+    /// test applies only to winding-two endpoints. Rounding the input pose, especially
+    /// in `f32`, can perturb a double root into two regular ones.
+    ///
+    /// If paths fail, diverge or wind more than twice, a second sweep places the
+    /// first axis instead. Higher multiplicities can remain unresolved.
     pub fn solve(&self, target: &Se3<S>) -> Solutions<Vector<S, 6>, 16> {
+        let (mut solutions, unresolved) = self.place(target);
+        if unresolved && solutions.len() < 16 {
+            // If E₁⋯E₆ M = T*, the reversed screws at −q₆,…,−q₁ reach M T*⁻¹.
+            // Projecting along joint 1 can isolate roots that the last axis cannot.
+            let mut screws = *self.chain.screws();
+            screws.reverse();
+            if let Some(reverse) = Self::new(&Chain::new(screws, Se3::IDENTITY)) {
+                let (roots, _) = reverse.place(&(self.chain.home() * target.inverse()));
+                for root in roots {
+                    let q = Vector::from_fn(|i| -root[5 - i]);
+                    self.accept(&mut solutions, q, target);
+                }
+            }
+        }
+        solutions
+    }
+
+    /// Place the last axis and flag unresolved clusters for one reverse sweep.
+    fn place(&self, target: &Se3<S>) -> (Solutions<Vector<S, 6>, 16>, bool) {
         let x = *target * self.chain.home().inverse();
         let (z0, p0) = axis(&self.chain.screws()[5]);
         let mut goal = self.start;
@@ -189,6 +212,9 @@ impl<S: Scalar> General6R<S> {
         }
 
         let mut solutions = Solutions::new(Fit::Exact);
+        if !goal[TARGET..].iter().all(|z| z.is_finite()) {
+            return (solutions, false);
+        }
         // Near a simple fold the two sheets separate like √(1 − t). A local circle
         // keeps other branch points outside the integral and its samples well separated.
         let local = Tracker::new(TrackerOptions {
@@ -197,21 +223,48 @@ impl<S: Scalar> General6R<S> {
         });
         let (_, ends) =
             track(&local, &self.system, self.start, goal, &self.starts, Destination::Pose);
-        for end in ends {
-            let Some(q) = self.joints(&end, &x, z0) else { continue };
+        let unresolved = ends.iter().any(|end| {
+            matches!(
+                end,
+                Endpoint::Failed | Endpoint::AtInfinity | Endpoint::Singular { winding: 3.., .. }
+            )
+        });
+        let mut resolved = Vec::new();
+        for end in &ends {
+            let Some(q) = self.joints(end, &x, z0, target) else { continue };
             let candidates = match end {
-                Endpoint::Singular { winding: 2, .. } => fold::resolve(&self.chain, target, q),
+                Endpoint::Singular { x: mean, winding: 2 } => {
+                    // Both paths integrate the same pair. Splitting twice amplifies
+                    // roundoff into distinct joint angles near a higher-order fold.
+                    if resolved.iter().any(|&previous| same(mean, previous)) {
+                        continue;
+                    }
+                    let roots = fold::resolve(&self.chain, target, q);
+                    if !roots.is_empty() {
+                        resolved.push(mean);
+                    }
+                    roots
+                }
                 _ => Solutions::one(q, Fit::Exact),
             };
             for candidate in candidates {
-                let fresh =
-                    solutions.iter().all(|s| max_angle_gap(&s, &candidate) > S::EPSILON.sqrt());
-                if fresh && solutions.len() < 16 && self.reproduces(&candidate, target) {
-                    solutions.push(candidate);
-                }
+                self.accept(&mut solutions, candidate, target);
             }
         }
-        solutions
+        (solutions, unresolved)
+    }
+
+    /// Both sweeps use the original arm for final verification.
+    fn accept(
+        &self,
+        solutions: &mut Solutions<Vector<S, 6>, 16>,
+        q: Vector<S, 6>,
+        target: &Se3<S>,
+    ) {
+        let fresh = solutions.iter().all(|s| max_angle_gap(&s, &q) > S::EPSILON.sqrt());
+        if fresh && solutions.len() < 16 && self.reproduces(&q, target) {
+            solutions.push(q);
+        }
     }
 
     /// Joint angles from `θ = atan2(s̃, 1 − c̃)` with `θ₆` from subproblem 1.
@@ -220,11 +273,10 @@ impl<S: Scalar> General6R<S> {
         end: &Endpoint<f64, UNKNOWNS>,
         x: &Se3<S>,
         z0: Vec3<S>,
+        target: &Se3<S>,
     ) -> Option<Vector<S, 6>> {
         let y = end.solution()?;
-        // A mean in projective coordinates need not be real even when both roots
-        // are real. Its projection is only a seed for the bordered Newton solve.
-        let midpoint = matches!(end, Endpoint::Singular { winding: 2, .. });
+        let mut real = true;
         let mut q = Vector::zeros();
         for i in 0..JOINTS {
             let [c, s, h] = [y[3 * i], y[3 * i + 1], y[3 * i + 2]];
@@ -233,10 +285,12 @@ impl<S: Scalar> General6R<S> {
                 return None;
             }
             let (c, s) = (c / h, s / h);
-            let real = |z: Complex<f64>| z.im.abs() <= f64::EPSILON.sqrt() * 1e-2 * (1.0 + z.abs());
-            if !c.is_finite() || !s.is_finite() || !(midpoint || real(c) && real(s)) {
+            if !c.is_finite() || !s.is_finite() {
                 return None;
             }
+            let near_real =
+                |z: Complex<f64>| z.im.abs() <= f64::EPSILON.sqrt() * 1e-2 * (1.0 + z.abs());
+            real &= near_real(c) && near_real(s);
             q[i] = S::lit(s.re.atan2(1.0 - c.re));
         }
         let screws = self.chain.screws();
@@ -244,7 +298,16 @@ impl<S: Scalar> General6R<S> {
         let sixth = (five.inverse() * *x).rotation();
         let u = perpendicular(z0);
         q[5] = rotate_onto(z0, u, sixth * u).0;
-        Some(q)
+        // A winding-two mean in projective coordinates need not be real. Its
+        // projection is only a seed for the bordered solve. A regular endpoint
+        // with excess imaginary roundoff must pass the stricter real corrector.
+        if real || matches!(end, Endpoint::Singular { winding: 2, .. }) {
+            Some(q)
+        } else if matches!(end, Endpoint::Regular(_)) && self.reproduces(&q, target) {
+            fold::polish(&self.chain, target, q)
+        } else {
+            None
+        }
     }
 
     fn reproduces(&self, q: &Vector<S, 6>, target: &Se3<S>) -> bool {

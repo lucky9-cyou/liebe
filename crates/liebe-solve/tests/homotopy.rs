@@ -334,6 +334,72 @@ fn two_real_branches_near_a_fold_are_distinct() {
 }
 
 #[test]
+fn a_winding_two_cluster_is_split_only_once() {
+    let arm = skew_arm();
+    let q = Vector([
+        2.446548288351612,
+        -4.468942429318165,
+        2.8215012853644112,
+        -1.8329026473034593,
+        -0.6106215612008166,
+        -3.6486290105503287,
+    ]);
+    let solutions = General6R::new(&arm).unwrap().solve(&arm.forward(&q));
+    // The two branches are 6.7e-6 rad apart. The next root is over 0.01 rad away.
+    assert_eq!(solutions.iter().filter(|s| angle_gap(s, &q) < 1e-4).count(), 2);
+}
+
+#[test]
+fn a_real_root_with_complex_roundoff_survives_polishing() {
+    let arm = skew_arm();
+    // The projective endpoint retains imaginary components up to 6.7e-10.
+    let q = Vector([
+        4.410259210128393,
+        0.7068974756614375,
+        4.227968452359891,
+        -1.1506907564927005,
+        2.449878649433166,
+        2.705983393529374,
+    ]);
+    let solutions = General6R::new(&arm).unwrap().solve(&arm.forward(&q));
+    // The nearest singularity limits angular resolution to √ε.
+    assert!(solutions.iter().any(|s| angle_gap(&s, &q) < f64::EPSILON.sqrt()));
+}
+
+#[test]
+fn a_failed_cauchy_integral_is_retried_from_the_other_end() {
+    let arm = skew_arm();
+    let q = Vector([
+        1.9172599593332031,
+        -1.6088024500087386,
+        -2.077401576023308,
+        -1.4177794449409202,
+        -2.606344344094334,
+        -1.0587213705661647,
+    ]);
+    let solutions = General6R::new(&arm).unwrap().solve(&arm.forward(&q));
+    // A displacement of 1e-4 from the fold leaves both branches distinguishable at √ε.
+    assert!(solutions.iter().any(|s| angle_gap(&s, &q) < f64::EPSILON.sqrt()));
+}
+
+#[test]
+fn a_double_root_next_to_a_regular_root_is_not_lost() {
+    let arm = skew_arm();
+    // The next regular root is only 0.012 rad away. Projecting along the sixth
+    // joint can put all three paths in one Cauchy integral.
+    let q = Vector([
+        2.4465483082371584,
+        -4.468942434470381,
+        2.82150127679707,
+        -1.8329026633710779,
+        -0.6106215453304111,
+        -3.6486289911477288,
+    ]);
+    let solutions = General6R::new(&arm).unwrap().solve(&arm.forward(&q));
+    assert!(solutions.iter().any(|s| angle_gap(&s, &q) < f64::EPSILON.sqrt()));
+}
+
+#[test]
 fn nearly_straight_elbows_retain_every_analytic_branch() {
     for (arm, bend) in [(ur5(), 0.0), (industrial(), -0.6_f64.atan2(0.1))] {
         let q = Vector([0.3, -0.7, bend + 1e-6, 0.4, -0.9, 0.6]);
