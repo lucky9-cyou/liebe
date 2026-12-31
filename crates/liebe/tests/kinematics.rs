@@ -335,6 +335,22 @@ fn ik_tolerance_scales_with_the_target() {
     assert!(arm.solve_ik(&target, &mut q, &IkOptions::default()).converged);
 }
 
+/// A NaN step used to pass `(max_step / ‖Δq‖).min(1)` as a full step, and `Chain::clamp`
+/// snapped NaN joints onto a limit. Now the solve stops unconverged and NaN stays NaN.
+#[test]
+fn ik_stops_on_a_non_finite_step() {
+    let arm = planar_two_link(1.0f64).with_limits(Vector([-1.0, -1.0]), Vector([1.0, 1.0]));
+    assert!(arm.clamp(Vector([f64::NAN, 5.0]))[0].is_nan());
+    assert_eq!(arm.clamp(Vector([f64::NEG_INFINITY, 5.0])), Vector([-1.0, 1.0]));
+
+    let target = arm.forward(&Vector([0.3, 0.9]));
+    let mut q = Vector([0.2, 0.8]);
+    let report =
+        arm.solve_ik_with(&target, &mut q, &IkOptions::default(), |_| Vector([f64::NAN, 0.0]));
+    assert!(!report.converged && report.iterations == 0, "{report:?}");
+    assert_eq!(q, Vector([0.2, 0.8]), "q must be left untouched");
+}
+
 /// Far from the start, DLS converges most of the time but not always; global answers come
 /// from the analytic solver. Fixed-seed sweep over 0.4 rad perturbations.
 #[test]

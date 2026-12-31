@@ -108,6 +108,12 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
             let null = q0 - jt * gram.solve(j * q0);
             let step = task + null;
 
+            // A non-finite step (NaN from a singular solve, or a NaN secondary objective) must
+            // not slip through `min`, which would turn it into a full step: stop instead.
+            if !step.norm().is_finite() {
+                return current.report(false, iterations);
+            }
+
             let settled = step.norm() <= options.tolerance_step * q.norm().max(S::ONE);
             if (current.reached && settled) || iterations == options.max_iterations {
                 return current.report(current.reached && settled, iterations);

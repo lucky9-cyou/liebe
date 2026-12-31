@@ -73,10 +73,20 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         tree
     }
 
-    /// `q` clamped into the joint limits.
+    /// `q` clamped into the joint limits. NaN joints stay NaN rather than snapping to a limit.
     #[inline]
     pub fn clamp(&self, q: Vector<S, N>) -> Vector<S, N> {
-        Vector::from_fn(|i| q[i].max(self.lower[i]).min(self.upper[i]))
+        // Comparisons rather than `max`/`min`, which ignore NaN and would snap it to a limit.
+        Vector::from_fn(|i| {
+            let (x, lower, upper) = (q[i], self.lower[i], self.upper[i]);
+            if x < lower {
+                lower
+            } else if x > upper {
+                upper
+            } else {
+                x
+            }
+        })
     }
 
     /// The end-effector pose `T(q)`.
