@@ -32,7 +32,12 @@ impl<S: Scalar> Sim3<S> {
     pub const IDENTITY: Self =
         Self { rotation: So3::IDENTITY, translation: Vector([S::ZERO; 3]), scale: S::ONE };
 
-    /// The transform `p ↦ scale · rotation · p + translation`. `scale` must be positive.
+    /// The transform `p ↦ scale · rotation · p + translation` with positive, finite `scale`.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds panic on a nonpositive or non-finite scale. Release builds skip
+    /// the check. Use [`Self::try_new`] for untrusted inputs.
     #[inline]
     pub fn new(rotation: So3<S>, translation: Vec3<S>, scale: S) -> Self {
         debug_assert!(scale > S::ZERO && scale.is_finite(), "scale must be positive: {scale:?}");
@@ -49,6 +54,22 @@ impl<S: Scalar> Sim3<S> {
     #[inline]
     pub fn from_translation(translation: Vec3<S>) -> Self {
         Self::new(So3::IDENTITY, translation, S::ONE)
+    }
+
+    /// `p ↦ s R p + t` for finite inputs with `s > 0`, otherwise `None`.
+    ///
+    /// ```
+    /// use liebe_core::{Sim3, So3, Vec3};
+    ///
+    /// assert!(Sim3::try_new(So3::IDENTITY, Vec3::zeros(), 0.0).is_none());
+    /// ```
+    #[inline]
+    pub fn try_new(rotation: So3<S>, translation: Vec3<S>, scale: S) -> Option<Self> {
+        let valid = scale > S::ZERO
+            && scale.is_finite()
+            && rotation.quaternion().into_iter().all(S::is_finite)
+            && translation.0.into_iter().all(S::is_finite);
+        valid.then_some(Self { rotation, translation, scale })
     }
 
     /// The rotation `R`.

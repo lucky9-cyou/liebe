@@ -88,7 +88,7 @@ CGA `R(4,1)`（`liebe_core::cga`，feature `cga`）用零基 `{e1, e2, e3, e0, e
 | DLS IK 默认容差（`kinematics/ik.rs`） | `max(1e-9, 16ε)`；平移相对 `max(1, ‖t*‖)`，步长相对 `max(1, ‖q‖)` | f64 保持 `1e-9`，f32 至少几个 ulp，任何长度单位下都能达到 |
 | 线段最近点（`kinematics/proximity.rs`） | 退化为点：`‖d‖² ≤ ε·L²`；平行：`sin²∠ ≤ ε`；核心相交：`‖c_b − c_a‖ ≤ ε·L`，`L = max(1, 各端点模长)` | 相对于整体尺度判断，任何长度单位下都一样；平行时最近点对不唯一，取 `s = 0`；核心相交时法向不唯一，取一个固定的垂直方向，保证结果确定 |
 
-`STUDY_TOL` 目前只在测试里用到，等 API 那一轮加入 `Se3::try_from_motor` 时再接上。
+`Se3::try_from_motor` 要求两个 Study 残差的绝对值都不超过 `STUDY_TOL`，并要求平移分量有限。它保留输入的符号与表示。
 
 ## 反射
 奇 versor `R`：`X' = R X̂ R⁻¹ = (−1)^k R X R⁻¹`（`X̂` 为 grade involution）。平面、点取负号，直线取正号。

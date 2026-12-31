@@ -28,13 +28,34 @@ impl<S: Scalar> So3<S> {
     ///
     /// # Panics
     ///
-    /// In debug builds, if `q = 0`. Release builds skip the check and return a NaN rotation, so
-    /// untrusted input must be validated first.
+    /// Debug builds panic if the squared norm is zero or NaN. Release builds skip
+    /// the check. Use [`Self::try_from_quaternion`] for untrusted inputs or when
+    /// the sum of squares could overflow or underflow.
     #[inline]
     pub fn from_quaternion(q: [S; 4]) -> Self {
         let q = Vector(q);
         debug_assert!(q.norm_squared() > S::ZERO, "zero quaternion");
         Self { q: q.normalized().0 }
+    }
+
+    /// `q / ‖q‖` for a finite, nonzero quaternion `[w, x, y, z]`, otherwise `None`.
+    ///
+    /// ```
+    /// use liebe_core::So3;
+    ///
+    /// let rotation = So3::try_from_quaternion([0.0, f64::MAX, 0.0, 0.0]).unwrap();
+    /// assert_eq!(rotation.quaternion(), [0.0, 1.0, 0.0, 0.0]);
+    /// assert!(So3::try_from_quaternion([0.0; 4]).is_none());
+    /// ```
+    #[inline]
+    pub fn try_from_quaternion(q: [S; 4]) -> Option<Self> {
+        if !q.into_iter().all(S::is_finite) {
+            return None;
+        }
+        // Direct division keeps the largest component at ±1 even for subnormal inputs
+        // whose reciprocal would overflow. The sum of squares then lies in [1, 4].
+        let scale = q.into_iter().map(S::abs).fold(S::ZERO, S::max);
+        (scale > S::ZERO).then(|| Self::from_quaternion(q.map(|x| x / scale)))
     }
 
     /// Wraps a quaternion the caller knows to be unit, skipping the normalization.

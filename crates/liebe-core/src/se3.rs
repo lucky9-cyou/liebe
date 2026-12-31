@@ -50,6 +50,25 @@ impl<S: Scalar> Se3<S> {
         Self(motor.normalized())
     }
 
+    /// The unchanged motor if both absolute [Study residuals](Motor::study_residuals)
+    /// are at most [`Scalar::STUDY_TOL`] and the translation is finite.
+    ///
+    /// Returns `None` for invalid inputs. Use [`Self::from_motor`] to project onto
+    /// the Study quadric instead.
+    ///
+    /// ```
+    /// use liebe_core::Se3;
+    ///
+    /// let motor = Se3::<f64>::IDENTITY.motor();
+    /// assert_eq!(Se3::try_from_motor(-motor).unwrap().motor(), -motor);
+    /// ```
+    #[inline]
+    pub fn try_from_motor(motor: Motor<S>) -> Option<Self> {
+        let valid = motor.study_residuals().into_iter().all(|e| e.abs() <= S::STUDY_TOL)
+            && motor.translation().0.into_iter().all(S::is_finite);
+        valid.then_some(Self(motor))
+    }
+
     /// The underlying unit motor.
     #[inline(always)]
     pub const fn motor(&self) -> Motor<S> {
