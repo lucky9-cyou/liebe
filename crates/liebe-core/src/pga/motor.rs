@@ -7,7 +7,7 @@
 use core::ops::{Mul, Neg};
 
 use super::{Bivector, Line, Motor, Plane, Point};
-use crate::linalg::Vec3;
+use crate::linalg::{Vec3, Vector, compensated_dot};
 use crate::series::{atan2_over_y, sin_minus_cos_over_cube, sin_minus_cos_over_cube_of, sinc_cos};
 use crate::{Scalar, So3};
 
@@ -60,11 +60,14 @@ impl<S: Scalar> Motor<S> {
 
     /// The Study residuals `[n² − 1, β]` with `n² = s² + ‖b‖²` and `β = s c − b·m`.
     ///
-    /// A rigid motion has both zero: `M M̃ = n² + 2β e0123 = 1`.
+    /// A rigid motion has both zero since `M M̃ = n² + 2β e0123 = 1`.
+    /// The four products in `β` use compensation to retain small residuals
+    /// when large translation terms cancel.
     #[inline]
     pub fn study_residuals(&self) -> [S; 2] {
-        let (s, b, c, m) = self.parts();
-        [s.squared() + b.norm_squared() - S::ONE, s * c - b.dot(&m)]
+        let (s, b, ..) = self.parts();
+        let beta = compensated_dot(Vector(self.quaternion()), Vector(self.p2));
+        [s.squared() + b.norm_squared() - S::ONE, beta]
     }
 
     /// The nearest rigid motion, `M (M M̃)^{−1/2}`, in closed form (§3.2).

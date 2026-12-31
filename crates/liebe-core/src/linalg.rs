@@ -24,6 +24,54 @@ pub type Vec3<S> = Vector<S, 3>;
 /// 3 × 3 matrix.
 pub type Mat3<S> = Matrix<S, 3, 3>;
 
+/// `⟨x,y⟩` with compensated products and sums for absolute residual checks.
+#[inline]
+pub(crate) fn compensated_dot<S: Scalar, const N: usize>(x: Vector<S, N>, y: Vector<S, N>) -> S {
+    // A single correction can itself lose a small term between opposite product errors.
+    // Grow a low-to-high expansion, with at most two components per product.
+    let mut storage = [[0.0; 2]; N];
+    let expansion = storage.as_flattened_mut();
+    let mut len = 0;
+    for (a, b) in x.0.into_iter().zip(y.0) {
+        let (product, error) = two_product(a, b);
+        for mut term in [error, product] {
+            if term == 0.0 {
+                continue;
+            }
+            for part in &mut expansion[..len] {
+                (term, *part) = two_sum(term, *part);
+            }
+            expansion[len] = term;
+            len += 1;
+        }
+    }
+    S::lit(expansion[..len].iter().sum())
+}
+
+/// Knuth's TwoSum recovers the rounding error regardless of which addend is larger.
+#[inline]
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let sum = a + b;
+    let rounded_b = sum - a;
+    (sum, (a - (sum - rounded_b)) + (b - rounded_b))
+}
+
+/// A widened `f32` product fits exactly in `f64`. For `f64` the subtraction must
+/// fuse even on targets where [`Scalar::mul_add`] rounds the product first.
+#[inline]
+fn two_product<S: Scalar>(a: S, b: S) -> (f64, f64) {
+    let (a, b) = (a.to_f64(), b.to_f64());
+    let product = a * b;
+    if size_of::<S>() == size_of::<f32>() {
+        return (product, 0.0);
+    }
+    #[cfg(feature = "std")]
+    let error = a.mul_add(b, -product);
+    #[cfg(not(feature = "std"))]
+    let error = libm::fma(a, b, -product);
+    (product, error)
+}
+
 impl<S: lanes::Lanes, const N: usize> Vector<S, N> {
     /// Builds a vector from `f(i)`.
     #[inline(always)]

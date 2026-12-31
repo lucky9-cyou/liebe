@@ -94,6 +94,54 @@ fn motor_checks_both_study_residuals_without_projecting() {
 }
 
 #[test]
+fn study_check_retains_small_terms_between_cancelling_products() {
+    fn check<S: Scalar>(large: S) {
+        let b = Vector([-S::HALF; 3]);
+        let m = Vec3::new(large, S::ONE, -large);
+        // With q = (½, ½, ½, ½) the two large terms cancel, leaving β = (c + 1)/2.
+        let invalid = Motor::from_parts(S::HALF, b, S::ZERO, m);
+        assert!(Se3::try_from_motor(invalid).is_none());
+        assert_eq!(invalid.study_residuals(), [S::ZERO, S::HALF]);
+
+        let valid = Motor::from_parts(S::HALF, b, -S::ONE, m);
+        assert_eq!(valid.study_residuals(), [S::ZERO; 2]);
+        assert_eq!(Se3::try_from_motor(valid).map(|g| g.motor()), Some(valid));
+    }
+    check(1e8_f32);
+    check(1e16_f64);
+}
+
+#[test]
+fn study_check_retains_the_roundoff_of_a_product() {
+    fn check<S: Scalar>() {
+        let epsilon = S::EPSILON;
+        let scale = S::ONE / epsilon.squared();
+        // β = ((1 + ε)(1 − ε) − 1)/(2ε²) = −½ even though (1 + ε)(1 − ε) rounds to one.
+        let motor = Motor::from_parts(
+            S::HALF * (S::ONE + epsilon),
+            Vector([-S::HALF; 3]),
+            (S::ONE - epsilon) * scale,
+            Vec3::new(-scale, S::ZERO, S::ZERO),
+        );
+        assert!(Se3::try_from_motor(motor).is_none());
+        let [_, beta] = motor.study_residuals();
+        assert_eq!(beta, -S::HALF);
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn study_check_keeps_small_terms_when_product_errors_also_cancel() {
+    // The equal products 0.7 × 10⁸⁰ also have equal rounding errors much larger than 0.1.
+    let motor =
+        Motor::from_parts(0.7_f64, Vec3::new(0.1, 0.7, 0.1), 1e80, Vec3::new(1.0, 1e80, 0.0));
+    assert!(Se3::try_from_motor(motor).is_none());
+    let [_, beta] = motor.study_residuals();
+    assert_eq!(beta, -0.1);
+}
+
+#[test]
 fn motor_requires_finite_representable_motion() {
     fn check<S: Scalar>() {
         let motor =

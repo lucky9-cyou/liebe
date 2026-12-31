@@ -52,6 +52,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `Se3::try_from_motor` preserves small violations of the Study condition when large translation terms cancel. The absolute acceptance thresholds are unchanged.
 - Sparse matrix assembly now respects scalar offsets inside variables and supports blocks spanning variable boundaries. The scaling guide compares natural and minimum-degree ordering.
 - The 3×3 SVD handles subnormal column products without introducing NaNs into the resolved singular values.
 - CGA positions, centers, distances, radii and point powers remain finite for representable geometry with subnormal homogeneous weights.
