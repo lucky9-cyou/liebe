@@ -10,6 +10,7 @@ Geometry, trajectories and robot kinematics backed by Rust.
 - :mod:`liebe.frames`: rigid transforms between named coordinate frames.
 - :mod:`liebe.spline`: continuous trajectories with analytic control-point Jacobians.
 - :mod:`liebe.kinematics`: serial chains, trees and inverse kinematics.
+- :mod:`liebe.fit`: spline fitting to poses, velocities and IMU readings.
 - :mod:`liebe.torch`: autograd functions (imported on demand, needs PyTorch).
 
 >>> import numpy as np, liebe
@@ -18,6 +19,6 @@ Geometry, trajectories and robot kinematics backed by Rust.
 array([0., 1., 0.])
 """
 
-from . import frames, kinematics, pga, rot, se3, sim3, so3, spline
+from . import fit, frames, kinematics, pga, rot, se3, sim3, so3, spline
 
-__all__ = ["frames", "kinematics", "pga", "rot", "se3", "sim3", "so3", "spline"]
+__all__ = ["fit", "frames", "kinematics", "pga", "rot", "se3", "sim3", "so3", "spline"]

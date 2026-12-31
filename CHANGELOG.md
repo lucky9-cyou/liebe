@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Python `liebe.fit` fits Lie group and split SE(3) trajectories to asynchronous pose, position, velocity and inertial samples with robust losses and smoothing.
 - Python `liebe.kinematics` exposes chains, trees, Jacobians, damped IK, the six geometric subproblems and analytic six- and seven-axis models.
 - Python `liebe.spline` evaluates cumulative Lie group and split SE(3) splines in the control dtype with batched values and derivatives.
 - Python `liebe.frames.FrameTree` stores named transforms, updates edges and transforms point batches between connected frames. IDs are tree-local integers and poses use float64.

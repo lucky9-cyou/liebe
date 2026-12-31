@@ -4,7 +4,8 @@ NumPy kernels for rotations, rigid motions, similarities, projective geometry an
 continuous rotation representations. A frame tree connects named coordinate
 systems. Cubic splines describe continuous trajectories with analytic
 derivatives. Kinematic chains and trees support forward and inverse
-kinematics. PyTorch wrappers provide first-order gradients.
+kinematics. Fit a trajectory to pose and inertial measurements with sparse
+Levenberg–Marquardt. PyTorch wrappers provide first-order gradients.
 
 ## Move points
 
@@ -188,6 +189,67 @@ assert any(lo <= psi <= hi for lo, hi in solver.feasible_psi(target))
 solutions = solver.solve_with_limits(target, psi)
 np.testing.assert_allclose(solutions.angles, q[None], atol=1e-12, rtol=0)
 ```
+
+## Fit a trajectory to asynchronous observations
+
+`fit.SplineFitter(group, point_count, start=0.0, step=1.0)` fits a cumulative
+spline on `"so3"`, `"se3"` or `"sim3"`. With `n ≥ 4` control points the time
+domain is `[start, start + (n − 3) * step]`. This example anchors one
+orientation and fits constant angular velocity from gyroscope samples.
+
+```python
+import numpy as np
+from liebe import fit, so3
+
+spin = fit.SplineFitter("so3", point_count=5, step=0.5)
+spin.add_pose(0.0, [1, 0, 0, 0])
+t = np.linspace(0, 1, 21)
+spin.add_velocity(t, np.eye(3), np.tile([0, 0, 0.4], (t.size, 1)))
+result = spin.solve()
+assert result.summary.converged()
+centers = (np.arange(5) - 1) * result.step
+assert np.allclose(so3.log(result.points)[:, 2], 0.4 * centers)
+```
+
+`add_velocity(times, h, z)` uses the residual `H ξ_body − z`. For `d`
+tangent components, `H` has shape `(r, d)` with `1 ≤ r ≤ d`. Include any
+whitening in both `H` and `z`. For example, an SE(3) gyroscope observes the
+last three components of a twist with `H = [0 I] / σ` and `z = ω / σ`.
+
+`fit.SplitSe3Fitter` fits attitude and world position separately. Here a
+level IMU moves at 1 m/s and turns about world z. It measures body angular
+velocity and specific force `Rᵀ(p̈ − g)`, with gravity `g` in world axes.
+
+```python
+import numpy as np
+from liebe import fit, se3, so3, spline
+
+path = fit.SplitSe3Fitter(point_count=5, step=0.5)
+attitudes = so3.exp([[0, 0, 0], [0, 0, 0.4]])
+anchors = se3.new(attitudes, [[0, 0, 0], [1, 0, 0]])
+path.add_pose([0, 1], anchors, np.eye(6) * 10, loss=("huber", 2.0))
+path.add_gyroscope(np.linspace(0, 1, 21), np.tile([0, 0, 0.4], (21, 1)))
+g = np.array([0, 0, -9.81])
+path.add_accelerometer(np.linspace(0, 1, 11), np.tile(-g, (11, 1)), gravity=g)
+path.add_smoothness(weight=1e-5, samples=4)
+result = path.solve(fit.LmOptions(max_iterations=50))
+assert result.summary.converged()
+assert np.allclose(result.points[:, 4], [-0.5, 0, 0.5, 1, 1.5])
+trajectory = spline.SplitSe3Spline(result.points, start=result.start, step=result.step)
+assert np.allclose(trajectory.sample(0.5).linear_velocity, [1, 0, 0])
+```
+
+The LM report gives initial and final cost, iteration and accepted step counts,
+and the precise termination reason. Absolute poses help anchor the trajectory.
+Velocity and inertial measurements alone can leave motion unobservable.
+
+Each stream accepts one time and reading or `(m,)` times with `(m, width)`
+readings. For poses and IMU streams, `sqrt_information` multiplies each residual
+before applying `"squared"`, `("huber", k)` or `("cauchy", k)` loss. Supply a
+square matrix of the residual dimension or a stack of `m` matrices. Streams
+are copied when added. Fitting uses `float32` only when all supplied observation
+arrays, including times and weights, are `float32`. Invalid shapes, nonfinite
+observations or timestamps outside the knot domain raise `ValueError`.
 
 ## Differentiate a rotation loss
 

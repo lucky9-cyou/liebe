@@ -9,6 +9,7 @@ from typing import TypeVar
 import numpy as np
 from numpy.typing import NDArray
 
+from . import _fit_native as _fit
 from . import _frames_native as _frames
 from . import _kinematics_native as _kinematics
 from . import _spline_native as _spline
