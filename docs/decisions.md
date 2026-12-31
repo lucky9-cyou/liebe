@@ -142,6 +142,15 @@ let k = omega.skew();
 let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k * k);
 ```
 
+## 发版
+
+- 版本号遵循 SemVer，1.0 之前 minor 升级可以包含破坏性改动。所有 crate 共用 `[workspace.package] version`；Python 包的版本由 maturin 从 Cargo 版本读取（`pyproject.toml` 里是 `dynamic = ["version"]`），不需要单独改。
+- 每次合并都在 `CHANGELOG.md` 的 `[Unreleased]` 下按 Added / Changed / Fixed 记一条，写给库的使用者看。
+- 发版时：
+  1. 把 `[Unreleased]` 的内容移到新的 `## [X.Y.Z] - YYYY-MM-DD` 小节，更新底部的 compare 链接；
+  2. 改 `workspace.package.version`，提交 `chore(release): vX.Y.Z`；
+  3. 打附注 tag `vX.Y.Z`，tag 信息就用 CHANGELOG 里该版本的小节，然后推送提交和 tag。
+
 ## 提交规范
 
 采用 [Conventional Commits 1.0](https://www.conventionalcommits.org/)：
