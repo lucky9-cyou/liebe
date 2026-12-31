@@ -26,6 +26,7 @@
 //!
 //! [`SevenSrs`] solves a seven-joint arm at a specified swivel angle and finds
 //! the intervals of admissible swivel analytically.
+//! [`SevenOffset`] fixes the seventh joint to handle a wrist offset as on the Franka Panda.
 //!
 //! All solvers work in `no_std` without heap allocation and store their answers
 //! in fixed-capacity [`Solutions`].
@@ -60,7 +61,7 @@ mod polynomial;
 mod solutions;
 mod subproblem;
 
-pub use arm::{SevenSrs, SphericalWrist, StructureError, ThreeParallel};
+pub use arm::{SevenOffset, SevenSrs, SphericalWrist, StructureError, ThreeParallel};
 pub use polynomial::real_roots;
 pub use solutions::{Fit, Solutions};
 pub use subproblem::{

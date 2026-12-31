@@ -9,6 +9,7 @@
 //! Construction checks the [`Chain`] geometry once and selects the subproblems.
 //! All solution branches use fixed-capacity storage.
 
+mod offset;
 mod parallel;
 mod spherical;
 mod srs;
@@ -16,6 +17,7 @@ mod srs;
 use core::fmt;
 
 use liebe_core::{Scalar, Vec3, Vector};
+pub use offset::SevenOffset;
 pub use parallel::ThreeParallel;
 pub use spherical::SphericalWrist;
 pub use srs::SevenSrs;
