@@ -1,9 +1,107 @@
 //! Linear solvers for the damped normal equations `(H + diag(d)) δ = b`.
+//!
+//! A [`LinearSolver`] chooses its own storage for `H` (a [`NormalMatrix`]),
+//! allocated once per solve from the block [`Pattern`]; the assembly then adds
+//! dense [`Block`]s into it. [`DenseLdlt`] stores `H` densely and suits small
+//! problems; [`SparseLdlt`](crate::SparseLdlt) and, with the `faer` feature,
+//! `FaerCholesky` store only the pattern.
 
 use core::fmt;
 use core::ops::{Index, IndexMut};
 
 use liebe_core::Scalar;
+
+use crate::pattern::Pattern;
+
+/// A dense row-major block of `H` whose top-left entry is `H[row, col]`.
+///
+/// Blocks are always at or above the diagonal (`row ≤ col`); a diagonal block
+/// (`row == col`) is given in full and is symmetric.
+#[derive(Clone, Copy, Debug)]
+pub struct Block<'a, S> {
+    /// Scalar row of the top-left entry.
+    pub row: usize,
+    /// Scalar column of the top-left entry.
+    pub col: usize,
+    /// Number of columns; the row count is `values.len() / cols`.
+    pub cols: usize,
+    /// The entries, row-major.
+    pub values: &'a [S],
+}
+
+impl<S: Copy> Block<'_, S> {
+    /// Number of rows.
+    #[inline(always)]
+    pub fn rows(&self) -> usize {
+        self.values.len() / self.cols
+    }
+
+    /// Entry `(i, j)` of the block.
+    #[inline(always)]
+    pub fn get(&self, i: usize, j: usize) -> S {
+        self.values[i * self.cols + j]
+    }
+}
+
+/// Storage for the symmetric normal matrix `H`, filled block by block.
+pub trait NormalMatrix<S: Scalar> {
+    /// Resets every stored entry to zero, keeping the structure.
+    fn fill_zero(&mut self);
+
+    /// The diagonal entry `Hᵢᵢ`.
+    fn diagonal(&self, i: usize) -> S;
+
+    /// `H[block] += block`, mirrored below the diagonal where the storage needs it.
+    fn add(&mut self, block: Block<'_, S>);
+}
+
+/// The shifted matrix `H + diag(d)` is not (numerically) positive definite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotPositiveDefinite;
+
+impl fmt::Display for NotPositiveDefinite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("matrix is not positive definite")
+    }
+}
+
+impl core::error::Error for NotPositiveDefinite {}
+
+/// Solves `(H + diag(d)) x = b` for symmetric `H`.
+///
+/// The solver owns its workspace: after [`allocate`](Self::allocate), repeated
+/// solves with the same structure do not allocate, and any structural analysis
+/// done there is reused by every [`solve`](Self::solve).
+pub trait LinearSolver<S: Scalar> {
+    /// How this solver stores `H`.
+    type Matrix: NormalMatrix<S>;
+
+    /// Allocates a zero `H` with the given block structure.
+    fn allocate(&mut self, pattern: &Pattern) -> Self::Matrix;
+
+    /// Writes the solution into `x`.
+    ///
+    /// # Errors
+    /// [`NotPositiveDefinite`] if a pivot is not positive; the caller raises the damping.
+    fn solve(
+        &mut self,
+        h: &Self::Matrix,
+        d: &[S],
+        b: &[S],
+        x: &mut [S],
+    ) -> Result<(), NotPositiveDefinite>;
+}
+
+/// How many factorizations a solver has performed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Factorizations {
+    /// Structural analyses (orderings, elimination trees).
+    pub symbolic: usize,
+    /// Numerical factorizations.
+    pub numeric: usize,
+}
+
+// ---- Dense ----------------------------------------------------------------------------------
 
 /// A dense symmetric `n × n` matrix, row-major with both triangles stored.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,11 +127,30 @@ impl<S: Scalar> SymmetricMatrix<S> {
     pub fn row(&self, i: usize) -> &[S] {
         &self.data[i * self.n..(i + 1) * self.n]
     }
+}
 
-    /// Resets every entry to zero, keeping the allocation.
+impl<S: Scalar> NormalMatrix<S> for SymmetricMatrix<S> {
     #[inline]
-    pub fn fill_zero(&mut self) {
+    fn fill_zero(&mut self) {
         self.data.fill(S::ZERO);
+    }
+
+    #[inline(always)]
+    fn diagonal(&self, i: usize) -> S {
+        self[(i, i)]
+    }
+
+    #[inline]
+    fn add(&mut self, block: Block<'_, S>) {
+        for i in 0..block.rows() {
+            for j in 0..block.cols {
+                let v = block.get(i, j);
+                self[(block.row + i, block.col + j)] += v;
+                if block.row != block.col {
+                    self[(block.col + j, block.row + i)] += v;
+                }
+            }
+        }
     }
 }
 
@@ -51,35 +168,6 @@ impl<S> IndexMut<(usize, usize)> for SymmetricMatrix<S> {
     fn index_mut(&mut self, (i, j): (usize, usize)) -> &mut S {
         &mut self.data[i * self.n + j]
     }
-}
-
-/// The shifted matrix `H + diag(d)` is not (numerically) positive definite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotPositiveDefinite;
-
-impl fmt::Display for NotPositiveDefinite {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("matrix is not positive definite")
-    }
-}
-
-impl core::error::Error for NotPositiveDefinite {}
-
-/// Solves `(H + diag(d)) x = b` for symmetric `H`.
-///
-/// The solver owns its workspace, so repeated solves of the same size do not allocate.
-pub trait LinearSolver<S: Scalar> {
-    /// Writes the solution into `x`.
-    ///
-    /// # Errors
-    /// [`NotPositiveDefinite`] if a pivot is not positive; the caller raises the damping.
-    fn solve(
-        &mut self,
-        h: &SymmetricMatrix<S>,
-        d: &[S],
-        b: &[S],
-        x: &mut [S],
-    ) -> Result<(), NotPositiveDefinite>;
 }
 
 /// Dense `L D Lᵀ` factorization (no square roots), `O(n³/3)`.
@@ -106,7 +194,6 @@ impl<S: Scalar> DenseLdlt<S> {
         self.l.resize(n * n, S::ZERO);
         self.pivots.resize(n, S::ZERO);
         self.ld.resize(n, S::ZERO);
-        let tolerance = S::EPSILON * S::lit(n as f64);
 
         for i in 0..n {
             let a = h.row(i);
@@ -118,10 +205,7 @@ impl<S: Scalar> DenseLdlt<S> {
             }
             let li = &self.l[i * n..i * n + i];
             let pivot = a[i] + d[i] - dot(&self.ld[..i], li);
-            // NaN fails `is_finite`; tiny pivots relative to the diagonal mean a singular H.
-            if pivot <= tolerance * (a[i] + d[i]).abs() || !pivot.is_finite() {
-                return Err(NotPositiveDefinite);
-            }
+            check_pivot(pivot, a[i] + d[i], n)?;
             self.pivots[i] = pivot;
         }
         Ok(())
@@ -129,6 +213,12 @@ impl<S: Scalar> DenseLdlt<S> {
 }
 
 impl<S: Scalar> LinearSolver<S> for DenseLdlt<S> {
+    type Matrix = SymmetricMatrix<S>;
+
+    fn allocate(&mut self, pattern: &Pattern) -> SymmetricMatrix<S> {
+        SymmetricMatrix::zeros(pattern.dim())
+    }
+
     fn solve(
         &mut self,
         h: &SymmetricMatrix<S>,
@@ -151,6 +241,19 @@ impl<S: Scalar> LinearSolver<S> for DenseLdlt<S> {
                 x[k] -= self.l[i * n + k] * xi;
             }
         }
+        Ok(())
+    }
+}
+
+/// Rejects a pivot that is not positive, not finite, or negligible next to the
+/// diagonal entry `a` it came from (which signals a singular `H`).
+#[inline(always)]
+pub(crate) fn check_pivot<S: Scalar>(pivot: S, a: S, n: usize) -> Result<(), NotPositiveDefinite> {
+    let tolerance = S::EPSILON * S::lit(n as f64);
+    // NaN fails `is_finite`.
+    if pivot <= tolerance * a.abs() || !pivot.is_finite() {
+        Err(NotPositiveDefinite)
+    } else {
         Ok(())
     }
 }

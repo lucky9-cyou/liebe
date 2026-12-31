@@ -6,10 +6,14 @@
 //! Nielsen: on success `λ ← λ · max(⅓, 1 − (2ϱ − 1)³)`, `ν ← 2`; on failure
 //! `λ ← λν`, `ν ← 2ν`. A rejected step costs nothing to undo: the trial point
 //! lives in a second buffer and is only swapped in on acceptance.
+//!
+//! The structure of `H` is fixed for the whole solve: the linear solver
+//! allocates it once from the block pattern of the factor graph (and runs any
+//! symbolic analysis then), and every iteration only refills its values.
 
 use liebe_core::Scalar;
 
-use crate::linear::{DenseLdlt, LinearSolver, SymmetricMatrix};
+use crate::linear::{DenseLdlt, LinearSolver, NormalMatrix};
 use crate::problem::Problem;
 
 /// Stopping criteria and initial damping.
@@ -104,9 +108,14 @@ impl<S: Scalar> LevenbergMarquardt<S> {
 }
 
 impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
-    /// A solver with a custom linear backend.
+    /// A solver with a custom linear backend, e.g. [`SparseLdlt`](crate::SparseLdlt).
     pub fn with_solver(options: Options<S>, solver: L) -> Self {
         Self { options, solver }
+    }
+
+    /// The linear backend, e.g. to read its factorization counts.
+    pub fn linear_solver(&self) -> &L {
+        &self.solver
     }
 
     /// Minimizes the cost of `problem`, leaving the best values found in it.
@@ -117,15 +126,15 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
 
         let mut residuals = vec![S::ZERO; problem.residual_dim()];
         let mut trial_residuals = residuals.clone();
-        let mut scratch = vec![S::ZERO; problem.scratch_len()];
-        let mut h = SymmetricMatrix::zeros(n);
+        let mut workspace = problem.workspace();
+        let mut h = self.solver.allocate(&problem.pattern(&layout));
         let mut b = vec![S::ZERO; n];
         let mut damping = vec![S::ZERO; n];
         let mut delta = vec![S::ZERO; n];
         let mut trial = problem.values.clone();
 
         let mut cost = problem.evaluate(&problem.values, &mut residuals);
-        problem.linearize(&problem.values, &residuals, &layout, &mut scratch, &mut h, &mut b);
+        problem.linearize(&problem.values, &residuals, &layout, &mut workspace, &mut h, &mut b);
         let initial_cost = cost;
         let (mut lambda, mut nu) = (o.initial_lambda, S::TWO);
         let (mut iterations, mut successful_steps) = (0, 0);
@@ -143,7 +152,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
             iterations += 1;
 
             for (i, d) in damping.iter_mut().enumerate() {
-                *d = lambda * h[(i, i)].max(S::lit(MIN_DIAGONAL)).min(S::lit(MAX_DIAGONAL));
+                *d = lambda * h.diagonal(i).max(S::lit(MIN_DIAGONAL)).min(S::lit(MAX_DIAGONAL));
             }
             if self.solver.solve(&h, &damping, &b, &mut delta).is_err() {
                 (lambda, nu) = (lambda * nu, nu * S::TWO);
@@ -179,7 +188,7 @@ impl<S: Scalar, L: LinearSolver<S>> LevenbergMarquardt<S, L> {
                     &problem.values,
                     &residuals,
                     &layout,
-                    &mut scratch,
+                    &mut workspace,
                     &mut h,
                     &mut b,
                 );

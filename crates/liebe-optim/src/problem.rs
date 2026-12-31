@@ -10,9 +10,10 @@ use std::ops::{Index, IndexMut, Range};
 use liebe_core::Scalar;
 
 use crate::factor::{Factor, Jacobians, Keys};
-use crate::linear::SymmetricMatrix;
+use crate::linear::{Block, NormalMatrix};
 use crate::loss::Loss;
 use crate::manifold::Manifold;
+use crate::pattern::Pattern;
 use crate::values::{Key, Values, VarId};
 
 /// Variables, factors and robust kernels.
@@ -53,16 +54,19 @@ impl<S: Scalar, F: Factor<S, R>, const R: usize> ErasedFactor<S> for Erased<F, R
 }
 
 /// Column offset of each free variable in the stacked tangent `δ`.
+///
+/// Free variables are numbered as blocks in column order: block `k` starts at
+/// `starts[k]`, and `starts` ends with the total dimension.
 pub(crate) struct Layout {
     columns: Vec<Vec<Option<usize>>>,
-    dim: usize,
+    starts: Vec<usize>,
 }
 
 impl Layout {
     /// Total tangent dimension of the free variables.
     #[inline(always)]
     pub(crate) fn dim(&self) -> usize {
-        self.dim
+        self.starts[self.starts.len() - 1]
     }
 
     /// Per-bucket columns, as [`Values::retract_all`] expects them.
@@ -75,6 +79,23 @@ impl Layout {
     fn column(&self, key: Key) -> Option<usize> {
         self.columns[key.bucket][key.slot]
     }
+
+    /// The block index of the free variable starting at `column`.
+    #[inline]
+    fn block(&self, column: usize) -> usize {
+        self.starts.partition_point(|&start| start < column)
+    }
+
+    /// Scalar width of each block.
+    fn widths(&self) -> impl Iterator<Item = usize> + '_ {
+        self.starts.windows(2).map(|w| w[1] - w[0])
+    }
+}
+
+/// Buffers for one factor's Jacobian blocks and one block of `JᵀWJ`.
+pub(crate) struct Workspace<S> {
+    jacobians: Vec<S>,
+    product: Vec<S>,
 }
 
 impl<S: Scalar> Problem<S> {
@@ -130,6 +151,12 @@ impl<S: Scalar> Problem<S> {
         &self.values
     }
 
+    /// The block structure of the normal matrix `H` for the current variables,
+    /// fixed variables excluded. It depends on the factor keys only.
+    pub fn sparsity(&self) -> Pattern {
+        self.pattern(&self.layout())
+    }
+
     /// The total cost `½ Σᵢ ρᵢ(‖rᵢ‖²)` at the current values.
     pub fn cost(&self) -> S {
         self.evaluate(&self.values, &mut vec![S::ZERO; self.residual_dim])
@@ -140,13 +167,35 @@ impl<S: Scalar> Problem<S> {
         self.residual_dim
     }
 
-    /// Largest Jacobian block buffer any factor needs.
-    pub(crate) fn scratch_len(&self) -> usize {
-        self.factors.iter().map(|e| e.offsets[e.offsets.len() - 1]).max().unwrap_or(0)
+    /// Buffers large enough for every factor's linearization.
+    pub(crate) fn workspace(&self) -> Workspace<S> {
+        let jacobians = self.factors.iter().map(|e| e.offsets[e.offsets.len() - 1]).max();
+        let width = self.values.buckets().map(|(_, width)| width).max();
+        Workspace {
+            jacobians: vec![S::ZERO; jacobians.unwrap_or(0)],
+            product: vec![S::ZERO; width.unwrap_or(0).pow(2)],
+        }
+    }
+
+    /// The block structure of `H`: free variables coupled by a shared factor.
+    pub(crate) fn pattern(&self, layout: &Layout) -> Pattern {
+        let mut couplings = Vec::new();
+        let mut blocks = Vec::new();
+        for e in &self.factors {
+            blocks.clear();
+            blocks.extend(
+                e.keys.iter().filter_map(|&key| layout.column(key)).map(|c| layout.block(c)),
+            );
+            for (a, &ba) in blocks.iter().enumerate() {
+                couplings.extend(blocks[a + 1..].iter().map(|&bc| (ba, bc)));
+            }
+        }
+        Pattern::new(layout.widths(), couplings)
     }
 
     pub(crate) fn layout(&self) -> Layout {
         let mut dim = 0;
+        let mut starts = Vec::new();
         let columns = self
             .values
             .buckets()
@@ -155,6 +204,7 @@ impl<S: Scalar> Problem<S> {
                 (0..len)
                     .map(|slot| {
                         (!self.fixed.contains(&Key { bucket, slot })).then(|| {
+                            starts.push(dim);
                             dim += width;
                             dim - width
                         })
@@ -162,7 +212,8 @@ impl<S: Scalar> Problem<S> {
                     .collect()
             })
             .collect();
-        Layout { columns, dim }
+        starts.push(dim);
+        Layout { columns, starts }
     }
 
     /// Writes every residual of `x` into `residuals` and returns the cost.
@@ -178,19 +229,22 @@ impl<S: Scalar> Problem<S> {
 
     /// Assembles the IRLS normal equations `H = Σ w JᵀJ` and `b = −Σ w Jᵀr` at `x`,
     /// where `residuals` already holds `r(x)` and `w = ρ'(‖r‖²)`.
-    pub(crate) fn linearize(
+    ///
+    /// Each pair of free variables in a factor contributes one block
+    /// `w J_loᵀ J_hi`, ordered so that it lies at or above the diagonal.
+    pub(crate) fn linearize<H: NormalMatrix<S>>(
         &self,
         x: &Values<S>,
         residuals: &[S],
         layout: &Layout,
-        scratch: &mut [S],
-        h: &mut SymmetricMatrix<S>,
+        workspace: &mut Workspace<S>,
+        h: &mut H,
         b: &mut [S],
     ) {
         h.fill_zero();
         b.fill(S::ZERO);
         for e in &self.factors {
-            let jacobians = &mut scratch[..e.offsets[e.offsets.len() - 1]];
+            let jacobians = &mut workspace.jacobians[..e.offsets[e.offsets.len() - 1]];
             jacobians.fill(S::ZERO);
             e.factor.jacobians(x, &e.keys, &e.offsets, jacobians);
 
@@ -200,11 +254,19 @@ impl<S: Scalar> Problem<S> {
 
             for (a, &key_a) in e.keys.iter().enumerate() {
                 let Some(col_a) = layout.column(key_a) else { continue };
-                let ja = block(a);
-                accumulate_gradient(ja, r, w, &mut b[col_a..]);
+                accumulate_gradient(block(a), r, w, &mut b[col_a..]);
                 for (c, &key_c) in e.keys.iter().enumerate().skip(a) {
                     let Some(col_c) = layout.column(key_c) else { continue };
-                    accumulate_hessian(ja, block(c), r.len(), w, h, col_a, col_c);
+                    let ((lo, row), (hi, col)) = if col_a <= col_c {
+                        ((a, col_a), (c, col_c))
+                    } else {
+                        ((c, col_c), (a, col_a))
+                    };
+                    let (j_lo, j_hi) = (block(lo), block(hi));
+                    let cols = j_hi.len() / r.len();
+                    let product = &mut workspace.product[..j_lo.len() / r.len() * cols];
+                    weighted_gram(j_lo, j_hi, r.len(), w, product);
+                    h.add(Block { row, col, cols, values: product });
                 }
             }
         }
@@ -244,26 +306,15 @@ fn accumulate_gradient<S: Scalar>(j: &[S], r: &[S], w: S, b: &mut [S]) {
     }
 }
 
-/// `H[a, c] += w Jₐᵀ J꜀`, mirrored into `H[c, a]` off the diagonal.
+/// `out = w J_loᵀ J_hi` for row-major `m × d_lo` and `m × d_hi` blocks.
 #[inline]
-fn accumulate_hessian<S: Scalar>(
-    ja: &[S],
-    jc: &[S],
-    m: usize,
-    w: S,
-    h: &mut SymmetricMatrix<S>,
-    col_a: usize,
-    col_c: usize,
-) {
-    let (da, dc) = (ja.len() / m, jc.len() / m);
-    for i in 0..da {
-        for j in 0..dc {
-            let v = w
-                * (0..m).fold(S::ZERO, |acc, row| ja[row * da + i].mul_add(jc[row * dc + j], acc));
-            h[(col_a + i, col_c + j)] += v;
-            if col_a != col_c {
-                h[(col_c + j, col_a + i)] += v;
-            }
+fn weighted_gram<S: Scalar>(j_lo: &[S], j_hi: &[S], m: usize, w: S, out: &mut [S]) {
+    let (d_lo, d_hi) = (j_lo.len() / m, j_hi.len() / m);
+    for i in 0..d_lo {
+        for j in 0..d_hi {
+            let sum = (0..m)
+                .fold(S::ZERO, |acc, row| j_lo[row * d_lo + i].mul_add(j_hi[row * d_hi + j], acc));
+            out[i * d_hi + j] = w * sum;
         }
     }
 }

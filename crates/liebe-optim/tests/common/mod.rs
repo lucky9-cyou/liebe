@@ -1,6 +1,8 @@
 //! Shared factors and a deterministic random source. Include with `mod common;`.
 #![allow(dead_code)]
 
+pub mod se3;
+
 use liebe_core::{LieGroup, LieJacobian, So3, Vec3, Vector};
 use liebe_optim::{Factor, Jacobians, Keys, Values, VarId};
 

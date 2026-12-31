@@ -4,7 +4,10 @@
 //!   `Sim3`, Euclidean [`Vector`](liebe_core::Vector)s, [`PositiveScalar`], [`S2`] and
 //!   [`InverseDepth`].
 //! - [`Problem`]: typed variables ([`VarId`]), [`Factor`]s and robust [`Loss`]es.
-//! - [`LevenbergMarquardt`]: Nielsen damping behind a [`LinearSolver`] (dense `L D Lᵀ` now).
+//! - [`LevenbergMarquardt`]: Nielsen damping behind a [`LinearSolver`]:
+//!   [`DenseLdlt`] (default, small problems), [`SparseLdlt`] (block-sparse,
+//!   no dependencies) or, with the `faer` feature, `FaerCholesky` (AMD
+//!   ordering). The block [`Pattern`] of `H` is computed once per solve.
 //!
 //! ```
 //! use liebe_core::{LieGroup, LieJacobian, So3, Vector};
@@ -34,17 +37,28 @@
 
 pub mod check;
 mod factor;
+#[cfg(feature = "faer")]
+mod faer_cholesky;
 mod linear;
 mod lm;
 mod loss;
 mod manifold;
+mod pattern;
 mod problem;
+mod sparse;
 mod values;
 
 pub use factor::{Factor, Jacobians, Keys};
-pub use linear::{DenseLdlt, LinearSolver, NotPositiveDefinite, SymmetricMatrix};
+#[cfg(feature = "faer")]
+pub use faer_cholesky::FaerCholesky;
+pub use linear::{
+    Block, DenseLdlt, Factorizations, LinearSolver, NormalMatrix, NotPositiveDefinite,
+    SymmetricMatrix,
+};
 pub use lm::{LevenbergMarquardt, Options, Summary, Termination};
 pub use loss::Loss;
 pub use manifold::{InverseDepth, Manifold, PositiveScalar, S2, Tangent};
+pub use pattern::Pattern;
 pub use problem::Problem;
+pub use sparse::{SparseLdlt, SparseSymmetric};
 pub use values::{Key, Values, VarId};
