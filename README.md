@@ -15,6 +15,7 @@ Status: pre-alpha (milestone M1). APIs will change.
 | :--- | :--- | :---: |
 | Geometry | Planes, lines, points, meet `^`, join `&`, duality, reflections | ✅ |
 | Rigid motion | `Motor`: composition, sandwich on every object, exp/log, Study normalization | ✅ |
+| Conformal geometry | `cga::` (feature `cga`): spheres, circles, point pairs, inversion, similarity versors, PGA/`Sim3` bridges | ✅ |
 | Rotations | `So3` on unit quaternions: exp/log through π, `J_l`, `J_r` and inverses | ✅ |
 | Similarity | `Sim3`: exp/log for `s ∈ [1e-6, 1e6]`, adjoint, ⊞/⊟ | ✅ |
 | Rigid groups | `Se3` on top of `Motor`, with Barfoot's `Q` Jacobians and `ad` | ✅ |
@@ -69,14 +70,14 @@ module.
 
 | Crate | Needs | Contents |
 | :--- | :--- | :--- |
-| [`liebe-core`](crates/liebe-core) | `no_std`, no allocator, no dependencies | `Scalar`, `Vector`/`Matrix`, PGA, `So3`/`Se3`/`Sim3`, `series`, `rot`, `frames` (`FrameTree` with `alloc`), `batch` (`alloc`, `simd`) |
+| [`liebe-core`](crates/liebe-core) | `no_std`, no allocator, no dependencies | `Scalar`, `Vector`/`Matrix`, PGA, `So3`/`Se3`/`Sim3`, `series`, `rot`, `frames` (`FrameTree` with `alloc`), `batch` (`alloc`, `simd`), `cga` (`cga`) |
 | [`liebe`](crates/liebe) | `no_std` + `alloc` | everything in `liebe-core` at the root, plus `spline` and `kinematics` (incl. `analytic`) |
 | [`liebe-solve`](crates/liebe-solve) | `std`, optional `faer` | `Manifold`, `Problem`, `Factor`, `Loss`, `LevenbergMarquardt`, sparse solvers, `fit`, `ik` |
 | [`bindings/liebe-py`](bindings/liebe-py) | Python ≥ 3.10 | PyO3 extension and the `liebe` Python package |
 | [`proofs`](proofs) | Lean 4 | formula checks and the golden-fixture oracle |
 
-Features: `liebe-core` has `std` (default, implies `alloc`), `alloc`, `libm` and `simd`;
-`liebe` forwards `std`, `libm` and `simd`; `liebe-solve` has `faer`. A `no_std` build needs
+Features: `liebe-core` has `std` (default, implies `alloc`), `alloc`, `libm`, `simd` and `cga`
+(default); `liebe` forwards `std`, `libm`, `simd` and `cga`; `liebe-solve` has `faer`. A `no_std` build needs
 `libm`.
 
 ## Correctness and speed

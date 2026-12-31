@@ -14,6 +14,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
 - `kinematics::analytic`: IK-Geo subproblems SP5 (`rotate_three_onto`) and SP6 (`rotate_pairs_into_planes`), and `real_roots` for quartics by root isolation with safeguarded Newton (accurate on repeated roots).
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
+- `liebe_core::cga` (feature `cga`, on by default; forwarded by `liebe`): 3D conformal geometric algebra `R(4,1)` on the null basis. Points, spheres (real and imaginary), planes, circles, lines, point pairs and OPNS spheres; `^` intersects, `&` joins through points, `!` dualizes; `cga::Motor` (translators, rotors), `cga::Similarity` (plus dilators) and general `cga::Versor` sandwiches; sphere inversion; point-pair, circle and sphere read-back; `cga::Local` for precision far from the origin. Explicit bridges: `From` for planes, lines and motors with PGA, `TryFrom<pga::Point>` (ideal points have no embedding), `Se3 → cga::Motor`, `Sim3 ↔ cga::Similarity`. CGA types are never re-exported at the crate root.
+- Lean: `R(4,1)` product table pinned by associativity, the bilinear form, the basis words and `I² = −1`; conformal points, translators and dilators proven; `cga_products`, `cga_sandwich` and `cga_geometry` oracle fixtures (72 cases) replayed bit-exactly by `tests/cga_oracle.rs`.
 
 ### Changed
 

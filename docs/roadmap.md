@@ -7,6 +7,7 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 | 模块 | 内容 |
 | :--- | :--- |
 | `liebe-core` | PGA `R(3,0,1)`、`So3`/`Se3`/`Sim3`、`series`、`Rot6D`/`Rot9D`、`frames`（含 `FrameTree`）、`batch`（SIMD） |
+| `liebe_core::cga` | 3D CGA `R(4,1)`（feature `cga`）：点、球、平面、圆、直线、点对，求交/连接/对偶，Motor、Similarity、反演，PGA 与 `Sim3` 桥接，`Local` 局部化；Lean 证明与 oracle 对拍 |
 | `liebe::spline` | 累积三次李群 B 样条、`SplitSe3Spline` |
 | `liebe::kinematics` | PoE 链和树、雅可比、DLS IK、Paden–Kahan 解析 IK（UR 系、球形腕） |
 | `liebe-solve` | 流形 LM、鲁棒核、块稀疏组装、`faer` 后端；`fit`（SplineFitter、IMU）；`ik`（优化 IK：限位、多末端、先验） |
@@ -17,9 +18,8 @@ crate 只有三个：`liebe-core`（no_std、无分配器）、`liebe`（no_std 
 
 | 模块 | 层 | 依赖 | 内容 | 关键注意点 |
 | :--- | :--- | :--- | :--- | :--- |
-| `liebe_core::cga` | 1（与 PGA 平级） | — | 3D CGA `R(4,1)`：点、球、圆、点对、平直对象；versor 包括平移、旋转、缩放和反演；PGA 与 CGA 互转 | 共形嵌入会放大模长平方，远离原点时要局部化；按 grade 写专门类型并展开公式，不用 32 维通用乘积 |
 | `liebe::dynamics` | 4c | `kinematics` | 李群变分积分器：单刚体 LGVI / Moser–Veselov，多体 PoE，Lie-group generalized-α | 守恒的是修正哈密顿量（能量有界、无漂移）；动量映射严格守恒；隐式步用 `J_r` 做 Newton 迭代；不做碰撞和接触 |
 | `liebe_solve::homotopy` | 4 | — | 多项式同伦延拓：总次数和参数同伦，预测–校正，gamma trick，端点处理 | 6R 求解器作为 `liebe_solve::homotopy` 的应用（最多 16 组解），用 Manocha–Canny 24×24 广义特征值方法对拍 |
 | `liebe_solve::global` | 4 | LM、可选 `cga` | Shonan 旋转平均、SE-Sync、距离几何 / 凸松弛全局 IK，最优性证书 | 共用 Stiefel 流形、Riemannian staircase、最小特征值证书；SDP 可选 Clarabel.rs |
 
-依赖顺序：`cga` 和 `dynamics` 现在就能开始。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。`global` 等特征值求解稳定后再开。
+依赖顺序：`dynamics` 现在就能开始（`cga` 已完成）。解析 IK 已经合并，`homotopy` 的目标是它处理不了的通用 6R 臂型。`global` 等特征值求解稳定后再开。

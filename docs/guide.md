@@ -112,6 +112,39 @@ An `SE(3)` twist and a PGA bivector are the same object:
    ξ = [v; ω]   ↔   B = −½ (v·e0i + ω·e_jk),      M = exp(B)
 ```
 
+## Round geometry in conformal GA (`cga`)
+
+`liebe_core::cga` (feature `cga`, on by default) is `R(4,1)` on the null basis
+`{e1, e2, e3, e0, ei}`, with `e0` the origin, `ei = e∞` infinity and `e0 · ei = −1`. A point
+embeds as a null vector, and inner products measure distance:
+
+```text
+   X = x + ½‖x‖² ei + e0            X · Y = −½ ‖x − y‖²
+   sphere  σ = c + ½(‖c‖² − r²) ei + e0     plane  π = n − d ei   (n·x + d = 0)
+```
+
+Every object is stored in its IPNS form (`x` is on `A` when `X ⌋ A = 0`), so, as in PGA, the
+outer product intersects and the grade climbs with each constraint:
+
+```text
+   grade 1   points, spheres, planes      sphere ^ sphere → circle       plane ^ plane → line
+   grade 2   circles, lines               circle ^ sphere → point pair   line ^ sphere → pair
+   grade 3   point pairs                  point & point   → point pair   pair & point  → circle
+```
+
+`PointPair::points` splits a pair into its two points (or reports an imaginary pair),
+`Circle::center` and `radius_squared` read circles back, and `Sphere::invert` is inversion.
+Versors are even: `cga::Motor` (translators, rotors) and `cga::Similarity` (plus dilators);
+`v * x` is the sandwich on every object.
+
+The names `Point`, `Plane`, `Line` and `Motor` also exist in PGA. The crate root keeps them
+for PGA, so CGA types are always written `cga::Point` and so on, and every conversion is an
+explicit `From`/`TryFrom` (an ideal PGA point has no conformal embedding).
+
+The embedding stores `½‖x‖²`, so far from the origin it squares the magnitudes:
+`cga::Local::new(reference)` embeds relative to a nearby point and maps results back. At
+`‖x‖ ≈ 10⁶` that is the difference between a lost intersection and an error of one ulp.
+
 ## Similarity transforms scale first
 
 `Sim3` acts as `p ↦ s R p + t`: scale, rotate, then translate. The scale is stored as

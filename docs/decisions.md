@@ -35,6 +35,16 @@
 | `Rot6D` | `[a1; a2]`，`R` 的前两列 | Gram–Schmidt |
 | `Rot9D` | 行主序 3×3 | SVD 投影到 SO(3) |
 
+CGA `R(4,1)`（`liebe_core::cga`，feature `cga`）用零基 `{e1, e2, e3, e0, ei}`：`ei = e∞`，`e0 · ei = −1`，`e0² = ei² = 0`，`I = e1 e2 e3 e0 ei`，`I² = −1`。每个存储分量是其生成元词的外积（`e0i = e0 ∧ ei = e0 ei + 1`）。所有对象都以 IPNS 形式存储：`^` 求交，`&` 经 OPNS 外积求"过这些点"。
+
+| CGA 类型 | 存储 | 说明 |
+| :--- | :--- | :--- |
+| 1 阶（`cga::Point`、`Sphere`、`Plane`） | `[e1, e2, e3, e0, ei]` | 点 `w(x + ½‖x‖² ei + e0)`；球 `c + ½(‖c‖² − r²) ei + e0`；平面 `n − d ei`（`n·x + d = 0`，`e0 = 0`） |
+| 2 阶（`Circle`、`Line`） | `[e23, e31, e12, e1i, e2i, e3i, e01, e02, e03, e0i]` | 直线只有前 6 个分量，正是 PGA 的 Plücker `(d, m)` |
+| 3 阶（`PointPair`） | `[e123, e23i, e31i, e12i, e023, e031, e012, e10i, e20i, e30i]` | |
+| 4 阶（`DualSphere`） | `[e0123, e123i, e230i, e310i, e120i]` | 球/平面的 OPNS 形式 |
+| 偶（`Versor`、`cga::Motor`、`Similarity`） | `[s; 2 阶; 4 阶]` | 刚体部分与 PGA motor 逐分量相同：`e123i ↔ e0123`，`[e1i, e2i, e3i] ↔ [e01, e02, e03]` |
+
 ## 李群
 - 切向量顺序：平移、旋转、对数尺度。`so3: ω`，`se3: [v; ω]`，`sim3: [v; ω; σ]`。
 - 右扰动：`x ⊞ δ = x·exp(δ)`，`x ⊟ y = log(y⁻¹x)`。
@@ -182,7 +192,9 @@ let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k *
 - 数值差分 Jacobian 只保留一个公开实现。
 - `liebe-solve` 只依赖 `liebe`。
 - Python 批处理走 `liebe_core::batch`。
-- 删除 `tools/`（CI 校验的生成器是 `proofs/gen/pga.py`）。
+- 删除 `tools/`（CI 校验的生成器是 `proofs/gen/pga.py` 与 `proofs/gen/cga.py`）。
+
+**CGA**：CGA 类型只经 `cga::` 路径访问，根导出保留给 PGA；两种表示间只有显式 `From` 转换。`pga::Point → cga::Point` 是 `TryFrom`（理想点没有共形嵌入），平面、直线、motor 是 `From`。
 
 **Python 输入策略**：与 Rust 类型保持一致。`so3` 会归一化，`sim3` 拒绝非法尺度，`pga` 的 motor 按原样使用。
 
