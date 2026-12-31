@@ -4,14 +4,12 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair, Sphere};
-use liebe::kinematics::{Screw, Tree};
+use liebe::kinematics::{Screw, Tree, task};
 use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
 use proptest::prelude::*;
 
 use super::chart::Chart;
-use super::factors::{
-    Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, SeparationFactor,
-};
+use super::factors::{Branch, Model, PriorFactor, SeparationFactor};
 use super::goal::{Anchor, Query};
 use crate::check::max_jacobian_error;
 use crate::{Factor, Key, Keys, Problem, Values};
@@ -81,11 +79,8 @@ proptest! {
             if !clear_of_the_cut_locus(&branch, &problem, &t) {
                 continue;
             }
-            let factor = PoseFactor {
-                branch,
-                target_inverse: t.inverse(),
-                weight: Vector([2.0, 2.0, 2.0, 0.5, 0.5, 0.5]),
-            };
+            let weight = Vector([2.0, 2.0, 2.0, 0.5, 0.5, 0.5]);
+            let factor = branch.task(weight, move |pose| task::pose(pose, &t));
             prop_assert!(max_jacobian_error(&factor, problem.values(), H) < TOLERANCE);
         }
     }
@@ -94,11 +89,8 @@ proptest! {
     fn position_factor_jacobians_match_central_differences(phi in coordinates(), t in target()) {
         let (problem, model) = setup(phi);
         for link in [2, 4] {
-            let factor = PositionFactor {
-                branch: Branch::new(model.clone(), model.tree.joint(link).unwrap()),
-                target: t.translation(),
-                weight: 3.0,
-            };
+            let branch = Branch::new(model.clone(), model.tree.joint(link).unwrap());
+            let factor = branch.task(Vector([3.0; 3]), move |pose| task::position(pose, t.translation()));
             prop_assert!(max_jacobian_error(&factor, problem.values(), H) < TOLERANCE);
         }
     }
@@ -111,11 +103,7 @@ proptest! {
             if !clear_of_the_cut_locus(&branch, &problem, &t) {
                 continue;
             }
-            let factor = OrientationFactor {
-                branch,
-                target_inverse: t.rotation().inverse(),
-                weight: 0.7,
-            };
+            let factor = branch.task(Vector([0.7; 3]), move |pose| task::orientation(pose, &t.rotation()));
             prop_assert!(max_jacobian_error(&factor, problem.values(), H) < TOLERANCE);
         }
     }
@@ -264,10 +252,8 @@ mod parry {
 }
 
 mod partial {
-    use liebe::kinematics::task;
     use liebe::{Line, Matrix, Plane};
 
-    use super::super::factors::TaskFactor;
     use super::*;
 
     // Sweep both hemispheres up to the cut locus, keeping the angular error known.
@@ -283,7 +269,7 @@ mod partial {
         weight: Vector<f64, D>,
         task: impl Fn(&Se3<f64>) -> (Vector<f64, D>, Matrix<f64, D, 6>) + 'static,
     ) {
-        let factor = TaskFactor { branch, weight, task };
+        let factor = branch.task(weight, task);
         let error = max_jacobian_error(&factor, problem.values(), H);
         assert!(error < TOLERANCE, "Jacobian discrepancy {error:e}");
     }

@@ -335,6 +335,12 @@ assert!((rate[0] - 0.5).abs() < 1e-15);
 assert!(((q + rate * dt)[0] - 1.0).abs() < 1e-15);
 ```
 
+For a pose or orientation target, `step.linearize(&target)` uses
+`kinematics::task::pose` or `kinematics::task::orientation`. To control
+only the link origin, use `step.at_tip(|t| task::position(t, point))`
+with a world point `point`. A vector passed to `step.linearize` specifies
+a joint posture.
+
 Call `acceleration_limits(previous, lower, upper)` with the last commanded
 velocity. The solver uses the acceleration opposing motion to leave room to
 brake at each finite stop. For a speed `u` that takes more than one tick to

@@ -55,7 +55,9 @@
 
 use core::ops::Mul;
 
-use liebe_core::{LieGroup, Matrix, Scalar, Se3, Vec3, Vector};
+use liebe_core::{LieGroup, Scalar, Se3, Vec3, Vector};
+
+use super::task;
 
 /// A signed distance between two posed shapes, in the world frame.
 #[must_use]
@@ -86,21 +88,11 @@ impl<S: Scalar> Contact<S> {
     /// `[∂d/∂ξ_a, ∂d/∂ξ_b]` for right-perturbation twists `[v; ω]` of the two poses:
     /// `−v_a(p_a)ᵀ n` and `v_b(p_b)ᵀ n` (see the [module docs](self)).
     pub fn gradient(&self, pose_a: &Se3<S>, pose_b: &Se3<S>) -> [Vector<S, 6>; 2] {
-        let along =
-            |pose: &Se3<S>, point: Vec3<S>| point_velocity(pose, point).transpose() * self.normal;
+        let along = |pose: &Se3<S>, point: Vec3<S>| {
+            task::point_jacobian(pose, pose.inverse() * point).transpose() * self.normal
+        };
         [-along(pose_a, self.point_a), along(pose_b, self.point_b)]
     }
-}
-
-/// `v(p) = [R, −R [y]×]` with `y = T⁻¹ p`: the world velocity of the body point `p` per unit
-/// right-perturbation twist of `T`.
-fn point_velocity<S: Scalar>(pose: &Se3<S>, point: Vec3<S>) -> Matrix<S, 3, 6> {
-    let rotation = pose.rotation().to_matrix();
-    let body = pose.inverse() * point;
-    let mut v = Matrix::zeros();
-    v.set_block(0, 0, &rotation);
-    v.set_block(0, 3, &-(rotation * body.skew()));
-    v
 }
 
 /// A ball: a center and a radius, in its body's frame.

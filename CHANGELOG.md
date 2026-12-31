@@ -52,6 +52,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `kinematics::task` shares pose, orientation and position residuals and point Jacobians across differential IK, contact and optimization.
 - Scalar and batched motor actions now use one quaternion hemisphere rule and one translation formula.
 - Share coordinate conversions between splines and fitting. Zero-iteration mean estimates now report an infinite last step.
 - Analytic IK regression tests now match periodic joint solutions one to one.

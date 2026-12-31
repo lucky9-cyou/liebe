@@ -219,7 +219,10 @@ impl<S: Scalar> Target<S> {
     /// The error at the link poses `poses`.
     pub(crate) fn error(&self, poses: &[Se3<S>]) -> GoalResidual<S> {
         let none = GoalResidual { translation: None, rotation: None, distance: None };
-        let translation = |pose: &Se3<S>, p: &Vec3<S>| Some((pose.translation() - *p).norm());
+        let translation = |pose: &Se3<S>, p: &Vec3<S>| {
+            let (r, _) = task::position(pose, *p);
+            Some(r.norm())
+        };
         let rotation = |pose: &Se3<S>, r: &So3<S>| Some((r.inverse() * pose.rotation()).angle());
         let pose_error = |pose: &Se3<S>, target: &Se3<S>| GoalResidual {
             translation: translation(pose, &target.translation()),
@@ -238,20 +241,20 @@ impl<S: Scalar> Target<S> {
                 GoalResidual { rotation: rotation(&poses[link.index()], r), ..none }
             }
             Self::Axis { link, local, point, axis } => {
-                let (e, _) = task::axis_with(&poses[link.index()], *local, *point, *axis);
+                let (r, _) = task::axis_with(&poses[link.index()], *local, *point, *axis);
                 GoalResidual {
-                    translation: Some(e.segment::<3>(0).norm()),
-                    rotation: Some(e.segment::<2>(3).norm()),
+                    translation: Some(r.segment::<3>(0).norm()),
+                    rotation: Some(r.segment::<2>(3).norm()),
                     ..none
                 }
             }
             Self::LookAt { link, local, target } => {
-                let (e, _) = task::look_at(&poses[link.index()], *local, *target);
-                GoalResidual { rotation: Some(e.norm()), ..none }
+                let (r, _) = task::look_at(&poses[link.index()], *local, *target);
+                GoalResidual { rotation: Some(r.norm()), ..none }
             }
             Self::OnLine(link, local, line) => {
-                let (e, _) = task::on_line(&poses[link.index()], *local, *line);
-                GoalResidual { translation: Some(e.norm()), ..none }
+                let (r, _) = task::on_line(&poses[link.index()], *local, *line);
+                GoalResidual { translation: Some(r.norm()), ..none }
             }
             Self::OnPlane(link, local, plane) => {
                 let (Vector([distance]), _) = task::on_plane(&poses[link.index()], *local, *plane);

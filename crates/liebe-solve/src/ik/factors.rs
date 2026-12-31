@@ -7,10 +7,7 @@
 //!
 //! | Residual | Block |
 //! | :--- | :--- |
-//! | `W log(T*⁻¹ T)` | `W J_r⁻¹(e) J_b,j q'` |
-//! | `w (p − p*)` | `w R v_j q'`, where `v_j` is the linear part of `J_b,j` |
-//! | `w log(R*⁻¹ R)` | `w J_r⁻¹(e) ω_j q'`, where `ω_j` is the angular part |
-//! | `W e(T)` for a geometric task | `W (∂e/∂δ) J_b,j q'` |
+//! | `W r(T)` for a [geometric task](task) | `W (∂r/∂δ) J_b,j q'` |
 //! | `w (q − q̄)` | `w q'` |
 //! | `w max(0, m − d)` | `−w (g_a · J_b,j^a q' + g_b · J_b,j^b q')`, with `g = ∂d/∂ξ` from the contact |
 //!
@@ -22,7 +19,7 @@ use std::sync::Arc;
 
 use liebe::kinematics::proximity::Contact;
 use liebe::kinematics::{JointId, Tree, task};
-use liebe::{LieGroup, LieJacobian, Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{Matrix, Scalar, Se3, Vector};
 
 use super::chart::Chart;
 use super::goal::{Anchor, Query};
@@ -75,6 +72,15 @@ impl<S: Scalar> Branch<S> {
         self.model.tree.kinematics_with(link, |id| self.model.joint(x, id).0, |_, _| {})
     }
 
+    /// `W r(T(q(φ)))` from a shared geometric task `(r, ∂r/∂δ)` and diagonal weights.
+    pub(super) fn task<const D: usize>(
+        self,
+        weight: Vector<S, D>,
+        task: impl Fn(&Se3<S>) -> (Vector<S, D>, Matrix<S, D, 6>) + 'static,
+    ) -> impl Factor<S, D> {
+        TaskFactor { branch: self, weight, task }
+    }
+
     /// Calls `f(variable, J_b,j q'_j)` for every joint on the branch.
     pub(super) fn for_each_column(
         &self,
@@ -99,98 +105,11 @@ impl<S: Scalar> Keys for BranchKeys<'_, S> {
     }
 }
 
-/// `W log(T*⁻¹ T)` with `W = diag(w_t I₃, w_r I₃)`.
-pub(crate) struct PoseFactor<S: Scalar> {
-    pub(crate) branch: Branch<S>,
-    pub(crate) target_inverse: Se3<S>,
-    pub(crate) weight: Vector<S, 6>,
-}
-
-impl<S: Scalar> PoseFactor<S> {
-    fn error(&self, pose: &Se3<S>) -> Vector<S, 6> {
-        (self.target_inverse * *pose).log()
-    }
-}
-
-impl<S: Scalar> Factor<S, 6> for PoseFactor<S> {
-    fn keys(&self) -> impl Keys {
-        BranchKeys(&self.branch)
-    }
-
-    fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
-        weighted(&self.weight, self.error(&self.branch.pose(x)))
-    }
-
-    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {
-        let pose = self.branch.pose(x);
-        let dlog = Se3::right_jacobian_inv(self.error(&pose));
-        self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, weighted(&self.weight, dlog * column).to_column());
-        });
-    }
-}
-
-/// `w (p − p*)` for the origin of a link.
-pub(crate) struct PositionFactor<S: Scalar> {
-    pub(crate) branch: Branch<S>,
-    pub(crate) target: Vec3<S>,
-    pub(crate) weight: S,
-}
-
-impl<S: Scalar> Factor<S, 3> for PositionFactor<S> {
-    fn keys(&self) -> impl Keys {
-        BranchKeys(&self.branch)
-    }
-
-    fn residual(&self, x: &Values<S>) -> Vec3<S> {
-        (self.branch.pose(x).translation() - self.target) * self.weight
-    }
-
-    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 3>) {
-        let pose = self.branch.pose(x);
-        let rotation = pose.rotation();
-        self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, (rotation * column.segment::<3>(0) * self.weight).to_column());
-        });
-    }
-}
-
-/// `w log(R*⁻¹ R)` for the orientation of a link.
-pub(crate) struct OrientationFactor<S: Scalar> {
-    pub(crate) branch: Branch<S>,
-    pub(crate) target_inverse: So3<S>,
-    pub(crate) weight: S,
-}
-
-impl<S: Scalar> OrientationFactor<S> {
-    fn error(&self, pose: &Se3<S>) -> Vec3<S> {
-        (self.target_inverse * pose.rotation()).log()
-    }
-}
-
-impl<S: Scalar> Factor<S, 3> for OrientationFactor<S> {
-    fn keys(&self) -> impl Keys {
-        BranchKeys(&self.branch)
-    }
-
-    fn residual(&self, x: &Values<S>) -> Vec3<S> {
-        self.error(&self.branch.pose(x)) * self.weight
-    }
-
-    fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 3>) {
-        let pose = self.branch.pose(x);
-        let dlog = So3::right_jacobian_inv(self.error(&pose));
-        self.branch.for_each_column(x, |variable, column| {
-            j.set(variable, (dlog * column.segment::<3>(3) * self.weight).to_column());
-        });
-    }
-}
-
-/// `W e(T)` for a task returning `(e, ∂e/∂δ)` under a right increment of the link pose.
-pub(crate) struct TaskFactor<S: Scalar, const D: usize, F> {
-    pub(crate) branch: Branch<S>,
-    pub(crate) weight: Vector<S, D>,
-    pub(crate) task: F,
+/// `W r(T)` for a geometric task under a right increment of the link pose.
+struct TaskFactor<S: Scalar, const D: usize, F> {
+    branch: Branch<S>,
+    weight: Vector<S, D>,
+    task: F,
 }
 
 impl<S: Scalar, const D: usize, F> Factor<S, D> for TaskFactor<S, D, F>
@@ -202,8 +121,8 @@ where
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, D> {
-        let (error, _) = (self.task)(&self.branch.pose(x));
-        weighted(&self.weight, error)
+        let (r, _) = (self.task)(&self.branch.pose(x));
+        weighted(&self.weight, r)
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, D>) {
@@ -229,8 +148,8 @@ impl<S: Scalar> Factor<S, 6> for RelativeFactor<S> {
     }
 
     fn residual(&self, x: &Values<S>) -> Vector<S, 6> {
-        let (error, ..) = task::relative(&self.a.pose(x), &self.b.pose(x), &self.a_from_b);
-        weighted(&self.weight, error)
+        let (r, ..) = task::relative(&self.a.pose(x), &self.b.pose(x), &self.a_from_b);
+        weighted(&self.weight, r)
     }
 
     fn jacobians(&self, x: &Values<S>, j: &mut Jacobians<'_, S, 6>) {

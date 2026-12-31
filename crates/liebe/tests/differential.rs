@@ -50,6 +50,7 @@ fn joint_jacobians_match_central_differences() {
     check(q, |step| step.linearize(&pose));
     check(q, |step| step.linearize(&pose.rotation()));
     check(q, |step| step.linearize(&CoupledJoints));
+    check(q, |step| step.at_tip(|t| task::position(t, point)));
     check(q, |step| step.at_tip(|t| task::axis(t, point, axis)));
     check(q, |step| step.at_tip(|t| task::look_at(t, axis, point)));
     check(q, |step| step.at_tip(|t| task::on_line(t, axis, Line::through(point, axis))));

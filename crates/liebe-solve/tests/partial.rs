@@ -6,13 +6,32 @@ pub mod robots;
 use core::f64::consts::PI;
 
 use liebe::kinematics::{Chain, Screw, task};
-use liebe::{LieGroup, Line, Plane, Se3, Vec3, Vector};
+use liebe::{LieGroup, Line, Plane, Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{Goal, IkProblem};
 use liebe_solve::{LmOptions, LmTermination};
 use robots::arm7;
 
 const START: [f64; 7] = [0.2, -0.6, 0.4, 1.2, -0.4, 0.5, 0.2];
 const TOLERANCE: f64 = 1e-9;
+
+#[test]
+fn weighted_pose_and_partial_goals_distinguish_log_translation_from_world_displacement() {
+    let arm = Chain::new([Screw::revolute(Vec3::unit(2), Vec3::zeros())], Se3::IDENTITY);
+    let tip = arm.end_effector();
+    let target = Se3::new(So3::from_quaternion([0.0, 0.0, 0.0, 1.0]), Vec3::unit(0));
+    // At rest, r_pose = [0, −π/2, 0, 0, 0, π] while r_position = [−1, 0, 0].
+    let options = LmOptions { max_iterations: 0, ..LmOptions::default() };
+    for (goal, expected) in [
+        (Goal::pose(tip, target), 5.0 * PI * PI),
+        (Goal::position(tip, target.translation()), 2.0),
+        (Goal::orientation(tip, target.rotation()), 4.5 * PI * PI),
+    ] {
+        let problem = IkProblem::from(&arm).goal(goal.weights(2.0, 3.0));
+        let cost = problem.solve(&[0.0], &options).summary.initial_cost;
+        // A few ulps for the logarithm, weighting and squared norm.
+        assert!((cost - expected).abs() <= 8.0 * f64::EPSILON * expected);
+    }
+}
 
 #[test]
 fn axis_locks_position_and_direction_but_leaves_roll_free() {

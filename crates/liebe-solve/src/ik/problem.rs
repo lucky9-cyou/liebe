@@ -6,15 +6,12 @@ use std::vec::Vec;
 
 use liebe::kinematics::proximity::DistanceQuery;
 use liebe::kinematics::{Chain, JointId, Tree, task};
-use liebe::{LieGroup, Line, Plane, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{Line, Plane, Scalar, Se3, So3, Vec3, Vector};
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
 use super::chart::Chart;
-use super::factors::{
-    Branch, Model, OrientationFactor, PoseFactor, PositionFactor, PriorFactor, RelativeFactor,
-    SeparationFactor, TaskFactor,
-};
+use super::factors::{Branch, Model, PriorFactor, RelativeFactor, SeparationFactor};
 use super::goal::{Anchor, Goal, GoalResidual, Target};
 use crate::problem::Term;
 use crate::{
@@ -353,51 +350,35 @@ fn add_goal<S: Scalar>(problem: &mut Problem<S>, model: &Arc<Model<S>>, goal: &G
     let branch = |link| Branch::new(model.clone(), link);
     let (wt, wr) = (goal.translation_weight, goal.rotation_weight);
     match goal.target.clone() {
-        Target::Pose(link, pose) => problem.add_term(
-            PoseFactor {
-                branch: branch(link),
-                target_inverse: pose.inverse(),
-                weight: Vector([wt, wt, wt, wr, wr, wr]),
-            },
+        Target::Pose(link, target) => problem.add_term(
+            branch(link)
+                .task(Vector([wt, wt, wt, wr, wr, wr]), move |pose| task::pose(pose, &target)),
             goal.term,
         ),
-        Target::Position(link, target) => {
-            problem.add_term(PositionFactor { branch: branch(link), target, weight: wt }, goal.term)
-        }
-        Target::Orientation(link, r) => problem.add_term(
-            OrientationFactor { branch: branch(link), target_inverse: r.inverse(), weight: wr },
+        Target::Position(link, target) => problem.add_term(
+            branch(link).task(Vector([wt; 3]), move |pose| task::position(pose, target)),
+            goal.term,
+        ),
+        Target::Orientation(link, target) => problem.add_term(
+            branch(link).task(Vector([wr; 3]), move |pose| task::orientation(pose, &target)),
             goal.term,
         ),
         Target::Axis { link, local, point, axis } => problem.add_term(
-            TaskFactor {
-                branch: branch(link),
-                weight: Vector([wt, wt, wt, wr, wr]),
-                task: move |pose: &Se3<S>| task::axis_with(pose, local, point, axis),
-            },
+            branch(link).task(Vector([wt, wt, wt, wr, wr]), move |pose| {
+                task::axis_with(pose, local, point, axis)
+            }),
             goal.term,
         ),
         Target::LookAt { link, local, target } => problem.add_term(
-            TaskFactor {
-                branch: branch(link),
-                weight: Vector([wr; 2]),
-                task: move |pose: &Se3<S>| task::look_at(pose, local, target),
-            },
+            branch(link).task(Vector([wr; 2]), move |pose| task::look_at(pose, local, target)),
             goal.term,
         ),
         Target::OnLine(link, local, line) => problem.add_term(
-            TaskFactor {
-                branch: branch(link),
-                weight: Vector([wt; 2]),
-                task: move |pose: &Se3<S>| task::on_line(pose, local, line),
-            },
+            branch(link).task(Vector([wt; 2]), move |pose| task::on_line(pose, local, line)),
             goal.term,
         ),
         Target::OnPlane(link, local, plane) => problem.add_term(
-            TaskFactor {
-                branch: branch(link),
-                weight: Vector([wt]),
-                task: move |pose: &Se3<S>| task::on_plane(pose, local, plane),
-            },
+            branch(link).task(Vector([wt]), move |pose| task::on_plane(pose, local, plane)),
             goal.term,
         ),
         Target::Relative { a, b, a_from_b } => problem.add_term(

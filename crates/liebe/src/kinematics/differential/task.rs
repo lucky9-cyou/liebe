@@ -1,13 +1,13 @@
 //! Differential tasks and their fixed-size linearizations.
 
-use liebe_core::{LieGroup, LieJacobian, Matrix, Scalar, Se3, So3, Vector};
+use liebe_core::{Matrix, Scalar, Se3, So3, Vector};
 
 use super::DifferentialIk;
-use crate::kinematics::Kinematics;
+use crate::kinematics::{Kinematics, task};
 
 /// A residual `r(q) ∈ ℝᴰ` and its derivative `J(q)` with respect to the joint vector.
 ///
-/// The correction is `e = −r`, so the commanded velocity should satisfy `J q̇ = −k r`.
+/// The feedback objective is `‖J q̇ + k r‖²`.
 /// The controller shares one forward sweep between all tasks. A custom task can also
 /// use `q` directly, for example to couple joints on two arms.
 pub trait Task<S: Scalar, const N: usize, const D: usize> {
@@ -27,8 +27,8 @@ impl<S: Scalar, const N: usize> Task<S, N, 6> for Se3<S> {
         _: &Vector<S, N>,
         tip: &Kinematics<S, N>,
     ) -> (Vector<S, 6>, Matrix<S, 6, N>) {
-        let r = (self.inverse() * tip.pose).log();
-        (r, Se3::right_jacobian_inv(r) * tip.body_jacobian)
+        let (r, j) = task::pose(&tip.pose, self);
+        (r, j * tip.body_jacobian)
     }
 }
 
@@ -40,8 +40,8 @@ impl<S: Scalar, const N: usize> Task<S, N, 3> for So3<S> {
         _: &Vector<S, N>,
         tip: &Kinematics<S, N>,
     ) -> (Vector<S, 3>, Matrix<S, 3, N>) {
-        let r = (self.inverse() * tip.pose.rotation()).log();
-        (r, So3::right_jacobian_inv(r) * tip.body_jacobian.block::<3, N>(3, 0))
+        let (r, j) = task::orientation(&tip.pose, self);
+        (r, j * tip.body_jacobian)
     }
 }
 

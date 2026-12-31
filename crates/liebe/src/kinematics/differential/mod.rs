@@ -1,8 +1,8 @@
 //! Allocation-free differential inverse kinematics for up to 40 joints.
 //!
 //! Each control cycle solves for the joint velocity `v = q̇` that minimizes
-//! `Σ wᵢ ‖Jᵢ v − kᵢ eᵢ‖² + λ ‖v‖²`. The correction `eᵢ = −rᵢ(q)` uses the
-//! same residuals as [geometric IK](super::task). Joint ranges, velocity and
+//! `Σ wᵢ ‖Jᵢ v + kᵢ rᵢ‖² + λ ‖v‖²` with the same residuals `rᵢ(q)` as
+//! [geometric IK](super::task). Joint ranges, velocity and
 //! acceleration bounds, and linear inequalities are enforced by the [active set](qp).
 //!
 //! ```
