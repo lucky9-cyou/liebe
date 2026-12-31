@@ -173,7 +173,9 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     }
 
     /// The fraction `β ∈ (0, 1]` of the remaining joint range available in this step.
-    /// The default `β = 1` allows the joint to reach its stop in one step.
+    /// The default `β = 1` allows reaching the stop in one step if braking permits.
+    /// Beyond a stop, outward motion is forbidden. An inward task can recover over
+    /// multiple steps, even when the joint cannot return within one cycle.
     pub const fn barrier_gain(self, barrier_gain: S) -> Self {
         Self { barrier_gain, ..self }
     }
@@ -184,6 +186,12 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     }
 
     /// Joint acceleration bounds `lower ≤ (v − previous) / dt ≤ upper`.
+    ///
+    /// Toward a finite stop at distance `d`, reserve enough room to brake at the
+    /// opposing acceleration `a`. Unless the next command can stop the joint
+    /// (`|v| ≤ a dt`), require `|v| dt / β + v² / (2a) ≤ d`.
+    /// A per-step rounding reserve protects slow approaches in single precision.
+    /// Without braking authority, motion toward that stop is forbidden.
     pub const fn acceleration_limits(
         self,
         previous: Vector<S, N>,
@@ -206,6 +214,8 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
     /// # Errors
     ///
     /// Returns [`DifferentialError`] for invalid inputs, inconsistent limits or a failed QP.
+    /// In particular, a joint arriving too fast to stop can make the bounds infeasible.
+    /// Velocity, acceleration and linear inequalities remain hard constraints during recovery.
     pub fn solve<const M: usize>(
         &self,
         tasks: &[Objective<'_, S, N>; M],
@@ -222,7 +232,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
         Ok((solution.x(), report))
     }
 
-    /// Intersect velocity bounds with `β (q_limit − q) / dt` and `v_prev + a_limit dt`.
+    /// Intersect the two stop envelopes with velocity bounds and `v_prev + a_limit dt`.
     fn bounds(&self) -> Result<Bounds<S, N>, DifferentialError> {
         let (dt, beta) = (self.dt, self.barrier_gain);
         if !dt.is_finite() || dt <= S::ZERO {
@@ -239,21 +249,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             if !q.is_finite() {
                 return Err(QpError::NonFinite.into());
             }
-            let limit = |stop: S, sign: S| {
-                let v = beta * (stop - q) / dt;
-                let next = q + v * dt;
-                // Rounded subtraction and division can put q + v dt past
-                // the stop. Reserve an ulp for each operation only then.
-                if v.is_finite() && sign * q <= sign * stop && sign * next > sign * stop {
-                    let inward = v * (S::ONE - S::lit(4.0) * S::EPSILON);
-                    if inward == v { S::ZERO } else { inward }
-                } else {
-                    v
-                }
-            };
-            let lower = limit(self.position.lower[i], -S::ONE);
-            let upper = limit(self.position.upper[i], S::ONE);
-            bounds.intersect(i, lower, upper)?;
+            bounds.intersect(i, self.lower_stop(i), self.upper_stop(i))?;
             if let Some((previous, acceleration)) = &self.acceleration {
                 if !previous[i].is_finite() {
                     return Err(QpError::NonFinite.into());
@@ -263,6 +259,60 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             }
         }
         Ok(bounds)
+    }
+
+    /// `v ≥ −u(q − q_min, a_max)` by reflecting the joint coordinate.
+    fn lower_stop(&self, i: usize) -> S {
+        let braking = self.acceleration.as_ref().map(|(_, a)| a.upper[i]);
+        -self.approach(-self.q[i], -self.position.lower[i], braking)
+    }
+
+    /// `v ≤ u(q_max − q, −a_min)` toward the upper stop.
+    fn upper_stop(&self, i: usize) -> S {
+        let braking = self.acceleration.as_ref().map(|(_, a)| -a.lower[i]);
+        self.approach(self.q[i], self.position.upper[i], braking)
+    }
+
+    /// `u ≤ β d / dt` toward a stop, with zero outward speed beyond it.
+    fn approach(&self, q: S, stop: S, braking: Option<S>) -> S {
+        let distance = stop - q;
+        if distance < S::ZERO && stop.is_finite() {
+            return S::ZERO;
+        }
+        let barrier = self.barrier_gain * distance / self.dt;
+        let speed = match braking {
+            Some(a) if distance.is_finite() && a.is_finite() => {
+                let magnitude = if q.abs() > stop.abs() { q.abs() } else { stop.abs() };
+                self.braking_speed(distance, magnitude, barrier, a)
+            }
+            _ => barrier,
+        };
+        // Reserve a rounding margin only when the actual integration would cross the stop.
+        if speed.is_finite() && q + speed * self.dt > stop {
+            let inward = speed * (S::ONE - S::lit(4.0) * S::EPSILON);
+            if inward == speed { S::ZERO } else { inward }
+        } else {
+            speed
+        }
+    }
+
+    /// `u T + u² / (2a) ≤ d` when braking takes more than one cycle.
+    fn braking_speed(&self, distance: S, magnitude: S, barrier: S, a: S) -> S {
+        let reduction = a * self.dt;
+        if reduction <= S::ZERO {
+            return S::ZERO;
+        }
+        if barrier <= reduction {
+            return barrier;
+        }
+        // Reducing speed by a dt leaves a dt (T − dt/2) beyond the current travel.
+        // Reserve an ulp of position and roundoff in two successive speed bounds.
+        let rounding = S::EPSILON * magnitude + (S::lit(16.0) * S::EPSILON) * distance;
+        let horizon = S::HALF * self.dt + rounding / reduction;
+        let rate = if horizon > self.dt / self.barrier_gain { distance / horizon } else { barrier };
+        let root = braking_root(rate, a.sqrt() * distance.sqrt());
+        // At or below a dt the next command can be zero without crossing the stop.
+        if root < reduction { reduction } else { root }
     }
 
     /// `H = λ I + Σ wᵢ Jᵢᵀ Jᵢ`, `g = Σ wᵢ kᵢ Jᵢᵀ rᵢ`.
@@ -305,5 +355,17 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
             )?);
         }
         Ok(qp::solve(&h, &g, &bounds.lower, &bounds.upper, self.inequalities, equalities)?)
+    }
+}
+
+/// Positive solution of `u / rate + ½ (u / scale)² = 1` for `rate = d/T` and `scale = √(a d)`.
+fn braking_root<S: Scalar>(rate: S, scale: S) -> S {
+    // Normalize by the smaller speed to avoid cancellation and squaring a large value.
+    if rate < scale {
+        let ratio = rate / scale;
+        rate / (S::HALF + (S::HALF.squared() + S::HALF * ratio.squared()).sqrt())
+    } else {
+        let ratio = S::HALF * (scale / rate);
+        scale / (ratio + (S::HALF + ratio.squared()).sqrt())
     }
 }

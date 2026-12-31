@@ -234,3 +234,153 @@ fn coupled_joint_limits_meeting_at_rest_admit_a_descent_step() {
     let residual = pose.residual();
     assert!((residual + *pose.jacobian() * velocity).norm() < residual.norm());
 }
+
+#[test]
+fn braking_keeps_both_stops_reachable_over_successive_steps() {
+    fn check<S: liebe::Scalar>() {
+        let arm = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY)
+            .with_limits(Vector([-S::ONE]), Vector([S::ONE]));
+        let dt = S::lit(0.01);
+        let acceleration = S::lit(5.0);
+        for sign in [-S::ONE, S::ONE] {
+            for beta in [S::ONE, S::lit(0.1)] {
+                let mut q = Vector::zeros();
+                let mut previous = Vector::zeros();
+                for _ in 0..1000 {
+                    let step = DifferentialIk::new(&arm, &q, dt)
+                        .barrier_gain(beta)
+                        .velocity_limits(Vector([-S::ONE]), Vector([S::ONE]))
+                        .acceleration_limits(
+                            previous,
+                            Vector([-acceleration]),
+                            Vector([acceleration]),
+                        );
+                    let task = step.linearize(&Vector([sign * S::TWO]));
+                    let (v, _) = step.solve(&[task.objective().gain(S::lit(10.0))]).unwrap();
+                    let speed = sign * v[0];
+                    let distance = S::ONE - sign * q[0];
+                    assert!(speed >= S::ZERO && speed <= S::ONE);
+                    assert!(v[0] >= previous[0] - acceleration * dt);
+                    assert!(v[0] <= previous[0] + acceleration * dt);
+                    // Independent continuous braking bound, with rounding for
+                    // two squares/roots and a division at unit speed.
+                    assert!(
+                        speed.squared()
+                            <= S::TWO * acceleration * distance + S::lit(8.0) * S::EPSILON
+                    );
+                    q += v * dt;
+                    assert!(q[0].abs() <= S::ONE);
+                    previous = v;
+                }
+                // The barrier moves at most beta times the remaining distance.
+                // A stalled update is smaller than one position ulp.
+                assert!(S::ONE - sign * q[0] <= S::EPSILON / beta);
+            }
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn a_joint_past_a_stop_can_return_over_multiple_steps() {
+    for sign in [-1.0, 1.0] {
+        for beta in [1.0, 0.1] {
+            let mut q = Vector([1.01 * sign]);
+            for _ in 0..11 {
+                let step = DifferentialIk::new(&slider(), &q, DT)
+                    .barrier_gain(beta)
+                    .velocity_limits(Vector([-0.5]), Vector([0.5]));
+                let target = step.linearize(&Vector::zeros());
+                let (v, _) = step.solve(&[target.objective()]).unwrap();
+                assert_eq!(v[0], -0.5 * sign);
+                q += v * DT;
+            }
+            assert!(q[0].abs() <= 1.0);
+        }
+    }
+}
+
+#[test]
+fn a_violated_limit_still_forbids_outward_commands() {
+    let step = DifferentialIk::new(&slider(), &Vector([1.01]), DT)
+        .velocity_limits(Vector([-0.5]), Vector([0.5]));
+    let target = step.linearize(&Vector([2.0]));
+    let (v, _) = step.solve(&[target.objective()]).unwrap();
+    assert!(v[0] <= 0.0);
+}
+
+#[test]
+fn braking_uses_the_acceleration_opposing_motion() {
+    for sign in [-1.0, 1.0] {
+        let (lower, upper) = if sign > 0.0 { (-2.0, 8.0) } else { (-8.0, 2.0) };
+        let step = DifferentialIk::new(&slider(), &Vector([sign * 0.625]), 0.125)
+            .acceleration_limits(Vector([sign]), Vector([lower]), Vector([upper]));
+        let target = step.linearize(&Vector([sign * 2.0]));
+        let (v, _) = step.solve(&[target.objective().gain(10.0)]).unwrap();
+        // 0.375 = 1 × 0.125 + 1² / (2 × 2). Each root contributes at most one ulp.
+        assert!((v[0] - sign).abs() <= 4.0 * f64::EPSILON);
+    }
+}
+
+#[test]
+fn a_single_remaining_braking_tick_can_land_on_the_stop() {
+    let step = DifferentialIk::new(&slider(), &Vector([0.875]), 0.25).acceleration_limits(
+        Vector([1.0]),
+        Vector([-2.0]),
+        Vector([2.0]),
+    );
+    let target = step.linearize(&Vector([2.0]));
+    let (v, _) = step.solve(&[target.objective()]).unwrap();
+    assert_eq!(v[0], 0.5);
+}
+
+#[test]
+fn f32_braking_reserves_position_roundoff_at_low_acceleration() {
+    let arm = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY)
+        .with_limits(Vector([-1.0_f32]), Vector([1.0]));
+    let dt = 0.001;
+    let mut q = Vector([0.99]);
+    let mut previous = Vector::zeros();
+    for _ in 0..3000 {
+        let step = DifferentialIk::new(&arm, &q, dt).acceleration_limits(
+            previous,
+            Vector([-0.01]),
+            Vector([0.01]),
+        );
+        let target = step.linearize(&Vector([2.0]));
+        let (v, _) = step.solve(&[target.objective().gain(10.0)]).unwrap();
+        assert!(v[0] >= previous[0] - 0.01 * dt && v[0] <= previous[0] + 0.01 * dt);
+        q += v * dt;
+        assert!(q[0] <= 1.0);
+        previous = v;
+    }
+    // At one ulp per tick, v²/(2a) costs 6 ulps and the rounding reserve 12.
+    assert!(1.0 - q[0] <= 20.0 * f32::EPSILON);
+}
+
+#[test]
+fn a_joint_without_braking_authority_cannot_accelerate_into_a_stop() {
+    let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT).acceleration_limits(
+        Vector::zeros(),
+        Vector::zeros(),
+        Vector([1.0]),
+    );
+    let target = step.linearize(&Vector([2.0]));
+    let (v, _) = step.solve(&[target.objective()]).unwrap();
+    assert_eq!(v, Vector::zeros());
+}
+
+#[test]
+fn braking_cannot_override_an_infeasible_acceleration_bound() {
+    let step = DifferentialIk::new(&slider(), &Vector([1.0]), 0.01).acceleration_limits(
+        Vector([0.01]),
+        Vector([-0.5]),
+        Vector([0.5]),
+    );
+    let target = step.linearize(&Vector::zeros());
+    assert_eq!(
+        step.solve(&[target.objective()]),
+        Err(DifferentialError::QuadraticProgram(QpError::Infeasible))
+    );
+}

@@ -335,6 +335,17 @@ assert!((rate[0] - 0.5).abs() < 1e-15);
 assert!(((q + rate * dt)[0] - 1.0).abs() < 1e-15);
 ```
 
+Call `acceleration_limits(previous, lower, upper)` with the last commanded
+velocity. The solver uses the acceleration opposing motion to leave room to
+brake at each finite stop. For a speed `u` that takes more than one tick to
+brake at rate `a`, leave at least `u dt / β + u² / (2a)` of travel, where
+`β` is the barrier gain. The solver also reserves room for position rounding.
+
+If a measured position is already past a stop, command a target inside the
+range. Recovery can take several cycles. A joint at or beyond a stop cannot
+move farther out. If that conflicts with the acceleration window, the solver
+returns `QpError::Infeasible` through `DifferentialError::QuadraticProgram`.
+
 Weights trade off task errors in a single solve. With `solve_hierarchy`, each
 lower level must preserve the task velocities achieved at higher levels.
 
