@@ -3,10 +3,10 @@
 use alloc::vec::Vec;
 use core::ops::{Mul, MulAssign};
 
-use super::algebra::{Affine, Quat, V3, atan2_over_y, sinc_cos};
 use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
 use crate::linalg::Mat3;
-use crate::{Scalar, So3};
+use crate::so3::Quaternion;
+use crate::{So3, Vector};
 
 /// Rotations, stored as columns `w, x, y, z` of unit quaternions.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,7 +115,11 @@ pub(super) struct Transform<S>(pub Mat3<S>, pub [S; 3]);
 impl<S: BatchScalar> Kernel<S, 3, 0> for Transform<S> {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, v: [V; 3], _: [V; 0]) -> [V; 3] {
-        Affine::splat(&self.0, self.1).apply(V3(v)).0
+        let [x, y, z] = v;
+        core::array::from_fn(|i| {
+            let [a, b, c] = self.0[i].map(V::splat);
+            a.mul_add(x, b.mul_add(y, c.mul_add(z, V::splat(self.1[i]))))
+        })
     }
 }
 
@@ -125,9 +129,7 @@ struct RotateEach;
 impl<S: BatchScalar> Kernel<S, 3, 4> for RotateEach {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, v: [V; 3], q: [V; 4]) -> [V; 3] {
-        let (Quat { w, u }, v) = (Quat::new(q), V3(v));
-        let t = u.cross(v) * V::splat(S::TWO);
-        (v + t * w + u.cross(t)).0
+        (Quaternion::from_array(q) * Vector(v)).0
     }
 }
 
@@ -137,8 +139,7 @@ struct Compose;
 impl<S: BatchScalar> Kernel<S, 4, 4> for Compose {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, q: [V; 4], r: [V; 4]) -> [V; 4] {
-        let (Quat { w: w1, u: u1 }, Quat { w: w2, u: u2 }) = (Quat::new(q), Quat::new(r));
-        Quat { w: w1 * w2 - u1.dot(u2), u: u2 * w1 + u1 * w2 + u1.cross(u2) }.into_array()
+        (Quaternion::from_array(q) * Quaternion::from_array(r)).to_array()
     }
 }
 
@@ -148,9 +149,7 @@ struct Exp;
 impl<S: BatchScalar> Kernel<S, 4, 3> for Exp {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, _: [V; 4], omega: [V; 3]) -> [V; 4] {
-        let omega = V3(omega);
-        let (sinc_half, cos_half) = sinc_cos(V::splat(S::HALF) * omega.norm());
-        Quat { w: cos_half, u: omega * (V::splat(S::HALF) * sinc_half) }.into_array()
+        Quaternion::exp(Vector(omega)).to_array()
     }
 }
 
@@ -162,17 +161,6 @@ impl<S: BatchScalar> Kernel<S, 3, 4> for Log {
 
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, _: [V; 3], q: [V; 4]) -> [V; 3] {
-        let Quat { w, u } = Quat::new(canonical(q));
-        (u * (V::splat(S::TWO) * atan2_over_y(u.norm(), w))).0
+        Quaternion::from_array(q).log().0
     }
-}
-
-/// `±q` with `w > 0`, or at `w = 0` the first nonzero of `x, y, z` positive.
-#[inline(always)]
-fn canonical<V: Lanes>(q: [V; 4]) -> [V; 4] {
-    let [w, x, y, z] = q;
-    let zero = V::splat(V::Scalar::ZERO);
-    let leading = V::select(w.eq(zero), V::select(x.eq(zero), V::select(y.eq(zero), z, y), x), w);
-    let flip = leading.lt(zero);
-    q.map(|c| V::select(flip, -c, c))
 }

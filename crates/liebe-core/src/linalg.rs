@@ -5,7 +5,7 @@
 
 use core::ops::{Add, AddAssign, Deref, DerefMut, Mul, MulAssign, Neg, Sub, SubAssign};
 
-use crate::Scalar;
+use crate::{Scalar, lanes};
 
 /// Column vector `[S; N]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,17 +24,11 @@ pub type Vec3<S> = Vector<S, 3>;
 /// 3 × 3 matrix.
 pub type Mat3<S> = Matrix<S, 3, 3>;
 
-impl<S: Scalar, const N: usize> Vector<S, N> {
+impl<S: lanes::Lanes, const N: usize> Vector<S, N> {
     /// Builds a vector from `f(i)`.
     #[inline(always)]
     pub fn from_fn(f: impl FnMut(usize) -> S) -> Self {
         Self(core::array::from_fn(f))
-    }
-
-    /// The zero vector.
-    #[inline(always)]
-    pub const fn zeros() -> Self {
-        Self([S::ZERO; N])
     }
 
     /// Applies `f` to every entry.
@@ -49,16 +43,10 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
         Self::from_fn(|i| f(self[i], rhs[i]))
     }
 
-    /// The `i`-th standard basis vector.
-    #[inline(always)]
-    pub fn unit(i: usize) -> Self {
-        Self::from_fn(|k| if k == i { S::ONE } else { S::ZERO })
-    }
-
     /// `⟨self, rhs⟩`.
     #[inline(always)]
     pub fn dot(&self, rhs: &Self) -> S {
-        (0..N).fold(S::ZERO, |acc, i| self[i].mul_add(rhs[i], acc))
+        (0..N).fold(S::splat(Scalar::ZERO), |acc, i| self[i].mul_add(rhs[i], acc))
     }
 
     /// `‖self‖²`.
@@ -71,6 +59,20 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
     #[inline(always)]
     pub fn norm(&self) -> S {
         self.norm_squared().sqrt()
+    }
+}
+
+impl<S: Scalar, const N: usize> Vector<S, N> {
+    /// The zero vector.
+    #[inline(always)]
+    pub const fn zeros() -> Self {
+        Self([S::ZERO; N])
+    }
+
+    /// The `i`-th standard basis vector.
+    #[inline(always)]
+    pub fn unit(i: usize) -> Self {
+        Self::from_fn(|k| if k == i { S::ONE } else { S::ZERO })
     }
 
     /// `self / ‖self‖`.
@@ -98,7 +100,7 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
     }
 }
 
-impl<S: Scalar> Vec3<S> {
+impl<S: lanes::Lanes> Vec3<S> {
     /// `(x, y, z)`.
     #[inline(always)]
     pub const fn new(x: S, y: S, z: S) -> Self {
@@ -112,7 +114,9 @@ impl<S: Scalar> Vec3<S> {
         let [x, y, z] = rhs.0;
         Self([b * z - c * y, c * x - a * z, a * y - b * x])
     }
+}
 
+impl<S: Scalar> Vec3<S> {
     /// The skew-symmetric matrix `[self]×`, with `[a]× b = a × b`.
     #[inline(always)]
     pub fn skew(&self) -> Mat3<S> {
@@ -122,17 +126,11 @@ impl<S: Scalar> Vec3<S> {
     }
 }
 
-impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
+impl<S: lanes::Lanes, const R: usize, const C: usize> Matrix<S, R, C> {
     /// Builds a matrix from `f(row, col)`.
     #[inline(always)]
     pub fn from_fn(mut f: impl FnMut(usize, usize) -> S) -> Self {
         Self(core::array::from_fn(|i| core::array::from_fn(|j| f(i, j))))
-    }
-
-    /// The zero matrix.
-    #[inline(always)]
-    pub const fn zeros() -> Self {
-        Self([[S::ZERO; C]; R])
     }
 
     /// Applies `f` to every entry.
@@ -145,6 +143,14 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
     #[inline(always)]
     pub fn zip_map(self, rhs: Self, f: impl Fn(S, S) -> S) -> Self {
         Self::from_fn(|i, j| f(self[i][j], rhs[i][j]))
+    }
+}
+
+impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
+    /// The zero matrix.
+    #[inline(always)]
+    pub const fn zeros() -> Self {
+        Self([[S::ZERO; C]; R])
     }
 
     /// `selfᵀ`.
@@ -293,7 +299,7 @@ impl<S, const R: usize, const C: usize> From<[[S; C]; R]> for Matrix<S, R, C> {
 
 macro_rules! elementwise {
     ($ty:ident<$($n:ident),+>) => {
-        impl<S: Scalar, $(const $n: usize),+> Add for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> Add for $ty<S, $($n),+> {
             type Output = Self;
             #[inline(always)]
             fn add(self, rhs: Self) -> Self {
@@ -301,7 +307,7 @@ macro_rules! elementwise {
             }
         }
 
-        impl<S: Scalar, $(const $n: usize),+> Sub for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> Sub for $ty<S, $($n),+> {
             type Output = Self;
             #[inline(always)]
             fn sub(self, rhs: Self) -> Self {
@@ -309,7 +315,7 @@ macro_rules! elementwise {
             }
         }
 
-        impl<S: Scalar, $(const $n: usize),+> Neg for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> Neg for $ty<S, $($n),+> {
             type Output = Self;
             #[inline(always)]
             fn neg(self) -> Self {
@@ -317,7 +323,7 @@ macro_rules! elementwise {
             }
         }
 
-        impl<S: Scalar, $(const $n: usize),+> Mul<S> for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> Mul<S> for $ty<S, $($n),+> {
             type Output = Self;
             #[inline(always)]
             fn mul(self, k: S) -> Self {
@@ -325,21 +331,21 @@ macro_rules! elementwise {
             }
         }
 
-        impl<S: Scalar, $(const $n: usize),+> AddAssign for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> AddAssign for $ty<S, $($n),+> {
             #[inline(always)]
             fn add_assign(&mut self, rhs: Self) {
                 *self = *self + rhs;
             }
         }
 
-        impl<S: Scalar, $(const $n: usize),+> SubAssign for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> SubAssign for $ty<S, $($n),+> {
             #[inline(always)]
             fn sub_assign(&mut self, rhs: Self) {
                 *self = *self - rhs;
             }
         }
 
-        impl<S: Scalar, $(const $n: usize),+> MulAssign<S> for $ty<S, $($n),+> {
+        impl<S: lanes::Lanes, $(const $n: usize),+> MulAssign<S> for $ty<S, $($n),+> {
             #[inline(always)]
             fn mul_assign(&mut self, k: S) {
                 *self = *self * k;

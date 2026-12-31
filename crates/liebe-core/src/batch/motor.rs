@@ -2,11 +2,11 @@
 
 use alloc::vec::Vec;
 
-use super::algebra::V3;
 use super::so3::Transform;
 use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
 use crate::linalg::Mat3;
 use crate::pga::{Motor, Point};
+use crate::{Vec3, Vector};
 
 /// Motors, stored as columns `s, e23, e31, e12, e0123, e01, e02, e03` (`p1` then `p2`).
 #[derive(Clone, Debug, PartialEq)]
@@ -78,10 +78,10 @@ impl<S: BatchScalar> Kernel<S, 3, 8> for TransformEach {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, x: [V; 3], motor: [V; 8]) -> [V; 3] {
         let [s, b1, b2, b3, c, m1, m2, m3] = motor;
-        let (b, m, x) = (V3([b1, b2, b3]), V3([m1, m2, m3]), V3(x));
-        let h = |v: V3<V>| v * s + v.cross(b);
-        let n2 = s.squared() + b.dot(b);
+        let (b, m, x) = (Vector([b1, b2, b3]), Vector([m1, m2, m3]), Vector(x));
+        let h = |v: Vec3<V>| v * s + v.cross(&b);
+        let n2 = s.squared() + b.dot(&b);
         let t = (h(m) + b * c) * V::splat(-S::TWO);
-        (x * n2 + h(x.cross(b)) * V::splat(S::TWO) + t).0
+        (x * n2 + h(x.cross(&b)) * V::splat(S::TWO) + t).0
     }
 }

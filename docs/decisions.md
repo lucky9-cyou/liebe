@@ -18,7 +18,7 @@
 - 逐元素内核（`rotate_each`、`*`、`exp`、`log`、`transform_each`）与标量类型**逐位一致**：求值顺序照抄 `linalg`/`series`；`mul_add` 只在标量路径也融合时才融合；超越函数逐 lane 调用 `Scalar`。测试用 `==` 断言，包括 `target-cpu=native`。
 - 单个旋转或 Motor 作用于整批时先转成矩阵，误差相对输入量级在几个 ulp 内。
 - 外部交错数据只经 `from_aos`/`to_aos` 进出，按普通 `&[S]` 读取，不要求对齐。
-- `batch` 里的系数函数是 `series` 的逐 lane 副本，二者由逐位一致测试绑定；以后 `series` 若改成对 `Lanes` 泛型，可以合并成一份。
+- `series` 和四元数公式在标量与 `batch` 路径上共享 `Lanes` 实现。标量路径只计算选中的分支，SIMD 路径逐 lane 选择，测试要求逐位相等。无 `std` 时两条路径都用普通乘加。
 
 ## 存储与基底
 | 类型 | 存储 | 说明 |

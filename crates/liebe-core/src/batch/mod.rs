@@ -21,17 +21,15 @@
 //! [`So3`]: crate::So3
 //! [`Motor`]: crate::Motor
 
-mod algebra;
-mod lanes;
 mod motor;
 mod so3;
 
 use alloc::vec::Vec;
 
-pub use lanes::{BatchScalar, Lanes};
 pub use motor::MotorBatch;
 pub use so3::So3Batch;
 
+pub use crate::lanes::{BatchScalar, Lanes};
 use crate::linalg::Vec3;
 
 /// `K` equal-length columns.

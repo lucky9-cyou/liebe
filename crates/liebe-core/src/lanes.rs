@@ -44,6 +44,8 @@ pub trait Lanes:
     fn sqrt(self) -> Self;
     /// `|self|`.
     fn abs(self) -> Self;
+    /// `(sin θ, cos θ)` through the same paired scalar operation at every width.
+    fn sin_cos(self) -> (Self, Self);
     /// Applies `f` to every lane (for transcendentals).
     fn map(self, f: impl Fn(Self::Scalar) -> Self::Scalar) -> Self;
     /// Combines lanes pairwise with `f` (for two-argument transcendentals).
@@ -55,6 +57,29 @@ pub trait Lanes:
     fn eq(self, rhs: Self) -> Self::Mask;
     /// `then` where `mask` holds, `otherwise` elsewhere.
     fn select(mask: Self::Mask, then: Self, otherwise: Self) -> Self;
+
+    /// Selects between two formulas. A scalar evaluates only the selected branch.
+    /// SIMD evaluates both and selects per lane, so each branch must be safe for all inputs.
+    #[inline(always)]
+    fn select_with(
+        mask: Self::Mask,
+        then: impl FnOnce() -> Self,
+        otherwise: impl FnOnce() -> Self,
+    ) -> Self {
+        Self::select(mask, then(), otherwise())
+    }
+
+    /// The same choice for a pair of coefficients computed together.
+    #[inline(always)]
+    fn select_pair_with(
+        mask: Self::Mask,
+        then: impl FnOnce() -> (Self, Self),
+        otherwise: impl FnOnce() -> (Self, Self),
+    ) -> (Self, Self) {
+        let (a, b) = then();
+        let (c, d) = otherwise();
+        (Self::select(mask, a, c), Self::select(mask, b, d))
+    }
 
     /// `x²`.
     #[inline(always)]
@@ -69,83 +94,100 @@ pub trait BatchScalar: Scalar + Lanes<Scalar = Self> {
     type Wide: Lanes<Scalar = Self>;
 }
 
-macro_rules! scalar_lanes {
-    ($($t:ty),*) => {$(
-        impl Lanes for $t {
-            type Scalar = $t;
-            type Mask = bool;
-            type Chunk = $t;
-            const WIDTH: usize = 1;
+impl<S: Scalar> Lanes for S {
+    type Scalar = S;
+    type Mask = bool;
+    type Chunk = S;
+    const WIDTH: usize = 1;
 
-            #[inline(always)]
-            fn splat(x: $t) -> $t {
-                x
-            }
+    #[inline(always)]
+    fn splat(x: S) -> S {
+        x
+    }
 
-            #[inline(always)]
-            fn chunks(column: &[$t]) -> (&[$t], &[$t]) {
-                (column, &[])
-            }
+    #[inline(always)]
+    fn chunks(column: &[S]) -> (&[S], &[S]) {
+        (column, &[])
+    }
 
-            #[inline(always)]
-            fn chunks_mut(column: &mut [$t]) -> (&mut [$t], &mut [$t]) {
-                (column, &mut [])
-            }
+    #[inline(always)]
+    fn chunks_mut(column: &mut [S]) -> (&mut [S], &mut [S]) {
+        (column, &mut [])
+    }
 
-            #[inline(always)]
-            fn load(chunk: $t) -> $t {
-                chunk
-            }
+    #[inline(always)]
+    fn load(chunk: S) -> S {
+        chunk
+    }
 
-            #[inline(always)]
-            fn store(self) -> $t {
-                self
-            }
+    #[inline(always)]
+    fn store(self) -> S {
+        self
+    }
 
-            #[inline(always)]
-            fn mul_add(self, a: $t, b: $t) -> $t {
-                Scalar::mul_add(self, a, b)
-            }
+    #[inline(always)]
+    fn mul_add(self, a: S, b: S) -> S {
+        Scalar::mul_add(self, a, b)
+    }
 
-            #[inline(always)]
-            fn sqrt(self) -> $t {
-                Scalar::sqrt(self)
-            }
+    #[inline(always)]
+    fn sqrt(self) -> S {
+        Scalar::sqrt(self)
+    }
 
-            #[inline(always)]
-            fn abs(self) -> $t {
-                Scalar::abs(self)
-            }
+    #[inline(always)]
+    fn abs(self) -> S {
+        Scalar::abs(self)
+    }
 
-            #[inline(always)]
-            fn map(self, f: impl Fn($t) -> $t) -> $t {
-                f(self)
-            }
+    #[inline(always)]
+    fn map(self, f: impl Fn(S) -> S) -> S {
+        f(self)
+    }
 
-            #[inline(always)]
-            fn zip_map(self, rhs: $t, f: impl Fn($t, $t) -> $t) -> $t {
-                f(self, rhs)
-            }
+    #[inline(always)]
+    fn zip_map(self, rhs: S, f: impl Fn(S, S) -> S) -> S {
+        f(self, rhs)
+    }
 
-            #[inline(always)]
-            fn lt(self, rhs: $t) -> bool {
-                self < rhs
-            }
+    #[inline(always)]
+    fn lt(self, rhs: S) -> bool {
+        self < rhs
+    }
 
-            #[inline(always)]
-            fn eq(self, rhs: $t) -> bool {
-                self == rhs
-            }
+    #[inline(always)]
+    fn eq(self, rhs: S) -> bool {
+        self == rhs
+    }
 
-            #[inline(always)]
-            fn select(mask: bool, then: $t, otherwise: $t) -> $t {
-                if mask { then } else { otherwise }
-            }
-        }
-    )*};
+    #[inline(always)]
+    fn select(mask: bool, then: S, otherwise: S) -> S {
+        if mask { then } else { otherwise }
+    }
+
+    #[inline(always)]
+    fn sin_cos(self) -> (Self, Self) {
+        Scalar::sin_cos(self)
+    }
+
+    #[inline(always)]
+    fn select_with(
+        mask: bool,
+        then: impl FnOnce() -> Self,
+        otherwise: impl FnOnce() -> Self,
+    ) -> Self {
+        if mask { then() } else { otherwise() }
+    }
+
+    #[inline(always)]
+    fn select_pair_with(
+        mask: bool,
+        then: impl FnOnce() -> (Self, Self),
+        otherwise: impl FnOnce() -> (Self, Self),
+    ) -> (Self, Self) {
+        if mask { then() } else { otherwise() }
+    }
 }
-
-scalar_lanes!(f32, f64);
 
 #[cfg(not(feature = "simd"))]
 impl BatchScalar for f32 {
@@ -166,7 +208,6 @@ mod wide {
     use std::simd::StdFloat;
 
     use super::{BatchScalar, Lanes};
-    #[cfg(not(feature = "std"))]
     use crate::Scalar;
 
     macro_rules! simd_lanes {
@@ -224,6 +265,12 @@ mod wide {
                 }
 
                 #[inline(always)]
+                fn sin_cos(self) -> (Self, Self) {
+                    let pairs = self.to_array().map(Scalar::sin_cos);
+                    (Simd::from_array(pairs.map(|(s, _)| s)), Simd::from_array(pairs.map(|(_, c)| c)))
+                }
+
+                #[inline(always)]
                 fn map(self, f: impl Fn($t) -> $t) -> Self {
                     Simd::from_array(self.to_array().map(f))
                 }
@@ -267,5 +314,17 @@ mod wide {
 
     impl BatchScalar for f64 {
         type Wide = Simd<f64, { REGISTER / 8 }>;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lanes;
+
+    #[test]
+    fn a_scalar_evaluates_only_the_selected_branch() {
+        assert_eq!(f64::select_with(true, || 1.0, || unreachable!()), 1.0);
+        assert_eq!(f32::select_with(false, || unreachable!(), || 2.0), 2.0);
+        assert_eq!(f64::select_pair_with(true, || (1.0, 2.0), || unreachable!()), (1.0, 2.0));
     }
 }

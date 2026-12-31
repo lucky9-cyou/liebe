@@ -5,12 +5,12 @@
 
 use core::ops::Mul;
 
-use crate::Scalar;
 use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
 use crate::series::{
     atan2_over_y, jl_inv_gamma, one_minus_cos_over_sq, sinc_cos, theta_minus_sin_over_cube,
 };
+use crate::{Scalar, lanes};
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
 ///
@@ -147,23 +147,6 @@ impl<S: Scalar> So3<S> {
         let [_, x, y, z] = self.q;
         Vector([x, y, z])
     }
-
-    /// The representative of `±q` in the canonical hemisphere: `w > 0`, or at `w = 0`
-    /// the first nonzero of `x, y, z` positive. Keeps `log` on `θ ∈ [0, π]`.
-    #[inline]
-    fn canonical(&self) -> [S; 4] {
-        let [w, x, y, z] = self.q;
-        let leading = if w != S::ZERO {
-            w
-        } else if x != S::ZERO {
-            x
-        } else if y != S::ZERO {
-            y
-        } else {
-            z
-        };
-        if leading < S::ZERO { [-w, -x, -y, -z] } else { self.q }
-    }
 }
 
 impl<S: Scalar> LieGroup<3> for So3<S> {
@@ -179,17 +162,13 @@ impl<S: Scalar> LieGroup<3> for So3<S> {
     /// `exp(ω) = (cos(θ/2), sin(θ/2)/θ · ω)` with `sin(θ/2)/θ = ½ sinc(θ/2)`.
     #[inline]
     fn exp(omega: Vec3<S>) -> Self {
-        let (sinc_half, cos_half) = sinc_cos(S::HALF * omega.norm());
-        let [x, y, z] = (omega * (S::HALF * sinc_half)).0;
-        Self { q: [cos_half, x, y, z] }
+        Self { q: Quaternion::exp(omega).to_array() }
     }
 
     /// `log(q) = 2 atan2(‖u‖, w)/‖u‖ · u` on the canonical hemisphere, so `θ ∈ [0, π]`.
     #[inline]
     fn log(&self) -> Vec3<S> {
-        let [w, x, y, z] = self.canonical();
-        let u = Vector([x, y, z]);
-        u * (S::TWO * atan2_over_y(u.norm(), w))
+        Quaternion::from_array(self.q).log()
     }
 
     /// `Ad_R = R`.
@@ -245,10 +224,8 @@ impl<S: Scalar> Mul for So3<S> {
 
     #[inline]
     fn mul(self, rhs: Self) -> Self {
-        let ([w1, ..], u1) = (self.q, self.axis_part());
-        let ([w2, ..], u2) = (rhs.q, rhs.axis_part());
-        let [x, y, z] = (u2 * w1 + u1 * w2 + u1.cross(&u2)).0;
-        Self { q: [w1 * w2 - u1.dot(&u2), x, y, z] }
+        let product = Quaternion::from_array(self.q) * Quaternion::from_array(rhs.q);
+        Self { q: product.to_array() }
     }
 }
 
@@ -258,8 +235,73 @@ impl<S: Scalar> Mul<Vec3<S>> for So3<S> {
 
     #[inline]
     fn mul(self, v: Vec3<S>) -> Vec3<S> {
-        let ([w, ..], u) = (self.q, self.axis_part());
-        let t = u.cross(&v) * S::TWO;
+        Quaternion::from_array(self.q) * v
+    }
+}
+
+/// Hamilton quaternion `(w, u)`, shared by single rotations and lane-wise kernels.
+#[derive(Clone, Copy)]
+pub(crate) struct Quaternion<V> {
+    w: V,
+    u: Vec3<V>,
+}
+
+impl<V: lanes::Lanes> Quaternion<V> {
+    #[inline(always)]
+    pub(crate) const fn from_array([w, x, y, z]: [V; 4]) -> Self {
+        Self { w, u: Vector([x, y, z]) }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn to_array(self) -> [V; 4] {
+        let [x, y, z] = self.u.0;
+        [self.w, x, y, z]
+    }
+
+    /// `exp(ω) = (cos(θ/2), ½ sinc(θ/2) ω)`.
+    #[inline(always)]
+    pub(crate) fn exp(omega: Vec3<V>) -> Self {
+        let half = V::splat(Scalar::HALF);
+        let (sinc_half, cos_half) = sinc_cos(half * omega.norm());
+        Self { w: cos_half, u: omega * (half * sinc_half) }
+    }
+
+    /// `log(q) = 2 atan2(‖u‖, w)/‖u‖ · u` on the canonical hemisphere.
+    #[inline(always)]
+    pub(crate) fn log(self) -> Vec3<V> {
+        let Self { w, u } = self.canonical();
+        u * (V::splat(Scalar::TWO) * atan2_over_y(u.norm(), w))
+    }
+
+    /// The first nonzero of `w, x, y, z` is positive, even at an exact half turn.
+    #[inline(always)]
+    fn canonical(self) -> Self {
+        let [w, x, y, z] = self.to_array();
+        let zero = V::splat(Scalar::ZERO);
+        let leading =
+            V::select(w.eq(zero), V::select(x.eq(zero), V::select(y.eq(zero), z, y), x), w);
+        let flip = leading.lt(zero);
+        Self::from_array([w, x, y, z].map(|c| V::select(flip, -c, c)))
+    }
+}
+
+impl<V: lanes::Lanes> Mul for Quaternion<V> {
+    type Output = Self;
+
+    #[inline(always)]
+    fn mul(self, rhs: Self) -> Self {
+        let (Self { w: w1, u: u1 }, Self { w: w2, u: u2 }) = (self, rhs);
+        Self { w: w1 * w2 - u1.dot(&u2), u: u2 * w1 + u1 * w2 + u1.cross(&u2) }
+    }
+}
+
+impl<V: lanes::Lanes> Mul<Vec3<V>> for Quaternion<V> {
+    type Output = Vec3<V>;
+
+    #[inline(always)]
+    fn mul(self, v: Vec3<V>) -> Vec3<V> {
+        let Self { w, u } = self;
+        let t = u.cross(&v) * V::splat(Scalar::TWO);
         v + t * w + u.cross(&t)
     }
 }

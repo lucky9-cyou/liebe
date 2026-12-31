@@ -98,8 +98,8 @@ pub trait Scalar:
     /// Not a number.
     fn is_nan(self) -> bool;
 
-    /// `self · a + b`: one fused instruction when the target has FMA, plain
-    /// multiply-add otherwise (never the slow software `fma`).
+    /// `self · a + b`: one fused instruction with `std` on FMA targets,
+    /// plain multiply-add otherwise (never the slow software `fma`).
     #[inline(always)]
     fn mul_add(self, a: Self, b: Self) -> Self {
         self * a + b
@@ -198,7 +198,8 @@ macro_rules! impl_scalar {
                 }
             }
 
-            #[cfg(target_feature = "fma")]
+            // Without std the inherent method is absent, so this would recurse.
+            #[cfg(all(feature = "std", target_feature = "fma"))]
             #[inline(always)]
             fn mul_add(self, a: Self, b: Self) -> Self {
                 $t::mul_add(self, a, b)
@@ -281,4 +282,27 @@ pub(crate) fn power_of_two_near<S: Scalar>(x: S) -> S {
     }
     let p = S::lit(f64::from_bits(x.to_f64().to_bits() & EXPONENT));
     if p > S::ZERO && (S::ONE / p).is_finite() { p } else { S::ONE }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scalar;
+
+    #[test]
+    fn mul_add_matches_target_rounding() {
+        fn check<S: Scalar>() {
+            // (1 + ε)(1 − ε) rounds to one before the subtraction unless fused.
+            let epsilon = S::EPSILON;
+            let diff = (S::ONE + epsilon).mul_add(S::ONE - epsilon, -S::ONE);
+            let expected = if cfg!(all(feature = "std", target_feature = "fma")) {
+                -epsilon.squared()
+            } else {
+                S::ZERO
+            };
+            assert_eq!(diff, expected);
+        }
+
+        check::<f32>();
+        check::<f64>();
+    }
 }

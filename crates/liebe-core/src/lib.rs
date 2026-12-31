@@ -29,6 +29,7 @@ pub mod batch;
 #[cfg(feature = "cga")]
 pub mod cga;
 pub mod frames;
+pub mod lanes;
 pub mod lie;
 pub mod linalg;
 pub mod manifold;

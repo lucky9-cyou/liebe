@@ -6,58 +6,60 @@
 //! - cancellation (`θ − sin θ`, `γ`): the closed form loses `~ε/θ²` relative accuracy,
 //!   so switch at `SMALL_EPS_HIGH` and carry the series to `O(θ⁶)`.
 
-use crate::Scalar;
+use crate::{Scalar, lanes};
 
 /// Horner evaluation of `c₀ + c₁x + c₂x² + …`.
 #[inline(always)]
-fn horner<S: Scalar, const N: usize>(x: S, coefficients: [f64; N]) -> S {
-    coefficients.iter().rev().fold(S::ZERO, |acc, &c| acc.mul_add(x, S::lit(c)))
+fn horner<V: lanes::Lanes, const N: usize>(x: V, coefficients: [f64; N]) -> V {
+    coefficients
+        .iter()
+        .rev()
+        .fold(V::splat(Scalar::ZERO), |acc, &c| acc.mul_add(x, V::splat(Scalar::lit(c))))
+}
+
+/// `sin θ / θ` with the sine supplied lazily or read from a paired `sin_cos`.
+#[inline(always)]
+fn sinc_with<V: lanes::Lanes>(theta: V, sin: impl FnOnce() -> V) -> V {
+    V::select_with(
+        theta.abs().lt(V::splat(Scalar::SMALL_EPS_LOW)),
+        || horner(theta.squared(), [1.0, -1.0 / 6.0, 1.0 / 120.0]),
+        || sin() / theta,
+    )
 }
 
 /// `sin θ / θ`.
 #[inline(always)]
-pub fn sinc<S: Scalar>(theta: S) -> S {
-    if theta.abs() < S::SMALL_EPS_LOW {
-        horner(theta.squared(), [1.0, -1.0 / 6.0, 1.0 / 120.0])
-    } else {
-        theta.sin() / theta
-    }
+pub fn sinc<V: lanes::Lanes>(theta: V) -> V {
+    sinc_with(theta, || theta.map(Scalar::sin))
 }
 
-// ---- Fused trigonometric pairs ----------------------------------------------------------
-//
-// Exponentials need `sinc θ` and `cos θ` together. Calling `sinc` and `cos` separately puts
-// `sin` inside `sinc`'s branch, where LLVM cannot pair it with `cos`; evaluating both
-// unconditionally and only *selecting* the series lets them fuse into one `sincos` call.
-
-/// `(sinc θ, cos θ)` from one `sin_cos`, bit-identical to [`sinc`] and `cos`.
+/// `(sinc θ, cos θ)` from a single paired call to [`Scalar::sin_cos`] per lane.
 #[inline(always)]
-pub fn sinc_cos<S: Scalar>(theta: S) -> (S, S) {
+pub fn sinc_cos<V: lanes::Lanes>(theta: V) -> (V, V) {
     let (sin, cos) = theta.sin_cos();
-    let series = horner(theta.squared(), [1.0, -1.0 / 6.0, 1.0 / 120.0]);
-    let closed = sin / theta;
-    (if theta.abs() < S::SMALL_EPS_LOW { series } else { closed }, cos)
+    (sinc_with(theta, || sin), cos)
 }
 
 /// `(1 − cos θ) / θ²`, computed as `½ sinc²(θ/2)` so it never cancels.
 #[inline(always)]
-pub fn one_minus_cos_over_sq<S: Scalar>(theta: S) -> S {
-    S::HALF * sinc(S::HALF * theta).squared()
+pub fn one_minus_cos_over_sq<V: lanes::Lanes>(theta: V) -> V {
+    let half = V::splat(Scalar::HALF);
+    half * sinc(half * theta).squared()
 }
 
 /// `(θ − sin θ) / θ³`.
 #[inline(always)]
-pub fn theta_minus_sin_over_cube<S: Scalar>(theta: S) -> S {
-    if theta.abs() < S::SMALL_EPS_HIGH {
-        horner(theta.squared(), [1.0 / 6.0, -1.0 / 120.0, 1.0 / 5040.0, -1.0 / 362_880.0])
-    } else {
-        (theta - theta.sin()) / (theta * theta.squared())
-    }
+pub fn theta_minus_sin_over_cube<V: lanes::Lanes>(theta: V) -> V {
+    V::select_with(
+        theta.abs().lt(V::splat(Scalar::SMALL_EPS_HIGH)),
+        || horner(theta.squared(), [1.0 / 6.0, -1.0 / 120.0, 1.0 / 5040.0, -1.0 / 362_880.0]),
+        || (theta - theta.map(Scalar::sin)) / (theta * theta.squared()),
+    )
 }
 
 /// `(sin u − u cos u) / u³`, the screw coupling of the PGA bivector exponential.
 #[inline(always)]
-pub fn sin_minus_cos_over_cube<S: Scalar>(u: S) -> S {
+pub fn sin_minus_cos_over_cube<V: lanes::Lanes>(u: V) -> V {
     let (sin, cos) = u.sin_cos();
     sin_minus_cos_over_cube_of(u, sin, cos)
 }
@@ -65,25 +67,28 @@ pub fn sin_minus_cos_over_cube<S: Scalar>(u: S) -> S {
 /// [`sin_minus_cos_over_cube`] when `sin u` and `cos u` are already known, e.g. read off a unit
 /// motor as `‖b‖` and `s`, so no further trigonometry is evaluated.
 #[inline(always)]
-pub fn sin_minus_cos_over_cube_of<S: Scalar>(u: S, sin: S, cos: S) -> S {
-    if u.abs() < S::SMALL_EPS_HIGH {
-        horner(u.squared(), [1.0 / 3.0, -1.0 / 30.0, 1.0 / 840.0, -1.0 / 45_360.0])
-    } else {
-        (sin - u * cos) / (u * u.squared())
-    }
+pub fn sin_minus_cos_over_cube_of<V: lanes::Lanes>(u: V, sin: V, cos: V) -> V {
+    V::select_with(
+        u.abs().lt(V::splat(Scalar::SMALL_EPS_HIGH)),
+        || horner(u.squared(), [1.0 / 3.0, -1.0 / 30.0, 1.0 / 840.0, -1.0 / 45_360.0]),
+        || (sin - u * cos) / (u * u.squared()),
+    )
 }
 
 /// `γ(θ) =(1 − (θ/2) cot(θ/2)) / θ²`, the `[ω]×²` coefficient of `J_l⁻¹` on `SO(3)`.
 ///
 /// Smooth on `[0, 2π)`; `γ(π) = 1/π²`. Diverges as `θ → 2π`.
 #[inline(always)]
-pub fn jl_inv_gamma<S: Scalar>(theta: S) -> S {
-    if theta.abs() < S::SMALL_EPS_HIGH {
-        horner(theta.squared(), [1.0 / 12.0, 1.0 / 720.0, 1.0 / 30_240.0, 1.0 / 1_209_600.0])
-    } else {
-        let (sin, cos) = (S::HALF * theta).sin_cos();
-        (S::ONE - S::HALF * theta * cos / sin) / theta.squared()
-    }
+pub fn jl_inv_gamma<V: lanes::Lanes>(theta: V) -> V {
+    V::select_with(
+        theta.abs().lt(V::splat(Scalar::SMALL_EPS_HIGH)),
+        || horner(theta.squared(), [1.0 / 12.0, 1.0 / 720.0, 1.0 / 30_240.0, 1.0 / 1_209_600.0]),
+        || {
+            let half_angle = V::splat(Scalar::HALF) * theta;
+            let (sin, cos) = half_angle.sin_cos();
+            (V::splat(Scalar::ONE) - half_angle * cos / sin) / theta.squared()
+        },
+    )
 }
 
 /// `atan2(y, x) / y` for `y ≥ 0`, not both zero; `x` may be negative.
@@ -93,22 +98,22 @@ pub fn jl_inv_gamma<S: Scalar>(theta: S) -> S {
 /// For `x < 0` the angle tends to `π` and nothing cancels, so the closed form is
 /// used; `y = 0` there is a true singularity (`+∞`, the antipode of a sphere log).
 #[inline(always)]
-pub fn atan2_over_y<S: Scalar>(y: S, x: S) -> S {
-    if y < S::SMALL_EPS_LOW * x {
-        horner((y / x).squared(), [1.0, -1.0 / 3.0, 1.0 / 5.0]) / x
-    } else {
-        y.atan2(x) / y
-    }
+pub fn atan2_over_y<V: lanes::Lanes>(y: V, x: V) -> V {
+    V::select_with(
+        y.lt(V::splat(Scalar::SMALL_EPS_LOW) * x),
+        || horner((y / x).squared(), [1.0, -1.0 / 3.0, 1.0 / 5.0]) / x,
+        || y.zip_map(x, Scalar::atan2) / y,
+    )
 }
 
 /// `(eˣ − 1) / x`. `exp_m1` does not cancel, so the series only avoids `0/0`.
 #[inline(always)]
-pub fn exp_m1_over_x<S: Scalar>(x: S) -> S {
-    if x.abs() < S::SMALL_EPS_LOW {
-        horner(x, [1.0, 1.0 / 2.0, 1.0 / 6.0, 1.0 / 24.0])
-    } else {
-        x.exp_m1() / x
-    }
+pub fn exp_m1_over_x<V: lanes::Lanes>(x: V) -> V {
+    V::select_with(
+        x.abs().lt(V::splat(Scalar::SMALL_EPS_LOW)),
+        || horner(x, [1.0, 1.0 / 2.0, 1.0 / 6.0, 1.0 / 24.0]),
+        || x.map(Scalar::exp_m1) / x,
+    )
 }
 
 /// Coefficients `(A, B, C)` of the `Sim(3)` translation factor
@@ -124,21 +129,24 @@ pub fn exp_m1_over_x<S: Scalar>(x: S) -> S {
 /// `σ → 0` and `θ → 0` are separately safe because `A`, `sinc` and `(1 − cos θ)/θ²` guard their
 /// own removable singularities.
 #[inline]
-pub fn sim3_w<S: Scalar>(sigma: S, theta: S) -> (S, S, S) {
+pub fn sim3_w<V: lanes::Lanes>(sigma: V, theta: V) -> (V, V, V) {
+    let one = V::splat(Scalar::ONE);
     let a = exp_m1_over_x(sigma);
-    let (sigma_sq, theta_sq) = (sigma.squared(), theta.squared());
-    let modulus_sq = sigma_sq + theta_sq;
-    let (b, c) = if modulus_sq < S::ONE {
-        sim3_w_series(sigma, theta_sq)
-    } else {
-        // `s = e^σ` is factored out of the numerators before it multiplies anything: `σ·s`
-        // overflows long before `s/σ ≈ A` does (`σ ≈ 85` in `f32`).
-        let (s, inv) = (sigma.exp(), S::ONE / modulus_sq);
-        let (sinc, cosc) = (sinc(theta), one_minus_cos_over_sq(theta));
-        let b = s * ((sigma * sinc + theta_sq * cosc) * inv) - sigma * a * inv;
-        let c = s * ((sigma * cosc - sinc) * inv) + a * inv;
-        (b, c)
-    };
+    let theta_sq = theta.squared();
+    let modulus_sq = sigma.squared() + theta_sq;
+    let (b, c) = V::select_pair_with(
+        modulus_sq.lt(one),
+        || sim3_w_series(sigma, theta_sq),
+        || {
+            // Factor out s = e^σ before multiplying: σ·s overflows long before
+            // s/σ ≈ A does (σ ≈ 85 in f32).
+            let (s, inv) = (sigma.map(Scalar::exp), one / modulus_sq);
+            let (sinc, cosc) = (sinc(theta), one_minus_cos_over_sq(theta));
+            let b = s * ((sigma * sinc + theta_sq * cosc) * inv) - sigma * a * inv;
+            let c = s * ((sigma * cosc - sinc) * inv) + a * inv;
+            (b, c)
+        },
+    );
     (a, b, c)
 }
 
@@ -151,29 +159,36 @@ pub fn sim3_w<S: Scalar>(sigma: S, theta: S) -> (S, S, S) {
 /// which reach machine precision in eight terms at `θ = 1`. Outside it the closed forms lose
 /// at most `~80ε`.
 #[inline]
-pub fn se3_q<S: Scalar>(theta: S) -> (S, S, S) {
+pub fn se3_q<V: lanes::Lanes>(theta: V) -> (V, V, V) {
+    let one = V::splat(Scalar::ONE);
     let c2 = theta_minus_sin_over_cube(theta);
     let theta_sq = theta.squared();
-    let (c3, c4) = if theta_sq < S::ONE {
-        se3_q_series(theta_sq)
-    } else {
-        let (sin, cos) = theta.sin_cos();
-        let c3 = (theta_sq + S::TWO * (cos - S::ONE)) / (S::TWO * theta_sq.squared());
-        let c4 = (S::TWO * theta - S::lit(3.0) * sin + theta * cos)
-            / (S::TWO * theta_sq.squared() * theta);
-        (c3, c4)
-    };
+    let (c3, c4) = V::select_pair_with(
+        theta_sq.lt(one),
+        || se3_q_series(theta_sq),
+        || {
+            let two = V::splat(Scalar::TWO);
+            let three = V::splat(Scalar::lit(3.0));
+            let (sin, cos) = theta.sin_cos();
+            let c3 = (theta_sq + two * (cos - one)) / (two * theta_sq.squared());
+            let c4 = (two * theta - three * sin + theta * cos) / (two * theta_sq.squared() * theta);
+            (c3, c4)
+        },
+    );
     (c2, c3, c4)
 }
 
 /// The power series of `(c₃, c₄)` in [`se3_q`], summed over `n = 0..8`.
 #[inline(always)]
-fn se3_q_series<S: Scalar>(theta_sq: S) -> (S, S) {
-    let (mut c3, mut c4, mut power) = (S::ZERO, S::ZERO, S::ONE);
+fn se3_q_series<V: lanes::Lanes>(theta_sq: V) -> (V, V) {
+    let zero = V::splat(Scalar::ZERO);
+    let (mut c3, mut c4, mut power) = (zero, zero, V::splat(Scalar::ONE));
     for n in 0..8 {
-        c3 = power.mul_add(S::lit(INV_FACTORIAL[2 * n + 4]), c3);
-        c4 = power.mul_add(S::lit((n + 1) as f64 * INV_FACTORIAL[2 * n + 5]), c4);
-        power *= -theta_sq;
+        let a = V::splat(Scalar::lit(INV_FACTORIAL[2 * n + 4]));
+        let b = V::splat(Scalar::lit((n + 1) as f64 * INV_FACTORIAL[2 * n + 5]));
+        c3 = power.mul_add(a, c3);
+        c4 = power.mul_add(b, c4);
+        power = power * -theta_sq;
     }
     (c3, c4)
 }
@@ -182,11 +197,12 @@ fn se3_q_series<S: Scalar>(theta_sq: S) -> (S, S) {
 /// `cₙ = (σⁿ − aₙ)/θ²`. Multiplying by `z = σ + iθ` gives a recurrence free of divisions:
 /// `aₙ₊₁ = σaₙ − θ²bₙ`, `bₙ₊₁ = aₙ + σbₙ`, `cₙ₊₁ = σcₙ + bₙ`.
 #[inline(always)]
-fn sim3_w_series<S: Scalar>(sigma: S, theta_sq: S) -> (S, S) {
-    let (mut a, mut b, mut c) = (sigma, S::ONE, S::ZERO);
-    let (mut sum_b, mut sum_c) = (S::ZERO, S::ZERO);
-    for &weight in &INV_FACTORIAL[2..unit_disc_terms::<S>() + 2] {
-        let weight = S::lit(weight);
+fn sim3_w_series<V: lanes::Lanes>(sigma: V, theta_sq: V) -> (V, V) {
+    let zero = V::splat(Scalar::ZERO);
+    let (mut a, mut b, mut c) = (sigma, V::splat(Scalar::ONE), zero);
+    let (mut sum_b, mut sum_c) = (zero, zero);
+    for &weight in &INV_FACTORIAL[2..unit_disc_terms::<V::Scalar>() + 2] {
+        let weight = V::splat(Scalar::lit(weight));
         sum_b = b.mul_add(weight, sum_b);
         sum_c = c.mul_add(weight, sum_c);
         (a, b, c) = (sigma * a - theta_sq * b, a + sigma * b, sigma * c + b);
@@ -213,6 +229,43 @@ const INV_FACTORIAL: [f64; 23] = {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "simd")]
+    #[test]
+    fn mixed_lanes_match_scalar_bits_at_the_switch() {
+        use core::simd::f64x4;
+
+        let eps = f64::SMALL_EPS_LOW;
+        let angles = [0.0, -0.0, eps.next_down(), eps];
+        let x = [1.0, 1.0, 1.0, 0.0];
+        let theta = f64x4::from_array(angles);
+        let (s, c) = sinc_cos(theta);
+        let ratio = atan2_over_y(theta, f64x4::from_array(x));
+        for (i, angle) in angles.into_iter().enumerate() {
+            let (si, ci) = sinc_cos(angle);
+            assert_eq!(s[i].to_bits(), si.to_bits());
+            assert_eq!(c[i].to_bits(), ci.to_bits());
+            assert_eq!(ratio[i].to_bits(), atan2_over_y(angle, x[i]).to_bits());
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    #[test]
+    fn coupled_series_select_per_lane_and_use_scalar_precision() {
+        use core::simd::f32x4;
+
+        let angles = [0.0, f32::SMALL_EPS_HIGH, 0.999, 1.0];
+        let scales = [0.0, -0.75, 0.05, 0.0];
+        let theta = f32x4::from_array(angles);
+        let (a, b, c) = sim3_w(f32x4::from_array(scales), theta);
+        let (c2, c3, c4) = se3_q(theta);
+        for (i, angle) in angles.into_iter().enumerate() {
+            assert_eq!((a[i], b[i], c[i]), sim3_w(scales[i], angle));
+            assert_eq!((c2[i], c3[i], c4[i]), se3_q(angle));
+            assert_eq!(jl_inv_gamma(theta)[i], jl_inv_gamma(angle));
+            assert_eq!(sin_minus_cos_over_cube(theta)[i], sin_minus_cos_over_cube(angle));
+        }
+    }
 
     /// Reference values from the closed forms evaluated well away from the switch.
     fn closed_sinc(t: f64) -> f64 {
