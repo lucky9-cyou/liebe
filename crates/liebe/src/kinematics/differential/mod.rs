@@ -31,7 +31,7 @@
 use core::fmt;
 
 use liebe_core::{Matrix, Scalar, Vector};
-use qp::QpError;
+use qp::{Halfspace, QpError};
 
 use super::{Chain, Kinematics};
 
@@ -108,12 +108,17 @@ impl<S: Scalar, const M: usize> Report<S, M> {
     }
 
     /// Total active-set iterations across all levels, including the feasibility phase.
+    /// The optional recession check is excluded.
     pub const fn iterations(&self) -> usize {
         self.iterations
     }
 }
 
 /// A single control cycle, including the pose and Jacobians shared by all tasks.
+///
+/// At zero damping, a weakly weighted task can fall below the numerical rank
+/// cutoff. In either solve, [`QpError::Unbounded`] then indicates loss of
+/// numerical rank in a least-squares objective with a finite lower bound.
 #[derive(Clone, Copy, Debug)]
 #[must_use]
 pub struct DifferentialIk<'a, S: Scalar, const N: usize> {
@@ -125,7 +130,7 @@ pub struct DifferentialIk<'a, S: Scalar, const N: usize> {
     position: Bounds<S, N>,
     velocity: Bounds<S, N>,
     acceleration: Option<(Vector<S, N>, Bounds<S, N>)>,
-    inequalities: &'a [(Vector<S, N>, S)],
+    inequalities: &'a [Halfspace<S, N>],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -204,8 +209,8 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
         Self { acceleration: Some((previous, Bounds { lower, upper })), ..self }
     }
 
-    /// Additional velocity inequalities `aᵀ v ≤ b` given as pairs `(a, b)`.
-    pub const fn inequalities(self, inequalities: &'a [(Vector<S, N>, S)]) -> Self {
+    /// Additional velocity inequalities `aᵀ v ≤ b`, one [halfspace](Halfspace) per row.
+    pub const fn inequalities(self, inequalities: &'a [Halfspace<S, N>]) -> Self {
         Self { inequalities, ..self }
     }
 
@@ -324,7 +329,7 @@ impl<'a, S: Scalar, const N: usize> DifferentialIk<'a, S, N> {
         &self,
         groups: &[Level<'_, S, N>; M],
         bounds: &Bounds<S, N>,
-        equalities: &[(Vector<S, N>, S)],
+        equalities: &[Halfspace<S, N>],
         initial: Option<&Vector<S, N>>,
     ) -> Result<(qp::Solution<S, N>, Vector<S, M>), DifferentialError> {
         let mut h = Matrix::identity() * self.damping;

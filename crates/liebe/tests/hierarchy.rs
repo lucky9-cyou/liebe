@@ -3,6 +3,7 @@
 #[path = "../../robots.rs"]
 pub mod robots;
 
+use liebe::kinematics::differential::qp::Halfspace;
 use liebe::kinematics::differential::{DifferentialIk, Level, TaskLinearization};
 use liebe::kinematics::{Chain, Screw, task};
 use liebe::{Matrix, Se3, Vec3, Vector};
@@ -19,7 +20,7 @@ fn dual_arms_keep_grasp_then_transport_then_adjust_posture() {
     let pair = Chain::new([left, left, right, right], Se3::IDENTITY);
     let q = Vector([0.3, 0.1, 0.1, 0.3]);
     let center = Vector([0.5, 0.5, 0.5, 0.5]);
-    let safety = [(center, 0.4)];
+    let safety = [Halfspace::new(center, 0.4)];
     let step = DifferentialIk::new(&pair, &q, 0.002_f64)
         .velocity_limits(Vector([-0.5; 4]), Vector([0.5; 4]))
         .inequalities(&safety)

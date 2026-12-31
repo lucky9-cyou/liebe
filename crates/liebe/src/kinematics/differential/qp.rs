@@ -13,8 +13,10 @@
 
 use core::fmt;
 
-use liebe_core::linalg::{LdltError, PivotedLdlt, compensated_dot};
+use liebe_core::linalg::compensated_dot;
 use liebe_core::{Matrix, Scalar, Vector};
+
+mod step;
 
 /// A quadratic program without a finite solution, or a failed numerical solve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +27,8 @@ pub enum QpError {
     Infeasible,
     /// The Hessian is asymmetric or has a negative pivot.
     NonConvex,
-    /// A feasible ray makes the cost decrease without limit.
+    /// A feasible ray decreases the cost without limit at the numerical rank.
+    /// Nearly dependent rows or weak curvature can mask a finite minimum.
     Unbounded,
     /// The active set failed to settle within the pivot budget.
     IterationLimit,
@@ -74,11 +77,82 @@ impl<S: Scalar, const N: usize> Solution<S, N> {
     }
 }
 
+/// The halfspace `normalᵀ x ≤ offset`.
+///
+/// In the equality slice of [`solve`] or [`solve_from`], each row specifies
+/// the boundary equation `normalᵀ x = offset`.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Halfspace<S, const N: usize> {
+    normal: Vector<S, N>,
+    offset: S,
+}
+
+impl<S: Scalar, const N: usize> Halfspace<S, N> {
+    /// The row `aᵀ x ≤ b`. The solver checks both coefficients for finiteness.
+    pub const fn new(normal: Vector<S, N>, offset: S) -> Self {
+        Self { normal, offset }
+    }
+
+    /// The coefficient vector `a` as supplied, before scaling.
+    pub const fn normal(&self) -> Vector<S, N> {
+        self.normal
+    }
+
+    /// The right-hand side `b` as supplied, before scaling.
+    pub const fn offset(&self) -> S {
+        self.offset
+    }
+
+    /// Divide by `‖a‖∞` directly since its reciprocal can overflow on subnormal rows.
+    /// A zero normal still constrains the sign of b.
+    fn normalized(self) -> Result<Self, QpError> {
+        let Self { normal, offset } = self;
+        let scale = normal.max_abs();
+        if !scale.is_finite() || !offset.is_finite() {
+            return Err(QpError::NonFinite);
+        }
+        if scale == S::ZERO {
+            let sign = if offset == S::ZERO { offset } else { S::ONE.copysign(offset) };
+            return Ok(Self::new(normal, sign));
+        }
+        let rhs = offset / scale;
+        if !rhs.is_finite() {
+            return Err(QpError::NumericalFailure);
+        }
+        Ok(Self::new(normal.map(|x| x / scale), rhs))
+    }
+
+    /// `aᵀ x − b`, positive outside the halfspace.
+    fn residual(&self, x: &Vector<S, N>) -> S {
+        self.normal.dot(x) - self.offset
+    }
+
+    /// `τ (1 + |b| + |a|ᵀ |x|)`. Scale before summing near the largest finite bound.
+    fn tolerance(&self, x: &Vector<S, N>) -> S {
+        let tolerance = precision::<S, N>();
+        tolerance * (S::ONE + self.offset.abs())
+            + self.normal.map(S::abs).dot(&(x.map(S::abs) * tolerance))
+    }
+
+    fn on_boundary(&self, x: &Vector<S, N>) -> bool {
+        let error = self.residual(x).abs();
+        error.is_finite() && error <= self.tolerance(x)
+    }
+
+    /// `(b − aᵀ x) / (aᵀ d)` for a reliably positive slope.
+    fn blocking_distance(&self, x: &Vector<S, N>, direction: &Vector<S, N>) -> Option<S> {
+        let slope = self.normal.dot(direction);
+        let error = precision::<S, N>() * self.normal.map(S::abs).dot(&direction.map(S::abs));
+        (slope > error).then(|| (self.offset - self.normal.dot(x)) / slope)
+    }
+}
+
 /// At most `N` orthonormal rows representing an arbitrary number of equalities.
 #[must_use]
 #[derive(Clone, Copy, Debug)]
 pub struct Equalities<S, const N: usize> {
-    rows: [(Vector<S, N>, S); N],
+    rows: [Halfspace<S, N>; N],
     rank: usize,
 }
 
@@ -91,11 +165,11 @@ impl<S: Scalar, const N: usize> Default for Equalities<S, N> {
 impl<S: Scalar, const N: usize> Equalities<S, N> {
     /// An unconstrained affine space.
     pub const fn new() -> Self {
-        Self { rows: [(Vector::zeros(), S::ZERO); N], rank: 0 }
+        Self { rows: [Halfspace::new(Vector::zeros(), S::ZERO); N], rank: 0 }
     }
 
     /// A row basis `(qᵢ, tᵢ)` defining the same set `qᵢᵀ x = tᵢ` as the original equations.
-    pub fn as_slice(&self) -> &[(Vector<S, N>, S)] {
+    pub fn as_slice(&self) -> &[Halfspace<S, N>] {
         &self.rows[..self.rank]
     }
 
@@ -131,10 +205,7 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
     }
 
     fn satisfied_by(&self, x: &Vector<S, N>) -> bool {
-        self.as_slice().iter().all(|&(a, b)| {
-            let error = (a.dot(x) - b).abs();
-            error.is_finite() && error <= row_tolerance(&a, b, x)
-        })
+        self.as_slice().iter().all(|row| row.on_boundary(x))
     }
 
     fn extend(
@@ -143,12 +214,12 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
         b: S,
         through: Option<&Vector<S, N>>,
     ) -> Result<(), QpError> {
-        let (mut row, mut rhs) = normalize(a, b)?;
+        let Halfspace { normal: mut row, offset: mut rhs } = Halfspace::new(a, b).normalized()?;
         let mut scale = S::ONE + rhs.abs();
         // Reorthogonalization keeps a nearly redundant task from contaminating
         // all subsequent priority levels.
         for _ in 0..2 {
-            for &(q, t) in self.as_slice() {
+            for &Halfspace { normal: q, offset: t } in self.as_slice() {
                 let coefficient = row.dot(&q);
                 row -= q * coefficient;
                 if through.is_none() {
@@ -173,7 +244,7 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
         if !t.is_finite() {
             return Err(QpError::NumericalFailure);
         }
-        self.rows[self.rank] = (q, t);
+        self.rows[self.rank] = Halfspace::new(q, t);
         self.rank += 1;
         Ok(())
     }
@@ -181,10 +252,15 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
 
 /// `min ½ xᵀ H x + gᵀ x` subject to `lower ≤ x ≤ upper`, inequalities and equalities.
 ///
-/// Each row is a pair `(a, b)` encoding `aᵀ x ≤ b` or `aᵀ x = b`. Use `−∞` for an
+/// Each [`Halfspace`] specifies `aᵀ x ≤ b` or the equation `aᵀ x = b`. Use `−∞` for an
 /// absent lower bound and `+∞` for an absent upper bound. Designed for `N ≤ 40`.
 /// Redundant rows and positive semidefinite Hessians are supported. The returned
 /// variables obey box bounds exactly, with roundoff tolerated on linear rows.
+///
+/// Numerical rank is determined after scaling, at relative tolerance `8 (N + 1) ε`.
+/// Curvature or independent constraint components below that scale can be lost.
+/// A bounded problem may then return [`QpError::Unbounded`] or an inaccurate
+/// minimizer along a poorly resolved direction.
 ///
 /// ```
 /// use liebe::{Matrix, Vector};
@@ -193,7 +269,7 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
 /// let solution = qp::solve(
 ///     &Matrix::identity(), &Vector([-1.0_f64, -1.0]),
 ///     &Vector::zeros(), &Vector([2.0, 2.0]),
-///     &[(Vector([1.0, 1.0]), 1.0)], &[],
+///     &[qp::Halfspace::new(Vector([1.0, 1.0]), 1.0)], &[],
 /// )?;
 /// assert!((solution.x() - Vector([0.5, 0.5])).norm() < 1e-14);
 /// assert_eq!(solution.active_count(), 1);
@@ -208,8 +284,8 @@ pub fn solve<S: Scalar, const N: usize>(
     g: &Vector<S, N>,
     lower: &Vector<S, N>,
     upper: &Vector<S, N>,
-    inequalities: &[(Vector<S, N>, S)],
-    equalities: &[(Vector<S, N>, S)],
+    inequalities: &[Halfspace<S, N>],
+    equalities: &[Halfspace<S, N>],
 ) -> Result<Solution<S, N>, QpError> {
     let constraints = Constraints { lower, upper, inequalities };
     constraints.solve(h, g, &Vector::zeros(), equalities, None)
@@ -229,8 +305,8 @@ pub fn solve_from<S: Scalar, const N: usize>(
     g: &Vector<S, N>,
     lower: &Vector<S, N>,
     upper: &Vector<S, N>,
-    inequalities: &[(Vector<S, N>, S)],
-    equalities: &[(Vector<S, N>, S)],
+    inequalities: &[Halfspace<S, N>],
+    equalities: &[Halfspace<S, N>],
     feasible: &Vector<S, N>,
 ) -> Result<Solution<S, N>, QpError> {
     let constraints = Constraints { lower, upper, inequalities };
@@ -242,24 +318,43 @@ fn precision<S: Scalar, const N: usize>() -> S {
     S::lit(8.0 * (N + 1) as f64) * S::EPSILON
 }
 
-// Scaling by the largest entry also handles subnormal rows, whose reciprocal
-// may itself overflow. A zero row still constrains the sign of b.
-fn normalize<S: Scalar, const N: usize>(
-    a: Vector<S, N>,
-    b: S,
-) -> Result<(Vector<S, N>, S), QpError> {
-    let scale = a.max_abs();
-    if !scale.is_finite() || !b.is_finite() {
+/// `|A| x` by row to avoid another `N × N` temporary for the error bound.
+fn absolute_product<S: Scalar, const N: usize>(
+    a: &Matrix<S, N, N>,
+    x: &Vector<S, N>,
+) -> Vector<S, N> {
+    Vector::from_fn(|i| Vector(a[i]).map(S::abs).dot(x))
+}
+
+/// Symmetry and zero-row conditions before the full convexity check by LDLᵀ.
+fn check_hessian<S: Scalar, const N: usize>(h: &Matrix<S, N, N>) -> Result<(), QpError> {
+    let tolerance = precision::<S, N>();
+    let scale = h.max_abs();
+    if !scale.is_finite() {
         return Err(QpError::NonFinite);
     }
-    if scale == S::ZERO {
-        return Ok((a, if b == S::ZERO { b } else { S::ONE.copysign(b) }));
+    // A zero diagonal requires an exactly zero row, even if the whole
+    // objective is far below unit scale.
+    let coupled_zero = (0..N).any(|i| h[i][i] == S::ZERO && h[i].iter().any(|&v| v != S::ZERO));
+    if coupled_zero || (*h - h.transpose()).max_abs() > tolerance * scale {
+        return Err(QpError::NonConvex);
     }
-    let rhs = b / scale;
-    if !rhs.is_finite() {
-        return Err(QpError::NumericalFailure);
-    }
-    Ok((a.map(|x| x / scale), rhs))
+    Ok(())
+}
+
+/// Bland's order is lower₀, upper₀, lower₁, upper₁, …, then the linear rows.
+/// Keeping the variable index first makes sorting agree with `Constraints::rows`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RowId {
+    Bound(usize, Side),
+    Linear(usize),
+    Locked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Side {
+    Lower,
+    Upper,
 }
 
 /// Thin LQ of the independent working rows. The trailing rows of Q span their
@@ -267,18 +362,31 @@ fn normalize<S: Scalar, const N: usize>(
 struct Active<S, const N: usize> {
     q: Matrix<S, N, N>,
     l: Matrix<S, N, N>,
-    ids: [usize; N],
+    ids: [RowId; N],
     fixed: usize,
     rank: usize,
 }
 
 impl<S: Scalar, const N: usize> Active<S, N> {
     fn new() -> Self {
-        Self { q: Matrix::identity(), l: Matrix::zeros(), ids: [0; N], fixed: 0, rank: 0 }
+        Self {
+            q: Matrix::identity(),
+            l: Matrix::zeros(),
+            ids: [RowId::Locked; N],
+            fixed: 0,
+            rank: 0,
+        }
     }
 
-    fn contains(&self, id: usize) -> bool {
+    fn contains(&self, id: RowId) -> bool {
         self.ids[self.fixed..self.rank].contains(&id)
+    }
+
+    /// `Q v` in working-set and free coordinates.
+    // Release the matrix temporary before the next face factorization.
+    #[inline(never)]
+    fn coordinates(&self, v: Vector<S, N>) -> Vector<S, N> {
+        self.q * v
     }
 
     /// `Lᵀ z = Q_active a`, so `a = A_activeᵀ z + P_null a`.
@@ -301,8 +409,8 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         scale: Vector<S, N>,
         correction_error: Vector<S, N>,
     ) -> Result<Option<usize>, QpError> {
-        let multipliers = self.coefficients(self.q * -gradient);
-        let mut error = (self.q.map(S::abs) * scale) * precision::<S, N>() + correction_error;
+        let multipliers = self.coefficients(self.coordinates(-gradient));
+        let mut error = absolute_product(&self.q, &scale) * precision::<S, N>() + correction_error;
         for i in (self.fixed..self.rank).rev() {
             let coupled =
                 (i + 1..self.rank).fold(S::ZERO, |sum, j| sum + self.l[j][i].abs() * error[j]);
@@ -346,6 +454,75 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         Ok(())
     }
 
+    /// `min(α, μᵢ / zᵢ)` over decreasing multipliers `μᵢ − α zᵢ`.
+    fn dual_step(
+        &self,
+        multipliers: &Vector<S, N>,
+        z: &Vector<S, N>,
+        mut length: S,
+    ) -> (S, Option<usize>) {
+        let mut blocker = None;
+        for i in self.fixed..self.rank {
+            if z[i] > precision::<S, N>() {
+                let distance = multipliers[i] / z[i];
+                if distance < length {
+                    length = distance;
+                    blocker = Some(i);
+                }
+            }
+        }
+        (length, blocker)
+    }
+
+    /// Increase the new multiplier until its row binds, releasing any
+    /// blocking inequalities on the way. This also handles parallel rows.
+    fn project_row(
+        &mut self,
+        x: &mut Vector<S, N>,
+        (id, row): Row<S, N>,
+        multipliers: &mut Vector<S, N>,
+        iterations: &mut usize,
+        limit: usize,
+    ) -> Result<(), QpError> {
+        let mut multiplier = S::ZERO;
+        loop {
+            if *iterations == limit {
+                return Err(QpError::IterationLimit);
+            }
+            *iterations += 1;
+            let r = self.coordinates(row.normal);
+            let z = self.coefficients(r);
+            let slope = self.free_slope(&row.normal, &r);
+            let residual = row.residual(x);
+            let distance = match slope {
+                Some(s) => residual / s,
+                None => S::INFINITY,
+            };
+            let (length, blocker) = self.dual_step(multipliers, &z, distance);
+            if slope.is_none() && blocker.is_none() {
+                return self.refine(x, residual, z);
+            }
+            if slope.is_some() {
+                *x -= self.free(&r) * length;
+            }
+            multiplier += length;
+            if !x.is_finite() || !multiplier.is_finite() {
+                return Err(QpError::NumericalFailure);
+            }
+            for i in self.fixed..self.rank {
+                let mu = multipliers[i] - z[i] * length;
+                multipliers[i] = if mu < S::ZERO { S::ZERO } else { mu };
+            }
+            let Some(k) = blocker else {
+                self.insert(id, r)?;
+                multipliers[self.rank - 1] = multiplier;
+                return Ok(());
+            };
+            multipliers.copy_within(k + 1..self.rank, k);
+            self.remove(k);
+        }
+    }
+
     /// `‖Q_free a‖²` for coordinates `r = Q a`. Both active sets must agree
     /// on which normals can change the dimension of the face.
     fn free_slope(&self, a: &Vector<S, N>, r: &Vector<S, N>) -> Option<S> {
@@ -362,6 +539,11 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         (slope > (tolerance * moving.max_abs()).squared()).then_some(slope)
     }
 
+    /// A row is fixed across the face when its normal has no free component.
+    fn fixes(&self, normal: Vector<S, N>) -> bool {
+        self.free_slope(&normal, &self.coordinates(normal)).is_none()
+    }
+
     /// `Q_freeᵀ u_free`.
     fn free(&self, u: &Vector<S, N>) -> Vector<S, N> {
         (self.rank..N).fold(Vector::zeros(), |x, i| x + Vector(self.q[i]) * u[i])
@@ -374,7 +556,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
     }
 
     /// Extends the factorization by a row with coordinates `r = Q a`.
-    fn insert(&mut self, id: usize, mut r: Vector<S, N>) -> Result<(), QpError> {
+    fn insert(&mut self, id: RowId, mut r: Vector<S, N>) -> Result<(), QpError> {
         let k = self.rank;
         if k == N {
             return Err(QpError::NumericalFailure);
@@ -443,214 +625,7 @@ struct Step<S, const N: usize> {
     correction_error: Vector<S, N>,
 }
 
-impl<S: Scalar, const N: usize> Active<S, N> {
-    /// Uncertainty in `Q₁ H d` caused by roundoff in the reduced gradient.
-    /// With scaled free rows Z and `Z H Zᵀ = L D Lᵀ`, the forward-solved
-    /// gradient error e contributes at most `|Q₁ H Zᵀ L⁻ᵀ| D⁻¹ e`.
-    fn correction_error(
-        &self,
-        h: &Matrix<S, N, N>,
-        factor: &PivotedLdlt<S, N>,
-        scale: &Vector<S, N>,
-        error: &Vector<S, N>,
-    ) -> Vector<S, N> {
-        let mut bound = Vector::zeros();
-        let uncertainty = factor.solve_diagonal(*error);
-        for k in self.fixed..self.rank {
-            let hq = *h * Vector(self.q[k]);
-            let coupling = self.forward_substitute(factor, scale, |z| z.dot(&hq));
-            for i in self.rank..self.rank + factor.rank() {
-                bound[k] += coupling[i].abs() * uncertainty[i];
-            }
-        }
-        bound
-    }
-
-    /// `L⁻¹ Z v` on the positive pivots of the scaled free block.
-    fn forward_substitute(
-        &self,
-        factor: &PivotedLdlt<S, N>,
-        scale: &Vector<S, N>,
-        projection: impl Fn(Vector<S, N>) -> S,
-    ) -> Vector<S, N> {
-        let mut projected = Vector::zeros();
-        for i in self.rank..self.rank + factor.rank() {
-            projected[i] = projection(Vector(self.q[i])) / scale[i];
-        }
-        factor.solve_lower(projected)
-    }
-
-    /// `Zᵀ L⁻ᵀ u` maps the scaled free coordinates to x.
-    fn back_substitute(
-        &self,
-        factor: &PivotedLdlt<S, N>,
-        scale: &Vector<S, N>,
-        coordinates: Vector<S, N>,
-    ) -> Vector<S, N> {
-        let mut coordinates = factor.solve_upper(coordinates);
-        for i in self.rank..N {
-            coordinates[i] /= scale[i];
-        }
-        self.free(&coordinates)
-    }
-
-    /// A small positive pivot can amplify roundoff enough to rotate a computed
-    /// null vector into the range of H. Refine against the original H, keeping
-    /// the chosen free kernel coordinate fixed throughout.
-    fn kernel_vector(
-        &self,
-        h: &Matrix<S, N, N>,
-        factor: &PivotedLdlt<S, N>,
-        scale: &Vector<S, N>,
-        index: usize,
-    ) -> Result<Vector<S, N>, QpError> {
-        let mut z = self.back_substitute(factor, scale, Vector::unit(index));
-        if !z.is_finite() {
-            return Err(QpError::NumericalFailure);
-        }
-        // Reuse the positive pivots to remove the projected residual H z.
-        // Cap refinement even if the residual stagnates near numerical rank.
-        for _ in 0..16 {
-            let hz = Vector::from_fn(|i| compensated_dot(Vector(h[i]), z));
-            let correction = self.forward_substitute(factor, scale, |row| -row.dot(&hz));
-            let update = self.back_substitute(factor, scale, factor.solve_diagonal(correction));
-            z += update;
-            if !z.is_finite() {
-                return Err(QpError::NumericalFailure);
-            }
-            if update.max_abs() <= S::EPSILON * z.max_abs() {
-                break;
-            }
-        }
-        Ok(z)
-    }
-
-    /// Minimizes the quadratic along the active face. Pivoted LDLᵀ exposes a
-    /// linear objective on the kernel of H when no finite Newton step exists.
-    fn step(
-        &mut self,
-        h: &Matrix<S, N, N>,
-        gradient: &Vector<S, N>,
-        gradient_scale: &Vector<S, N>,
-        g_error: &Vector<S, N>,
-        reblocked: bool,
-    ) -> Result<Step<S, N>, QpError> {
-        if self.rank == 0 {
-            self.q = Matrix::identity();
-        }
-        let mut reduced = Matrix::<S, N, N>::zeros();
-        let mut rhs = Vector::<S, N>::zeros();
-        let mut error = Vector::<S, N>::zeros();
-        let mut scale = Vector::<S, N>::zeros();
-        let tolerance = precision::<S, N>();
-        for i in self.rank..N {
-            let z = Vector(self.q[i]);
-            let hz = *h * z;
-            // Equilibrate independent coordinates and account for cancellation
-            // when the projection nearly annihilates a row.
-            let magnitude = if self.rank == 0 {
-                h[i][i].abs()
-            } else {
-                z.map(S::abs).dot(&(h.map(S::abs) * z.map(S::abs)))
-            };
-            scale[i] = if magnitude > S::ZERO { magnitude.sqrt() } else { S::ONE };
-            rhs[i] = -z.dot(gradient) / scale[i];
-            error[i] = tolerance * z.map(S::abs).dot(gradient_scale) / scale[i];
-            for j in self.rank..=i {
-                reduced[i][j] = Vector(self.q[j]).dot(&hz) / scale[i] / scale[j];
-            }
-        }
-        if !rhs.is_finite() {
-            return Err(QpError::NumericalFailure);
-        }
-
-        let factor =
-            PivotedLdlt::try_trailing(reduced, self.rank, tolerance).map_err(|e| match e {
-                LdltError::Indefinite => QpError::NonConvex,
-                LdltError::NonFinite | LdltError::InvalidArgument => QpError::NumericalFailure,
-            })?;
-        let rank = self.rank + factor.rank();
-        factor.permute(&mut self.q);
-        factor.permute(&mut scale);
-        factor.permute(&mut rhs);
-        factor.permute(&mut error);
-        factor.solve_lower_with_error(&mut rhs, &mut error);
-
-        if !rhs.is_finite() || !error.is_finite() {
-            return Err(QpError::NumericalFailure);
-        }
-        let mut ray = false;
-        for index in rank..N {
-            if rhs[index].abs() <= error[index] {
-                continue;
-            }
-            if rank == self.rank {
-                // The entire face is flat, so no positive pivot needs correction.
-                let assembly = Vector(self.q[index]).map(S::abs).dot(g_error) / scale[index];
-                if !assembly.is_finite() {
-                    return Err(QpError::NumericalFailure);
-                }
-                if rhs[index].abs() - error[index] <= assembly {
-                    continue;
-                }
-                ray = true;
-                break;
-            }
-            let z = self.kernel_vector(h, &factor, &scale, index)?;
-            let slope = gradient.dot(&z);
-            let bound = error[index]
-                + tolerance * gradient_scale.dot(&z.map(S::abs))
-                + g_error.dot(&z.map(S::abs));
-            if !slope.is_finite() || !bound.is_finite() {
-                return Err(QpError::NumericalFailure);
-            }
-            if slope.abs() > bound {
-                ray = true;
-                break;
-            }
-        }
-        if ray {
-            // Move along the full reduced descent, so a blocker of one basis
-            // vector does not obscure descent in the other flat directions.
-            rhs[self.rank..rank].fill(S::ZERO);
-            let length = rhs.max_abs();
-            rhs[rank..].iter_mut().for_each(|r| *r /= length);
-        } else {
-            rhs = factor.solve_diagonal(rhs);
-        }
-        let direction = self.back_substitute(&factor, &scale, rhs);
-        if !direction.is_finite() {
-            return Err(QpError::NumericalFailure);
-        }
-        // A released inequality can immediately block the next Newton step
-        // when weak curvature amplifies roundoff. Only that tie needs the
-        // full propagated error, so a genuinely negative multiplier can move.
-        let correction_error = if reblocked && !ray {
-            self.correction_error(h, &factor, &scale, &error)
-        } else {
-            Vector::zeros()
-        };
-        Ok(Step { direction, ray, correction_error })
-    }
-}
-
-pub(super) struct Constraints<'a, S, const N: usize> {
-    pub(super) lower: &'a Vector<S, N>,
-    pub(super) upper: &'a Vector<S, N>,
-    pub(super) inequalities: &'a [(Vector<S, N>, S)],
-}
-
-struct Row<S, const N: usize> {
-    id: usize,
-    a: Vector<S, N>,
-    b: S,
-}
-
-fn row_tolerance<S: Scalar, const N: usize>(a: &Vector<S, N>, b: S, x: &Vector<S, N>) -> S {
-    let tolerance = precision::<S, N>();
-    tolerance * (S::ONE + b.abs()) + a.map(S::abs).dot(&(x.map(S::abs) * tolerance))
-}
-
+#[derive(Clone, Copy)]
 enum Projection {
     Point,
     Direction,
@@ -676,36 +651,48 @@ fn projected_descent<const N: usize>(
     -(p * g)
 }
 
+type Row<S, const N: usize> = (RowId, Halfspace<S, N>);
+
+pub(super) struct Constraints<'a, S, const N: usize> {
+    pub(super) lower: &'a Vector<S, N>,
+    pub(super) upper: &'a Vector<S, N>,
+    pub(super) inequalities: &'a [Halfspace<S, N>],
+}
+
 impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
-    /// Bound rows are implicit, so even a full box costs only two vectors.
+    /// Generate implicit box rows and normalized linear rows in Bland's order.
     fn rows(&self) -> impl Iterator<Item = Result<Row<S, N>, QpError>> {
-        let bounds = (0..2 * N).filter_map(|id| {
-            let i = id / 2;
-            let (a, b) = if id % 2 == 0 {
-                (-Vector::unit(i), -self.lower[i])
-            } else {
-                (Vector::unit(i), self.upper[i])
-            };
-            (b.is_finite() && self.lower[i] != self.upper[i]).then_some(Ok(Row { id, a, b }))
-        });
-        let linear = self.inequalities.iter().enumerate().map(|(i, &(a, b))| {
-            let (a, b) = normalize(a, b)?;
-            Ok(Row { id: 2 * N + i, a, b })
-        });
+        let bounds = (0..N)
+            .filter(|&i| self.lower[i] != self.upper[i])
+            .flat_map(|i| [(i, Side::Lower), (i, Side::Upper)])
+            .filter_map(|(i, side)| {
+                let row = match side {
+                    Side::Lower => Halfspace::new(-Vector::unit(i), -self.lower[i]),
+                    Side::Upper => Halfspace::new(Vector::unit(i), self.upper[i]),
+                };
+                row.offset.is_finite().then_some(Ok((RowId::Bound(i, side), row)))
+            });
+        let linear = self
+            .inequalities
+            .iter()
+            .enumerate()
+            .map(|(i, row)| Ok((RowId::Linear(i), row.normalized()?)));
         bounds.chain(linear)
     }
 
     /// A singleton bound is an equality, so its multiplier can have either sign.
-    fn equations(
+    fn equations_into(
         &self,
-        equalities: &[(Vector<S, N>, S)],
+        fixed: &mut Equalities<S, N>,
+        equalities: &[Halfspace<S, N>],
         feasible: Option<&Vector<S, N>>,
-        priority: &[(Vector<S, N>, S)],
-    ) -> Result<(Equalities<S, N>, usize), QpError> {
+        priority: &[Halfspace<S, N>],
+    ) -> Result<usize, QpError> {
         if feasible.is_some_and(|x| !x.is_finite()) {
             return Err(QpError::NonFinite);
         }
-        let mut fixed = Equalities::new();
+        // Reuse the same basis storage during exchanges.
+        fixed.rank = 0;
         let mut fixed_bounds = 0;
         for i in 0..N {
             let (lo, hi) = (self.lower[i], self.upper[i]);
@@ -721,25 +708,24 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             }
         }
 
-        for &(a, b) in priority.iter().chain(equalities) {
+        for row in priority.iter().chain(equalities) {
             if let Some(x) = feasible {
-                let (a, b) = normalize(a, b)?;
-                let residual = a.dot(x) - b;
-                if !residual.is_finite() || residual.abs() > row_tolerance(&a, b, x) {
+                let row = row.normalized()?;
+                if !row.on_boundary(x) {
                     return Err(QpError::Infeasible);
                 }
-                fixed.insert_through(a, x)?;
+                fixed.insert_through(row.normal, x)?;
             } else {
                 // A nearly dependent equation can look inconsistent until a
                 // better basis is chosen. The original equations are all
                 // rechecked in initial_face, in their own units.
-                match fixed.insert(a, b) {
+                match fixed.insert(row.normal, row.offset) {
                     Ok(()) | Err(QpError::Infeasible) => {}
                     Err(error) => return Err(error),
                 }
             }
         }
-        Ok((fixed, fixed_bounds))
+        Ok(fixed_bounds)
     }
 
     /// Snap only coordinates fixed by the equations. Free coordinates still
@@ -754,29 +740,63 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                 continue;
             };
             let a = Vector::unit(i);
-            if (x[i] - bound).abs() <= row_tolerance(&a, bound, x)
-                && active.free_slope(&a, &(active.q * a)).is_none()
-            {
+            if (x[i] - bound).abs() <= Halfspace::new(a, bound).tolerance(x) && active.fixes(a) {
                 x[i] = bound;
             }
         }
+    }
+
+    /// Largest violation among the equations and the inequalities they fix.
+    fn fixed_pivot(
+        &self,
+        x: &Vector<S, N>,
+        active: &Active<S, N>,
+        equalities: &[Halfspace<S, N>],
+    ) -> Result<Option<Halfspace<S, N>>, QpError> {
+        let equations = equalities.iter().map(|row| Ok((RowId::Locked, row.normalized()?)));
+        let mut pivot = None;
+        let mut largest = S::ZERO;
+        for row in equations.chain(self.rows()) {
+            let (id, row) = row?;
+            let mut violation = row.residual(x);
+            if id == RowId::Locked {
+                if !violation.is_finite() {
+                    return Err(QpError::NumericalFailure);
+                }
+                violation = violation.abs();
+            }
+            let tolerance = match id {
+                RowId::Bound(..) => S::ZERO,
+                RowId::Linear(_) | RowId::Locked => row.tolerance(x),
+            };
+            if violation > tolerance
+                && violation > largest
+                && (id == RowId::Locked || active.fixes(row.normal))
+            {
+                pivot = Some(row);
+                largest = violation;
+            }
+        }
+        Ok(pivot)
     }
 
     /// Exchange tightly constrained rows into a poorly conditioned basis.
     /// A row determined by the equations has no freedom to correct its
     /// residual later. Rebuilding with that row first removes the amplified
     /// roundoff without changing the face or enlarging the feasibility budget.
+    // Keep the basis exchange workspace off the stack during minimization.
+    #[inline(never)]
     fn initial_face(
         &self,
         active: &mut Active<S, N>,
         fixed: &mut Equalities<S, N>,
-        equalities: &[(Vector<S, N>, S)],
+        equalities: &[Halfspace<S, N>],
     ) -> Result<Vector<S, N>, QpError> {
         let mut priority = Equalities::new();
         loop {
             let mut x = Vector::zeros();
-            for &(a, b) in fixed.as_slice() {
-                active.insert(usize::MAX, active.q * a)?;
+            for &Halfspace { normal: a, offset: b } in fixed.as_slice() {
+                active.insert(RowId::Locked, active.coordinates(a))?;
                 x += a * b;
             }
             active.fixed = active.rank;
@@ -788,52 +808,27 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             }
             let estimate = x;
             self.snap_fixed(&mut x, active);
-            let mut pivot = None;
-            let mut largest_violation = S::ZERO;
-            for &(a, b) in equalities {
-                let (a, b) = normalize(a, b)?;
-                let residual = (a.dot(&x) - b).abs();
-                if !residual.is_finite() {
-                    return Err(QpError::NumericalFailure);
-                }
-                if residual > row_tolerance(&a, b, &x) && residual > largest_violation {
-                    pivot = Some((a, b));
-                    largest_violation = residual;
-                }
-            }
-            for row in self.rows() {
-                let Row { id, a, b } = row?;
-                let residual = a.dot(&x) - b;
-                let tolerance = if id < 2 * N { S::ZERO } else { row_tolerance(&a, b, &x) };
-                if residual > tolerance
-                    && residual > largest_violation
-                    && active.free_slope(&a, &(active.q * a)).is_none()
-                {
-                    pivot = Some((a, b));
-                    largest_violation = residual;
-                }
-            }
-            let Some((a, b)) = pivot else {
+            let Some(row) = self.fixed_pivot(&x, active, equalities)? else {
                 // Only the original rows can certify a snapped point. Store it
                 // in the compressed basis after that check succeeds.
                 if estimate != x {
-                    for (q, b) in &mut fixed.rows[..fixed.rank] {
-                        *b = q.dot(&x);
+                    for row in &mut fixed.rows[..fixed.rank] {
+                        row.offset = row.normal.dot(&x);
                     }
                 }
                 return Ok(x);
             };
             // Each exchange must add an independent row, limiting retries to N.
             let rank = priority.rank;
-            priority.insert(a, b)?;
+            priority.insert(row.normal, row.offset)?;
             if priority.rank == rank {
                 return Err(QpError::Infeasible);
             }
-            let (next, _) = self.equations(equalities, None, priority.as_slice())?;
-            if next.rank != fixed.rank {
+            let original_rank = fixed.rank;
+            self.equations_into(fixed, equalities, None, priority.as_slice())?;
+            if fixed.rank != original_rank {
                 return Err(QpError::NumericalFailure);
             }
-            *fixed = next;
             *active = Active::new();
         }
     }
@@ -845,7 +840,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         &self,
         h: &Matrix<S, N, N>,
         g: &Vector<S, N>,
-        equalities: &[(Vector<S, N>, S)],
+        equalities: &[Halfspace<S, N>],
     ) -> bool {
         (0..N).any(|i| {
             if h[i][i] != S::ZERO || g[i] == S::ZERO {
@@ -855,11 +850,10 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             let bound = if increasing { self.upper[i] } else { self.lower[i] };
             !bound.is_finite()
                 && h.iter().all(|row| row[i] == S::ZERO)
-                && equalities.iter().all(|(a, _)| a[i] == S::ZERO)
-                && self
-                    .inequalities
-                    .iter()
-                    .all(|(a, _)| if increasing { a[i] <= S::ZERO } else { a[i] >= S::ZERO })
+                && equalities.iter().all(|row| row.normal[i] == S::ZERO)
+                && self.inequalities.iter().all(|row| {
+                    if increasing { row.normal[i] <= S::ZERO } else { row.normal[i] >= S::ZERO }
+                })
         })
     }
 
@@ -870,7 +864,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         &self,
         h: &Matrix<S, N, N>,
         g: &Vector<S, N>,
-        equalities: &[(Vector<S, N>, S)],
+        equalities: &[Halfspace<S, N>],
         limit: usize,
     ) -> bool {
         let bounded = |i: usize| self.lower[i].is_finite() && self.upper[i].is_finite();
@@ -878,27 +872,32 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             return false;
         }
         let axes = (0..N).filter(|&i| bounded(i)).map(Vector::unit);
-        let equations =
-            axes.chain(h.iter().copied().map(Vector)).chain(equalities.iter().map(|&(a, _)| a));
+        let equations = axes
+            .chain(h.iter().copied().map(Vector))
+            .chain(equalities.iter().map(Halfspace::normal));
         let mut active = Active::new();
         for a in equations.clone() {
-            let Ok((a, _)) = normalize(a, S::ZERO) else { return false };
-            let r = active.q * a;
-            if active.free_slope(&a, &r).is_some() && active.insert(usize::MAX, r).is_err() {
+            let Ok(Halfspace { normal: a, .. }) = Halfspace::new(a, S::ZERO).normalized() else {
+                return false;
+            };
+            let r = active.coordinates(a);
+            if active.free_slope(&a, &r).is_some() && active.insert(RowId::Locked, r).is_err() {
                 return false;
             }
         }
         active.fixed = active.rank;
         let scale = g.max_abs();
-        let mut d = active.free(&(active.q * g.map(|v| -v / scale)));
+        let mut d = active.free(&active.coordinates(g.map(|v| -v / scale)));
         if self.project(&mut active, &mut d, &mut 0, limit, Projection::Direction).is_err() {
             return false;
         }
 
         // Recover the original normals. Try row scaling only if the raw
         // determinant update loses accuracy or runs out of exponent range.
-        let face = active.ids[active.fixed..active.rank].iter().map(|&id| {
-            if id < 2 * N { Vector::unit(id / 2) } else { self.inequalities[id - 2 * N].0 }
+        let face = active.ids[active.fixed..active.rank].iter().filter_map(|&id| match id {
+            RowId::Bound(i, _) => Some(Vector::unit(i)),
+            RowId::Linear(i) => Some(self.inequalities[i].normal),
+            RowId::Locked => None,
         });
         let normals = equations.chain(face).map(|a| Vector(a.0.map(S::to_f64)));
         let cost = Vector(g.0.map(S::to_f64));
@@ -917,7 +916,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         &self,
         h: &Matrix<S, N, N>,
         g: &Vector<S, N>,
-        equalities: &[(Vector<S, N>, S)],
+        equalities: &[Halfspace<S, N>],
         ray: Vector<f64, N>,
     ) -> bool {
         let slope = |a: Vector<S, N>| {
@@ -932,12 +931,12 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         ray.is_finite()
             && slope(*g).is_some_and(|v| v < 0.0)
             && h.iter().all(|&row| slope(Vector(row)) == Some(0.0))
-            && equalities.iter().all(|&(a, _)| slope(a) == Some(0.0))
+            && equalities.iter().all(|row| slope(row.normal) == Some(0.0))
             && (0..N).all(|i| {
                 (!self.lower[i].is_finite() || ray[i] >= 0.0)
                     && (!self.upper[i].is_finite() || ray[i] <= 0.0)
             })
-            && self.inequalities.iter().all(|&(a, _)| slope(a).is_some_and(|v| v <= 0.0))
+            && self.inequalities.iter().all(|row| slope(row.normal).is_some_and(|v| v <= 0.0))
     }
 
     /// A supplied linear term has no assembly error. For least squares,
@@ -947,20 +946,15 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         h: &Matrix<S, N, N>,
         g: &Vector<S, N>,
         g_error: &Vector<S, N>,
-        equalities: &[(Vector<S, N>, S)],
+        equalities: &[Halfspace<S, N>],
         feasible: Option<Vector<S, N>>,
     ) -> Result<Solution<S, N>, QpError> {
-        let tolerance = precision::<S, N>();
-        if !g.is_finite() || !g_error.is_finite() || !h.max_abs().is_finite() {
+        if !g.is_finite() || !g_error.is_finite() {
             return Err(QpError::NonFinite);
         }
-        // A zero diagonal requires an exactly zero row, even if the whole
-        // objective is far below unit scale.
-        let coupled_zero = (0..N).any(|i| h[i][i] == S::ZERO && h[i].iter().any(|&v| v != S::ZERO));
-        if coupled_zero || (*h - h.transpose()).max_abs() > tolerance * h.max_abs() {
-            return Err(QpError::NonConvex);
-        }
-        let (mut fixed, fixed_bounds) = self.equations(equalities, feasible.as_ref(), &[])?;
+        check_hessian(h)?;
+        let mut fixed = Equalities::new();
+        let fixed_bounds = self.equations_into(&mut fixed, equalities, feasible.as_ref(), &[])?;
         let mut active = Active::new();
         // Check convexity on the whole space, including directions that may
         // later disappear under an equality or an active bound.
@@ -993,80 +987,83 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         {
             return Err(QpError::Unbounded);
         }
+        self.minimize(h, g, g_error, &mut active, &mut x, first, &mut iterations, limit)?;
+        let (x, tight) = self.finish(x, &active, &fixed, equalities)?;
+        Ok(Solution { x, active_count: fixed_bounds + tight, iterations })
+    }
+
+    /// Minimize on successive faces until every inequality multiplier is nonnegative.
+    fn minimize(
+        &self,
+        h: &Matrix<S, N, N>,
+        g: &Vector<S, N>,
+        g_error: &Vector<S, N>,
+        active: &mut Active<S, N>,
+        x: &mut Vector<S, N>,
+        mut first: Option<Step<S, N>>,
+        iterations: &mut usize,
+        limit: usize,
+    ) -> Result<(), QpError> {
+        let gradient =
+            |x: Vector<S, N>| (*h * x + *g, absolute_product(h, &x.map(S::abs)) + g.map(S::abs));
         let mut released = None;
         let mut reblocked = false;
-        while iterations < limit {
-            iterations += 1;
+        while *iterations < limit {
+            *iterations += 1;
             let step = if let Some(step) = first.take() {
                 step
             } else {
-                let scale = h.map(S::abs) * x.map(S::abs) + g.map(S::abs);
-                active.step(h, &(*h * x + *g), &scale, g_error, reblocked)?
+                let (grad, scale) = gradient(*x);
+                active.step(h, &grad, &scale, g_error, reblocked)?
             };
-            if self.advance(&mut x, &mut active, &step)? {
-                reblocked = released.take() == Some(active.ids[active.rank - 1]);
+            if let Some(id) = self.advance(x, active, &step)? {
+                reblocked = released.take() == Some(id);
                 continue;
             }
+            let (grad, scale) = gradient(*x);
+            let Some(k) = active.release(grad, scale, step.correction_error)? else {
+                return Ok(());
+            };
             reblocked = false;
-            let gradient = *h * x + *g;
-            let scale = h.map(S::abs) * x.map(S::abs) + g.map(S::abs);
-            if let Some(k) = active.release(gradient, scale, step.correction_error)? {
-                released = Some(active.ids[k]);
-                active.remove(k);
-            } else {
-                let (x, tight) = self.finish(x, &active, &fixed)?;
-                // A replacement row is valid only if the final, snapped point
-                // satisfies all the original equations at their original scale.
-                for &(a, b) in equalities {
-                    let (a, b) = normalize(a, b)?;
-                    let residual = (a.dot(&x) - b).abs();
-                    if !residual.is_finite() || residual > row_tolerance(&a, b, &x) {
-                        return Err(QpError::NumericalFailure);
-                    }
-                }
-                return Ok(Solution { x, active_count: fixed_bounds + tight, iterations });
-            }
+            released = Some(active.ids[k]);
+            active.remove(k);
         }
         Err(QpError::IterationLimit)
     }
 
-    /// `x ← x + α d` with the largest feasible step. Returns whether a new
-    /// inequality blocked the step before reaching the minimum of this face.
+    /// `x ← x + α d` with the largest feasible step. Returns the blocking
+    /// row, or `None` at the minimum of this face.
     fn advance(
         &self,
         x: &mut Vector<S, N>,
         active: &mut Active<S, N>,
         step: &Step<S, N>,
-    ) -> Result<bool, QpError> {
-        let tolerance = precision::<S, N>();
+    ) -> Result<Option<RowId>, QpError> {
         let direction = step.direction;
         let mut length = if step.ray { S::INFINITY } else { S::ONE };
         let mut blocker = None;
         let mut positive_slope = false;
         for row in self.rows() {
-            let row = row?;
-            if active.contains(row.id) {
+            let (id, row) = row?;
+            if active.contains(id) {
                 continue;
             }
-            let slope = row.a.dot(&direction);
-            if slope > tolerance * row.a.map(S::abs).dot(&direction.map(S::abs)) {
-                positive_slope = true;
-                let distance = (row.b - row.a.dot(x)) / slope;
-                if distance < length {
-                    // A dependent normal has zero slope in exact arithmetic.
-                    // Givens roundoff can give it a positive slope at a vertex.
-                    let r = active.q * row.a;
-                    if active.free_slope(&row.a, &r).is_some() {
-                        length = if distance < S::ZERO { S::ZERO } else { distance };
-                        blocker = Some((row.id, r));
-                    }
+            let Some(distance) = row.blocking_distance(x, &direction) else { continue };
+            positive_slope = true;
+            if distance < length {
+                // A dependent normal has zero slope in exact arithmetic.
+                // Givens roundoff can give it a positive slope at a vertex.
+                let r = active.coordinates(row.normal);
+                if active.free_slope(&row.normal, &r).is_some() {
+                    length = if distance < S::ZERO { S::ZERO } else { distance };
+                    blocker = Some((id, r));
                 }
             }
         }
         if let Some((id, r)) = blocker {
             *x += direction * length;
             active.insert(id, r)?;
-            return Ok(true);
+            return Ok(Some(id));
         }
         if step.ray {
             // A positive slope unresolved at working precision cannot certify a ray.
@@ -1077,13 +1074,29 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             });
         }
         *x += direction;
-        Ok(false)
+        Ok(None)
+    }
+
+    /// The first inactive inequality with `aᵀ x − b` beyond its roundoff budget.
+    fn first_violated(
+        &self,
+        x: &Vector<S, N>,
+        active: &Active<S, N>,
+        projection: Projection,
+    ) -> Result<Option<Row<S, N>>, QpError> {
+        for row in self.rows() {
+            let (id, mut row) = row?;
+            if matches!(projection, Projection::Direction) {
+                row.offset = S::ZERO;
+            }
+            if !active.contains(id) && row.residual(x) > row.tolerance(x) {
+                return Ok(Some((id, row)));
+            }
+        }
+        Ok(None)
     }
 
     /// Project onto the feasible set or its cone of recession directions.
-    /// Increase a violated row’s multiplier until it binds or an earlier
-    /// inequality loses its multiplier. The latter case also handles parallel
-    /// rows with different right-hand sides.
     fn project(
         &self,
         active: &mut Active<S, N>,
@@ -1092,92 +1105,44 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         limit: usize,
         projection: Projection,
     ) -> Result<(), QpError> {
-        let mut multipliers = Vector::<S, N>::zeros();
-        let tolerance = precision::<S, N>();
-        loop {
-            let mut violated = None;
-            for row in self.rows() {
-                let mut row = row?;
-                if matches!(projection, Projection::Direction) {
-                    row.b = S::ZERO;
-                }
-                if !active.contains(row.id)
-                    && row.a.dot(x) - row.b > row_tolerance(&row.a, row.b, x)
-                {
-                    violated = Some(row);
-                    break;
-                }
-            }
-            let Some(row) = violated else { return Ok(()) };
-            let mut multiplier = S::ZERO;
-            loop {
-                if *iterations == limit {
-                    return Err(QpError::IterationLimit);
-                }
-                *iterations += 1;
-                let r = active.q * row.a;
-                let z = active.coefficients(r);
-                let slope = active.free_slope(&row.a, &r);
-                let mut length = match slope {
-                    Some(s) => (row.a.dot(x) - row.b) / s,
-                    None => S::INFINITY,
-                };
-                let mut blocker = None;
-                for i in active.fixed..active.rank {
-                    if z[i] > tolerance {
-                        let distance = multipliers[i] / z[i];
-                        if distance < length {
-                            length = distance;
-                            blocker = Some(i);
-                        }
-                    }
-                }
-                if slope.is_none() && blocker.is_none() {
-                    active.refine(x, row.a.dot(x) - row.b, z)?;
-                    break;
-                }
-                if slope.is_some() {
-                    *x -= active.free(&r) * length;
-                }
-                multiplier += length;
-                if !x.is_finite() || !multiplier.is_finite() {
-                    return Err(QpError::NumericalFailure);
-                }
-                for i in active.fixed..active.rank {
-                    let mu = multipliers[i] - z[i] * length;
-                    multipliers[i] = if mu < S::ZERO { S::ZERO } else { mu };
-                }
-                if let Some(k) = blocker {
-                    multipliers.copy_within(k + 1..active.rank, k);
-                    active.remove(k);
-                } else {
-                    active.insert(row.id, r)?;
-                    multipliers[active.rank - 1] = multiplier;
-                    break;
-                }
-            }
+        let mut multipliers = Vector::zeros();
+        while let Some(row) = self.first_violated(x, active, projection)? {
+            active.project_row(x, row, &mut multipliers, iterations, limit)?;
         }
+        Ok(())
     }
 
     /// Even one ulp matters to a velocity limiter. Snap only after checking
     /// feasibility, then recheck all coupled constraints if anything moved.
     fn finish(
         &self,
-        x: Vector<S, N>,
+        mut x: Vector<S, N>,
         active: &Active<S, N>,
         fixed: &Equalities<S, N>,
+        equalities: &[Halfspace<S, N>],
     ) -> Result<(Vector<S, N>, usize), QpError> {
-        let tight = self.check(&x, fixed)?;
+        let mut tight = self.check(&x, fixed)?;
         let exact = Vector::from_fn(|i| {
-            if x[i] < self.lower[i] || active.contains(2 * i) {
+            if x[i] < self.lower[i] || active.contains(RowId::Bound(i, Side::Lower)) {
                 self.lower[i]
-            } else if x[i] > self.upper[i] || active.contains(2 * i + 1) {
+            } else if x[i] > self.upper[i] || active.contains(RowId::Bound(i, Side::Upper)) {
                 self.upper[i]
             } else {
                 x[i]
             }
         });
-        if exact == x { Ok((x, tight)) } else { Ok((exact, self.check(&exact, fixed)?)) }
+        if exact != x {
+            x = exact;
+            tight = self.check(&x, fixed)?;
+        }
+        // A replacement basis is valid only if the final point satisfies
+        // the original equations with their own roundoff budgets.
+        for row in equalities {
+            if !row.normalized()?.on_boundary(&x) {
+                return Err(QpError::NumericalFailure);
+            }
+        }
+        Ok((x, tight))
     }
 
     fn check(&self, x: &Vector<S, N>, fixed: &Equalities<S, N>) -> Result<usize, QpError> {
@@ -1185,21 +1150,56 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             return Err(QpError::NumericalFailure);
         }
         let mut count = 0;
-        let mut previous = None;
+        let mut previous_bound = None;
         for row in self.rows() {
-            let row = row?;
-            let residual = row.a.dot(x) - row.b;
-            let tolerance = row_tolerance(&row.a, row.b, x);
+            let (id, row) = row?;
+            let residual = row.residual(x);
+            let tolerance = row.tolerance(x);
             if !residual.is_finite() || residual > tolerance {
                 return Err(QpError::NumericalFailure);
             }
             if residual.abs() <= tolerance {
-                if row.id >= 2 * N || previous != Some(row.id / 2) {
-                    count += 1;
+                // Two distinct bounds can be within one rounding budget.
+                // The report counts their variable just once.
+                if let RowId::Bound(i, _) = id {
+                    if previous_bound == Some(i) {
+                        continue;
+                    }
+                    previous_bound = Some(i);
                 }
-                previous = Some(row.id / 2);
+                count += 1;
             }
         }
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use RowId::{Bound, Linear};
+    use Side::{Lower, Upper};
+
+    use super::*;
+
+    #[test]
+    fn implicit_and_linear_rows_follow_blands_order() {
+        let constraints = Constraints {
+            lower: &Vector([-1.0; 2]),
+            upper: &Vector([1.0; 2]),
+            inequalities: &[Halfspace::new(Vector([1.0, -1.0]), 0.0)],
+        };
+        let order = [Bound(0, Lower), Bound(0, Upper), Bound(1, Lower), Bound(1, Upper), Linear(0)];
+        assert!(order.is_sorted());
+        assert!(constraints.rows().map(|row| row.unwrap().0).eq(order));
+    }
+
+    #[test]
+    fn release_prefers_the_earliest_row_even_if_it_joined_last() {
+        let mut active = Active::new();
+        active.insert(Bound(1, Lower), -Vector::unit(1)).unwrap();
+        active.insert(Bound(0, Upper), active.coordinates(Vector::unit(0))).unwrap();
+        let gradient = Vector([1.0_f64, -2.0]);
+        let index = active.release(gradient, gradient.map(f64::abs), Vector::zeros()).unwrap();
+        assert_eq!(index, Some(1));
     }
 }

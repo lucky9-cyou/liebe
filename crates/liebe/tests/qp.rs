@@ -1,26 +1,25 @@
 //! Independent KKT enumeration and degeneracies of the velocity QP.
 
-use liebe::kinematics::differential::qp::{Equalities, QpError, solve, solve_from};
+use liebe::kinematics::differential::qp::{Equalities, Halfspace, QpError, solve, solve_from};
 use liebe::{Mat3, Matrix, Vec3, Vector};
 use proptest::prelude::*;
 
-type Row = (Vec3<f64>, f64);
-
 /// Solve the full saddle system for one candidate face, by pivoted Gaussian elimination.
 /// No projection, PSD factorization or multiplier sign test is shared with the solver.
-fn stationary(h: Mat3<f64>, g: Vec3<f64>, active: &[Row]) -> Option<Vec3<f64>> {
+fn stationary(h: Mat3<f64>, g: Vec3<f64>, active: &[Halfspace<f64, 3>]) -> Option<Vec3<f64>> {
     let n = 3 + active.len();
     let mut system = [[0.0; 7]; 6];
     for i in 0..3 {
         system[i][..3].copy_from_slice(&h[i]);
         system[i][n] = -g[i];
     }
-    for (k, &(a, b)) in active.iter().enumerate() {
+    for (k, row) in active.iter().enumerate() {
+        let a = row.normal();
         for i in 0..3 {
             system[i][3 + k] = a[i];
             system[3 + k][i] = a[i];
         }
-        system[3 + k][n] = b;
+        system[3 + k][n] = row.offset();
     }
     for j in 0..n {
         let pivot =
@@ -65,21 +64,21 @@ proptest! {
         let upper = center + Vector([0.75; 3]);
         let mut halfspaces = Vec::new();
         for (a, margin) in normals.into_iter().zip(margins) {
-            halfspaces.push((a, a.dot(&center) + margin));
+            halfspaces.push(Halfspace::new(a, a.dot(&center) + margin));
         }
         let normal = Vector([0.25, -1.0, 0.5]);
-        let plane = [(normal, normal.dot(&center))];
+        let plane = [Halfspace::new(normal, normal.dot(&center))];
         let equations = if with_equality { &plane[..] } else { &[] };
         let answer = solve(&h, &g, &lower, &upper, &halfspaces, equations)?;
         for i in 0..3 {
-            halfspaces.push((Vector::unit(i), upper[i]));
-            halfspaces.push((-Vector::unit(i), -lower[i]));
+            halfspaces.push(Halfspace::new(Vector::unit(i), upper[i]));
+            halfspaces.push(Halfspace::new(-Vector::unit(i), -lower[i]));
         }
         // O(ε) elimination error, with headroom for the condition number of a
         // nearly parallel face. Rank-deficient costs can have many minimizers.
         let feasible = |x: Vec3<f64>| {
-            halfspaces.iter().all(|(a,b)| a.dot(&x) <= *b + 1e-11)
-                && equations.iter().all(|(a,b)| (a.dot(&x) - *b).abs() <= 1e-11)
+            halfspaces.iter().all(|row| row.normal().dot(&x) <= row.offset() + 1e-11)
+                && equations.iter().all(|row| (row.normal().dot(&x) - row.offset()).abs() <= 1e-11)
         };
         let cost = |x: Vec3<f64>| 0.5 * x.dot(&(h * x)) + g.dot(&x);
         prop_assert!(feasible(answer.x()));
@@ -108,11 +107,11 @@ proptest! {
 #[test]
 fn stronger_parallel_rows_replace_previous_active_rows() {
     let rows = [
-        (Vector([-1.0, 0.0]), -1.0),
-        (Vector([0.0, -1.0]), -2.0),
-        (Vector([-3.0, 0.0]), -12.0),
-        (Vector([-1.0, 0.0]), -4.0),
-        (Vector([0.0, 0.0]), 0.0),
+        Halfspace::new(Vector([-1.0, 0.0]), -1.0),
+        Halfspace::new(Vector([0.0, -1.0]), -2.0),
+        Halfspace::new(Vector([-3.0, 0.0]), -12.0),
+        Halfspace::new(Vector([-1.0, 0.0]), -4.0),
+        Halfspace::new(Vector([0.0, 0.0]), 0.0),
     ];
     let solution = solve(
         &Matrix::identity(),
@@ -156,7 +155,7 @@ fn flat_cost_with_linear_descent_needs_a_blocking_constraint() {
     let lo = Vector([f64::NEG_INFINITY; 2]);
     let hi = Vector([f64::INFINITY; 2]);
     assert_eq!(solve(&h, &g, &lo, &hi, &[], &[]), Err(QpError::Unbounded));
-    let answer = solve(&h, &g, &lo, &hi, &[(Vector([-1.0, 1.0]), 2.0)], &[]).unwrap();
+    let answer = solve(&h, &g, &lo, &hi, &[Halfspace::new(Vector([-1.0, 1.0]), 2.0)], &[]).unwrap();
     assert!((answer.x() - Vector([-0.75, 1.25])).norm() < 16.0 * f64::EPSILON);
 }
 
@@ -164,8 +163,11 @@ fn flat_cost_with_linear_descent_needs_a_blocking_constraint() {
 fn conflicting_rows_have_no_solution_even_with_redundancy() {
     let lo = Vector([-2.0; 2]);
     let hi = Vector([2.0; 2]);
-    let rows =
-        [(Vector([-1.0, 0.0]), -1.0), (Vector([0.0, -1.0]), -1.0), (Vector([1.0, 1.0]), 1.0)];
+    let rows = [
+        Halfspace::new(Vector([-1.0, 0.0]), -1.0),
+        Halfspace::new(Vector([0.0, -1.0]), -1.0),
+        Halfspace::new(Vector([1.0, 1.0]), 1.0),
+    ];
     for k in 0..=rows.len() {
         let (inequalities, equalities) = rows.split_at(k);
         assert_eq!(
@@ -235,8 +237,8 @@ fn nonfinite_and_indefinite_inputs_are_reported() {
         solve(&h, &invalid, &lo, &hi, &[], &[]),
         solve(&h, &g, &invalid, &hi, &[], &[]),
         solve(&h, &g, &lo, &invalid, &[], &[]),
-        solve(&h, &g, &lo, &hi, &[(invalid, 1.0)], &[]),
-        solve(&h, &g, &lo, &hi, &[], &[(Vector::unit(0), f64::NAN)]),
+        solve(&h, &g, &lo, &hi, &[Halfspace::new(invalid, 1.0)], &[]),
+        solve(&h, &g, &lo, &hi, &[], &[Halfspace::new(Vector::unit(0), f64::NAN)]),
     ] {
         assert_eq!(result, Err(QpError::NonFinite));
     }
@@ -260,7 +262,10 @@ fn even_roundoff_size_bound_violations_are_removed() {
 
 #[test]
 fn redundant_bound_on_an_implicitly_fixed_coordinate() {
-    let equalities = [(Vector([1.0, 2.0, 3.0]), 0.0), (Vector([2.0, -2.0, -3.0]), 0.0)];
+    let equalities = [
+        Halfspace::new(Vector([1.0, 2.0, 3.0]), 0.0),
+        Halfspace::new(Vector([2.0, -2.0, -3.0]), 0.0),
+    ];
     for sign in [-1.0_f64, 1.0] {
         let solution = solve(
             &Matrix::identity(),
@@ -307,11 +312,11 @@ proptest! {
         // contact and upper-bound multipliers and an unrestricted equality.
         let contact_force = contacts.into_iter().fold(Vector::zeros(), |x, y| x + y);
         let g = -(h * optimum) + plane - contact_force - Vector::unit(0);
-        let equalities = [(plane, plane.dot(&optimum))];
-        let constraints = contacts.map(|a| (a, a.dot(&optimum)));
+        let equalities = [Halfspace::new(plane, plane.dot(&optimum))];
+        let constraints = contacts.map(|a| Halfspace::new(a, a.dot(&optimum)));
         let x = solve(&h, &g, &lower, &upper, &constraints, &equalities)?.x();
         prop_assert!((0..7).all(|i| lower[i] <= x[i] && x[i] <= upper[i]));
-        prop_assert!(constraints.iter().all(|(a, b)| a.dot(&x) <= b + 1e-12));
+        prop_assert!(constraints.iter().all(|row| row.normal().dot(&x) <= row.offset() + 1e-12));
         prop_assert!(plane.dot(&(x - optimum)).abs() <= 1e-12);
         let gap = (x - optimum).dot(&((h * (x + optimum)) * 0.5 + g));
         prop_assert!(gap.abs() <= 1e-11, "KKT objective gap {gap}");
@@ -335,7 +340,8 @@ fn equality_combination_removes_a_linear_null_direction() {
     let lower = Vector([f64::NEG_INFINITY; 3]);
     let upper = Vector([f64::INFINITY; 3]);
     for (b, c) in [(2.0, 3.0), (0.25, 0.125), (1.1, -3.2), (0.12, 0.52)] {
-        let equalities = [(Vector([1.0, b, c]), 0.0), (Vector([2.0, -b, -c]), 0.0)];
+        let equalities =
+            [Halfspace::new(Vector([1.0, b, c]), 0.0), Halfspace::new(Vector([2.0, -b, -c]), 0.0)];
         let solution =
             solve(&Matrix::zeros(), &Vector::unit(0), &lower, &upper, &[], &equalities).unwrap();
         assert_eq!(solution.x()[0], 0.0);
@@ -349,7 +355,7 @@ fn exact_corner_from_six_active_velocity_limits_is_feasible() {
     let lo = Vector([-0.3; 7]);
     let hi = Vector([0.3; 7]);
     let equalities = [
-        (
+        Halfspace::new(
             Vector([
                 0.677282842540132,
                 -0.12528454890489527,
@@ -361,7 +367,7 @@ fn exact_corner_from_six_active_velocity_limits_is_feasible() {
             ]),
             0.09840955735717659,
         ),
-        (
+        Halfspace::new(
             Vector([
                 -0.18584346381843705,
                 -0.6285403808540766,
@@ -373,7 +379,7 @@ fn exact_corner_from_six_active_velocity_limits_is_feasible() {
             ]),
             -0.6585221377647037,
         ),
-        (
+        Halfspace::new(
             Vector([
                 0.0058026222764601424,
                 -0.5428898978384196,
@@ -402,7 +408,7 @@ proptest! {
         let lo = Vector([-0.3; 7]);
         let hi = Vector([0.3; 7]);
         let previous = Vector([0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.239]);
-        let equalities = normals.map(|a| (a, a.dot(&previous)));
+        let equalities = normals.map(|a| Halfspace::new(a, a.dot(&previous)));
         let warm = solve_from(&h, &g, &lo, &hi, &[], &equalities, &previous)?;
         let cold = solve(&h, &g, &lo, &hi, &[], &equalities)?;
         prop_assert!((cold.x() - warm.x()).norm() < 1e-10);
@@ -436,7 +442,7 @@ fn a_sharp_box_corner_completes_the_projection() {
         ]),
         Vector([0.0, 0.637615122895327, 0.0, 0.0, 0.0, 0.0, 0.7868693391203198]),
     ];
-    let eq = normals.map(|a| (a, a.dot(&previous)));
+    let eq = normals.map(|a| Halfspace::new(a, a.dot(&previous)));
     let warm = solve_from(&h, &Vector::zeros(), &lo, &hi, &[], &eq, &previous).unwrap();
     let cold = solve(&h, &Vector::zeros(), &lo, &hi, &[], &eq).unwrap();
     assert!((cold.x() - warm.x()).norm() < 1e-10);
@@ -448,7 +454,7 @@ fn warm_start_must_already_be_feasible() {
     let g = Vector([-1.0_f64, -1.0]);
     let lower = Vector::zeros();
     let upper = Vector([2.0; 2]);
-    let constraints = [(Vector([1.0, 1.0]), 1.0)];
+    let constraints = [Halfspace::new(Vector([1.0, 1.0]), 1.0)];
     let solve_at = |x| solve_from(&h, &g, &lower, &upper, &constraints, &[], &x);
     assert_eq!(solve_at(Vector([-1.0, 0.0])), Err(QpError::Infeasible));
     assert_eq!(solve_at(Vector([1.0, 1.0])), Err(QpError::Infeasible));
@@ -501,7 +507,10 @@ fn a_dependent_row_cannot_block_motion_along_a_face() {
     // The box projection (1, −1, 1) also satisfies both inequalities. Four
     // rows are tight there although their normals have rank three.
     let g = Vector([-6.0_f64, 1.0, -8.0]);
-    let rows = [(Vector([-1.0, 1.0, 1.0]), 0.0), (Vector([-1.0, 0.0, 1.0]), 0.0)];
+    let rows = [
+        Halfspace::new(Vector([-1.0, 1.0, 1.0]), 0.0),
+        Halfspace::new(Vector([-1.0, 0.0, 1.0]), 0.0),
+    ];
     let upper = Vector([1.0; 3]);
     let solution = solve(&Matrix::identity(), &g, &-upper, &upper, &rows, &[]).unwrap();
     // Three Givens rotations and the final projection onto the box.
@@ -513,8 +522,8 @@ fn a_dependent_row_cannot_block_motion_along_a_face() {
 fn a_small_coefficient_on_a_free_variable_can_limit_a_ray() {
     let g = Vector([0.0_f32, -1.0]);
     let upper = Vector([f32::INFINITY; 2]);
-    let rows = [(Vector([1.0, 2e-6]), 1e-4)];
-    let fixed = [(Vector::unit(0), 0.0)];
+    let rows = [Halfspace::new(Vector([1.0, 2e-6]), 1e-4)];
+    let fixed = [Halfspace::new(Vector::unit(0), 0.0)];
     let solution = solve(&Matrix::zeros(), &g, &-upper, &upper, &rows, &fixed).unwrap();
     assert_eq!(solution.x(), Vector([0.0, 1e-4 / 2e-6]));
 }
@@ -576,12 +585,14 @@ fn a_weak_positive_pivot_can_release_a_bound() {
 #[test]
 fn a_tight_row_recovers_a_singleton_from_nearly_parallel_equations() {
     let delta = 1.0 / 256.0;
-    let equations =
-        [(Vector([1.0_f64, 1.0 + delta]), 1.0 + 0.5 * delta), (Vector([1.0, 1.0]), 1.0)];
+    let equations = [
+        Halfspace::new(Vector([1.0_f64, 1.0 + delta]), 1.0 + 0.5 * delta),
+        Halfspace::new(Vector([1.0, 1.0]), 1.0),
+    ];
     let g = Vector([1.0, -1.0]);
     let upper = Vector([1.0; 2]);
     let point = Vector([0.5; 2]);
-    let rows = [(Vector::unit(0), 0.5), (Vector::unit(1), 0.5)];
+    let rows = [Halfspace::new(Vector::unit(0), 0.5), Halfspace::new(Vector::unit(1), 0.5)];
     for (bound, constraints) in [(upper, &rows[..]), (point, &[][..])] {
         let answer =
             solve(&Matrix::identity(), &g, &-upper, &bound, constraints, &equations).unwrap();
@@ -595,9 +606,9 @@ fn a_redundant_equation_at_a_narrow_vertex_still_checks_consistency() {
     let delta = 1.0 / 128.0;
     let solve_at = |x| {
         let equations = [
-            (Vector([1.0_f32, 1.0 + delta]), 1.0 + 0.5 * delta),
-            (Vector([1.0, 1.0]), 1.0),
-            (Vector::unit(0), x),
+            Halfspace::new(Vector([1.0_f32, 1.0 + delta]), 1.0 + 0.5 * delta),
+            Halfspace::new(Vector([1.0, 1.0]), 1.0),
+            Halfspace::new(Vector::unit(0), x),
         ];
         let upper = Vector([1.0; 2]);
         solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &[], &equations)
@@ -610,10 +621,10 @@ fn a_redundant_equation_at_a_narrow_vertex_still_checks_consistency() {
 fn separate_ill_conditioned_blocks_exchange_independent_rows() {
     let delta = 1.0 / 256.0;
     let equations = [
-        (Vector([1.0_f64, 1.0 + delta, 0.0, 0.0]), 1.0 + 0.5 * delta),
-        (Vector([1.0, 1.0, 0.0, 0.0]), 1.0),
-        (Vector([0.0, 0.0, 1.0, 1.0 + delta]), 1.0 + 0.5 * delta),
-        (Vector([0.0, 0.0, 1.0, 1.0]), 1.0),
+        Halfspace::new(Vector([1.0_f64, 1.0 + delta, 0.0, 0.0]), 1.0 + 0.5 * delta),
+        Halfspace::new(Vector([1.0, 1.0, 0.0, 0.0]), 1.0),
+        Halfspace::new(Vector([0.0, 0.0, 1.0, 1.0 + delta]), 1.0 + 0.5 * delta),
+        Halfspace::new(Vector([0.0, 0.0, 1.0, 1.0]), 1.0),
     ];
     let point = Vector([0.5; 4]);
     let answer =
@@ -624,14 +635,16 @@ fn separate_ill_conditioned_blocks_exchange_independent_rows() {
 #[test]
 fn a_fixed_pair_is_stable_when_an_unrelated_coordinate_is_free() {
     let delta = 1.0 / 256.0;
-    let equations =
-        [(Vector([1.0_f64, 1.0 + delta, 0.0]), 1.0 + 0.5 * delta), (Vector([1.0, 1.0, 0.0]), 1.0)];
+    let equations = [
+        Halfspace::new(Vector([1.0_f64, 1.0 + delta, 0.0]), 1.0 + 0.5 * delta),
+        Halfspace::new(Vector([1.0, 1.0, 0.0]), 1.0),
+    ];
     let upper = Vector([1.0; 3]);
     let mut rows = [
-        (Vector::unit(0), 0.5),
-        (Vector::unit(1), 0.5),
-        (Vector::unit(2), 0.5),
-        (-Vector::unit(2), -0.5),
+        Halfspace::new(Vector::unit(0), 0.5),
+        Halfspace::new(Vector::unit(1), 0.5),
+        Halfspace::new(Vector::unit(2), 0.5),
+        Halfspace::new(-Vector::unit(2), -0.5),
     ];
     for _ in 0..2 {
         let answer =
@@ -645,10 +658,12 @@ fn a_fixed_pair_is_stable_when_an_unrelated_coordinate_is_free() {
 #[test]
 fn parallel_rows_at_a_singleton_use_the_tightest_bound_first() {
     let delta = 1.0 / 65536.0;
-    let equations =
-        [(Vector([1.0_f64, 1.0 + delta]), 1.0 + 0.5 * delta), (Vector([1.0, 1.0]), 1.0)];
+    let equations = [
+        Halfspace::new(Vector([1.0_f64, 1.0 + delta]), 1.0 + 0.5 * delta),
+        Halfspace::new(Vector([1.0, 1.0]), 1.0),
+    ];
     let upper = Vector([1.0; 2]);
-    let rows = [(Vector::unit(1), 0.5 + 1e-12), (Vector::unit(1), 0.5)];
+    let rows = [Halfspace::new(Vector::unit(1), 0.5 + 1e-12), Halfspace::new(Vector::unit(1), 0.5)];
     let answer =
         solve(&Matrix::identity(), &Vector::zeros(), &-upper, &upper, &rows, &equations).unwrap();
     assert_eq!(answer.x(), Vector([0.5; 2]));
@@ -658,8 +673,8 @@ fn parallel_rows_at_a_singleton_use_the_tightest_bound_first() {
 fn a_small_free_coefficient_can_project_the_origin_to_a_distant_bound() {
     let g = Vector([0.0_f32, -1.0]);
     let upper = Vector([f32::INFINITY; 2]);
-    let rows = [(Vector([1.0, 2e-6]), -1e-4)];
-    let fixed = [(Vector::unit(0), 0.0)];
+    let rows = [Halfspace::new(Vector([1.0, 2e-6]), -1e-4)];
+    let fixed = [Halfspace::new(Vector::unit(0), 0.0)];
     let solution = solve(&Matrix::zeros(), &g, &-upper, &upper, &rows, &fixed).unwrap();
     assert_eq!(solution.x(), Vector([0.0, -1e-4 / 2e-6]));
 }
@@ -668,8 +683,9 @@ fn a_small_free_coefficient_can_project_the_origin_to_a_distant_bound() {
 fn a_coupled_row_at_a_box_corner_leaves_both_stops_exact() {
     let delta = 1.0 / 256.0;
     let point = Vector([0.5_f64; 2]);
-    let equations = [Vector([1.0, 1.0 + delta]), Vector([1.0, 1.0])].map(|a| (a, a.dot(&point)));
-    let rows = [(Vector([1.0, -4.0]), -1.5)];
+    let equations =
+        [Vector([1.0, 1.0 + delta]), Vector([1.0, 1.0])].map(|a| Halfspace::new(a, a.dot(&point)));
+    let rows = [Halfspace::new(Vector([1.0, -4.0]), -1.5)];
     let answer =
         solve(&Matrix::identity(), &Vector::zeros(), &-point, &point, &rows, &equations).unwrap();
     assert_eq!(answer.x(), point);
@@ -679,10 +695,10 @@ fn a_coupled_row_at_a_box_corner_leaves_both_stops_exact() {
 fn a_redundant_row_can_precede_the_last_independent_equation() {
     let delta = 1.0 / 256.0;
     let equations = [
-        (Vector([1.0_f64, 1.0 + delta, 0.0]), 1.0 + 0.5 * delta),
-        (Vector([1.0, 1.0, 0.0]), 1.0),
-        (Vector::unit(0), 0.5),
-        (Vector::unit(2), 0.5),
+        Halfspace::new(Vector([1.0_f64, 1.0 + delta, 0.0]), 1.0 + 0.5 * delta),
+        Halfspace::new(Vector([1.0, 1.0, 0.0]), 1.0),
+        Halfspace::new(Vector::unit(0), 0.5),
+        Halfspace::new(Vector::unit(2), 0.5),
     ];
     let upper = Vector([1.0; 3]);
     let answer =
@@ -782,10 +798,10 @@ fn a_free_axis_remains_a_descent_ray_when_other_kernel_directions_are_blocked() 
     let g = Vector([-2.25, 4.5, -5.0, 2.5, -1.0]);
     let upper = Vector([f64::INFINITY; 5]);
     let inequalities = [
-        (Vector([1.0, -1.0, 1.0, -1.0, 0.0]), -1.5),
-        (Vector([1.0, 0.0, -1.0, 0.0, 0.0]), 0.0),
-        (Vector([-1.0, -1.0, 0.0, -1.0, 0.0]), 0.75),
-        (Vector([0.0, 0.0, 1.0, 1.0, -1.0]), 0.0),
+        Halfspace::new(Vector([1.0, -1.0, 1.0, -1.0, 0.0]), -1.5),
+        Halfspace::new(Vector([1.0, 0.0, -1.0, 0.0, 0.0]), 0.0),
+        Halfspace::new(Vector([-1.0, -1.0, 0.0, -1.0, 0.0]), 0.75),
+        Halfspace::new(Vector([0.0, 0.0, 1.0, 1.0, -1.0]), 0.0),
     ];
     // From any feasible point, +e₅ costs −1 per unit without tightening a row.
     assert_eq!(solve(&h, &g, &-upper, &upper, &inequalities, &[]), Err(QpError::Unbounded));
@@ -795,11 +811,21 @@ fn a_free_axis_remains_a_descent_ray_when_other_kernel_directions_are_blocked() 
 fn a_descent_axis_does_not_certify_an_infeasible_program() {
     let g = Vector([0.0, 1.0]);
     let upper = Vector([f64::INFINITY; 2]);
-    let inequalities = [(Vector::unit(0), -1.0), (-Vector::unit(0), 0.0)];
+    let inequalities =
+        [Halfspace::new(Vector::unit(0), -1.0), Halfspace::new(-Vector::unit(0), 0.0)];
     assert_eq!(
         solve(&Matrix::zeros(), &g, &-upper, &upper, &inequalities, &[]),
         Err(QpError::Infeasible)
     );
+}
+
+#[test]
+fn two_tight_bounds_count_once_and_each_tight_halfspace_counts_separately() {
+    let lower = Vector([0.0_f64]);
+    let upper = Vector([f64::EPSILON]);
+    let rows = [Halfspace::new(Vector::unit(0), 0.0); 2];
+    let answer = solve(&Matrix::identity(), &Vector::zeros(), &lower, &upper, &rows, &[]).unwrap();
+    assert_eq!(answer.active_count(), 3);
 }
 
 #[test]
@@ -809,13 +835,14 @@ fn a_tangential_limit_cannot_stop_an_oblique_ray() {
     let g = Vector([-3.75, 7.0, -5.75]);
     let upper = Vector([f64::INFINITY; 3]);
     let inequalities = [
-        (Vector([1.0, -1.0, 1.0]), 1.25),
-        (Vector::unit(1), -0.5),
-        (Vector([1.0, -1.0, -1.0]), 0.25),
+        Halfspace::new(Vector([1.0, -1.0, 1.0]), 1.25),
+        Halfspace::new(Vector::unit(1), -0.5),
+        Halfspace::new(Vector([1.0, -1.0, -1.0]), 0.25),
     ];
     // (0, −½, ¼) + t (−1, 0, 1) is feasible for t ≥ 0 and costs −2 per unit.
     for scale in [1.0, 1e-200, 1e200] {
-        let rows = inequalities.map(|(a, b)| (a * scale, b * scale));
+        let rows =
+            inequalities.map(|row| Halfspace::new(row.normal() * scale, row.offset() * scale));
         assert_eq!(
             solve(&(h * scale), &(g * scale), &-upper, &upper, &rows, &[]),
             Err(QpError::Unbounded)
@@ -831,7 +858,7 @@ fn a_small_component_of_an_oblique_ray_can_hit_a_bound() {
     for p in 44..=52 {
         let delta = 2.0_f64.powi(-p);
         let g = Vector([0.0, -delta * delta, 0.0]);
-        let fixed = [(Vector([1.0, 1.0 + delta, 1.0]), 0.0)];
+        let fixed = [Halfspace::new(Vector([1.0, 1.0 + delta, 1.0]), 0.0)];
         // Every kernel direction on this plane has d_z = −δ d_y / 2.
         // Negative cost slope therefore requires moving towards the lower stop.
         let mut lower = -upper;
@@ -849,7 +876,7 @@ fn a_bound_on_one_kernel_direction_leaves_another_oblique_descent() {
     let upper = Vector([f64::INFINITY; 4]);
     let mut lower = -upper;
     lower[3] = -1.0;
-    let inequalities = [(Vector([-1.0, 1.0, -1.0, 3.0]), 0.0)];
+    let inequalities = [Halfspace::new(Vector([-1.0, 1.0, -1.0, 3.0]), 0.0)];
     // From the origin, (1, −2, 0, 1) stays on the plane and costs −1 per unit.
     assert_eq!(solve(&h, &g, &lower, &upper, &inequalities, &[]), Err(QpError::Unbounded));
 }
