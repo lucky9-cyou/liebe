@@ -121,4 +121,75 @@ theorem atan_over_r :
 theorem exp_m1_over_x : agreeTo 3 (shiftDown 1 (sub exp one)) (poly expM1OverXCoeffs) := by
   decide +kernel
 
+
+/-! ## Full series of the coefficients that `series.rs` sums or evaluates in closed form
+
+Each closed form below is checked, coefficient by coefficient, against a power series given by
+an explicit term formula. The oracle evaluates these term formulas to high order at dyadic
+arguments (with a stated tail bound), so its values are the true functions, not truncations;
+`series.rs` must reproduce them in both of its branches. Agreement is checked through `x²⁰`,
+past every truncation `series.rs` uses (the longest, `se3_q`, stops at `x¹⁴`). -/
+
+/-- `(−1)ⁿ` as a rational. -/
+def altSign (n : Nat) : Rat := if n % 2 = 0 then 1 else -1
+
+/-- An even power series `Σ tₙ x²ⁿ` from its term formula. -/
+def evenSeries (t : Nat → Rat) : PS := fun k => if k % 2 = 0 then t (k / 2) else 0
+
+/-- `(θ − sin θ)/θ³ = Σ (−1)ⁿ θ²ⁿ/(2n + 3)!`. -/
+def thetaMinusSinTerm (n : Nat) : Rat := altSign n / (factorial (2 * n + 3) : Rat)
+
+/-- `(sin u − u cos u)/u³ = Σ (−1)ⁿ (2n + 2) u²ⁿ/(2n + 3)!` (`series::sin_minus_cos_over_cube`). -/
+def sinMinusCosTerm (n : Nat) : Rat :=
+  altSign n * ((2 * n + 2 : Nat) : Rat) / (factorial (2 * n + 3) : Rat)
+
+/-- Barfoot's `c₃ = (θ² + 2 cos θ − 2)/(2θ⁴) = Σ (−1)ⁿ θ²ⁿ/(2n + 4)!` (`series::se3_q`). -/
+def se3C3Term (n : Nat) : Rat := altSign n / (factorial (2 * n + 4) : Rat)
+
+/-- Barfoot's `c₄ = (2θ − 3 sin θ + θ cos θ)/(2θ⁵) = Σ (−1)ⁿ (n + 1) θ²ⁿ/(2n + 5)!`. -/
+def se3C4Term (n : Nat) : Rat :=
+  altSign n * ((n + 1 : Nat) : Rat) / (factorial (2 * n + 5) : Rat)
+
+/-- `(eˣ − 1)/x = Σ xⁿ/(n + 1)!`. -/
+def expM1OverXTerm (n : Nat) : Rat := 1 / (factorial (n + 1) : Rat)
+
+theorem theta_minus_sin_series :
+    agreeTo 20 (shiftDown 3 (sub x sin)) (evenSeries thetaMinusSinTerm) := by decide +kernel
+
+theorem sin_minus_cos_series :
+    agreeTo 20 (shiftDown 3 (sub sin (mul x cos))) (evenSeries sinMinusCosTerm) := by
+  decide +kernel
+
+theorem se3_c3_series :
+    agreeTo 20 (shiftDown 4 (smul (1/2) (add (mul x x) (smul 2 (sub cos one)))))
+      (evenSeries se3C3Term) := by
+  decide +kernel
+
+theorem se3_c4_series :
+    agreeTo 20 (shiftDown 5 (smul (1/2) (sub (add (smul 2 x) (mul x cos)) (smul 3 sin))))
+      (evenSeries se3C4Term) := by
+  decide +kernel
+
+theorem exp_m1_over_x_series : agreeTo 20 (shiftDown 1 (sub exp one)) expM1OverXTerm := by
+  decide +kernel
+
+/-- `series::sin_minus_cos_over_cube` below its switch: `1/3 − u²/30 + u⁴/840 − u⁶/45360`. -/
+def sinMinusCosCoeffs : List Rat := [1/3, -1/30, 1/840, -1/45360]
+
+theorem sin_minus_cos_over_cube :
+    agreeTo 7 (evenSeries sinMinusCosTerm) (evenPoly sinMinusCosCoeffs) := by decide +kernel
+
+/-- The other truncations are the leading terms of the same series. -/
+theorem truncations_are_leading_terms :
+    agreeTo 7 (evenSeries thetaMinusSinTerm) (evenPoly thetaMinusSinCoeffs) ∧
+    agreeTo 3 expM1OverXTerm (poly expM1OverXCoeffs) := by decide +kernel
+
+/-- `Σ_{n<N} tₙ x²ⁿ`, the partial sum the oracle evaluates. -/
+def evenPartialSum (t : Nat → Rat) (N : Nat) (x : Rat) : Rat :=
+  (List.range N).foldl (fun acc n => acc + t n * x ^ (2 * n)) 0
+
+/-- `Σ_{n<N} tₙ xⁿ`. -/
+def partialSum (t : Nat → Rat) (N : Nat) (x : Rat) : Rat :=
+  (List.range N).foldl (fun acc n => acc + t n * x ^ n) 0
+
 end Liebe.Series
