@@ -1,0 +1,35 @@
+//! Articulated rigid-body dynamics on a product-of-exponentials [`Tree`](crate::kinematics::Tree)
+//! (Featherstone's algorithms in the link-frame PoE form; design roadmap: multibody dynamics).
+//!
+//! A [`Multibody`] pairs a kinematic tree with one [`SpatialInertia`] per link and a gravity
+//! vector. It computes inverse dynamics (RNEA), the mass matrix (CRBA), forward dynamics
+//! (ABA), bias and gravity torques, and the centroidal momentum `h_G = A_G(q) q̇` with the
+//! composite rigid-body inertia about the centre of mass.
+//!
+//! ```
+//! use liebe::dynamics::multibody::{Multibody, SpatialInertia};
+//! use liebe::kinematics::{Screw, Tree};
+//! use liebe::{Se3, Vec3};
+//!
+//! // A pendulum: one revolute joint about z, a 2 kg point mass 0.5 m along x.
+//! let mut tree = Tree::new();
+//! tree.add(None, Screw::revolute(Vec3::new(0.0, 0.0, 1.0), Vec3::zeros()), Se3::IDENTITY);
+//! let bob = SpatialInertia::<f64>::point(2.0, Vec3::new(0.5, 0.0, 0.0));
+//! let pendulum = Multibody::new(&tree, &[bob], Vec3::new(0.0, -9.81, 0.0));
+//!
+//! // Holding it horizontal takes m g l = 9.81 N·m.
+//! let tau = pendulum.gravity_torques(&[0.0]);
+//! assert!((tau[0] - 2.0 * 9.81 * 0.5).abs() < 1e-12);
+//! // M = m l² = 0.5 kg·m².
+//! assert!((pendulum.mass_matrix(&[0.3])[0] - 0.5).abs() < 1e-12);
+//! ```
+//!
+//! Twists are `[v; ω]` and wrenches `[f; τ]`, both as [`Spatial`] six-vectors in the frame of
+//! the link they belong to; they become distinct frame-typed `Twist`/`Wrench` types in the
+//! planned API round.
+
+mod inertia;
+mod model;
+
+pub use inertia::SpatialInertia;
+pub use model::{Centroidal, Multibody, Spatial, Workspace, bracket, bracket_dual};

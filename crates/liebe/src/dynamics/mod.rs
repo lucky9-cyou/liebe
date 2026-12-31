@@ -25,11 +25,13 @@
 //! error oscillates without secular drift, and the angular momentum about any symmetry axis
 //! of the loads is conserved to round-off.
 //!
-//! Articulated multibody integration (Lie-group generalized-α on a PoE `Tree`) is deferred;
+//! Articulated multibody dynamics (RNEA, CRBA, ABA, centroidal momentum) lives in
+//! [`multibody`]; integrating it with a Lie-group generalized-α scheme is deferred;
 //! contact and collision are a non-goal.
 
 mod explicit;
 mod lgvi;
+pub mod multibody;
 
 pub use explicit::{CrouchGrossman3, RkMk4};
 pub use lgvi::Lgvi;

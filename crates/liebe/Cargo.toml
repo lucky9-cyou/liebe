@@ -31,5 +31,9 @@ criterion = { version = "=0.8.2", default-features = false }
 name = "dynamics"
 harness = false
 
+[[bench]]
+name = "multibody"
+harness = false
+
 [lints]
 workspace = true

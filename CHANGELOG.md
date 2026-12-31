@@ -23,6 +23,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe_core::align`: weighted Kabsch (`Alignment::rotation`), rigid Umeyama (`rigid` → `Se3`) and similarity Umeyama (`similarity` → `Sim3`) from paired point slices, with reflections excluded and degenerate (coincident or collinear) inputs reported as `AlignError`; the weighted group barycenter `mean` on any `LieGroup` (the Karcher mean on `SO(3)`, left-equivariant on every group) and its closed-form initializer `chordal_mean`. No allocation, no_std.
 - Lean: reflections are proven for arbitrary planes (`reflect_point_general`) and the join sign flip `f(P ∨ Q) = −(f P ∨ f Q)` is now a theorem (`reflect_join_points`); `Jacobian.lean` defines `ad` as the `sim(3)` bracket and `J_l = Σ ad_ζⁿ/(n + 1)!`.
 - Lean oracle: Jacobian fixtures for `So3`, `Se3` and `Sim3` (72 cases), rotations just below π and exact half turns (16 cases), and an `f32` replay of every category (`tests/oracle_f32.rs`).
+- `liebe::dynamics::multibody`: articulated-body dynamics on a PoE `Tree` — `SpatialInertia` (ten-parameter form, `transported`, `momentum`, 6×6 view), and `Multibody` with inverse dynamics (RNEA), the mass matrix (CRBA), forward dynamics (ABA), bias and gravity torques, and centroidal momentum `h_G = A_G(q) q̇` with the composite rigid-body inertia; allocation-free `_into` variants on a `Workspace`.
 
 ### Changed
 

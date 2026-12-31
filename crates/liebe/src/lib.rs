@@ -10,7 +10,8 @@
 //! - [`kinematics`]: product-of-exponentials chains and trees, damped IK and closed-form
 //!   Paden–Kahan IK;
 //! - [`dynamics`]: rigid-body integrators on `SO(3) × ℝ³` — a variational integrator that
-//!   conserves momentum maps, plus Runge–Kutta–Munthe-Kaas and Crouch–Grossman.
+//!   conserves momentum maps, plus Runge–Kutta–Munthe-Kaas and Crouch–Grossman — and
+//!   articulated-body dynamics on kinematic trees (RNEA, CRBA, ABA, centroidal momentum).
 //!
 //! Solvers that need `std` — manifold Levenberg–Marquardt, sparse normal equations, spline
 //! fitting and optimization-based IK — live in the `liebe-solve` crate.
