@@ -18,7 +18,7 @@ AMD EPYC 9K65 (Zen 5), shared machine, Linux 5.15, `rustc 1.103.0-nightly (86e13
 | :--- | ---: | ---: | ---: | ---: |
 | so3/compose | 3.0 | 9.9 | 10.0 | 3.1 |
 | so3/rotate | 3.2 | 3.2 | 3.6 | 2.9 |
-| so3/exp | 18.5 | 14.6 | 14.2 | 18.0 |
+| so3/exp | 15.8 | 14.6 | 14.2 | 16.3 |
 | so3/log | 19.1 | 19.2 | 18.3 | 19.6 |
 | so3/matrix | 2.8 | 3.1 | 2.8 | 2.7 |
 | so3/left_jacobian | 22.0 | — | — | 19.8 |
@@ -54,7 +54,7 @@ AMD EPYC 9K65 (Zen 5), shared machine, Linux 5.15, `rustc 1.103.0-nightly (86e13
 
 - liebe is at parity or faster everywhere except three places:
   - `glam` `f32` `compose` and `rotate`, which are hand-written SSE (`glam::Quat` is a `__m128`). liebe gets explicit SIMD in M3.
-  - `exp`, which is 25% behind because liebe calls `sin` and `cos` separately while nalgebra and glam make one `sincos` call. LLVM merges the two calls only when both run unconditionally. In liebe, `sin` sits inside the series branch of `sinc`, so the merge never happens. An experiment that evaluates the closed form unconditionally and then selects brought `f64` `exp` from 18.5 to 15.5 ns. The fix belongs in `series` as one `sinc`/`cos` pair function.
+  - `f64` `exp`, now 8% behind nalgebra (it was 25%). `series::sinc_cos` evaluates `sin` and `cos` unconditionally and only selects the series, so LLVM fuses them into one `sincos` call; see "Fixes so far".
 - The 3 × 3 SVD (one-sided Jacobi on `M` itself) is 20% faster than nalgebra's.
 
 ## `target-cpu=native`
@@ -78,6 +78,18 @@ ns per operation, generic target:
 | | `f64` `left_jacobian` | 22.7 | 22.0 |
 | `perf(so3)`: doubled components in `matrix()` | `f32` `matrix` | 3.9 | 2.7 |
 | | `f64` `matrix` | 3.0 | 2.8 |
+
+| `perf(series)`: fused `sinc_cos` in `exp` | `f64` `so3/exp` | 18.3 | 15.8 |
+| | `f64` `se3_exp` | 49.3 | 38.6 |
+| | `f32` `se3_exp` | 31.7 | 31.0 |
+| `perf(pga)`: trig-free `Motor::log` | `f64` `se3_log` | 49.7 | 24.8 |
+| | `f32` `se3_log` | 31.6 | 22.1 |
+
+With `-C target-cpu=native` the same changes give `f64` `so3/exp` 18.0 → 16.3, `f64` `se3_exp` 49.2 → 38.9, `f64` `se3_log` 51.7 → 33.2 (noisy) and `f32` `se3_log` 31.2 → 22.0 ns. `f32` `so3/exp` does not change on the default target (7.2 ns, `sinf`/`cosf` gain nothing from fusion) and goes 7.2 → 6.7 ns native.
+
+glibc's `sincos` differs from separate `sin`/`cos` by 1 ulp on about 0.1% of inputs, so the fused `exp` can differ from the old one by 1 ulp. The batch kernels use the same fused pair, and the bitwise batch-vs-scalar tests still pass, with and without `simd` and with `target-cpu=native`. The Lean oracle fixtures pass unchanged.
+
+`Motor::log` reads `sin u = ‖b‖` and `cos u = s` straight off the unit motor, so `u = atan2(‖b‖, s)` is its only transcendental and `u / sin u` is `atan2_over_y`. This drops one `sin` and one `sin_cos` per call.
 
 The `f32` Jacobian slowdown came from LLVM's SLP vectorizer, which packed the 3-wide rows of the `k * k` matrix product into shuffle-heavy SSE code with stack spills. Expanding the square through the outer product avoids the matrix product entirely.
 
