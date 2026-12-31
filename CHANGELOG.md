@@ -10,6 +10,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `Rot6D` and `Rot9D` are available at the roots of `liebe_core` and `liebe`.
+
 - The shared `liebe_core::numeric::central_difference` computes Jacobians in local coordinates. `check::max_jacobian_error` now propagates NaN.
 
 - `So3::try_from_quaternion`, `Se3::try_from_motor` and `Sim3::try_new` return `None` for invalid inputs. Quaternion normalization accepts finite nonzero values across the scalar range.

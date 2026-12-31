@@ -47,6 +47,7 @@ pub use lie::{LieAlgebra, LieGroup, LieJacobian};
 pub use linalg::{Mat3, Matrix, Vec3, Vector};
 pub use manifold::{Manifold, Tangent};
 pub use pga::{Bivector, Line, Motor, Plane, Point, Reflect};
+pub use rot::{Rot6D, Rot9D};
 pub use scalar::Scalar;
 pub use se3::Se3;
 pub use sim3::Sim3;
