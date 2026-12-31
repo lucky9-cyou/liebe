@@ -43,8 +43,19 @@ pub fn max_abs<S: Scalar>(entries: impl IntoIterator<Item = S>) -> S {
 }
 
 /// `⟨x,y⟩` with compensated products and sums for absolute residual checks.
+///
+/// Stores up to `2N` terms in double precision and uses `O(N²)` operations.
+/// Use [`Vector::dot`] for ordinary products. Compensation cannot recover
+/// terms lost to underflow or prevent intermediate overflow.
+///
+/// ```
+/// use liebe_core::{Vector, linalg::compensated_dot};
+///
+/// let x = Vector([1e16, 1.0, -1e16]);
+/// assert_eq!(compensated_dot(x, Vector([1.0; 3])), 1.0);
+/// ```
 #[inline]
-pub(crate) fn compensated_dot<S: Scalar, const N: usize>(x: Vector<S, N>, y: Vector<S, N>) -> S {
+pub fn compensated_dot<S: Scalar, const N: usize>(x: Vector<S, N>, y: Vector<S, N>) -> S {
     // A single correction can itself lose a small term between opposite product errors.
     // Grow a low-to-high expansion, with at most two components per product.
     let mut storage = [[0.0; 2]; N];

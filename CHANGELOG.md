@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- `linalg::compensated_dot` exposes fixed-size compensated products for residuals with cancellation, including a worked example and range limits.
 - Python `liebe.ik` solves weighted or constrained IK on chains and trees with joint intervals, priors, clearance, analytic seeds, general 6R solutions and multistart diagnostics.
 - Python `liebe.fit` fits Lie group and split SE(3) trajectories to asynchronous pose, position, velocity and inertial samples with robust losses and smoothing.
 - Python `liebe.kinematics` exposes chains, trees, Jacobians, damped IK, the six geometric subproblems and analytic six- and seven-axis models.
