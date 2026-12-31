@@ -176,6 +176,17 @@ fn identity_has_zero_log() {
 }
 
 #[test]
+fn adjoint_preserves_the_scale_of_a_half_turn_just_below_maximum() {
+    let r = So3::from_quaternion([0., 3., 3., 0.]);
+    let s = f64::MAX.next_down();
+    let g = Sim3::new(r, Vec3::zeros(), s);
+    let linear = g.adjoint().block::<3, 3>(0, 0);
+    assert_eq!(linear[0][1], s);
+    assert_eq!(linear[2][2], -s);
+    assert_eq!(linear, g.to_matrix().block(0, 0));
+}
+
+#[test]
 fn pure_scaling_fixes_the_origin() {
     let g = Sim3::exp(Vector([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0f64.ln()]));
     assert_close!(g.scale(), 2.0, 1e-15);

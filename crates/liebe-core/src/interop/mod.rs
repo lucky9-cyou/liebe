@@ -66,6 +66,7 @@
 
 use core::fmt;
 
+use crate::so3::is_rotation_matrix;
 use crate::{Mat3, Matrix, Motor, Scalar, Se3, Se23, Sim3, So3, Vec3};
 
 /// An external transform cannot be represented by the requested Lie group.
@@ -104,13 +105,7 @@ impl core::error::Error for ConversionError {}
 /// `RᵀR = I`, `det R > 0`. Check both before applying Shepperd's formula.
 #[inline]
 fn rotation<S: Scalar>(r: Mat3<S>) -> Result<So3<S>, ConversionError> {
-    // Normalization, quaternion expansion, scale recovery and three-term dot products.
-    let tolerance = S::lit(32.0) * S::EPSILON;
-    if (r.transpose() * r - Mat3::identity()).max_abs() <= tolerance && r.determinant() > S::ZERO {
-        Ok(So3::from_matrix(&r))
-    } else {
-        Err(ConversionError::Rotation)
-    }
+    if is_rotation_matrix(r) { Ok(So3::from_matrix(&r)) } else { Err(ConversionError::Rotation) }
 }
 
 #[inline]

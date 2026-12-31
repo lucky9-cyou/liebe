@@ -15,7 +15,8 @@ scalar type determines the precision. Use a codec that round-trips that type exa
 | [`Sim3`], [`Se23`] | `(So3, translation, scale)` or `(So3, velocity, position)`. Each vector uses `[x, y, z]`. |
 | [`Point`], [`Plane`], [`Bivector`], [`Line`], [`Motor`] | [PGA](pga) basis order, as returned by each type's `to_array()`. |
 | `cga` objects with the `cga` feature | `Local` uses its origin vector. `Motor` and `Similarity` use all 16 versor coefficients. Other objects use `to_array()` order. |
-| [`frames::In`], [`frames::Twist`], [`frames::Wrench`] | `(frame_name, value)` with six-vectors in `[v; ω]` or `[force; torque]` order. |
+| [`frames::In`] | `(frame_name, value)` using the wrapped value's own representation. |
+| [`frames::Twist`], [`frames::Wrench`] | `(frame_name, value)` with six-vectors in `[v; ω]` or `[force; torque]` order. |
 | [`frames::Transform`] | `(destination_name, source_name, group)`. |
 
 Keep [frame names](frames::Frame::NAME) stable and unique in the application. The receiving
@@ -23,12 +24,17 @@ type determines the quantity, so a twist and a wrench in the same frame share a 
 
 ## Errors
 
-Encoding and decoding reject non-finite coefficients and violations of the constraints
-below. Decoding also rejects wrong lengths and mismatched frame names.
+The geometry types above reject non-finite coefficients and enforce the constraints
+below on both encoding and decoding. Decoding also checks tuple lengths and frame names.
+
+`In<F, X>` and `Transform<Dst, Src, G>` delegate value validation to the Serde
+implementation of `X` or `G`. For example, `In<F, Vec3<f64>>` rejects non-finite
+coordinates. For `In<F, f64>`, the codec determines how to handle NaN and infinity.
 
 Rotations require `|q·q − 1| ≤ STUDY_TOL`. Rigid poses must pass [`Se3::try_from_motor`]
 and similarities require positive scale. No projection or sign change occurs during decoding.
-A raw PGA motor can be non-unit. PGA points, planes, motors and lines must be nonzero.
+A raw PGA [`Motor`] accepts any finite, nonzero coefficient tuple, even if it fails the
+Study condition. Use [`Se3`] to require a rigid pose. PGA points, planes and lines must be nonzero.
 Both kinds of line must pass the [Plücker check](Line::try_from_plucker) at `√ε` tolerance.
 
 Conformal points must be null with nonzero weight. Spheres have nonzero weight and planes

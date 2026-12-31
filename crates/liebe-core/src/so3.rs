@@ -226,6 +226,14 @@ impl<S: Scalar> LieAlgebra<3> for So3<S> {
     }
 }
 
+/// `RᵀR = I` up to roundoff and `det R > 0`.
+#[inline]
+pub(crate) fn is_rotation_matrix<S: Scalar>(r: Mat3<S>) -> bool {
+    // Normalization, quaternion expansion, scale recovery and three-term dot products.
+    let tolerance = S::lit(32.0) * S::EPSILON;
+    (r.transpose() * r - Mat3::identity()).max_abs() <= tolerance && r.determinant() > S::ZERO
+}
+
 /// `I + a [ω]× + b [ω]×²`, expanded through `[ω]×² = ωωᵀ − θ² I`.
 ///
 /// Forming `[ω]×²` as a matrix product costs 27 multiply-adds and, for `f32`, lets the SLP

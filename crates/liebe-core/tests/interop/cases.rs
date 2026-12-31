@@ -328,19 +328,39 @@ fn scale_extraction_handles_overflow_underflow_and_subnormals() {
     }
 }
 
-#[test]
-fn rounded_column_norm_at_maximum_scale_preserves_the_rotation() {
-    let r = So3::from_quaternion([2., 1., 2., 3.]);
-    let g = Sim3::new(r, Vec3::zeros(), S::MAX);
+fn check_maximum_scale_roundtrip(g: Sim3<S>) {
     let check = |recovered: Sim3<S>| {
         assert_eq!(recovered.scale(), S::MAX);
+        assert_eq!(recovered.translation(), g.translation());
         // Shepperd normalization and expansion cost a few ulps per matrix entry.
-        assert_close!(recovered.rotation().to_matrix(), r.to_matrix(), 16. * S::EPSILON.to_f64());
+        assert_close!(
+            recovered.rotation().to_matrix(),
+            g.rotation().to_matrix(),
+            16. * S::EPSILON.to_f64()
+        );
     };
     #[cfg(feature = "nalgebra")]
     check(Sim3::try_from(::nalgebra::Matrix4::from(g)).unwrap());
     #[cfg(feature = "glam")]
     check(Sim3::try_from(Mat4::from(g)).unwrap());
+}
+
+#[test]
+fn rounded_column_norm_at_maximum_scale_preserves_the_rotation() {
+    let r = So3::from_quaternion([2., 1., 2., 3.]);
+    check_maximum_scale_roundtrip(Sim3::new(r, Vec3::zeros(), S::MAX));
+}
+
+#[test]
+fn half_turn_at_maximum_scale_roundtrips_through_matrices() {
+    // The exact rotation swaps x and y and negates z. Normalization rounds both
+    // 2xy and 2(x² + y²) upwards in each precision.
+    let r = So3::try_from_quaternion([0., 3., 3., 0.]).unwrap();
+    let g = Sim3::try_new(r, Vec3::unit(0), S::MAX).unwrap();
+    let m = g.to_matrix();
+    assert_eq!(m[0][1], S::MAX);
+    assert_eq!(m[2][2], -S::MAX);
+    check_maximum_scale_roundtrip(g);
 }
 
 #[test]

@@ -16,7 +16,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Python `liebe.spline` evaluates cumulative Lie group and split SE(3) splines in the control dtype with batched values and derivatives.
 - Python `liebe.frames.FrameTree` stores named transforms, updates edges and transforms point batches between connected frames. IDs are tree-local integers and poses use float64.
 - Optional `nalgebra` and `glam` features add checked conversions for all four Lie groups and allocation-free vector and matrix conversions. Quaternion storage order is handled explicitly.
-- Optional `serde` support preserves fixed-size geometry and static frame names without allocation. Encoding and decoding validate invariants. Raw coefficients outside the absolute Study tolerance are rejected on write.
+- Optional `serde` support preserves fixed-size geometry and static frame names without allocation. Encoding and decoding validate invariants. Rigid poses enforce the absolute Study tolerance. Raw PGA motors preserve finite nonzero coefficients. Generic framed payloads use their own codecs.
 - The optional `mjcf` feature imports fixed-base trees with compound hinge and slide joints, reference poses, limits and explicit inertias. Unsupported default classes and geometry-derived inertia return a model error.
 - The optional `urdf` feature imports fixed-base robot trees with named frames, joint limits and inertias. Fixed links contribute their inertia to the nearest moving body or base. Geometry is skipped.
 - The invariant filter accepts leg kinematics with encoder noise. `Stance` tracks one unknown stationary contact through touchdown and lift-off, including its cross-covariance with the base.
@@ -59,6 +59,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `Sim3` matrix and adjoint conversion avoid overflow from a one-ulp rotation overshoot. Half-turn tests cover maximum finite scales, including glam round trips.
 - Motor inversion and normalization share the compensated Study check. Cancellation and quaternion boundary regressions cover both precisions and serialization.
 - CGA sphere radii, point powers and distances retain representable results at extreme weights. Regressions cover overflow, subnormals and exact cancellation.
 - The QP solver handles numerically feasible singletons at ill-conditioned intersections. Regressions cover row permutations, coupled box faces and opposite inequalities.

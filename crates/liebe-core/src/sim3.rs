@@ -17,7 +17,7 @@ use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
 use crate::se3::{Se3, homogeneous};
 use crate::series::sim3_w;
-use crate::so3::So3;
+use crate::so3::{So3, is_rotation_matrix};
 
 /// A similarity transform `p ↦ sRp + t` with `s > 0`.
 ///
@@ -101,9 +101,12 @@ impl<S: Scalar> Sim3<S> {
     }
 
     /// The homogeneous matrix `[[sR, t], [0, 1]]`.
+    ///
+    /// Near [`Scalar::MAX`], an entry of `R` rounded just past ±1 can overflow
+    /// when scaled. If `R` passes the rotation check, that entry becomes ±s.
     #[inline]
     pub fn to_matrix(&self) -> Matrix<S, 4, 4> {
-        homogeneous(self.rotation.to_matrix() * self.scale, self.translation)
+        homogeneous(scaled_rotation(self.rotation.to_matrix(), self.scale), self.translation)
     }
 
     /// The rigid part `p ↦ Rp + t`, dropping the scale.
@@ -149,7 +152,7 @@ impl<S: Scalar> LieGroup<7> for Sim3<S> {
         let r = self.rotation.to_matrix();
         let t = self.translation;
         let mut ad = Matrix::zeros();
-        ad.set_block(0, 0, &(r * self.scale));
+        ad.set_block(0, 0, &scaled_rotation(r, self.scale));
         ad.set_block(0, 3, &(t.skew() * r));
         ad.set_block(0, 6, &Matrix::<S, 3, 1>::from_fn(|i, _| -t[i]));
         ad.set_block(3, 3, &r);
@@ -316,6 +319,17 @@ impl<S: Scalar> Mul<Vec3<S>> for Sim3<S> {
     }
 }
 
+/// `sR` with `|Rᵢⱼ| ≤ 1` for exact rotations.
+#[inline]
+fn scaled_rotation<S: Scalar>(r: Mat3<S>, s: S) -> Mat3<S> {
+    let sr = r * s;
+    // A rounded rotation entry stays below 2 in magnitude, so scales up to MAX/2 are safe.
+    if s > S::HALF * S::MAX && s.is_finite() && is_rotation_matrix(r) {
+        return sr.map(|x| if x.abs() > S::MAX { s.copysign(x) } else { x });
+    }
+    sr
+}
+
 /// `ζ ↦ (v, ω, σ)`.
 #[inline(always)]
 const fn split<S: Scalar>(zeta: Vector<S, 7>) -> (Vec3<S>, Vec3<S>, S) {
@@ -358,4 +372,21 @@ fn inverse<S: Scalar>(w: &Mat3<S>) -> Mat3<S> {
     let [c0, c1, c2] = (*w * inv_m).transpose().0.map(Vector);
     let rows = [c1.cross(&c2), c2.cross(&c0), c0.cross(&c1)];
     Matrix(rows.map(|r| r.0)) * (inv_m / c0.dot(&rows[0]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mat3, scaled_rotation};
+
+    #[test]
+    fn scaling_does_not_hide_invalid_rotation_entries() {
+        let mut r = Mat3::identity();
+        // (1 + 17ε)² − 1 exceeds the 32ε budget for the Gram matrix.
+        for x in [1. + 17. * f64::EPSILON, f64::INFINITY, f64::NEG_INFINITY] {
+            r[0][0] = x;
+            assert_eq!(scaled_rotation(r, f64::MAX), r * f64::MAX);
+        }
+        r[0][0] = f64::NAN;
+        assert!(scaled_rotation(r, f64::MAX)[0][0].is_nan());
+    }
 }
