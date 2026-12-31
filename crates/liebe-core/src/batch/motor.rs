@@ -58,7 +58,7 @@ impl<S: BatchScalar> Vec3Batch<S> {
         let [e0, e1, e2] = [0, 1, 2].map(|i| {
             let mut axis = [S::ZERO; 3];
             axis[i] = S::ONE;
-            image(Point::direction(axis[0], axis[1], axis[2]))
+            image(Point::ideal(axis[0], axis[1], axis[2]))
         });
         let t = image(Point::new(S::ZERO, S::ZERO, S::ZERO));
         run(&Transform(Mat3::from_columns(&e0, &e1, &e2), t.0), self.0.slices_mut(), []);

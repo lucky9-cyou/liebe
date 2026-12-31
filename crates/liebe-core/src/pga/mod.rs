@@ -181,7 +181,7 @@ impl<S: Scalar> Point<S> {
 
     /// The ideal point (direction) `(x, y, z, 0)`.
     #[inline(always)]
-    pub const fn direction(x: S, y: S, z: S) -> Self {
+    pub const fn ideal(x: S, y: S, z: S) -> Self {
         Self([x, y, z, S::ZERO])
     }
 

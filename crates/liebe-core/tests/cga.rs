@@ -399,7 +399,7 @@ proptest! {
         let cpoint = cga::Point::try_from(point).unwrap();
         common::assert_close!(cpoint.position(), v3(x), 1e-15);
         prop_assert_eq!(pga::Point::from(cpoint), point);
-        prop_assert_eq!(cga::Point::try_from(pga::Point::direction(1.0, 0.0, 0.0)), Err(cga::PointError::Ideal));
+        prop_assert_eq!(cga::Point::try_from(pga::Point::ideal(1.0, 0.0, 0.0)), Err(cga::PointError::Ideal));
         prop_assert_eq!(cga::Point::try_from(pga::Point::new(f64::NAN, 0.0, 0.0)), Err(cga::PointError::NonFinite));
         prop_assert_eq!(cga::Point::try_from(pga::Point::from_parts(v3(x), f64::INFINITY)), Err(cga::PointError::NonFinite));
         // Motions agree on planes and lines too.
