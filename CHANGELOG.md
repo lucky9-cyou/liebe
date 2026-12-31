@@ -76,6 +76,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Parry conversions now state their result type. `to_parry` → `parry_pose`, `from_parry` → `vec3_from_parry` and `pose_from_parry` → `se3_from_parry`.
 - Guide and crate examples use `assert_close!` with the IK translation tolerance or a rounding budget in units of machine epsilon.
 - `GoalResidual.translation`, `rotation` and `distance` → read-only methods. Python keeps its attributes. Test the sign of distances for overlapping spheres.
 - Lean replay coverage now identifies the API as well as the case, precision and field. Only successful comparisons can register a result. CI mutates replay data to check the gate.
@@ -139,7 +140,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 ### Fixed
 
 - Seven-axis IK searches for representable interior turns when the nearest equivalent joint angle misses the phase budget. Regress widening the first-joint interval.
-- Correct the look-at derivative near antipodal directions. Lean direction fixtures exercise both the task and sphere logarithm in both precisions.
+- Correct the look-at derivative near antipodal directions. Lean direction fixtures check the axis and look-at tasks. Separate f32 and f64 tests check the sphere logarithm near and at antipodes.
 - Projection handles a subnormal slide coefficient on a very short rod. Test the exact tangent projector against zero and unit blocks.
 - DLS applies relative tolerances without requiring the unscaled target or joint norm to fit. Regress zero and subnormal tolerances at large finite coordinates.
 - Scale extreme Lanczos starts before normalization. Regression tests check unit vectors, Ritz values and residuals over the full exponent range.
@@ -222,12 +223,12 @@ Before 1.0, a minor version bump may contain breaking changes.
 - The oracle now bounds the small-angle remainders and derives the f32 error budget from the actual series branch. Twelve additional samples cover branch boundaries. CI rejects duplicate inputs for the same operation.
 - The symmetric eigensolver preserves tiny diagonal entries even when another entry is hundreds of decimal orders larger.
 - CGA point construction checks the null condition without letting overflow or underflow admit invalid homogeneous coordinates.
-- Both precisions now replay all 21 Lean fixture categories. Earlier f32 tests missed PGA products, CGA, the spline basis and 14 fields elsewhere. CGA products use exact comparisons, while rotation and dilation use measured rounding budgets.
+- Both precisions now replay all 26 Lean fixture categories. Earlier f32 tests missed PGA products, CGA, the spline basis and 14 fields elsewhere. CGA products use exact comparisons, while rotation and dilation use measured rounding budgets.
 - The Jacobi eigensolver resolves small couplings between nearly equal diagonal entries, including matrices at very large and very small scales.
 - Reusing a mass matrix buffer now clears structural zeros between separate branches of a multibody tree.
 - The General6R start-table generator now refines regular endpoints against Cartesian direction equations when the original projection is ill-conditioned. The stored table and runtime IK API are unchanged.
 - A non-finite real or imaginary part can no longer appear as a small complex residual during homotopy tracking.
-- Python type stubs now accept the same keyword arguments as all 55 native NumPy functions.
+- Python type stubs now accept the same keyword arguments as the native NumPy functions.
 - Levenberg–Marquardt no longer reports convergence on its first rejected step when a large constant cost hides an incorrect Jacobian.
 - The SE(3) Jacobian property now includes half turns and runs at 10,000 cases without exhausting the default rejection budget.
 
@@ -262,7 +263,7 @@ boundary corresponds to a runtime environment:
 - `liebe_core::align`: weighted Kabsch (`Alignment::rotation`), rigid Umeyama (`rigid` → `Se3`) and similarity Umeyama (`similarity` → `Sim3`) from paired point slices, with reflections excluded and degenerate (coincident or collinear) inputs reported as `AlignError`; the weighted group barycenter `mean` on any `LieGroup` (the Karcher mean on `SO(3)`, left-equivariant on every group) and its closed-form initializer `chordal_mean`. No allocation, no_std.
 - Lean: reflections are proven for arbitrary planes (`reflect_point_general`) and the join sign flip `f(P ∨ Q) = −(f P ∨ f Q)` is now a theorem (`reflect_join_points`); `Jacobian.lean` defines `ad` as the `sim(3)` bracket and `J_l = Σ ad_ζⁿ/(n + 1)!`.
 - Lean oracle: Jacobian fixtures for `So3`, `Se3` and `Sim3` (72 cases), rotations just below π and exact half turns (16 cases), and an `f32` replay of every category (`tests/oracle_f32.rs`).
-- `liebe::dynamics::multibody`: articulated-body dynamics on a PoE `Tree` — `SpatialInertia` (ten-parameter form, `transported`, `momentum`, 6×6 view), and `Multibody` with inverse dynamics (RNEA), the mass matrix (CRBA), forward dynamics (ABA), bias and gravity torques, and centroidal momentum `h_G = A_G(q) q̇` with the composite rigid-body inertia; allocation-free `_into` variants on a `Workspace`.
+- `liebe::dynamics::multibody`: articulated-body dynamics on a PoE `Tree` — `SpatialInertia` (ten-parameter form, `g * inertia`, `momentum`, 6×6 view), and `Multibody` with inverse dynamics (RNEA), the mass matrix (CRBA), forward dynamics (ABA), bias and gravity torques, and centroidal momentum `h_G = A_G(q) q̇` with the composite rigid-body inertia; allocation-free `_into` variants on a `Workspace`.
 - `liebe_solve::homotopy`: polynomial homotopy continuation. Systems are written once over a `Ring` and differentiated by forward-mode `Jet`s; `LinearProduct` start systems (total-degree or multihomogeneous) with all solutions by small linear solves; `StraightLine` (gamma trick) and `ParameterPath` homotopies; a `Tracker` with RK4 predictor, Newton corrector, adaptive steps and a Cauchy endgame that tells singular endpoints from paths to infinity.
 - `liebe_solve::ik::General6R`: every inverse kinematics solution (up to 16) of an arm of six revolute joints in general position, by a parameter homotopy from a stored generic member in multiprojective coordinates; 48 paths per query, re-routed when a path fails or two collide, each solution verified against forward kinematics.
 - `liebe_core::cga` (feature `cga`, on by default; forwarded by `liebe`): 3D conformal geometric algebra `R(4,1)` on the null basis. Points, spheres (real and imaginary), planes, circles, lines, point pairs and OPNS spheres; `^` intersects, `&` joins through points, `!` dualizes; `cga::Motor` (translators, rotors), `cga::Similarity` (plus dilators) and general `cga::Versor` sandwiches; sphere inversion; point-pair, circle and sphere read-back; `cga::Local` for precision far from the origin. Explicit bridges: `From` for planes, lines and motors with PGA, `TryFrom<pga::Point>` (ideal points have no embedding), `Se3 → cga::Motor`, `Sim3 ↔ cga::Similarity`. CGA types are never re-exported at the crate root.

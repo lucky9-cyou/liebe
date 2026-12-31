@@ -52,8 +52,8 @@ The last line uses the [PGA incidence product](docs/guide.md#build-flat-geometry
 ## What the checks cover
 
 - **Rotations.** [SO(3) tests](crates/liebe-core/tests/so3.rs) verify exact identity at zero and quaternion round-trip error below `1e-12` at π, π − 10⁻¹² and π − 10⁻⁷, allowing for the double cover.
-- **Coordinate frames.** [Seven compile-fail examples](crates/liebe-core/src/frames) check invalid compositions, mixed frames and incompatible motion and force types.
-- **Formula verification.** [Lean generates 593 cases across 21 fixture files](proofs/fixtures), including exact half turns, Jacobians and extended poses.
+- **Coordinate frames.** [Ten compile-fail examples](crates/liebe-core/src/frames) check invalid compositions, incompatible motion and force types, and access to the internals of runtime transforms.
+- **Formula verification.** [Lean generates 760 cases across 26 fixture files](proofs/fixtures), including exact half turns, Jacobians, spline derivatives and two-link dynamics. Each precision checks 3,809 API results.
 - **Inverse kinematics.** [Analytic solvers](crates/liebe/src/kinematics/analytic), [constrained optimization](crates/liebe-solve/src/ik), [up to 16 solutions for a general 6R arm](crates/liebe-solve/src/ik/general.rs) and [bounded differential IK](docs/benchmarks.md#robot-control-and-rotation-averaging) cover tasks from pose queries to a measured **5.22 µs** seven-joint, three-task step.
 - **Global optimization.** [Shonan certified a 10,000-rotation graph](docs/benchmarks.md#robot-control-and-rotation-averaging) at rank 3 in 4 trust-region steps and 16 CG iterations. [SE-Sync](crates/liebe-solve/src/global/se_sync) adds translation measurements. The optional `clarabel` feature bounds the best attainable pose error for a [joint-limited serial chain](crates/liebe-solve/src/ik/global).
 
@@ -101,12 +101,13 @@ flowchart BT
 | [Geometry](crates/liebe-core/src) | SO(3), SE(3), SE₂(3), Sim(3), projective and conformal geometry, Rot6D/9D and derivatives | ✅ |
 | [Frames](crates/liebe-core/src/frames) | Typed transforms, twists and wrenches, runtime frame tree | ✅ |
 | [Trajectories](crates/liebe/src/spline) | Cubic and split splines, body motion, control Jacobians and IMU predictions | ✅ |
-| [Kinematics](crates/liebe/src/kinematics) | Chains, trees, analytic 6R and 7R SRS, bounded and hierarchical velocity control | ✅ |
-| [Dynamics](crates/liebe/src/dynamics) | Rigid-body integrators, RNEA, CRBA, ABA and centroidal momentum | ✅ |
-| [Estimation](crates/liebe/src/estimation) | Invariant EKF for bias-corrected IMU data and absolute position fixes | ✅ |
-| [Optimization](crates/liebe-solve/src) | Robust LM, hard equalities, parallel multistart, [closed mechanisms](crates/liebe-solve/src/ik/closed), rotation averaging | ✅ |
-| [Python](bindings/liebe-py) | NumPy batches and PyTorch autograd | ✅ |
-| [Open work](docs/roadmap.md) | Offset-wrist 7R solvers, floating bases and large-graph preconditioning | 🚧 |
+| [Kinematics](crates/liebe/src/kinematics) | Chains, trees, analytic 6R, SRS and offset-wrist 7R, bounded and hierarchical velocity control | ✅ |
+| [Dynamics](crates/liebe/src/dynamics) | Fixed and floating bases, RNEA, CRBA, ABA, centroidal momentum and time integration | ✅ |
+| [Estimation](crates/liebe/src/estimation) | Invariant EKF for bias-corrected IMU data, position fixes and foot contacts | ✅ |
+| [Optimization](crates/liebe-solve/src) | Robust LM, hard equalities, parallel multistart, [closed mechanisms](crates/liebe-solve/src/ik/closed), preconditioned Shonan and SE-Sync | ✅ |
+| [Calibration](crates/liebe-solve/src/calibration) | Hand–eye calibration, camera intrinsics and reprojection factors | ✅ |
+| [Robot models](crates/liebe/src/model) | Fixed-base trees from supported URDF and MJCF subsets | ✅ |
+| [Python](bindings/liebe-py) | NumPy batches, PyTorch autograd, runtime frames, splines, fitting, kinematics and IK | ✅ |
 
 ## Install
 
@@ -124,6 +125,10 @@ cargo add liebe-solve --git ssh://git@github.com/lucky9-cyou/liebe.git --branch 
 | `libm` | core, liebe | Math for `no_std` builds with defaults off |
 | `simd` | core, liebe | Nightly portable SIMD for selected batch operations |
 | `cga` | core, liebe · default | Conformal geometric algebra |
+| `serde` | core, liebe | Checked serialization for fixed-size geometry and static frames |
+| `glam`, `nalgebra` | core, liebe | Conversions to and from the selected math library |
+| `urdf`, `mjcf` | liebe | Robot model import for the selected XML format |
+| `clarabel` | solve | Global IK with a [private SOCP kernel](crates/liebe-solve/src/ik/global/cone) |
 | `rayon` | solve · default | Independent IK starts and homotopy paths in parallel |
 | `faer` | solve | Sparse Cholesky with approximate minimum-degree ordering |
 | `parry` | solve | Distance queries for collision avoidance |
@@ -147,13 +152,13 @@ python -c 'from liebe import so3; print(so3.exp([0., 0., 0.]))'
 [Property tests](crates/liebe-core/tests) sample difficult angles and scales.
 [Central differences](crates/liebe-core/src/numeric.rs) check derivatives.
 Independent matrix exponentials, nalgebra and glam check the geometric results.
-[Lean 4](proofs/README.md) proves algebraic identities and evaluates reference cases with rational arithmetic.
+[Lean 4](proofs/README.md) proves algebraic identities and selected series limits, then evaluates reference cases with rational arithmetic.
 [Rust tests](crates/liebe-core/tests/oracle.rs) replay them in both precisions with exact or condition-dependent error bounds.
 These proofs cover the specified formulas. Floating-point code and complete solvers are exercised separately.
 
 ```bash
 cargo test --workspace --all-features
-(cd proofs && lake build && lake exe oracle)
+(cd proofs && lake build && lake env lean CheckAxioms.lean && lake exe oracle)
 git diff --exit-code -- proofs/fixtures
 ```
 

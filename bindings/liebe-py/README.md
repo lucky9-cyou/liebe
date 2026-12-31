@@ -88,6 +88,10 @@ source ID second.
 
 ## Sample a trajectory
 
+A sample is a named tuple. Its fields cannot be reassigned, but the NumPy
+arrays inside it are writable. Copy an array before editing it if you need
+the pose and derivatives to keep describing the same sample.
+
 Four controls one metre apart at half-second intervals give a single cubic
 segment. Its position starts at one metre and its speed is 2 m/s.
 
