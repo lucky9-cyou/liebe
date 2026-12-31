@@ -20,6 +20,14 @@ python3 gen/cga.py rust > ../crates/liebe-core/src/cga/kernel.rs
   it to `R(3,0,1)` in the storage basis of `docs/decisions.md`.
 - `LiebeProofs/Pga.lean`: duality, meet/join, Study condition and normalization, rotor and
   translator actions, reflections, similarity scaling.
+- `LiebeProofs/Pga/Conventions.lean` proves both motor inverse identities
+  given the reciprocal squared rotor norm. It relates the rotor lanes to
+  Hamilton multiplication and the action on vectors, including orientation
+  and composition. The twist bivector acts on a point (x,w) to first order
+  by ω × x + wv and preserves the Lie bracket. For a half turn the sign rule
+  chooses a unit axis a with positive first nonzero component. Given the
+  endpoint half-angle values, ω = πa and v = (a·t)a − (π/2)a×t reproduce
+  the rotor matrix and satisfy Jv = t.
 - `LiebeProofs/LieSim3.lean`: `Sim(3)` group laws and action, `SE(3)`/`Sim(3)` adjoints.
 - `LiebeProofs/Jacobian.lean` identifies `ad` on `[v; ω; σ]` with the bracket
   of the generators. For every rational input and finite term count, `jlApply_sum`
@@ -32,6 +40,16 @@ python3 gen/cga.py rust > ../crates/liebe-core/src/cga/kernel.rs
   the corresponding inverses of the diagonal blocks. The proofs leave the
   coupling blocks symbolic. They do not derive their closed forms or
   establish convergence to the differential of the exponential.
+- `LiebeProofs/MatrixExp.lean` sums the 4 × 4 and 5 × 5 matrix series through
+  degree N. For A = σI + K, `genExp_blocks` gives (I + AW, Wv) using the N
+  terms of `Exp.wCoeffs`. The Cauchy product of the scale and rotation series
+  through **total degree** N is exactly the linear block (`linear_block`).
+  For extended poses, `se23_exp` gives (I + KJ, Jv, Jp) with J = W(0,ω).
+- `LiebeProofs/MatrixExpTail.lean` bounds the change in each matrix entry
+  for every finite continuation by 2 M^(N+1)/(N+1)! if 2M ≤ N+2. Here M
+  bounds the maximum absolute row sum of the linear block and the magnitude
+  of every vector component in the generator. The bound applies to each
+  series separately. Passing to an infinite sum requires convergence.
 
 Reflections in an arbitrary plane are proven in general: points map to their Householder image
 with weight `−‖n‖² w` (`reflect_point_general`), meets are preserved
@@ -203,7 +221,11 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   `LIEBE_ORACLE_REPORT=1` with `--nocapture` to print the measured error of every check.
 - `jacobians` uses 24 distinct inputs per group, including both sides of
   the rotation coefficient switches. The Rust tests compare `ad` directly
-  and check the Sim(3) exponential from the two diagonal Jacobian blocks.
+  and replay the Sim(3) exponential from `Exp.sim3`. The oracle checks
+  the joint, rotational and scalar matrix series exactly, along with the
+  diagonal Jacobian blocks and the tail hypotheses. Multiplying the two
+  separately truncated factors adds higher degrees, so the oracle compares
+  that product against the joint series within 10⁻⁴⁰ per entry.
   The logarithm starts from the reference pose to avoid a round-trip test.
   The oracle evaluates `J_l` and `J_r = J_l(−ζ)` for `So3`, `Se3` and `Sim3` from the
   `sim(3)` series (the smaller groups are its leading blocks), with exact Gauss–Jordan
@@ -213,6 +235,8 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
   sums all nine columns of the `ad` series and inverts the result by Gauss–Jordan.
   The same cases check `ad`, `Ad`, `exp` and `log` using the independent series
   `W = Σ Kⁿ/(n + 1)!` and `exp ξ = (I + K W, W v, W p)`, where `K = [ω]×`.
+  The oracle checks both columns and the rotation against the direct 5 × 5
+  series at the same degree, and verifies the tail hypotheses for each column.
 - `motor_exp` reaches rotation angles just below `π`, and `half_turn` covers `w = 0`: the
   canonical axis sign of `log`, with `π` from Machin's formula (rounded to `2⁻¹⁶⁰`) and the
   twist checked against the proven exponential series up to `±` the motor.

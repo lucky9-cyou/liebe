@@ -1,4 +1,5 @@
 import LiebeProofs.Pga
+import LiebeProofs.Pga.Conventions
 import LiebeProofs.LieSim3
 import LiebeProofs.Diff
 import LiebeProofs.Exp
@@ -6,6 +7,7 @@ import LiebeProofs.Jacobian
 import LiebeProofs.RotationSeries
 import LiebeProofs.RotationInverse
 import LiebeProofs.Se23
+import LiebeProofs.MatrixExpTail
 import LiebeProofs.Cga
 import LiebeProofs.Ik.Closed
 import LiebeProofs.Ik.Samples

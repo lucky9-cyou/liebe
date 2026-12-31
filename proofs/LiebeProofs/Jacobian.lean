@@ -141,10 +141,12 @@ def diagonal (ω : V3 Rat) (σ : Rat) (N : Nat) : M3 Rat :=
   let (a, b, c) := Exp.wCoeffs σ (So3Jacobian.sq ω) N
   (Exp.KPoly.mk a b c).toM3 ω
 
-private def diagonalPower (ω : V3 α) (σ : α) (n : Nat) : M3 α :=
+/-- The matrix power of the linear block of the generator, in the three-term basis. -/
+def diagonalPower (ω : V3 α) (σ : α) (n : Nat) : M3 α :=
   (Exp.kpow (So3Jacobian.sq ω) σ n).toM3 ω
 
-private theorem diagonalPower_succ (ω : V3 α) (σ : α) (n : Nat) :
+/-- Conversion to matrices preserves the step of the power recurrence. -/
+theorem diagonalPower_succ (ω : V3 α) (σ : α) (n : Nat) :
     diagonalPower ω σ (n + 1) =
       (diagonalPower ω σ n).mul ((M3.skew ω).add (M3.smul σ M3.one)) := by
   have h : (Exp.KPoly.mk σ 1 0).toM3 ω = (M3.skew ω).add (M3.smul σ M3.one) := by
@@ -153,7 +155,8 @@ private theorem diagonalPower_succ (ω : V3 α) (σ : α) (n : Nat) :
   unfold diagonalPower So3Jacobian.sq
   rw [Exp.kpow, Exp.kpoly_matrix, h]
 
-private theorem diagonal_succ (ω : V3 Rat) (σ : Rat) (n : Nat) :
+/-- The new term of the integrated series is the corresponding weighted matrix power. -/
+theorem diagonal_succ (ω : V3 Rat) (σ : Rat) (n : Nat) :
     diagonal ω σ (n + 1) = (diagonal ω σ n).add
       ((diagonalPower ω σ n).smul (1 / (Series.factorial (n + 1) : Rat))) := by
   simp only [diagonal, diagonalPower, Exp.wCoeffs, List.range_succ, List.foldl_append,

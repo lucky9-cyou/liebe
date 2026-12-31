@@ -4,11 +4,14 @@ import LiebeProofs
 
 Every output below is computed by evaluating, at `Rat`, the very definitions the theorems in
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
-`MV.normalized`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`, `Basis.cumulative`,
-`Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`, `Exp.wCoeffs`/`Exp.kpow`,
-`Exp.expSeries`, `Jacobian.jlApply`, `Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA `Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact; inputs are
-deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
-representable in `f64`. Both precisions replay the fixtures in the core and spline tests.
+`MV.normalized`, `MV.motorInverse`, `MV.twistBivector`, `Pga.Quaternion.product`,
+`Pga.Quaternion.rotationMatrix`, `Pga.halfTurnLog`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`,
+`Basis.cumulative`, `Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`,
+`Exp.wCoeffs`/`Exp.kpow`, `Exp.expSeries`, `Exp.sim3`, `Exp.se23`, `Jacobian.jlApply`,
+`Jacobian.ad`, `Se23.jlApply`, `Se23.ad`, `Se23.adjoint`, and for CGA
+`Cga.MV.gp`/`wedge`/`sandwich`/`dual`/`undual`). Arithmetic is exact. Inputs are deterministic
+(a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly representable
+in `f64`. Both precisions replay the fixtures in the core and spline tests.
 
 Output: `fixtures/<category>.json`. Each number is `["p/q", "d.ddd…e±x"]`: the exact rational
 and its value rounded half-up to 40 significant digits, which `str::parse::<f64>` rounds
@@ -150,17 +153,13 @@ def randomPoint : Gen (List Rat) := do
 
 /-! ## Rotation matrices through the proven rotor action (`rotor_point`) -/
 
-/-- Row-major `R(q) = (rotor q) e_j (rotor q)~ / n²` on the direction basis. -/
+/-- Hamilton coordinates in the order [w,x,y,z]. -/
+def quaternionOf (q : List Rat) : Pga.Quaternion Rat := ⟨q[0]!, ⟨q[1]!, q[2]!, q[3]!⟩⟩
+
+/-- The normalized rotor action of `Pga.Quaternion.rotation_action`. -/
 def rotationMatrix (q : List Rat) : Lie.M3 Rat :=
-  let r := Pga.MV.rotor q[0]! q[1]! q[2]! q[3]!
-  let n2 := q[0]! * q[0]! + q[1]! * q[1]! + q[2]! * q[2]! + q[3]! * q[3]!
-  let col (x y z : Rat) := pointList (Pga.MV.sandwich r (Pga.MV.point x y z 0))
-  let c₁ := col 1 0 0
-  let c₂ := col 0 1 0
-  let c₃ := col 0 0 1
-  ⟨c₁[0]! / n2, c₂[0]! / n2, c₃[0]! / n2,
-   c₁[1]! / n2, c₂[1]! / n2, c₃[1]! / n2,
-   c₁[2]! / n2, c₂[2]! / n2, c₃[2]! / n2⟩
+  let a := quaternionOf q
+  a.rotationMatrix (1 / a.normSq)
 
 def m3List (a : Lie.M3 Rat) : List Rat :=
   [a.a₁₁, a.a₁₂, a.a₁₃, a.a₂₁, a.a₂₂, a.a₂₃, a.a₃₁, a.a₃₂, a.a₃₃]
@@ -231,7 +230,7 @@ def pgaMotor : Gen (List Case) := (List.range 24).mapM fun i => do
   let mn := M * N
   let mm := M * Pga.MV.reverse M
   let n2 := mm.s
-  let inv := Pga.MV.smul (1 / n2) (Pga.MV.reverse M * (Pga.MV.scalar 1 - Pga.MV.smul (mm.e0123 / n2) Pga.MV.e0123'))
+  let inv := Pga.MV.motorInverse M (1 / n2)
   let pq := planeOf p * planeOf q
   -- Normalization needs `r = 1/n₁` rational: take the rotor lane from a Pythagorean quaternion.
   let (rq, n) ← integerQuaternion
@@ -251,7 +250,9 @@ def pgaMotor : Gen (List Case) := (List.range 24).mapM fun i => do
       ("p_times_q", motorList pq), ("normalized_raw", motorList unit),
       ("rigid", motorList rigid)]
     checks := [("m n is even", onlyIn evenIdx mn), ("p q is even", onlyIn evenIdx pq),
+      ("nonzero rotor norm", n2 != 0),
       ("m m⁻¹ = 1", mvList (M * inv) == mvList (Pga.MV.scalar 1)),
+      ("m⁻¹ m = 1", mvList (inv * M) == mvList (Pga.MV.scalar 1)),
       ("normalized is unit", mvList (unit * Pga.MV.reverse unit) == mvList (Pga.MV.scalar 1)),
       ("rigid is unit", mvList (rigid * Pga.MV.reverse rigid) == mvList (Pga.MV.scalar 1))] }
 
@@ -304,16 +305,16 @@ def so3 : Gen (List Case) := (List.range 24).mapM fun i => do
   let (a, n) ← integerQuaternion
   let (b, k) ← integerQuaternion
   let v ← dyadics 3
-  let ab := Pga.MV.rotor a[0]! a[1]! a[2]! a[3]! * Pga.MV.rotor b[0]! b[1]! b[2]! b[3]!
-  -- The rotor lane `[s, e23, e31, e12]` is the quaternion `(w, −x, −y, −z)`.
-  let product := [ab.s, -ab.e23, -ab.e31, -ab.e12].map (· / (n * k))
+  let ab := (quaternionOf a).product (quaternionOf b)
+  let product := (ab.w :: v3List ab.u).map (· / (n * k))
   let r := rotationMatrix a
   return {
     name := s!"so3/{i}"
     inputs := [("a", a), ("b", b), ("vector", v)]
     outputs := [("a_unit", a.map (· / n)), ("a_matrix", m3List r), ("a_times_b", product),
       ("a_times_b_matrix", m3List (rotationMatrix product)), ("a_times_vector", v3List (r.app (v3Of v)))]
-    checks := [("R(a) ∈ SO(3)", isOrthogonal r),
+    checks := [("input norms", (quaternionOf a).normSq == n * n && (quaternionOf b).normSq == k * k),
+      ("product is unit", (quaternionOf product).normSq == 1), ("R(a) ∈ SO(3)", isOrthogonal r),
       ("R(ab) = R(a) R(b)", m3List (rotationMatrix product) == m3List (r.mul (rotationMatrix b)))] }
 
 /-- `Sim(3)` composition, action and inverse (`Lie.Sim3`). -/
@@ -653,7 +654,7 @@ def motorExp : Gen (List Case) := (List.range 24).mapM fun i => do
   let scale : Rat := if i % 6 == 0 then 0 else if i % 6 == 1 then 1 / 2 ^ 20 else 1 / 4
   let ω := ω.map (· * scale)
   let xi := v ++ ω
-  let B := Pga.MV.line (-ω[0]! / 2) (-ω[1]! / 2) (-ω[2]! / 2) (-v[0]! / 2) (-v[1]! / 2) (-v[2]! / 2)
+  let B := Pga.MV.twistBivector (v3Of v) (v3Of ω) (1 / 2)
   let N := 80
   let m := Exp.expSeries B N
   let l1 := (mvList B).foldl (fun s x => s + absQ x) 0
@@ -706,7 +707,7 @@ def nearPiRotations : List (List Rat) :=
 def motorExpNearPi : Gen (List Case) := nearPiRotations.zipIdx.mapM fun (ω, i) => do
   let v ← dyadics 3
   let xi := v ++ ω
-  let B := Pga.MV.line (-ω[0]! / 2) (-ω[1]! / 2) (-ω[2]! / 2) (-v[0]! / 2) (-v[1]! / 2) (-v[2]! / 2)
+  let B := Pga.MV.twistBivector (v3Of v) (v3Of ω) (1 / 2)
   let l1 := (mvList B).foldl (fun s x => s + absQ x) 0
   let N := termsFor l1 0
   let m := Exp.expSeries B N
@@ -729,16 +730,13 @@ def halfTurnQuaternions : List (List Rat × Rat) :=
 
 def halfTurn : Gen (List Case) := halfTurnQuaternions.zipIdx.mapM fun ((q, n), i) => do
   let t ← dyadics 3
-  let axis := (q.drop 1).map (· / n)
-  let firstNonzero := (axis.find? (· != 0)).getD 1
-  let a := if firstNonzero < 0 then axis.map (-·) else axis
-  let ω := a.map (piQ * ·)
-  let aDotT := a[0]! * t[0]! + a[1]! * t[1]! + a[2]! * t[2]!
-  let aCrossT := v3List ((v3Of a).cross (v3Of t))
-  let v := (List.range 3).map fun k => a[k]! * aDotT - piQ / 2 * aCrossT[k]!
+  let axis := (quaternionOf q).u.smul (1 / n)
+  let a := Pga.canonicalAxis axis
+  let R := (Pga.Quaternion.mk 0 a).rotationMatrix 1
+  let (v, ω) := Pga.halfTurnLog a (v3Of t) piQ (1 / 2)
   let rigid := Pga.MV.translator (-t[0]! / 2) (-t[1]! / 2) (-t[2]! / 2) *
     Pga.MV.rotor (q[0]! / n) (q[1]! / n) (q[2]! / n) (q[3]! / n)
-  let B := Pga.MV.line (-ω[0]! / 2) (-ω[1]! / 2) (-ω[2]! / 2) (-v[0]! / 2) (-v[1]! / 2) (-v[2]! / 2)
+  let B := Pga.MV.twistBivector v ω (1 / 2)
   let l1 := (mvList B).foldl (fun s x => s + absQ x) 0
   let N := termsFor l1 0
   let m := Exp.expSeries B N
@@ -746,8 +744,11 @@ def halfTurn : Gen (List Case) := halfTurnQuaternions.zipIdx.mapM fun ((q, n), i
   return {
     name := s!"half_turn/{i}"
     inputs := [("quaternion", q.map (· / n)), ("translation", t)]
-    outputs := [("so3_log", ω), ("motor", motorList rigid), ("twist", v ++ ω)]
-    checks := [("tail ratio ≤ ½", 2 * l1 ≤ (N + 1 : Nat)),
+    outputs := [("so3_log", v3List ω), ("motor", motorList rigid), ("twist", v3List v ++ v3List ω)]
+    checks := [("unit half turn", q[0]! == 0 && So3Jacobian.sq axis == 1),
+      ("canonical rotation", m3List R == m3List (rotationMatrix q)),
+      ("axis sign", (v3List ω).find? (· != 0) |>.any (· > 0)),
+      ("tail ratio ≤ ½", 2 * l1 ≤ (N + 1 : Nat)),
       ("2‖B‖₁ᴺ/N! is far below f64", 2 * l1 ^ N / (Series.factorial N : Rat) < 1 / 10 ^ 40),
       ("exp(twist) = ±motor", close (motorList m) (motorList rigid) ||
         close (motorList m) ((motorList rigid).map (-·)))] }
@@ -839,28 +840,36 @@ def jacobianCase (name : String) (ξ : List Rat) (M : Rat) (N : Nat)
       ("J_r J_r⁻¹ = I", matMul jr jrInv == identity d),
       ("tail ratio ≤ ½", 2 * M ≤ (N + 2 : Nat)), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
 
-/-- For `K = [ω]×` the diagonal blocks of `J_l` are the series `W = φ(σI + K)` and
-`J = φ(K)`, where `φ(A) = Σ Aⁿ/(n+1)!`. Hence the homogeneous exponential has
-`t = Wv` and `sR = I + (σI + K)W`. Compute `R = I + KJ` and `s = exp σ` separately
-so Rust can also take the logarithm of the reference pose. The tails of all three
-outputs are bounded by `M τ` since `M` dominates `‖K‖∞`, `‖v‖∞` and `|σ|`. -/
+/-- Multiply the homogeneous generator directly and check every entry of the
+degree-N sum, together with the norm hypothesis of `Exp.genExp_tail`. -/
+def expAgrees (X : Lie.Gen Rat) (M : Rat) (N : Nat) (A : Lie.M3 Rat) (b : Lie.V3 Rat) : Bool :=
+  let Y := Exp.genExp X N
+  decide (Exp.dominates X M) && m3List Y.A == m3List A && v3List Y.b == v3List b
+
+/-- `Exp.sim3_exp` gives three separate series. The product sR includes
+terms beyond degree N, so compare it to the joint truncation numerically.
+The two diagonal blocks of the ad series give a second check of W and J. -/
 def sim3Exponential (result : Case) (ζ : Jacobian.Tangent Rat) (jl : List (List Rat))
     (M : Rat) (N : Nat) : Case :=
+  let g := Exp.sim3 ζ N
   let W := m3Of (block jl [0, 1, 2]).flatten
   let J := m3Of (block jl [3, 4, 5]).flatten
-  let R := Lie.M3.one.add ((Lie.M3.skew ζ.ω).mul J)
-  let s := psEval Series.exp ζ.σ (N + 1)
+  let K := Lie.M3.skew ζ.ω
   let sR := Lie.M3.one.add (ζ.gen.A.mul W)
-  let θ2 := (v3List ζ.ω).foldl (fun sum x => sum + x * x) 0
-  let bound := 2 * M ^ (N + 1) / (Series.factorial (N + 1) : Rat)
   let checks : List (String × Bool) :=
-    [("angle below π", θ2 < piQ * piQ), ("positive scale", s > 0),
-     ("exp tail is far below f64", bound < 1 / 10 ^ 40),
-     ("sR = I + (σI + K)W", ((m3List (R.smul s)).zip (m3List sR)).all fun (x, y) =>
+    [("angle below π", So3Jacobian.sq ζ.ω < piQ * piQ), ("positive scale", g.s > 0),
+     ("exp tail is far below f64", Exp.expBound M N < 1 / 10 ^ 40),
+     ("translation from J_l", v3List g.t == v3List (W.app ζ.v)),
+     ("rotation from J_l", m3List g.R == m3List (Lie.M3.one.add (K.mul J))),
+     ("joint matrix series", expAgrees ζ.gen M N sR g.t),
+     ("rotation series", expAgrees ⟨K, Lie.V3.zero⟩ M N g.R Lie.V3.zero),
+     ("scale series", expAgrees ⟨Lie.M3.one.smul ζ.σ, Lie.V3.zero⟩ M N
+       (Lie.M3.one.smul g.s) Lie.V3.zero),
+     ("sR = I + (σI + K)W", ((m3List (g.R.smul g.s)).zip (m3List sR)).all fun (x, y) =>
        absQ (x - y) < 1 / 10 ^ 40)]
   { result with
-    outputs := result.outputs ++ [("rotation", m3List R), ("translation", v3List (W.app ζ.v)),
-      ("scale", [s])]
+    outputs := result.outputs ++ [("rotation", m3List g.R), ("translation", v3List g.t),
+      ("scale", [g.s])]
     checks := result.checks ++ checks }
 
 def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
@@ -896,9 +905,8 @@ def se23Matrix (f : Se23.Tangent Rat → Se23.Tangent Rat) : List (List Rat) :=
     v3List y.v ++ v3List y.p ++ v3List y.ω
   (List.range 9).map fun i => cols.map fun c => c[i]!
 
-/-- `exp ξ = (I + K W, W v, W p)` from the proven powers of `K = [ω]×`.
-The nine-dimensional adjoint series also bounds the tail for `W` since
-`‖K‖∞ ≤ ‖ad_ξ‖∞`. -/
+/-- `Exp.se23_exp` compares (I + KJ, Jv, Jp) to direct 5 × 5 powers.
+Check the tail hypotheses for each projected generator separately. -/
 def se23 : Gen (List Case) := jacobianRotations.zipIdx.mapM fun (ω, i) => do
   let v ← dyadics 3
   let p ← dyadics 3
@@ -911,15 +919,21 @@ def se23 : Gen (List Case) := jacobianRotations.zipIdx.mapM fun (ω, i) => do
   let jl := se23Matrix (Se23.jlApply N ξ)
   let jr := se23Matrix (Se23.jlApply N (se23Of (x.map (-·))))
   let result := jacobianCase s!"se23/{i}" x M N jl jr
-  let θ2 := ω.foldl (fun s a => s + a * a) 0
-  let (a, b, c) := Exp.wCoeffs 0 θ2 N
-  let W := (Exp.KPoly.mk a b c).toM3 ξ.ω
-  let R := Lie.M3.one.add ((Lie.M3.skew ξ.ω).mul W)
+  let (R, velocity, position) := Exp.se23 ξ N
+  let (R₅, v₅, p₅) := Exp.se23Series ξ N
+  let K := Lie.M3.skew ξ.ω
   let adj := se23Matrix (Se23.adjoint (rotationMatrix q) ξ.v ξ.p)
   return { result with
     inputs := result.inputs ++ [("quaternion", q)]
     outputs := result.outputs ++ [("ad", ad.flatten), ("adjoint", adj.flatten),
-      ("rotation", m3List R), ("velocity", v3List (W.app ξ.v)), ("position", v3List (W.app ξ.p))] }
+      ("rotation", m3List R), ("velocity", v3List velocity), ("position", v3List position)]
+    checks := result.checks ++
+      [("exp tail is far below f64", decide (Exp.expBound M N < 1 / 10 ^ 40)),
+       ("velocity generator norm", decide (Exp.dominates ⟨K, ξ.v⟩ M)),
+       ("position generator norm", decide (Exp.dominates ⟨K, ξ.p⟩ M)),
+       ("rotation series", m3List R₅ == m3List R),
+       ("velocity series", v3List v₅ == v3List velocity),
+       ("position series", v3List p₅ == v3List position)] }
 
 /-! ## CGA `R(4,1)` (`Cga.MV`, storage order of `docs/decisions.md`) -/
 

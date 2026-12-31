@@ -533,10 +533,12 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 
 - `Pga.lean` 中 `reflect_point_general` 给出任意平面的点反射。反射后的点权重是 `−w`。反射保持 meet，join 则满足 `f(P ∨ Q) = −(f P ∨ f Q)`（`reflect_join_points`）。
 - 对 `M = [s, b, c, m]`，令 `n² = s² + ‖b‖²`，`β = sc − b·m`，则 `M M̃ = n² + 2β e0123`，两项 Study 残差为 `[n² − 1, β]`。若 `R` 是 motor 的转子部分，平移为 `t = −2⟨M R̃⟩_{e0i}`。
+- [PGA 的运动约定](../proofs/LiebeProofs/Pga/Conventions.lean)给定转子平方范数的逆，验证了 motor 双侧逆、Hamilton 乘法和四元数的旋转作用。旋量对应的二向量对齐次点的一阶作用为 `ω × x + wv`，交换子等于旋量李括号对应的二向量。半圈取首个非零分量为正的单位轴 `a`。代入半角正弦为 1、余弦为 0 的端点值，`ω = πa`、`v = (a·t)a − (π/2)a×t` 恢复该旋转和平移。
 - `R[t]×Rᵀ = [cof(R)t]×`。取 `R ∈ SO(3)` 时右侧为 `[Rt]×`，这一步依赖 `det R = +1`。相似变换在 `[v; ω; σ]` 上的伴随是 `[[sR, [t]×R, −t], [0, R, 0], [0, 0, 1]]`。
 - [`Se23.lean`](../proofs/LiebeProofs/Se23.lean) 的 `adjoint_conjugates` 分别验证伴随的速度列和位置列，`ad_is_bracket` 验证小伴随。`project_power` 证明每一列投影与任意次 `ad` 幂相容，因此可逐项复用 SE(3) 雅可比级数。
 - [解析 IK](../proofs/LiebeProofs/Ik/Elimination.lean) 从 SP5 的高度和模长平方、SP6 的平面投影推出两行消元式。消元块可逆且平移后的半角参数有限时，生成解使四次式为零。相切时两个切向量成比例，导数也为零。[半角多项式](../proofs/LiebeProofs/Ik/Quartic.lean)给出二重因子与 Horner 同步求导公式。数值判秩、实根隔离和去重另由 Rust 测试覆盖。
 - [SevenSrs](../proofs/LiebeProofs/Ik/SevenSrs.lean) 核对球关节在两极附近使用的 `radius² − (d − offset)²` 等价式、肘角相位和半角公式、南北两图的单位参考向量与臂角正负号。[闭链](../proofs/LiebeProofs/Ik/Closed.lean)在关节速度恒定时用二阶 jet 证明任意长度路径的体雅可比漂移项 `J̇_b q̇ = Σ_{i<j} [Vᵢ,Vⱼ]`。有理数样本由 [Lean 内核](../proofs/LiebeProofs/Ik/Samples.lean)求值，Rust 用相同输入核对两种精度。
+- [矩阵指数](../proofs/LiebeProofs/MatrixExp.lean)对任意有限阶 `N` 验证了 Sim(3) 的平移列 `Wv` 以及 SE₂(3) 的 `(I + KJ, Jv, Jp)`。Sim(3) 的尺度与旋转级数按总次数截到 `N`，乘积等于齐次矩阵级数的线性块。各因子单独截断再相乘会包含更高次项。若 `M` 不小于生成元线性块的最大绝对行和与每个向量分量的绝对值，且 `2M ≤ N+2`，则[任意有限续和](../proofs/LiebeProofs/MatrixExpTail.lean)对每个矩阵元素的改变量至多为 `2 M^(N+1)/(N+1)!`。取极限仍需收敛性。
 - PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
 - `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
 - 对满足 `θ² ≤ 12` 的有理角度，[`gamma_series_limit`](../proofs/LiebeProofs/Diff/GammaLimit.lean) 证明 γ 级数绝对收敛到 oracle 的两个级数极限之商。证明使用 `sinc(θ/2)` 非常数项的绝对值之和不超过 `2/3` 以及绝对收敛级数的柯西乘积定理。这一区间包含零和两种精度的展开切换点。
