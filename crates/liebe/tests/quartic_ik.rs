@@ -1,10 +1,13 @@
 //! The two quartic IK-Geo families, including nontrivial base and tool frames.
 
+mod analytic;
+
 use core::f64::consts::PI;
 
+use analytic::{angular_resolution, assert_distinct, assert_pose, same_angles};
 use liebe::kinematics::analytic::{Fit, Solutions, SphericalWrist, StructureError, ThreeParallel};
 use liebe::kinematics::{Chain, Screw};
-use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
 /// Three skew arm axes and a spherical wrist.
@@ -46,19 +49,12 @@ fn parallel<S: Scalar>() -> Chain<S, 6> {
 // at these metre-scale link lengths.
 const F32_POSE_BUDGET: f32 = 128.0 * f32::EPSILON;
 
-fn same(q: Vector<f64, 6>, other: Vector<f64, 6>) -> bool {
-    // A double root moves by O(√ε) under a one-ulp perturbation of the target.
-    (q - other).iter().all(|d| d.sin().atan2(d.cos()).abs() < 1e-7)
-}
-
 fn verify(chain: &Chain<f64, 6>, target: Se3<f64>, solutions: Solutions<Vector<f64, 6>, 8>) {
     assert_eq!(solutions.fit(), Fit::Exact);
     assert!(!solutions.is_empty());
-    for (i, joint) in solutions.iter().enumerate() {
-        // Compare with a full sweep of screw exponentials, including both tool offsets.
-        let error = (chain.forward(&joint).inverse() * target).log().norm();
-        assert!(error < 1e-12, "{joint:?} misses the pose by {error:e}");
-        assert!(solutions.iter().take(i).all(|other| !same(joint, other)));
+    assert_distinct(&solutions);
+    for joint in solutions {
+        assert_pose(chain, target, joint);
     }
 }
 
@@ -73,7 +69,7 @@ proptest! {
         let target = chain.forward(&q);
         let roots = SphericalWrist::new(&chain).unwrap().solve(&target);
         verify(&chain, target, roots);
-        prop_assert!(roots.iter().any(|joint| same(q, joint)), "lost {q:?} in {roots:?}");
+        prop_assert!(roots.iter().any(|joint| same_angles(q, joint)), "lost {q:?} in {roots:?}");
     }
 
     #[test]
@@ -82,7 +78,7 @@ proptest! {
         let target = chain.forward(&q);
         let roots = ThreeParallel::new(&chain).unwrap().solve(&target);
         verify(&chain, target, roots);
-        prop_assert!(roots.iter().any(|joint| same(q, joint)), "lost {q:?} in {roots:?}");
+        prop_assert!(roots.iter().any(|joint| same_angles(q, joint)), "lost {q:?} in {roots:?}");
     }
 }
 
@@ -94,10 +90,11 @@ fn quartic_solvers_work_in_single_precision() {
     let planar = ThreeParallel::new(&offset).unwrap().solve(&offset.forward(&q));
     for (chain, roots) in [(arm, wrist), (offset, planar)] {
         assert_eq!(roots.fit(), Fit::Exact);
+        // A one-ulp perturbation near a double root can move a joint by √ε.
         assert!(roots.iter().any(|joint| (joint - q).norm() < f32::EPSILON.sqrt()));
         for joint in roots {
             let residual = (chain.forward(&joint).inverse() * chain.forward(&q)).log();
-            assert!(residual.norm() < F32_POSE_BUDGET, "{joint:?} {residual:?}");
+            assert_close!(residual.norm(), 0.0, F32_POSE_BUDGET, "{joint:?} {residual:?}");
         }
     }
 }
@@ -145,7 +142,7 @@ fn an_offset_wrist_near_a_half_turn_keeps_the_transverse_projection() {
     let target = chain.forward(&q);
     let roots = ThreeParallel::new(&chain).unwrap().solve(&target);
     verify(&chain, target, roots);
-    assert!(roots.iter().any(|joint| same(q, joint)));
+    assert!(roots.iter().any(|joint| same_angles(q, joint)));
 }
 
 #[test]
@@ -155,7 +152,7 @@ fn a_spherical_wrist_near_a_pole_keeps_the_transverse_projection() {
     let target = chain.forward(&q);
     let roots = SphericalWrist::new(&chain).unwrap().solve(&target);
     verify(&chain, target, roots);
-    assert!(roots.iter().any(|joint| same(q, joint)));
+    assert!(roots.iter().any(|joint| same_angles(q, joint)));
 }
 
 #[test]
@@ -166,13 +163,15 @@ fn a_wrist_pole_has_a_representative_in_both_families() {
         let target = chain.forward(&q);
         let roots = SphericalWrist::new(&chain).unwrap().solve(&target);
         verify(&chain, target, roots);
-        assert!(roots.iter().any(|joint| (joint - q).segment::<3>(0).norm() < 1e-7));
+        assert!(
+            roots.iter().any(|joint| (joint - q).segment::<3>(0).norm() < angular_resolution())
+        );
 
         let chain = parallel();
         let target = chain.forward(&q);
         let roots = ThreeParallel::new(&chain).unwrap().solve(&target);
         verify(&chain, target, roots);
-        assert!(roots.iter().any(|joint| (joint[0] - q[0]).abs() < 1e-7));
+        assert!(roots.iter().any(|joint| (joint[0] - q[0]).abs() < angular_resolution()));
     }
 }
 
@@ -191,7 +190,7 @@ fn two_distinct_intersections_along_the_shoulder_still_pin_both_angles() {
     let target = chain.forward(&q);
     let roots = SphericalWrist::new(&chain).unwrap().solve(&target);
     verify(&chain, target, roots);
-    assert!(roots.iter().any(|joint| same(q, joint)));
+    assert!(roots.iter().any(|joint| same_angles(q, joint)));
 }
 
 #[test]
@@ -211,7 +210,7 @@ fn parallel_base_axes_and_parallel_wrist_axes_preserve_isolated_solutions() {
     let planar = ThreeParallel::new(&offset).unwrap().solve(&offset.forward(&q));
     for (chain, roots) in [(arm, wrist), (offset, planar)] {
         verify(&chain, chain.forward(&q), roots);
-        assert!(roots.iter().any(|joint| same(q, joint)));
+        assert!(roots.iter().any(|joint| same_angles(q, joint)));
     }
 }
 
@@ -238,7 +237,7 @@ fn offset_wrist_transverse_motion_survives_rounding_of_the_axial_height() {
         let roots = solver.solve(&target);
         verify(&chain, target, roots);
         // At a wrist pole the individual roll and elbow angles are unobservable.
-        assert!(roots.iter().any(|joint| (joint[0] - q[0]).abs() < 1e-7));
+        assert!(roots.iter().any(|joint| (joint[0] - q[0]).abs() < angular_resolution()));
     }
 }
 
@@ -251,7 +250,7 @@ fn a_near_tangent_f32_position_is_classified_in_cartesian_space() {
     assert_eq!(roots.fit(), Fit::Exact);
     assert!(!roots.is_empty());
     for joint in roots {
-        assert!((arm.forward(&joint).inverse() * target).log().norm() < F32_POSE_BUDGET);
+        assert_close!((arm.forward(&joint).inverse() * target).log().norm(), 0.0, F32_POSE_BUDGET);
     }
 }
 
@@ -265,7 +264,7 @@ fn antiparallel_axes_in_the_ur_specialization_contribute_signed_angles() {
     let target = chain.forward(&q);
     let roots = ThreeParallel::new(&chain).unwrap().solve(&target);
     verify(&chain, target, roots);
-    assert!(roots.iter().any(|joint| same(q, joint)));
+    assert!(roots.iter().any(|joint| same_angles(q, joint)));
 }
 
 #[test]
@@ -275,7 +274,7 @@ fn a_nonzero_bend_retains_both_wrist_flips_near_a_pole() {
     let target = chain.forward(&q);
     let roots = SphericalWrist::new(&chain).unwrap().solve(&target);
     verify(&chain, target, roots);
-    let flips = roots.iter().filter(|joint| joint.segment::<3>(0).norm() < 1e-7);
+    let flips = roots.iter().filter(|joint| joint.segment::<3>(0).norm() < angular_resolution());
     assert_eq!(flips.count(), 2);
 }
 
@@ -312,9 +311,10 @@ fn a_nearly_reachable_elbow_cannot_pollute_exact_f32_solutions() {
     let target = chain.forward(&q);
     let roots = ThreeParallel::new(&chain).unwrap().solve(&target);
     assert_eq!(roots.fit(), Fit::Exact);
+    // As above, the two position roots meet to within O(√ε) at tangency.
     assert!(roots.iter().any(|joint| (joint - q).norm() < f32::EPSILON.sqrt()));
     for joint in roots {
         let residual = (chain.forward(&joint).inverse() * target).log();
-        assert!(residual.norm() < F32_POSE_BUDGET, "{joint:?} {residual:?}");
+        assert_close!(residual.norm(), 0.0, F32_POSE_BUDGET, "{joint:?} {residual:?}");
     }
 }

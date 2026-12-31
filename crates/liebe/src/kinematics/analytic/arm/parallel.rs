@@ -39,7 +39,9 @@ use super::{
 /// ], Se3::from_translation(x * 1.2 + y * 0.3 + z * 0.4));
 /// let q = Vector([0.3_f64, -0.4, 0.6, 0.7, 0.8, -1.1]);
 /// let roots = ThreeParallel::new(&arm).unwrap().solve(&arm.forward(&q));
-/// assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12));
+/// // Forward sweep and angular decomposition away from singularities.
+/// let tolerance = 256.0 * f64::EPSILON * q.norm();
+/// assert!(roots.iter().any(|joint| (joint - q).norm() < tolerance));
 /// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -280,6 +282,7 @@ mod tests {
     use liebe_core::numeric::central_difference;
 
     use super::*;
+    use crate::assert_close;
     use crate::kinematics::Screw;
 
     #[test]
@@ -300,8 +303,10 @@ mod tests {
         let g = arm.forward(&Vector([0.5, 0.3, -0.2, -0.3, 0.6, 0.1]));
         let gap = |Vector([a, b])| solver.direction_gap(g, a, b);
         let q = Vector([0.7_f64, -0.3]);
-        // Away from a pole the centred stencil has O(h² + ε/h) error.
-        let numeric = central_difference(|delta| gap(q + delta).0, 1e-5);
-        assert!((numeric - gap(q).1).max_abs() < 1e-9);
+        // h³ = ε balances truncation and rounding in the centred stencil.
+        // Allow 16ε for evaluating each unit-scale projection before differencing.
+        let h = f64::EPSILON.cbrt();
+        let numeric = central_difference(|delta| gap(q + delta).0, h);
+        assert_close!(numeric, gap(q).1, 16.0 * f64::EPSILON / h);
     }
 }

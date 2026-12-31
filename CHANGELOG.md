@@ -62,6 +62,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Analytic IK tests derive separate angle and pose error budgets and check precise structure errors on seven-axis chains.
 - Python tests use explicit precision and scale budgets, including arrays crossing the documented parallel threshold.
 - Closed-loop tests compare accelerations with a reduced Lagrangian and reactions with independent pin forces and moments.
 - Kinematics, proximity and active-set tests now record error budgets in terms of precision, problem scale and arithmetic depth.

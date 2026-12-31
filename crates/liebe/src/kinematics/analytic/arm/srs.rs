@@ -52,7 +52,9 @@ use super::{
 /// let target = arm.forward(&q);
 /// let psi = solver.psi(&q).unwrap();
 /// let solutions = solver.solve(&target, psi);
-/// assert!(solutions.iter().any(|joint| (joint - q).norm() < 1e-12));
+/// // Forward sweep and angular decomposition away from singularities.
+/// let tolerance = 256.0 * f64::EPSILON * q.norm();
+/// assert!(solutions.iter().any(|joint| (joint - q).norm() < tolerance));
 /// let margin = Vector([0.1; 7]);
 /// let intervals = solver.feasible_psi(&target, (q - margin, q + margin));
 /// assert!(intervals.iter().any(|interval| interval.contains(psi)));
@@ -880,6 +882,7 @@ impl<S: Scalar> Cuts<S> {
 #[cfg(test)]
 mod tests {
     use super::{Limit, principal};
+    use crate::assert_close;
 
     #[test]
     fn the_nearest_turn_survives_rounding_of_the_lift() {
@@ -887,7 +890,7 @@ mod tests {
         // −3.1 by 66ε and 62ε. Only the upper one fits the 64ε budget.
         let limit = Limit { lo: 154.0_f64, hi: 161.0 };
         let angle = limit.lift(-3.1).unwrap();
-        assert!((principal(angle) + 3.1).abs() <= 64.0 * f64::EPSILON);
+        assert_close!(principal(angle), -3.1, 64.0 * f64::EPSILON);
         assert!(limit.lo <= angle && angle <= limit.hi);
     }
 

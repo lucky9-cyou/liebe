@@ -35,7 +35,9 @@ use super::{
 /// ], Se3::from_translation(centre + x * 0.1));
 /// let q = Vector([0.2_f64, -0.5, 0.8, 0.4, 0.6, -1.1]);
 /// let roots = SphericalWrist::new(&arm).unwrap().solve(&arm.forward(&q));
-/// assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12));
+/// // Forward sweep and angular decomposition away from singularities.
+/// let tolerance = 256.0 * f64::EPSILON * q.norm();
+/// assert!(roots.iter().any(|joint| (joint - q).norm() < tolerance));
 /// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]

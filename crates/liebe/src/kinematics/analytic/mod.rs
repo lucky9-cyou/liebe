@@ -50,10 +50,12 @@
 //!     Se3::new(So3::IDENTITY, wrist + x * 0.1),
 //! );
 //!
-//! let q = Vector([0.4, -0.3, 0.8, 0.2, 0.6, -1.1]);
+//! let q = Vector([0.4_f64, -0.3, 0.8, 0.2, 0.6, -1.1]);
 //! let solutions = SphericalWrist::new(&arm).unwrap().solve(&arm.forward(&q));
 //! assert_eq!(solutions.fit(), Fit::Exact);
-//! assert!(solutions.iter().any(|s| (s - q).norm() < 1e-9));
+//! // Forward sweep and angular decomposition away from singularities.
+//! let tolerance = 256.0 * f64::EPSILON * q.norm();
+//! assert!(solutions.iter().any(|s| (s - q).norm() < tolerance));
 //! ```
 
 mod arm;

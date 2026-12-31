@@ -39,7 +39,9 @@ use super::{Chain, Fit, Solutions, StructureError, require, rotate, rotate_onto,
 /// ], Se3::new(flip, last - z * 0.107));
 /// let q = Vector([0.4_f64, -0.7, 0.2, -1.7, 0.15, 1.4, -0.2]);
 /// let roots = SevenOffset::new(&arm).unwrap().solve(&arm.forward(&q), q[6]);
-/// assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12));
+/// // Forward sweep and angular decomposition away from singularities.
+/// let tolerance = 256.0 * f64::EPSILON * q.norm();
+/// assert!(roots.iter().any(|joint| (joint - q).norm() < tolerance));
 /// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]

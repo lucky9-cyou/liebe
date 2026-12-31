@@ -187,18 +187,22 @@ mod tests {
     /// this pins the three regimes in `f32` and `f64`.
     #[test]
     fn axes_classify_by_one_angle_with_documented_thresholds() {
+        // Both axis origins are exactly zero, including the numerator of
+        // the intersection parameter, so the crossing point is exact.
         let [a, b] = axis(1e-9f64);
         assert!(a.parallel(&b) && a.meet(&b).is_none());
         let [a, b] = axis(1e-6f64);
         assert!(!a.parallel(&b) && a.meet(&b).is_none(), "gray zone");
         let [a, b] = axis(1e-3f64);
-        assert!(!a.parallel(&b) && a.meet(&b).is_some_and(|p| p.norm() < 1e-12));
+        assert!(!a.parallel(&b));
+        assert_eq!(a.meet(&b), Some(Vec3::zeros()));
 
         let [a, b] = axis(1e-4f32);
         assert!(a.parallel(&b) && a.meet(&b).is_none());
         let [a, b] = axis(0.5f32.to_radians());
         assert!(!a.parallel(&b) && a.meet(&b).is_none(), "gray zone");
         let [a, b] = axis(5f32.to_radians());
-        assert!(!a.parallel(&b) && a.meet(&b).is_some_and(|p| p.norm() < 1e-6));
+        assert!(!a.parallel(&b));
+        assert_eq!(a.meet(&b), Some(Vec3::zeros()));
     }
 }

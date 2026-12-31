@@ -12,7 +12,7 @@ use liebe::kinematics::analytic::{
     rotate_to_distance,
 };
 use liebe::kinematics::{Chain, IkOptions, Screw};
-use liebe_core::{Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{Matrix, Scalar, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 use robots::{industrial, ur5};
 
@@ -30,8 +30,15 @@ fn angle_gap(a: f64, b: f64) -> f64 {
     d.sin().atan2(d.cos()).abs()
 }
 
-fn same_joints(a: &Vector<f64, 6>, b: &Vector<f64, 6>, tol: f64) -> bool {
-    (0..6).all(|i| angle_gap(a[i], b[i]) < tol)
+// Close to a harmonic extremum a perturbation of cos θ by ε moves θ
+// by O(√ε). Allow for two projections with transverse lengths down to
+// 0.01 and for composing the angles in a six-joint decomposition.
+fn harmonic_resolution() -> f64 {
+    64.0 * f64::EPSILON.sqrt()
+}
+
+fn same_joints(a: &Vector<f64, 6>, b: &Vector<f64, 6>) -> bool {
+    a.iter().zip(b.iter()).all(|(&x, &y)| angle_gap(x, y) < harmonic_resolution())
 }
 
 fn pose_gap(a: &Se3<f64>, b: &Se3<f64>) -> f64 {
@@ -61,33 +68,44 @@ fn joints() -> impl Strategy<Value = Vector<f64, 6>> {
 proptest! {
     #[test]
     fn sp1_recovers_the_rotation_angle(k in unit(), p in point(2.0), theta in angle()) {
-        prop_assume!((p - k * k.dot(&p)).norm() > 1e-3);
+        let radius = (p - k * k.dot(&p)).norm();
+        prop_assume!(radius > 1e-3);
         let (found, fit) = rotate_onto(k, p, rotate(k, theta, p));
         prop_assert_eq!(fit, Fit::Exact);
-        prop_assert!(angle_gap(found, theta) < 1e-10);
+        // A rotation and two projections cost a few dozen ulps. Recovering
+        // azimuth from the projected point amplifies these by 1/radius.
+        assert_close!(angle_gap(found, theta), 0.0, 64.0 * f64::EPSILON * p.norm() / radius);
     }
 
     #[test]
     fn sp1_off_the_circle_is_least_squares(k in unit(), p in point(2.0), theta in angle()) {
-        prop_assume!((p - k * k.dot(&p)).norm() > 1e-3);
+        let radius = (p - k * k.dot(&p)).norm();
+        prop_assume!(radius > 1e-3);
         let target = rotate(k, theta, p) + k * 0.1;
         let (found, fit) = rotate_onto(k, p, target);
         prop_assert_eq!(fit, Fit::LeastSquares);
-        prop_assert!(angle_gap(found, theta) < 1e-10, "moving along the axis keeps the angle");
+        // Include the axial shift in the projection scale, as in the exact case.
+        let scale = (p.norm() + 0.1) / radius;
+        assert_close!(angle_gap(found, theta), 0.0, 64.0 * f64::EPSILON * scale);
     }
 
     #[test]
     fn sp2_finds_both_crossings(
         k1 in unit(), k2 in unit(), p2 in point(2.0), t1 in angle(), t2 in angle(),
     ) {
-        prop_assume!(k1.cross(&k2).norm() > 0.1 && p2.norm() > 0.1);
+        let sine = k1.cross(&k2).norm();
+        prop_assume!(sine > 0.1 && p2.norm() > 0.1);
         let p1 = rotate(k1, -t1, rotate(k2, t2, p2));
         let solutions = rotate_both_onto(k1, p1, k2, p2);
         prop_assert_eq!(solutions.fit(), Fit::Exact);
         for (a, b) in solutions.iter() {
-            prop_assert!((rotate(k1, a, p1) - rotate(k2, b, p2)).norm() < 1e-9);
+            // The plane intersection divides the rounded heights by sin θ.
+            let error = (rotate(k1, a, p1) - rotate(k2, b, p2)).norm();
+            assert_close!(error, 0.0, 128.0 * f64::EPSILON * p2.norm() / sine);
         }
-        prop_assert!(solutions.iter().any(|(a, b)| angle_gap(a, t1) + angle_gap(b, t2) < 1e-7));
+        // At tangency each azimuth can move by √(2·4ε) as its chord closes.
+        let budget = 6.0 * f64::EPSILON.sqrt();
+        prop_assert!(solutions.iter().any(|(a, b)| angle_gap(a, t1) + angle_gap(b, t2) < budget));
     }
 
     #[test]
@@ -99,9 +117,14 @@ proptest! {
         let solutions = rotate_to_distance(k, p1, p2, d);
         prop_assert_eq!(solutions.fit(), Fit::Exact);
         for t in solutions.iter() {
-            prop_assert!(((rotate(k, t, p1) - p2).norm() - d).abs() < 1e-8);
+            // Dot products and rotations accumulate O(ε) in squared distance.
+            // Also check d directly to half a √ε unit near the double root d = 0.
+            let length = p1.norm() + p2.norm();
+            let found = (rotate(k, t, p1) - p2).norm();
+            assert_close!(found.squared(), d.squared(), 64.0 * f64::EPSILON * length.squared());
+            assert_close!(found, d, 0.5 * f64::EPSILON.sqrt());
         }
-        prop_assert!(solutions.iter().any(|t| angle_gap(t, theta) < 1e-6));
+        prop_assert!(solutions.iter().any(|t| angle_gap(t, theta) < harmonic_resolution()));
     }
 
     #[test]
@@ -112,9 +135,11 @@ proptest! {
         prop_assert_eq!(solutions.fit(), Fit::LeastSquares);
         prop_assert_eq!(solutions.len(), 1);
         let best = (rotate(k, solutions.get(0).unwrap(), p1) - p2).norm();
+        // Each sampled distance uses a rotation, subtraction and norm.
+        let roundoff = 64.0 * f64::EPSILON * far;
         for i in 0..64 {
             let t = -PI + 2.0 * PI * f64::from(i) / 64.0;
-            prop_assert!((rotate(k, t, p1) - p2).norm() <= best + 1e-12);
+            prop_assert!((rotate(k, t, p1) - p2).norm() <= best + roundoff);
         }
     }
 
@@ -125,9 +150,10 @@ proptest! {
         let solutions = rotate_into_plane(h, k, p, d);
         prop_assert_eq!(solutions.fit(), Fit::Exact);
         for t in solutions.iter() {
-            prop_assert!((h.dot(&rotate(k, t, p)) - d).abs() < 1e-9);
+            // Two rotations and projections onto a unit normal.
+            assert_close!(h.dot(&rotate(k, t, p)), d, 64.0 * f64::EPSILON * p.norm());
         }
-        prop_assert!(solutions.iter().any(|t| angle_gap(t, theta) < 1e-6));
+        prop_assert!(solutions.iter().any(|t| angle_gap(t, theta) < harmonic_resolution()));
     }
 }
 
@@ -258,10 +284,13 @@ where
     let target = chain.forward(q);
     let solutions = solve(&target);
     prop_assert_eq!(solutions.fit(), Fit::Exact);
+    // Two six-joint sweeps, decomposition and matrix conversion, each
+    // at about 64ε on the scale of the tool reach.
+    let budget = 256.0 * f64::EPSILON * (1.0 + target.translation().norm());
     for s in solutions.iter() {
-        prop_assert!(pose_gap(&chain.forward(&s), &target) < 1e-9, "{s:?} misses the pose");
+        assert_close!(chain.forward(&s).to_matrix(), target.to_matrix(), budget, "joints {s:?}");
     }
-    prop_assert!(solutions.iter().any(|s| same_joints(&s, q, 1e-6)), "q = {q:?} not found");
+    prop_assert!(solutions.iter().any(|s| same_joints(&s, q)), "q = {q:?} not found");
     Ok(solutions.len())
 }
 
@@ -295,7 +324,7 @@ proptest! {
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
         prop_assume!(report.converged());
         let solutions = ThreeParallel::new(&chain).unwrap().solve(&target);
-        prop_assert!(solutions.iter().any(|s| same_joints(&s, &guess, 1e-6)));
+        prop_assert!(solutions.iter().any(|s| same_joints(&s, &guess)));
     }
 }
 
@@ -347,8 +376,10 @@ fn f32_solutions_reproduce_the_pose() {
     let target = chain32.forward(&q);
     let solutions = ThreeParallel::new(&chain32).unwrap().solve(&target);
     assert_eq!(solutions.len(), 8);
+    // As above, two sweeps and the angular and matrix decompositions.
+    let budget = 256.0 * f32::EPSILON * (1.0 + target.translation().norm());
     for s in solutions.iter() {
-        assert!((chain32.forward(&s).to_matrix() - target.to_matrix()).max_abs() < 2e-4);
+        assert_close!(chain32.forward(&s).to_matrix(), target.to_matrix(), budget);
     }
 }
 
@@ -410,7 +441,7 @@ fn analytic_ik_measures_pose_recovery_and_compares_runtime_with_dls() {
             for s in &solutions {
                 worst = Vector([worst, pose_gap(&chain.forward(s), &target)]).max_abs();
             }
-            missed += usize::from(!solutions.iter().any(|s| same_joints(s, &q, 1e-6)));
+            missed += usize::from(!solutions.iter().any(|s| same_joints(s, &q)));
         }
         println!(
             "{name}: {tested} poses, counts {histogram:?}, worst pose error {worst:.1e}, \
@@ -444,25 +475,28 @@ fn polynomial(lead: f64, roots: &[f64]) -> [f64; 5] {
     c
 }
 
+#[track_caller]
 fn assert_roots(found: &[f64], expected: &[f64], tol: f64) {
     assert_eq!(found.len(), expected.len(), "found {found:?}, expected {expected:?}");
-    for (f, e) in found.iter().zip(expected) {
-        assert!(
-            (f - e).abs() <= tol * liebe::linalg::max_abs([1.0, *e]),
-            "found {found:?}, expected {expected:?}"
-        );
+    for (&f, &e) in found.iter().zip(expected) {
+        // The bracket solver stops at one ulp of max(1, |t|).
+        let scale = liebe::linalg::max_abs([1.0, e]);
+        assert_close!(f, e, tol * scale, "found {found:?}, expected {expected:?}");
     }
 }
 
 #[test]
 fn quartic_roots_match_known_factorizations() {
+    // For these simple roots allow 32ε for expansion, Horner evaluation
+    // and refinement. A linear polynomial needs one product and division.
+    let budget = 32.0 * f64::EPSILON;
     let cases: [(&[f64], f64); 6] = [
-        (&[-2.0, -0.5, 1.0, 3.0], 1e-13),
-        (&[-1e-3, 1e-3, 2.0, 1e3], 1e-12),
-        (&[0.0, 0.25, 0.5], 1e-14),
-        (&[-7.0], 1e-15),
-        (&[1e-8, 2e-8, 3.0, 4.0], 1e-9),
-        (&[-1.5, -0.1, 0.0, 1.5], 1e-14),
+        (&[-2.0, -0.5, 1.0, 3.0], budget),
+        (&[-1e-3, 1e-3, 2.0, 1e3], budget),
+        (&[0.0, 0.25, 0.5], budget),
+        (&[-7.0], 2.0 * f64::EPSILON),
+        (&[1e-8, 2e-8, 3.0, 4.0], budget),
+        (&[-1.5, -0.1, 0.0, 1.5], budget),
     ];
     for (roots, tol) in cases {
         for lead in [1.0, -3.5, 1e-4] {
@@ -474,20 +508,23 @@ fn quartic_roots_match_known_factorizations() {
 
 #[test]
 fn repeated_roots_are_reported_once_and_accurately() {
-    // A double root is ill-conditioned: rounding ε in the coefficients moves it by ~√ε.
+    // At multiplicity m, p(r + δ) starts at δᵐ, so coefficient errors
+    // of order ε move the recovered root by order ε^(1/m).
     let found: Vec<f64> = real_roots(polynomial(1.0, &[1.0, 1.0, -2.0, 3.0])).iter().collect();
-    assert_roots(&found, &[-2.0, 1.0, 3.0], 1e-7);
+    assert_roots(&found, &[-2.0, 1.0, 3.0], f64::EPSILON.sqrt());
     let found: Vec<f64> = real_roots(polynomial(2.0, &[0.5, 0.5, 0.5, -1.0])).iter().collect();
-    assert_roots(&found, &[-1.0, 0.5], 1e-5);
+    assert_roots(&found, &[-1.0, 0.5], f64::EPSILON.cbrt());
     let found: Vec<f64> = real_roots(polynomial(1.0, &[0.3, 0.3, 0.3, 0.3])).iter().collect();
-    assert_roots(&found, &[0.3], 1e-3);
+    assert_roots(&found, &[0.3], f64::EPSILON.sqrt().sqrt());
 }
 
 #[test]
 fn near_repeated_roots_stay_apart_when_rounding_allows() {
-    let found: Vec<f64> =
-        real_roots(polynomial(1.0, &[1.0, 1.0 + 1e-4, -2.0, 3.0])).iter().collect();
-    assert_roots(&found, &[-2.0, 1.0, 1.0 + 1e-4, 3.0], 1e-9);
+    let gap = 1e-4;
+    let roots = [-2.0, 1.0, 1.0 + gap, 3.0];
+    let found: Vec<f64> = real_roots(polynomial(1.0, &roots)).iter().collect();
+    // The nearby factor reduces |p′(r)| by a factor of gap.
+    assert_roots(&found, &roots, 32.0 * f64::EPSILON / gap);
 }
 
 #[test]
@@ -509,12 +546,21 @@ proptest! {
             prop_assert!(w[0] < w[1], "not ascending: {found:?}");
         }
         for t in found {
-            prop_assert!(value(t).abs() <= 1e-10 * size(t), "c({t}) = {}", value(t));
+            // Allow the 16ε contact test plus two four-stage Horner evaluations.
+            assert_close!(value(t), 0.0, 32.0 * f64::EPSILON * size(t), "root {t}");
         }
     }
 }
 
 // ---- SP5, SP6 -------------------------------------------------------------------------------
+
+// A tangency can move a root by √(2·16ε). Dividing by two transverse
+// radii during elimination can amplify that error twice.
+const MIN_RADIUS: f64 = 0.1;
+
+fn projected_angle_budget() -> f64 {
+    6.0 * f64::EPSILON.sqrt() / MIN_RADIUS.squared()
+}
 
 proptest! {
     #[test]
@@ -526,18 +572,22 @@ proptest! {
         let [k1, k2, k3] = k;
         let [p1, p2, p3] = p;
         prop_assume!(k2.cross(&k1).norm() > 0.1 && k2.cross(&k3).norm() > 0.1);
-        prop_assume!((p1 - k1 * k1.dot(&p1)).norm() > 0.1 && (p3 - k3 * k3.dot(&p3)).norm() > 0.1);
+        prop_assume!((p1 - k1 * k1.dot(&p1)).norm() > MIN_RADIUS);
+        prop_assume!((p3 - k3 * k3.dot(&p3)).norm() > MIN_RADIUS);
         let right = |t: [f64; 3]| rotate(k2, t[1], p2 + rotate(k3, t[2], p3));
         let p0 = right(theta) - rotate(k1, theta[0], p1);
         let solutions = rotate_three_onto(p0, k1, p1, k2, p2, k3, p3);
         prop_assert_eq!(solutions.fit(), Fit::Exact);
         prop_assert!(solutions.len() <= 4);
+        // SP5 accepts a tangency to √ε times one plus the point radius.
+        let scale = 1.0 + p2.norm() + p3.norm();
         for t in solutions.iter() {
             let miss = (p0 + rotate(k1, t[0], p1) - right(t)).norm();
-            prop_assert!(miss < 1e-7, "miss {miss:e} at {t:?}");
+            assert_close!(miss, 0.0, f64::EPSILON.sqrt() * scale, "angles {t:?}");
         }
+        let budget = projected_angle_budget();
         prop_assert!(
-            solutions.iter().any(|t| (0..3).all(|i| angle_gap(t[i], theta[i]) < 1e-5)),
+            solutions.iter().any(|t| (0..3).all(|i| angle_gap(t[i], theta[i]) < budget)),
             "{solutions:?} misses {theta:?}"
         );
     }
@@ -550,7 +600,7 @@ proptest! {
         theta in [angle(), angle()],
     ) {
         let k = [k[0], k[1], k[0], k[1]];
-        prop_assume!((0..4).all(|i| (p[i] - k[i] * k[i].dot(&p[i])).norm() > 0.1));
+        prop_assume!((0..4).all(|i| (p[i] - k[i] * k[i].dot(&p[i])).norm() > MIN_RADIUS));
         let lhs = |t: (f64, f64)| {
             let term = |i: usize, a: f64| h[i].dot(&rotate(k[i], a, p[i]));
             [term(0, t.0) + term(1, t.1), term(2, t.0) + term(3, t.1)]
@@ -559,12 +609,16 @@ proptest! {
         let solutions = rotate_pairs_into_planes(h, k, p, d);
         prop_assume!(!solutions.is_empty());
         prop_assert_eq!(solutions.fit(), Fit::Exact);
+        // Each height sums two unit-normal projections of the circles.
+        let scale = 1.0 + 2.0 * 1.5 * 3.0_f64.sqrt();
         for t in solutions.iter() {
-            let [e0, e1] = lhs(t);
-            prop_assert!((e0 - d[0]).abs() < 1e-7 && (e1 - d[1]).abs() < 1e-7, "{t:?}");
+            assert_close!(Vector(lhs(t)), Vector(d), f64::EPSILON.sqrt() * scale, "angles {t:?}");
         }
+        let budget = projected_angle_budget();
         prop_assert!(
-            solutions.iter().any(|t| angle_gap(t.0, theta[0]) < 1e-5 && angle_gap(t.1, theta[1]) < 1e-5),
+            solutions.iter().any(|(a, b)| {
+                angle_gap(a, theta[0]) < budget && angle_gap(b, theta[1]) < budget
+            }),
             "{solutions:?} misses {theta:?}"
         );
     }
@@ -591,8 +645,8 @@ fn sp6_a_small_circle_still_meets_the_segment_twice() {
         // The pair of harmonic solves and evaluation cost a few ulps each.
         let budget = S::lit(32.0) * S::EPSILON;
         for (theta, phi) in roots {
-            assert!((theta.cos() + d * phi.cos() - d).abs() <= budget);
-            assert!((theta.cos() + d * phi.sin()).abs() <= budget);
+            let heights = Vector([theta.cos() + d * phi.cos(), theta.cos() + d * phi.sin()]);
+            assert_close!(heights, Vector([d, S::ZERO]), budget.to_f64());
         }
         for phi in [S::ZERO, -S::HALF * S::PI] {
             for sign in [-S::ONE, S::ONE] {
@@ -616,8 +670,9 @@ fn sp6_subtracting_near_parallel_planes_recovers_the_sine() {
         let roots = solve(s);
         assert_eq!((roots.fit(), roots.len()), (Fit::Exact, 2));
         for (theta, phi) in roots {
-            assert!((theta.cos() + phi.cos() - 1.0).abs() <= 16.0 * f64::EPSILON);
-            assert!((phi.sin() - s).abs() <= 16.0 * f64::EPSILON);
+            // A harmonic solve and two trig evaluations on the unit circle.
+            assert_close!(theta.cos() + phi.cos(), 1.0, 16.0 * f64::EPSILON);
+            assert_close!(phi.sin(), s, 16.0 * f64::EPSILON);
         }
     }
     assert_eq!(solve(1.0).fit(), Fit::Exact);
@@ -638,7 +693,7 @@ fn sp6_checks_both_planes_after_ellipse_elimination() {
         for (theta, phi) in roots {
             for (actual, expected) in heights(theta, phi).into_iter().zip(target) {
                 // Residual in the original planes after correcting the quartic roots.
-                assert!((actual - expected).abs() <= 64.0 * f64::EPSILON);
+                assert_close!(actual, expected, 64.0 * f64::EPSILON);
             }
         }
         // One ulp on the target perturbs φ by order ε/d.
@@ -659,7 +714,7 @@ fn sp6_degenerate_when_neither_angle_is_pinned() {
 }
 
 #[test]
-fn sp5_and_sp6_work_in_f32() {
+fn sp5_recovers_the_generating_angles_in_f32() {
     let (x, y, z) =
         (Vec3::new(1.0f32, 0.0, 0.0), Vec3::new(0.0f32, 1.0, 0.0), Vec3::new(0.0f32, 0.0, 1.0));
     let r = |k: Vec3<f32>, t: f32, p: Vec3<f32>| So3::from_axis_angle(k, t) * p;
@@ -667,8 +722,26 @@ fn sp5_and_sp6_work_in_f32() {
     let theta = [0.7f32, -1.1, 2.3];
     let p0 = r(y, theta[1], p2 + r(x, theta[2], p3)) - r(z, theta[0], p1);
     let solutions = rotate_three_onto(p0, z, p1, y, p2, x, p3);
+    // The three rotations and quartic elimination each take tens of ulps.
+    let budget = 256.0 * f32::EPSILON * Vector(theta).norm();
     assert!(
-        solutions.iter().any(|t| (0..3).all(|i| (t[i] - theta[i]).abs() < 2e-3)),
+        solutions.iter().any(|t| (Vector(t) - Vector(theta)).max_abs() < budget),
         "{solutions:?}"
     );
+}
+
+#[test]
+fn sp6_recovers_both_orders_of_two_unit_phasors_in_f32() {
+    let (x, y, z) = (Vec3::unit(0), Vec3::unit(1), Vec3::unit(2));
+    // Two unit vectors with a given nonzero sum are unique up to permutation.
+    let (a, b) = (0.7_f32, -1.1_f32);
+    let target = [a.cos() + b.cos(), a.sin() + b.sin()];
+    let roots = rotate_pairs_into_planes([x, x, y, y], [z; 4], [x; 4], target);
+    assert_eq!((roots.fit(), roots.len()), (Fit::Exact, 2));
+    // The angle difference is close to π/2, so the two height projections
+    // and their angular inversion cost only a few dozen ulps on unit circles.
+    let budget = 64.0 * f32::EPSILON;
+    for expected in [Vector([a, b]), Vector([b, a])] {
+        assert!(roots.iter().any(|(u, v)| (Vector([u, v]) - expected).max_abs() < budget));
+    }
 }
