@@ -211,7 +211,7 @@ fn sim3_matches_the_oracle() {
 fn adjoints_match_the_oracle() {
     for_each_case("adjoint", |c| {
         let (q, t) = (rotation(c.input("quaternion")), vec3(c.input("translation")));
-        let se3 = Se3::from_rotation_translation(q, t);
+        let se3 = Se3::new(q, t);
         c.check::<36>("se3", flatten(&se3.adjoint()), NORMALIZED);
         let sim3 = Sim3::new(q, t, c.input_scalar("scale"));
         c.check::<49>("sim3", flatten(&sim3.adjoint()), NORMALIZED);
@@ -381,10 +381,6 @@ fn half_turn_logarithms_match_the_oracle() {
         let m = Motor::from_rotation_translation(q, t);
         c.check("motor", motor_array(m), DIVIDED);
         c.check("twist", m.log().twist(), DIVIDED);
-        c.check(
-            "twist",
-            Se3::from_rotation_translation(So3::from_quaternion(q), t).log().0,
-            DIVIDED,
-        );
+        c.check("twist", Se3::new(So3::from_quaternion(q), t).log().0, DIVIDED);
     });
 }

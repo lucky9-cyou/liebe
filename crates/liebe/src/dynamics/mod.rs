@@ -112,7 +112,7 @@ impl<S: Scalar> State<S> {
 
     /// The pose `(R, x)` as a rigid motion.
     pub fn pose(&self) -> Se3<S> {
-        Se3::from_rotation_translation(self.attitude, self.position)
+        Se3::new(self.attitude, self.position)
     }
 
     /// The angular momentum about the world origin, `R Π + x × p` (world frame).

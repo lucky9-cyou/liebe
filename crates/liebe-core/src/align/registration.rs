@@ -16,7 +16,7 @@ use crate::{Mat3, Scalar, Se3, Sim3, So3, Vec3, Vector};
 /// use liebe_core::align::Alignment;
 /// use liebe_core::{Se3, So3, Vec3};
 ///
-/// let truth = Se3::from_rotation_translation(
+/// let truth = Se3::new(
 ///     So3::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 2.0),
 ///     Vec3::new(1.0, -2.0, 0.5),
 /// );
@@ -93,7 +93,7 @@ impl<S: Scalar> Alignment<S> {
     pub fn rigid(&self) -> Result<Se3<S>, AlignError> {
         let (rotation, _) = best_rotation(&self.covariance)?;
         let translation = self.target_centroid - rotation * self.source_centroid;
-        Ok(Se3::from_rotation_translation(rotation, translation))
+        Ok(Se3::new(rotation, translation))
     }
 
     /// The similarity `g` minimizing `Σ wₖ ‖g pₖ − qₖ‖²` (Umeyama): the same `R`, scale

@@ -40,7 +40,7 @@ fn model(n: usize, branching: bool) -> Multibody<f64> {
     let mut tree = Tree::new();
     let mut add = |tree: &mut Tree<f64>, parent: Option<JointId>| {
         let point = rng.vec3();
-        let home = Se3::from_rotation_translation(So3::exp(rng.vec3()), point);
+        let home = Se3::new(So3::exp(rng.vec3()), point);
         tree.add(parent, Screw::revolute(rng.vec3(), point), home)
     };
     if branching {

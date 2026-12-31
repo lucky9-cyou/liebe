@@ -198,10 +198,7 @@ impl Samples {
             Screw::revolute(self.unit(), along + self.vector(0.4))
         });
         let tool = So3::exp(self.vector(2.0));
-        Chain::new(
-            screws,
-            Se3::from_rotation_translation(tool, Vec3::new(1.8, 0.0, 0.0) + self.vector(0.3)),
-        )
+        Chain::new(screws, Se3::new(tool, Vec3::new(1.8, 0.0, 0.0) + self.vector(0.3)))
     }
 }
 
@@ -222,7 +219,7 @@ fn ur5() -> Chain<f64, 6> {
         Screw::revolute(y, v3(l1 + l2, 0.0, h1 - h2)),
     ];
     let r = So3::from_matrix(&Matrix([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]));
-    Chain::new(screws, Se3::from_rotation_translation(r, v3(l1 + l2, w1 + w2, h1 - h2)))
+    Chain::new(screws, Se3::new(r, v3(l1 + l2, w1 + w2, h1 - h2)))
 }
 
 /// A spherical-wrist industrial arm with a lateral offset.
@@ -239,7 +236,7 @@ fn industrial() -> Chain<f64, 6> {
         Screw::revolute(x, wrist),
     ];
     let tool = So3::from_axis_angle(v3(0.3, -0.5, 1.0), 0.7);
-    Chain::new(screws, Se3::from_rotation_translation(tool, wrist + x * d6))
+    Chain::new(screws, Se3::new(tool, wrist + x * d6))
 }
 
 fn pose_error(chain: &Chain<f64, 6>, q: &Vector<f64, 6>, target: &Se3<f64>) -> f64 {

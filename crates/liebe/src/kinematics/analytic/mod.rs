@@ -44,7 +44,7 @@
 //!         Screw::revolute(y, wrist),
 //!         Screw::revolute(x, wrist),
 //!     ],
-//!     Se3::from_rotation_translation(So3::IDENTITY, wrist + x * 0.1),
+//!     Se3::new(So3::IDENTITY, wrist + x * 0.1),
 //! );
 //!
 //! let q = Vector([0.4, -0.3, 0.8, 0.2, 0.6, -1.1]);

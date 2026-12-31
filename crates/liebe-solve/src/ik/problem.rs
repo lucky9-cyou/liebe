@@ -27,7 +27,7 @@ use crate::{LevenbergMarquardt, LinearSolver, Options, Problem, Summary};
 /// let z = Vec3::new(0.0, 0.0, 1.0);
 /// let arm = Chain::new(
 ///     [Screw::revolute(z, Vec3::zeros()), Screw::revolute(z, Vec3::new(1.0, 0.0, 0.0))],
-///     Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(2.0, 0.0, 0.0)),
+///     Se3::new(So3::IDENTITY, Vec3::new(2.0, 0.0, 0.0)),
 /// )
 /// .with_limits(Vector([-3.0, 0.0]), Vector([3.0, 3.0])); // the elbow bends one way only
 ///

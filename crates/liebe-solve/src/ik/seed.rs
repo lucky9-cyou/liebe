@@ -27,7 +27,7 @@ use liebe_core::{Scalar, Se3, Vector};
 /// #         Screw::revolute(y, wrist),
 /// #         Screw::revolute(x, wrist),
 /// #     ],
-/// #     Se3::from_rotation_translation(So3::IDENTITY, wrist + x * 0.1),
+/// #     Se3::new(So3::IDENTITY, wrist + x * 0.1),
 /// # )
 /// # .with_limits(Vector([-2.0; 6]), Vector([2.0; 6]));
 /// let seeds = AnalyticSeeds::new(&arm).expect("a spherical-wrist arm");

@@ -125,7 +125,7 @@ fn pure_translation_agrees_with_the_coupled_spline() {
     let coupled = CubicSpline::<Se3<f64>, 6>::new(
         0.0,
         0.5,
-        positions.iter().map(|&p| Se3::from_rotation_translation(attitude, p)).collect(),
+        positions.iter().map(|&p| Se3::new(attitude, p)).collect(),
     );
     for i in 0..=20 {
         let t = 1.0 * f64::from(i) / 20.0;
@@ -142,7 +142,7 @@ fn pure_rotation_agrees_with_the_coupled_spline() {
     let coupled = CubicSpline::<Se3<f64>, 6>::new(
         0.0,
         0.5,
-        rotations.iter().map(|&r| Se3::from_rotation_translation(r, Vec3::zeros())).collect(),
+        rotations.iter().map(|&r| Se3::new(r, Vec3::zeros())).collect(),
     );
     for i in 0..=20 {
         let t = 1.0 * f64::from(i) / 20.0;

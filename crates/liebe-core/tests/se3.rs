@@ -55,7 +55,7 @@ fn join(v: Vec3<f64>, omega: Vec3<f64>) -> Vector<f64, 6> {
 
 fn any_se3() -> impl Strategy<Value = Se3<f64>> {
     (unit_quaternion(), any_vector::<3>(10.0))
-        .prop_map(|(q, t)| Se3::from_rotation_translation(So3::from_quaternion(q), t))
+        .prop_map(|(q, t)| Se3::new(So3::from_quaternion(q), t))
 }
 
 fn any_point() -> impl Strategy<Value = Vec3<f64>> {
@@ -96,7 +96,7 @@ proptest! {
     #[test]
     fn rotation_and_translation_roundtrip(q in unit_quaternion(), t in any_point()) {
         let rotation = So3::from_quaternion(q);
-        let g = Se3::from_rotation_translation(rotation, t);
+        let g = Se3::new(rotation, t);
         assert_close!(g.rotation().matrix(), rotation.matrix(), 1e-15);
         assert_close!(g.translation(), t, 1e-13);
     }

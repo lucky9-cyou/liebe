@@ -22,7 +22,7 @@ fn tree() -> (Tree<f64>, [Chart<f64>; 5]) {
     let mut tree = Tree::new();
     let base = tree.add(None, Screw::revolute(v(0.0, 0.0, 1.0), v(0.0, 0.0, 0.0)), Se3::IDENTITY);
     let lift = tree.add(Some(base), Screw::prismatic(v(0.0, 0.0, 1.0)), Se3::IDENTITY);
-    let home = Se3::from_rotation_translation(So3::exp(Vector([0.2, -0.1, 0.4])), v(0.8, 0.1, 0.5));
+    let home = Se3::new(So3::exp(Vector([0.2, -0.1, 0.4])), v(0.8, 0.1, 0.5));
     tree.add(Some(lift), Screw::helical(v(1.0, 0.0, 1.0), v(0.3, 0.0, 0.5), 0.05), home);
     let elbow = tree.add(Some(base), Screw::revolute(v(0.0, 1.0, 0.0), v(0.4, 0.0, 0.2)), home);
     tree.add(Some(elbow), Screw::revolute(v(1.0, 0.0, 0.0), v(0.9, 0.0, 0.2)), home);
@@ -54,9 +54,8 @@ fn coordinates() -> impl Strategy<Value = [f64; 5]> {
 }
 
 fn target() -> impl Strategy<Value = Se3<f64>> {
-    (proptest::array::uniform3(-2.0..2.0), proptest::array::uniform3(-1.0..1.0)).prop_map(
-        |(w, t)| Se3::from_rotation_translation(So3::exp(Vector(w)), Vec3::new(t[0], t[1], t[2])),
-    )
+    (proptest::array::uniform3(-2.0..2.0), proptest::array::uniform3(-1.0..1.0))
+        .prop_map(|(w, t)| Se3::new(So3::exp(Vector(w)), Vec3::new(t[0], t[1], t[2])))
 }
 
 const H: f64 = 1e-6;
@@ -248,7 +247,7 @@ mod parry {
         fn parry_separation_jacobians_match_central_differences(phi in coordinates()) {
             let (problem, model) = setup(phi);
             let rotation = So3::exp(Vector([0.3, 0.2, -0.4]));
-            let offset = Se3::from_rotation_translation(rotation, Vec3::new(0.0, 3.0, 1.0));
+            let offset = Se3::new(rotation, Vec3::new(0.0, 3.0, 1.0));
             let pair = ParryPair::new(SharedShape::ball(0.1), SharedShape::cuboid(0.4, 0.3, 0.2))
                 .with_offsets(Se3::IDENTITY, offset);
             let factor = separation(&model, Anchor::Link(JointId(4)), Anchor::World, pair);

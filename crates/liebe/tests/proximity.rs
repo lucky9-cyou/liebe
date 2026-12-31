@@ -9,7 +9,7 @@ const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
 }
 
 fn translation(x: f64, y: f64, z: f64) -> Se3<f64> {
-    Se3::from_rotation_translation(So3::IDENTITY, v3(x, y, z))
+    Se3::new(So3::IDENTITY, v3(x, y, z))
 }
 
 fn vector(r: f64) -> impl Strategy<Value = Vec3<f64>> {

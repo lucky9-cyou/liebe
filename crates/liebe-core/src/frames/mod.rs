@@ -15,9 +15,9 @@
 //! // turned a quarter turn about the camera's z axis.
 //! let quarter_turn = So3::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), core::f64::consts::FRAC_PI_2);
 //! let world_from_camera: Transform<Camera, World> =
-//!     Transform::new(Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(0.0, 0.0, 2.0)));
+//!     Transform::new(Se3::new(So3::IDENTITY, Vec3::new(0.0, 0.0, 2.0)));
 //! let camera_from_hand: Transform<Hand, Camera> =
-//!     Transform::new(Se3::from_rotation_translation(quarter_turn, Vec3::new(0.5, 0.0, 0.0)));
+//!     Transform::new(Se3::new(quarter_turn, Vec3::new(0.5, 0.0, 0.0)));
 //!
 //! let world_from_hand = world_from_camera * camera_from_hand;
 //! let fingertip = Vec3::new(0.1, 0.0, 0.0).in_frame::<Hand>();

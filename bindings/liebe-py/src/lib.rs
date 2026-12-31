@@ -186,7 +186,7 @@ fn so3<S: Scalar>(q: [S; 4]) -> So3<S> {
 /// `[w, x, y, z, tx, ty, tz]` as a rigid motion; the quaternion is normalized.
 #[inline(always)]
 fn se3<S: Scalar>([w, x, y, z, tx, ty, tz]: [S; 7]) -> Se3<S> {
-    Se3::from_rotation_translation(so3([w, x, y, z]), Vector([tx, ty, tz]))
+    Se3::new(so3([w, x, y, z]), Vector([tx, ty, tz]))
 }
 
 /// A rigid motion as `[w, x, y, z, tx, ty, tz]`.
@@ -201,7 +201,7 @@ fn from_se3<S: Scalar>(g: Se3<S>) -> [S; 7] {
 #[inline(always)]
 fn se3_of_matrix<S: Scalar>(m: [S; 16]) -> Se3<S> {
     let rotation = So3::from_matrix(&Matrix::from_fn(|i, j| m[4 * i + j]));
-    Se3::from_rotation_translation(rotation, Vector([m[3], m[7], m[11]]))
+    Se3::new(rotation, Vector([m[3], m[7], m[11]]))
 }
 
 /// `[w, x, y, z, tx, ty, tz, s]` as a similarity.

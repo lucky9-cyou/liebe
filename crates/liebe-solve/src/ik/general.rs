@@ -93,7 +93,7 @@ const TARGET: usize = 36;
 ///         Screw::revolute(v(0.0, 0.6, 1.0), v(0.9, 0.2, 0.3)),
 ///         Screw::revolute(v(1.0, 0.3, 0.0), v(1.0, 0.1, 0.4)),
 ///     ],
-///     Se3::from_rotation_translation(So3::IDENTITY, v(1.1, 0.1, 0.4)),
+///     Se3::new(So3::IDENTITY, v(1.1, 0.1, 0.4)),
 /// );
 /// let ik = General6R::new(&arm).expect("six revolute joints");
 /// let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6]);
@@ -572,10 +572,7 @@ mod tests {
             let screws = core::array::from_fn(|i| {
                 Screw::revolute(random(1.0), Vec3::new(0.3 * i as f64, 0.0, 0.0) + random(0.4))
             });
-            let home = Se3::from_rotation_translation(
-                So3::exp(random(2.0)),
-                Vec3::new(1.8, 0.0, 0.0) + random(0.3),
-            );
+            let home = Se3::new(So3::exp(random(2.0)), Vec3::new(1.8, 0.0, 0.0) + random(0.3));
             let ik = super::General6R::new(&Chain::new(screws, home)).expect("revolute");
             let member = Member {
                 directions: super::DIRECTIONS.map(super::complex),

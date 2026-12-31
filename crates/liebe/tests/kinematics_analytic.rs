@@ -46,7 +46,7 @@ fn ur5() -> Chain<f64, 6> {
         Screw::revolute(y, v3(l1 + l2, 0.0, h1 - h2)),
     ];
     let r = So3::from_matrix(&Matrix([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]));
-    Chain::new(screws, Se3::from_rotation_translation(r, v3(l1 + l2, w1 + w2, h1 - h2)))
+    Chain::new(screws, Se3::new(r, v3(l1 + l2, w1 + w2, h1 - h2)))
 }
 
 /// An industrial arm with a shoulder offset, an elbow offset, a lateral offset along the
@@ -64,7 +64,7 @@ fn industrial() -> Chain<f64, 6> {
         Screw::revolute(x, wrist),
     ];
     let tool = So3::from_axis_angle(v3(0.3, -0.5, 1.0), 0.7);
-    Chain::new(screws, Se3::from_rotation_translation(tool, wrist + x * d6))
+    Chain::new(screws, Se3::new(tool, wrist + x * d6))
 }
 
 fn unit() -> impl Strategy<Value = Vec3<f64>> {
@@ -245,7 +245,7 @@ fn generic_poses_have_eight_solutions() {
 #[test]
 fn unreachable_targets_get_the_closest_configurations() {
     let ur5 = ur5();
-    let far = Se3::from_rotation_translation(So3::IDENTITY, v3(3.0, 1.0, 0.5));
+    let far = Se3::new(So3::IDENTITY, v3(3.0, 1.0, 0.5));
     let solutions = ThreeParallel::new(&ur5).unwrap().solve(&far);
     assert_eq!(solutions.fit(), Fit::LeastSquares);
     assert!(!solutions.is_empty());
@@ -277,10 +277,7 @@ fn f32_solutions_reproduce_the_pose() {
     let home = chain.home().matrix();
     let rotation = So3::from_matrix(&Matrix::from_fn(|i, j| home[i][j] as f32));
     let translation = Vec3::new(home[0][3] as f32, home[1][3] as f32, home[2][3] as f32);
-    let chain32 = Chain::new(
-        chain.screws().map(|s| cast(&s)),
-        Se3::from_rotation_translation(rotation, translation),
-    );
+    let chain32 = Chain::new(chain.screws().map(|s| cast(&s)), Se3::new(rotation, translation));
     let q = Vector([0.3f32, -0.8, 1.1, 0.4, -0.9, 0.6]);
     let target = chain32.forward(&q);
     let solutions = ThreeParallel::new(&chain32).unwrap().solve(&target);

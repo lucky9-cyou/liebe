@@ -74,7 +74,7 @@ proptest! {
         r in rotation(),
         t in any_vector::<3>(10.0),
     ) {
-        let truth = Se3::from_rotation_translation(r, t);
+        let truth = Se3::new(r, t);
         let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
         let Ok(alignment) = Alignment::new(&source, &target, None) else { unreachable!() };
         let estimate = alignment.rigid();
@@ -117,7 +117,7 @@ proptest! {
     #[test]
     fn noisy_rigid_fit_matches_horns_quaternion_method(r in rotation(), t in any_vector::<3>(5.0)) {
         let source: Vec<_> = (0..30).map(|k| noise(k + 7) * 3.0).collect();
-        let truth = Se3::from_rotation_translation(r, t);
+        let truth = Se3::new(r, t);
         let target: Vec<_> = source.iter().enumerate().map(|(k, &p)| truth * p + noise(k) * 0.05).collect();
         let estimate = Alignment::new(&source, &target, None).unwrap().rigid().unwrap();
         prop_assert!(rotation_gap(estimate.rotation(), horn_rotation(&source, &target)) < 1e-9);
@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(rotation_gap(r_moved.mean, g.0 * r.mean) < 1e-12);
 
         let motions: Vec<Se3<f64>> = spread.iter().map(|(v, w, _)| Se3::exp(Vector([v[0], v[1], v[2], w[0], w[1], w[2]]))).collect();
-        let h = Se3::from_rotation_translation(g.0, g.1);
+        let h = Se3::new(g.0, g.1);
         let m = mean(&motions, None, motions[0], &options).unwrap();
         let m_moved = mean(&motions.iter().map(|&x| h * x).collect::<Vec<_>>(), None, h * motions[0], &options).unwrap();
         prop_assert!(m.converged() && m_moved.converged());
@@ -195,10 +195,7 @@ fn mirrored_data_gets_the_best_proper_rotation_not_a_reflection() {
 
 #[test]
 fn zero_weights_remove_outliers_exactly() {
-    let truth = Se3::from_rotation_translation(
-        So3::exp(Vec3::new(0.3, -1.1, 0.4)),
-        Vec3::new(2.0, 0.0, -1.0),
-    );
+    let truth = Se3::new(So3::exp(Vec3::new(0.3, -1.1, 0.4)), Vec3::new(2.0, 0.0, -1.0));
     let source: Vec<_> = (0..10).map(|k| noise(k) * 2.0).collect();
     let mut target: Vec<_> = source.iter().map(|&p| truth * p).collect();
     let mut weights = vec![1.0; 10];
@@ -214,10 +211,7 @@ fn zero_weights_remove_outliers_exactly() {
 #[test]
 fn far_from_the_origin_the_centred_moments_keep_full_precision() {
     let offset = Vec3::new(1e6, -2e6, 5e5);
-    let truth = Se3::from_rotation_translation(
-        So3::exp(Vec3::new(0.2, 0.5, -0.3)),
-        Vec3::new(1.0, 2.0, 3.0),
-    );
+    let truth = Se3::new(So3::exp(Vec3::new(0.2, 0.5, -0.3)), Vec3::new(1.0, 2.0, 3.0));
     let source: Vec<_> = (0..10).map(|k| offset + noise(k)).collect();
     let target: Vec<_> = source.iter().map(|&p| truth * p).collect();
     let estimate = Alignment::new(&source, &target, None).unwrap().rigid().unwrap();
@@ -289,10 +283,7 @@ fn chordal_mean_starts_close_to_the_karcher_mean() {
 
 #[test]
 fn symmetric_spread_averages_back_to_its_center() {
-    let center = Se3::from_rotation_translation(
-        So3::exp(Vec3::new(0.0, 2.0, 0.3)),
-        Vec3::new(3.0, -1.0, 2.0),
-    );
+    let center = Se3::new(So3::exp(Vec3::new(0.0, 2.0, 0.3)), Vec3::new(3.0, -1.0, 2.0));
     let offsets =
         [Vector([0.2, 0.0, -0.1, 0.3, 0.0, 0.1]), Vector([0.0, 0.4, 0.2, -0.1, 0.2, 0.0])];
     let points: Vec<_> =

@@ -18,7 +18,7 @@ fn helix(t: f64) -> Se3<f64> {
     let rotation =
         So3::exp(Vector([0.0, 0.0, w * t])) * So3::exp(Vector([0.3 * (2.0 * t).sin(), 0.0, 0.0]));
     let position = Vec3::new(2.0 * (w * t).cos(), 2.0 * (w * t).sin(), 0.5 * t);
-    Se3::from_rotation_translation(rotation, position)
+    Se3::new(rotation, position)
 }
 
 /// Body velocity of `trajectory` at `t` by central differences.

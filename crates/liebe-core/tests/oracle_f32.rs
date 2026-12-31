@@ -164,11 +164,7 @@ fn groups_match_the_oracle_in_f32() {
     });
     for_each_case("adjoint", |c| {
         let (q, t) = (rotation(c.input_f32("quaternion")), vec3(c.input_f32("translation")));
-        c.check_f32::<36>(
-            "se3",
-            flatten(&Se3::from_rotation_translation(q, t).adjoint()),
-            NORMALIZED,
-        );
+        c.check_f32::<36>("se3", flatten(&Se3::new(q, t).adjoint()), NORMALIZED);
         let sim3 = Sim3::new(q, t, c.input_scalar_f32("scale"));
         c.check_f32::<49>("sim3", flatten(&sim3.adjoint()), NORMALIZED);
     });

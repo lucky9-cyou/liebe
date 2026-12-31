@@ -40,8 +40,8 @@
 //! let ball = Sphere::new(Vec3::zeros(), 0.1);
 //! let pair = ShapePair::new(forearm, ball);
 //!
-//! let here = Se3::from_rotation_translation(So3::IDENTITY, Vec3::zeros());
-//! let there = Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.2));
+//! let here = Se3::new(So3::IDENTITY, Vec3::zeros());
+//! let there = Se3::new(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.2));
 //! let contact = pair.query(&here, &there, 1.0).unwrap();
 //!
 //! assert!((contact.distance - 0.35).abs() < 1e-12); // 0.5 − 0.05 − 0.1

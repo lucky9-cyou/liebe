@@ -61,7 +61,7 @@ fn arm7() -> (Tree<f64>, Vec<SpatialInertia<f64>>) {
     let mut tree = Tree::new();
     let mut parent = None;
     for (axis, point) in joints {
-        let home = Se3::from_rotation_translation(rng.rotation(), point);
+        let home = Se3::new(rng.rotation(), point);
         parent = Some(tree.add(parent, Screw::revolute(axis, point), home));
     }
     let inertias = (0..7).map(|_| rng.inertia()).collect();
@@ -80,7 +80,7 @@ fn tree30() -> (Tree<f64>, Vec<SpatialInertia<f64>>) {
             4 => Screw::helical(axis, point, 0.05),
             _ => Screw::revolute(axis, point),
         };
-        let home = Se3::from_rotation_translation(rng.rotation(), rng.vec3(1.0));
+        let home = Se3::new(rng.rotation(), rng.vec3(1.0));
         tree.add(parent, screw, home)
     };
     let mut trunk = None;
@@ -247,7 +247,7 @@ fn transported_inertia_is_the_adjoint_congruence_and_keeps_kinetic_energy() {
     let mut rng = Rng(2);
     for _ in 0..50 {
         let inertia = rng.inertia();
-        let pose = Se3::from_rotation_translation(rng.rotation(), rng.vec3(2.0));
+        let pose = Se3::new(rng.rotation(), rng.vec3(2.0));
         let moved = inertia.transported(&pose);
         // G_a = Ad_{T_ba}ᵀ G_b Ad_{T_ba} with T_ba = pose⁻¹.
         let ad = pose.inverse().adjoint();
@@ -383,11 +383,7 @@ fn two_link_arm_matches_the_textbook_equations() {
     let mut tree = Tree::new();
     let shoulder = tree.add(None, Screw::revolute(z, Vec3::zeros()), Se3::IDENTITY);
     let elbow_at = v3(l1, 0.0, 0.0);
-    tree.add(
-        Some(shoulder),
-        Screw::revolute(z, elbow_at),
-        Se3::from_rotation_translation(So3::IDENTITY, elbow_at),
-    );
+    tree.add(Some(shoulder), Screw::revolute(z, elbow_at), Se3::new(So3::IDENTITY, elbow_at));
     let rod = |m: f64, lc: f64, i: f64| {
         SpatialInertia::new(m, v3(lc, 0.0, 0.0), Mat3::diagonal(&v3(0.1, 0.1, i)))
     };
@@ -485,7 +481,7 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
                 },
                 1e-3,
             );
-            let com_frame = Se3::from_rotation_translation(So3::IDENTITY, com);
+            let com_frame = Se3::new(So3::IDENTITY, com);
             let mut expected = Spatial::zeros();
             for (i, inertia) in inertias.iter().enumerate() {
                 let twist = Vector(core::array::from_fn(|r| twists[6 * i + r]));
@@ -545,7 +541,7 @@ fn f32_dynamics_stay_consistent() {
         tree32.add(
             tree.parent(JointId(j)),
             Screw(Vector(screw.0.0.map(|s| s as f32))),
-            Se3::from_rotation_translation(
+            Se3::new(
                 So3::from_quaternion([w as f32, x as f32, y as f32, z as f32]),
                 Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32),
             ),

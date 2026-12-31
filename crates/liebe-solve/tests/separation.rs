@@ -11,7 +11,7 @@ const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
 }
 
 fn translation(t: Vec3<f64>) -> Se3<f64> {
-    Se3::from_rotation_translation(So3::IDENTITY, t)
+    Se3::new(So3::IDENTITY, t)
 }
 
 /// A 7-DoF anthropomorphic arm: spherical shoulder, elbow, spherical wrist.

@@ -106,7 +106,7 @@ impl<S: Scalar> SplitSe3Spline<S> {
     pub fn evaluate(&self, t: S) -> Se3<S> {
         let Knot { segment, u } = self.knots().locate(t);
         let w = Weights::at(u, self.knots().step());
-        Se3::from_rotation_translation(self.rotation.evaluate(t), self.combine(segment, w.position))
+        Se3::new(self.rotation.evaluate(t), self.combine(segment, w.position))
     }
 
     /// `(R(t), p(t))`, or `None` if `t` is outside the domain or NaN (see the
@@ -129,7 +129,7 @@ impl<S: Scalar> SplitSe3Spline<S> {
         let w = Weights::at(u, self.knots().step());
         let angular = self.rotation.sample(t);
         SplitSample {
-            pose: Se3::from_rotation_translation(angular.pose, self.combine(segment, w.position)),
+            pose: Se3::new(angular.pose, self.combine(segment, w.position)),
             angular_velocity: angular.velocity,
             angular_acceleration: angular.acceleration,
             velocity: self.combine(segment, w.velocity),
@@ -144,10 +144,7 @@ impl<S: Scalar> SplitSe3Spline<S> {
         let Linearization { jacobians: rotation, .. } = self.rotation.linearize(t);
         let angular = self.rotation.linearize_motion(t);
         let sample = SplitSample {
-            pose: Se3::from_rotation_translation(
-                angular.sample.pose,
-                self.combine(segment, weights.position),
-            ),
+            pose: Se3::new(angular.sample.pose, self.combine(segment, weights.position)),
             angular_velocity: angular.sample.velocity,
             angular_acceleration: angular.sample.acceleration,
             velocity: self.combine(segment, weights.velocity),

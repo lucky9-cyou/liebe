@@ -39,6 +39,18 @@ impl<S: Scalar> Sim3<S> {
         Self { rotation, translation, scale }
     }
 
+    /// The pure rotation `p ↦ R p`.
+    #[inline]
+    pub fn from_rotation(rotation: So3<S>) -> Self {
+        Self::new(rotation, Vec3::zeros(), S::ONE)
+    }
+
+    /// The pure translation `p ↦ p + t`.
+    #[inline]
+    pub fn from_translation(translation: Vec3<S>) -> Self {
+        Self::new(So3::IDENTITY, translation, S::ONE)
+    }
+
     /// The rotation `R`.
     #[inline(always)]
     pub const fn rotation(&self) -> So3<S> {
@@ -60,7 +72,7 @@ impl<S: Scalar> Sim3<S> {
     /// The rigid part `p ↦ Rp + t`, dropping the scale.
     #[inline]
     pub fn project_se3(&self) -> Se3<S> {
-        Se3::from_rotation_translation(self.rotation, self.translation)
+        Se3::new(self.rotation, self.translation)
     }
 }
 

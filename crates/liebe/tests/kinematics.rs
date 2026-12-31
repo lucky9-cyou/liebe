@@ -11,7 +11,7 @@ const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
 }
 
 fn translation(x: f64, y: f64, z: f64) -> Se3<f64> {
-    Se3::from_rotation_translation(So3::IDENTITY, v3(x, y, z))
+    Se3::new(So3::IDENTITY, v3(x, y, z))
 }
 
 /// The UR5 in its zero configuration (Lynch & Park, *Modern Robotics*, Example 4.5).
@@ -27,7 +27,7 @@ fn ur5() -> Chain<f64, 6> {
         Screw::revolute(y, v3(l1 + l2, 0.0, h1 - h2)),
     ];
     let r = So3::from_matrix(&Matrix([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]));
-    Chain::new(screws, Se3::from_rotation_translation(r, v3(l1 + l2, w1 + w2, h1 - h2)))
+    Chain::new(screws, Se3::new(r, v3(l1 + l2, w1 + w2, h1 - h2)))
 }
 
 /// A 7-DoF anthropomorphic arm: spherical shoulder, elbow, spherical wrist.
@@ -287,7 +287,7 @@ fn f32_chain_tracks_f64() {
     let z = Vec3::new(0.0f32, 0.0, 1.0);
     let arm = Chain::new(
         [Screw::revolute(z, Vec3::zeros()), Screw::revolute(z, Vec3::new(1.0, 0.0, 0.0))],
-        Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(2.0, 0.0, 0.0)),
+        Se3::new(So3::IDENTITY, Vec3::new(2.0, 0.0, 0.0)),
     );
     let p = arm.forward(&Vector([0.3, 0.9])).translation();
     let expected = [0.3f32.cos() + 1.2f32.cos(), 0.3f32.sin() + 1.2f32.sin(), 0.0];
@@ -299,7 +299,7 @@ fn planar_two_link<S: liebe_core::Scalar>(l: S) -> Chain<S, 2> {
     let z = Vec3::new(S::ZERO, S::ZERO, S::ONE);
     Chain::new(
         [Screw::revolute(z, Vec3::zeros()), Screw::revolute(z, Vec3::new(l, S::ZERO, S::ZERO))],
-        Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(l + l, S::ZERO, S::ZERO)),
+        Se3::new(So3::IDENTITY, Vec3::new(l + l, S::ZERO, S::ZERO)),
     )
 }
 

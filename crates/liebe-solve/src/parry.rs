@@ -18,7 +18,7 @@
 //!
 //! // A 0.1 m ball on link 3 must stay 5 cm clear of a box fixed in the world.
 //! let pair = ParryPair::new(SharedShape::ball(0.1), SharedShape::cuboid(0.2, 0.2, 0.2))
-//!     .with_offsets(Se3::IDENTITY, Se3::from_rotation_translation(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.4)));
+//!     .with_offsets(Se3::IDENTITY, Se3::new(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.4)));
 //! let clearance = Goal::separation(JointId(3), Anchor::World, pair, 0.05);
 //! ```
 
@@ -102,5 +102,5 @@ pub const fn from_parry(p: Vector) -> Vec3<f64> {
 pub fn pose_from_parry(pose: &Pose) -> Se3<f64> {
     let q = pose.rotation;
     let rotation = So3::from_quaternion([q.w, q.x, q.y, q.z]);
-    Se3::from_rotation_translation(rotation, from_parry(pose.translation))
+    Se3::new(rotation, from_parry(pose.translation))
 }

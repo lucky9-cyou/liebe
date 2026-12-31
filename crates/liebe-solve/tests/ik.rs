@@ -10,7 +10,7 @@ const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
 }
 
 fn translation(x: f64, y: f64, z: f64) -> Se3<f64> {
-    Se3::from_rotation_translation(So3::IDENTITY, v3(x, y, z))
+    Se3::new(So3::IDENTITY, v3(x, y, z))
 }
 
 /// The UR5 in its zero configuration (Lynch & Park, *Modern Robotics*, Example 4.5).
@@ -26,7 +26,7 @@ fn ur5() -> Chain<f64, 6> {
         Screw::revolute(y, v3(l1 + l2, 0.0, h1 - h2)),
     ];
     let r = So3::from_matrix(&Matrix([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]));
-    Chain::new(screws, Se3::from_rotation_translation(r, v3(l1 + l2, w1 + w2, h1 - h2)))
+    Chain::new(screws, Se3::new(r, v3(l1 + l2, w1 + w2, h1 - h2)))
 }
 
 /// A 7-DoF anthropomorphic arm: spherical shoulder, elbow, spherical wrist.

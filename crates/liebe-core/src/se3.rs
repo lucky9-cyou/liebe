@@ -28,8 +28,20 @@ impl<S: Scalar> Se3<S> {
 
     /// The motion `p ↦ R p + t`.
     #[inline]
-    pub fn from_rotation_translation(rotation: So3<S>, translation: Vec3<S>) -> Self {
+    pub fn new(rotation: So3<S>, translation: Vec3<S>) -> Self {
         Self(Motor::from_rotation_translation(rotation.quaternion(), translation))
+    }
+
+    /// The pure rotation `p ↦ R p`.
+    #[inline]
+    pub fn from_rotation(rotation: So3<S>) -> Self {
+        Self::new(rotation, Vec3::zeros())
+    }
+
+    /// The pure translation `p ↦ p + t`.
+    #[inline]
+    pub fn from_translation(translation: Vec3<S>) -> Self {
+        Self::new(So3::IDENTITY, translation)
     }
 
     /// The rigid motion nearest to `motor`, by the closed-form Study projection.

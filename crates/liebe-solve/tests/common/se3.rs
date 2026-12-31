@@ -46,7 +46,7 @@ pub fn grid_pose_graph(rows: usize, cols: usize, seed: u64) -> PoseGraph {
         .map(|k| {
             let (r, c) = ((k / cols) as f64, (k % cols) as f64);
             let rotation = So3::exp(Vector([0.05 * r, 0.03 * c, 0.2 * (0.1 * c).sin()]));
-            Se3::from_rotation_translation(rotation, Vector([c, r, 0.3 * (0.2 * c).sin()]))
+            Se3::new(rotation, Vector([c, r, 0.3 * (0.2 * c).sin()]))
         })
         .collect();
     let noisy = |rng: &mut Rng, z: Se3<f64>| {
