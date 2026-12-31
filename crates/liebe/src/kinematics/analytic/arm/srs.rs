@@ -26,7 +26,8 @@ use super::{
 /// The right-handed reference basis is `(x, u × x, u)`, where the shortest rotation
 /// taking `e₃` to `u` carries `e₂` to `x`. For `u₃ < −½ − 64ε` the transport starts
 /// at `−e₃` instead. This keeps a downward reach regular. The two charts can differ
-/// by up to π at their seam. [`Self::psi`] chooses the chart from [`Chain::forward`].
+/// by up to π at their seam. [`Self::psi`] chooses the chart from [`Chain::forward`]
+/// when its reach agrees with the direct shoulder and elbow geometry.
 /// A separately rounded target or a recovered joint vector can cross the seam
 /// within a few ulps. Recompute the swivel after a chart change.
 /// Coincident centres leave more than one degree of freedom and have no swivel in
@@ -86,10 +87,17 @@ impl<S: Scalar> SevenSrs<S> {
         let shoulder = self.shoulder.product([q[0], q[1], q[2]]);
         let u = reach.normalized();
         let axis = shoulder * u;
-        // The chart must see the very same rounded reach as the inverse solve.
-        // Keep the direct shoulder product for the basis of a nearly folded arm.
+        // Match the inverse solve's rounded reach at chart boundaries. Very
+        // large turns can corrupt the screw exponential even if it stays
+        // finite. The hinge geometry uses only sines and cosines of angles.
         let (_, displacement) = self.target_geometry(&self.chain.forward(q));
-        let x = meridian(axis, displacement);
+        let direct = shoulder * reach;
+        let chart = if (displacement - direct).norm() <= self.elbow.precision {
+            displacement
+        } else {
+            direct
+        };
+        let x = meridian(axis, chart);
         let direction = shoulder * self.elbow.reference(u);
         let psi = axis.cross(&x).dot(&direction).atan2(x.dot(&direction));
         psi.is_finite().then_some(psi)

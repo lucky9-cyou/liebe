@@ -83,14 +83,18 @@ impl<S: Scalar> So3<S> {
         Self { q }
     }
 
-    /// The rotation by `angle` about `axis` (any nonzero length).
+    /// The rotation `(cos(θ/2), sin(θ/2) axis / ‖axis‖)` for `θ = angle`.
     ///
-    /// # Preconditions
-    ///
-    /// `axis ≠ 0`; a zero axis gives a NaN rotation (no check, in any build).
+    /// Any finite angle and finite nonzero axis are accepted. A zero axis
+    /// gives a NaN rotation in all builds.
     #[inline]
     pub fn from_axis_angle(axis: Vec3<S>, angle: S) -> Self {
-        Self::exp(axis.normalized() * angle)
+        // Taking the norm of θ times a unit vector can overflow or lose
+        // whole turns of phase before the trigonometric argument reduction.
+        let (sin, w) = (S::HALF * angle).sin_cos();
+        let scaled = axis * axis.inverse_binary_scale();
+        let [x, y, z] = (scaled.normalized() * sin).0;
+        Self::from_unit_quaternion([w, x, y, z])
     }
 
     /// The rotation with matrix `r`, by Shepperd's method.

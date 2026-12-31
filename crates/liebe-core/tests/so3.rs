@@ -199,3 +199,29 @@ fn f32_smoke() {
         assert_close!(So3::from_matrix(&m).to_matrix(), m, 1e-6);
     }
 }
+
+#[test]
+fn axis_angle_preserves_the_phase_of_large_finite_angles() {
+    // The full-angle reference avoids both the half-angle formula and squaring.
+    // Allow the two rounded half-angle products in the quaternion action.
+    for angle in [1e100, -1e155, 1e300, f64::MAX] {
+        let rotation = So3::from_axis_angle(Vec3::unit(2), angle);
+        let reference = Vec3::new(angle.cos(), angle.sin(), 0.0);
+        assert_close!(rotation * Vec3::unit(0), reference, 8.0 * f64::EPSILON);
+    }
+    for angle in [1e20, -1e30, f32::MAX] {
+        let rotation = So3::from_axis_angle(Vec3::unit(2), angle);
+        let reference = Vec3::new(angle.cos(), angle.sin(), 0.0);
+        assert_close!(rotation * Vec3::unit(0), reference, 8.0 * f64::from(f32::EPSILON));
+    }
+}
+
+#[test]
+fn axis_angle_normalizes_axes_whose_squared_length_overflows_or_underflows() {
+    for scale in [f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX] {
+        let axis = Vec3::new(scale, scale, 0.0);
+        let rotation = So3::from_axis_angle(axis, PI);
+        // A half-turn around the bisector exchanges x and y.
+        assert_close!(rotation * Vec3::unit(0), Vec3::unit(1), 8.0 * f64::EPSILON);
+    }
+}

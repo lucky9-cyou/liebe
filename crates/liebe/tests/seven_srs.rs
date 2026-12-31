@@ -462,3 +462,51 @@ fn limits_can_distinguish_bends_that_merge_in_an_unbounded_solve() {
     check::<f64>(1e-7, 4e-8);
     check::<f64>(6e-8, 4e-8);
 }
+
+#[test]
+fn every_finite_swivel_preserves_its_phase_on_the_unit_circle() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let target = arm.forward(&Vector([0.2, -0.6, 0.1, 1.0, -0.5, 0.4, 0.2]));
+    for psi in [1e100, -1e155, 1e300, -f64::MAX] {
+        let roots = solver.solve(&target, psi);
+        assert_eq!(roots.len(), 8);
+        for root in roots {
+            // Compare on the circle. Subtracting the recovered angle from
+            // the huge input would lose it. Both spherical joints are regular.
+            let recovered = solver.psi(&Vector(root)).unwrap();
+            let tolerance = 256.0 * f64::EPSILON;
+            assert!((recovered.sin() - psi.sin()).abs() < tolerance);
+            assert!((recovered.cos() - psi.cos()).abs() < tolerance);
+            assert!((arm.forward(&Vector(root)).inverse() * target).log().norm() < tolerance);
+        }
+    }
+}
+
+#[test]
+fn finite_joint_turns_keep_their_swivel_even_if_the_screw_exponential_overflows() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    for joint in 0..7 {
+        let mut q = Vector([0.4, PI - 0.5, 0.0, 1.0, 0.3, 1.2, -0.7]);
+        q[joint] = 1e300;
+        let swivel = solver.psi(&q).unwrap();
+        q[joint] = q[joint].sin().atan2(q[joint].cos());
+        let reduced = solver.psi(&q).unwrap();
+        // The direct half-angle and the principal-angle path each compose
+        // three shoulder rotations and project the arm and reference.
+        assert!((swivel - reduced).abs() < 128.0 * f64::EPSILON);
+    }
+}
+
+#[test]
+fn the_wrist_cannot_change_the_swivel_by_distorting_the_chart_direction() {
+    let arm = skew_arm();
+    let solver = SevenSrs::new(&arm).unwrap();
+    let mut q = Vector([0.4, -0.6, 0.0, 1.0, 0.3, 1.2, 0.0]);
+    let psi = solver.psi(&q).unwrap();
+    // On skew axes a huge joint can give a finite but spurious translation
+    // from the screw exponential. The wrist leaves the elbow stationary.
+    q[6] = 1e100;
+    assert_eq!(solver.psi(&q), Some(psi));
+}

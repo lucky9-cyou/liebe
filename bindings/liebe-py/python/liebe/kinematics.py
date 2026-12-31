@@ -381,7 +381,9 @@ class SevenSrs:
 
         The swivel reference transports the base y-axis from +z to the
         shoulder-to-wrist direction u, starting from −z when u_z < −½ − 64ε.
-        Recompute the swivel when crossing this chart boundary.
+        Recompute the swivel when crossing this chart boundary. When
+        large turns make forward kinematics unreliable, the shoulder and
+        elbow angles determine the chart directly.
         Arms folding along the hinge use the transported upper arm for
         all elbow angles so their swivel stays continuous through the fold.
         """
