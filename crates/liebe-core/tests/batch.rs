@@ -1,0 +1,184 @@
+//! Batch kernels agree with the scalar types: bit for bit element-wise, to a few
+//! ulp through a shared matrix. Lengths run past several SIMD widths so every
+//! kernel also exercises its scalar tail.
+#![cfg(feature = "alloc")]
+
+mod common;
+
+use common::{any_vector, rotation_vector, stress_angle, unit_quaternion};
+use liebe_core::batch::{MotorBatch, So3Batch, Vec3Batch};
+use liebe_core::{LieGroup, Motor, Point, So3, Vec3, Vector};
+use proptest::collection::vec;
+use proptest::prelude::*;
+
+const MAX_LEN: usize = 41;
+
+fn rotation() -> impl Strategy<Value = So3<f64>> {
+    rotation_vector(stress_angle()).prop_map(So3::exp)
+}
+
+fn point() -> impl Strategy<Value = Vec3<f64>> {
+    any_vector::<3>(10.0)
+}
+
+fn motor() -> impl Strategy<Value = Motor<f64>> {
+    (rotation(), point()).prop_map(|(r, t)| Motor::from_rotation_translation(r.quaternion(), t))
+}
+
+fn batch_of<T: Clone + core::fmt::Debug>(
+    element: impl Strategy<Value = T>,
+) -> impl Strategy<Value = Vec<T>> {
+    vec(element, 0..MAX_LEN)
+}
+
+/// Quaternions on both hemispheres, including the `w = 0` tie-break cases.
+fn any_quaternion() -> impl Strategy<Value = [f64; 4]> {
+    prop_oneof![
+        4 => unit_quaternion(),
+        1 => unit_quaternion().prop_map(|[_, x, y, z]| Vector([0.0, x, y, z]).normalized().0),
+        1 => Just([0.0, 0.0, -1.0, 0.0]),
+        1 => Just([0.0, 0.0, 0.0, -1.0]),
+        1 => Just([1.0, 0.0, 0.0, 0.0]),
+    ]
+}
+
+/// `‖a − b‖∞ ≤ ulps · ε · scale`, where `scale` bounds the magnitude of the inputs:
+/// rounding is relative to them, not to a result that may have cancelled.
+fn assert_ulps(a: Vec3<f64>, b: Vec3<f64>, ulps: f64, scale: f64) {
+    let err = (a - b).iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    assert!(err <= ulps * f64::EPSILON * scale, "‖a − b‖∞ = {err:e}\n  a = {a:?}\n  b = {b:?}");
+}
+
+fn max_abs(v: Vec3<f64>) -> f64 {
+    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+}
+
+proptest! {
+    #[test]
+    fn rotate_each_is_bitwise_scalar(pairs in batch_of((rotation(), point()))) {
+        let rotations: So3Batch<f64> = pairs.iter().map(|&(r, _)| r).collect();
+        let mut points: Vec3Batch<f64> = pairs.iter().map(|&(_, p)| p).collect();
+        points.rotate_each(&rotations);
+        for (i, &(r, p)) in pairs.iter().enumerate() {
+            prop_assert_eq!(points.get(i), r * p);
+        }
+    }
+
+    #[test]
+    fn rotate_matches_scalar_to_a_few_ulp(r in rotation(), ps in batch_of(point())) {
+        let mut points: Vec3Batch<f64> = ps.iter().copied().collect();
+        points.rotate(&r);
+        for (i, &p) in ps.iter().enumerate() {
+            assert_ulps(points.get(i), r * p, 8.0, max_abs(p));
+        }
+    }
+
+    #[test]
+    fn compose_is_bitwise_scalar(pairs in batch_of((rotation(), rotation()))) {
+        let lhs: So3Batch<f64> = pairs.iter().map(|&(a, _)| a).collect();
+        let rhs: So3Batch<f64> = pairs.iter().map(|&(_, b)| b).collect();
+        let product = &lhs * &rhs;
+        for (i, &(a, b)) in pairs.iter().enumerate() {
+            prop_assert_eq!(product.quaternion(i), (a * b).quaternion());
+        }
+    }
+
+    #[test]
+    fn exp_is_bitwise_scalar(omegas in batch_of(rotation_vector(stress_angle()))) {
+        let batch = So3Batch::exp(&omegas.iter().copied().collect());
+        for (i, &omega) in omegas.iter().enumerate() {
+            prop_assert_eq!(batch.quaternion(i), So3::exp(omega).quaternion());
+        }
+    }
+
+    #[test]
+    fn log_is_bitwise_scalar(quaternions in batch_of(any_quaternion())) {
+        let rotations: Vec<So3<f64>> = quaternions.iter().map(|&q| So3::from_quaternion(q)).collect();
+        let logs = rotations.iter().copied().collect::<So3Batch<f64>>().log();
+        for (i, r) in rotations.iter().enumerate() {
+            prop_assert_eq!(logs.get(i), r.log());
+        }
+    }
+
+    #[test]
+    fn transform_each_is_bitwise_scalar(pairs in batch_of((motor(), point()))) {
+        let motors: MotorBatch<f64> = pairs.iter().map(|&(m, _)| m).collect();
+        let mut points: Vec3Batch<f64> = pairs.iter().map(|&(_, p)| p).collect();
+        points.transform_each(&motors);
+        for (i, &(m, p)) in pairs.iter().enumerate() {
+            let expected = (m * Point::new(p[0], p[1], p[2])).parts().0;
+            prop_assert_eq!(points.get(i), expected);
+        }
+    }
+
+    #[test]
+    fn transform_matches_scalar_to_a_few_ulp(m in motor(), ps in batch_of(point())) {
+        let mut points: Vec3Batch<f64> = ps.iter().copied().collect();
+        points.transform(&m);
+        for (i, &p) in ps.iter().enumerate() {
+            let expected = (m * Point::new(p[0], p[1], p[2])).parts().0;
+            assert_ulps(points.get(i), expected, 16.0, max_abs(p) + max_abs(m.translation()));
+        }
+    }
+
+    #[test]
+    fn inverse_undoes_rotation(pairs in batch_of((rotation(), point()))) {
+        let rotations: So3Batch<f64> = pairs.iter().map(|&(r, _)| r).collect();
+        let mut points: Vec3Batch<f64> = pairs.iter().map(|&(_, p)| p).collect();
+        points.rotate_each(&rotations);
+        points.rotate_each(&rotations.inverse());
+        for (i, &(_, p)) in pairs.iter().enumerate() {
+            common::assert_close!(points.get(i), p, 1e-13);
+        }
+    }
+
+    #[test]
+    fn aos_roundtrips(xs in vec(-10.0..10.0f64, 0..(3 * MAX_LEN)).prop_map(|mut v| { v.truncate(v.len() / 24 * 24); v })) {
+        prop_assert_eq!(Vec3Batch::from_aos(&xs).to_aos(), xs.clone());
+        prop_assert_eq!(MotorBatch::from_aos(&xs).to_aos(), xs);
+    }
+}
+
+#[test]
+fn quaternion_aos_is_normalized_like_from_quaternion() {
+    let aos = [2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 4.0, 0.0];
+    let batch = So3Batch::from_aos(&aos);
+    assert_eq!(batch.quaternion(0), So3::from_quaternion([2.0, 0.0, 0.0, 0.0]).quaternion());
+    assert_eq!(batch.quaternion(1), So3::from_quaternion([0.0, 3.0, 4.0, 0.0]).quaternion());
+    assert_eq!(batch.to_aos().len(), 8);
+}
+
+#[test]
+fn half_turns_and_identity_are_bitwise_scalar() {
+    use core::f64::consts::PI;
+    let omegas = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(PI, 0.0, 0.0),
+        Vec3::new(0.0, -PI, 0.0),
+        Vec3::new(1e-300, 0.0, 0.0),
+        Vec3::new(PI - 1e-12, 0.0, 0.0),
+    ];
+    let batch = So3Batch::exp(&omegas.iter().copied().collect());
+    let logs = batch.log();
+    for (i, &omega) in omegas.iter().enumerate() {
+        let r = So3::exp(omega);
+        assert_eq!(batch.quaternion(i), r.quaternion());
+        assert_eq!(logs.get(i), r.log());
+    }
+}
+
+#[test]
+fn f32_kernels_are_bitwise_scalar() {
+    let omegas: Vec<Vec3<f32>> =
+        (0..37).map(|i| Vec3::new(0.1 * i as f32, -0.05 * i as f32, 0.3)).collect();
+    let rotations: Vec<So3<f32>> = omegas.iter().map(|&w| So3::exp(w)).collect();
+    let batch = So3Batch::exp(&omegas.iter().copied().collect());
+    let logs = batch.log();
+    let mut points: Vec3Batch<f32> = omegas.iter().map(|&w| w * 3.0).collect();
+    points.rotate_each(&batch);
+    for (i, r) in rotations.iter().enumerate() {
+        assert_eq!(batch.quaternion(i), r.quaternion());
+        assert_eq!(logs.get(i), r.log());
+        assert_eq!(points.get(i), *r * (omegas[i] * 3.0));
+    }
+}

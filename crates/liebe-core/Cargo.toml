@@ -9,8 +9,11 @@ publish.workspace = true
 
 [features]
 default = ["std"]
-std = []
+std = ["alloc"]
+alloc = []
 libm = ["dep:libm"]
+# Nightly `portable_simd` lanes for `batch` kernels.
+simd = []
 
 [dependencies]
 libm = { workspace = true, optional = true }

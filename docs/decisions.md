@@ -10,6 +10,13 @@
 | :--- | :--- | :--- |
 | `portable_simd` | Motor 乘法、三明治积、批处理内核 | cargo feature `simd` |
 
+## 批处理（`liebe_core::batch`，feature `alloc`）
+- 结构数组（SoA）存储：每个坐标一列。内核只写一次，对 `Lanes` 泛型：整块走 `Simd<f32, 8>` / `Simd<f64, 4>`，尾部走标量本身。关闭 `simd` 时 API 和结果都不变。
+- 逐元素内核（`rotate_each`、`*`、`exp`、`log`、`transform_each`）与标量类型**逐位一致**：求值顺序照抄 `linalg`/`series`；`mul_add` 只在标量路径也融合时才融合；超越函数逐 lane 调用 `Scalar`。测试用 `==` 断言，包括 `target-cpu=native`。
+- 单个旋转或 Motor 作用于整批时先转成矩阵，误差相对输入量级在几个 ulp 内。
+- 外部交错数据只经 `from_aos`/`to_aos` 进出，按普通 `&[S]` 读取，不要求对齐。
+- `batch` 里的系数函数是 `series` 的逐 lane 副本，二者由逐位一致测试绑定；以后 `series` 若改成对 `Lanes` 泛型，可以合并成一份。
+
 ## 存储与基底
 | 类型 | 存储 | 说明 |
 | :--- | :--- | :--- |
