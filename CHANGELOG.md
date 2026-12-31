@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- An independent reference checks lower-priority optimality in hierarchical IK in addition to preserving higher priorities.
 - `liebe_core::numeric::Distance` and `assert_close!` share componentwise comparisons between crates, including borrowed temporaries and nonfinite input tests.
 - CI runs `cargo test -p liebe-solve --no-default-features`. Frozen reference bits check the actual serial and parallel multistart paths.
 - Two scalar pin regressions check ALM's five-iteration budget and signed multiplier against the analytic solution.
