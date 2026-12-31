@@ -10,9 +10,12 @@ publish.workspace = true
 
 [features]
 default = ["std", "cga"]
-std = ["alloc"]
+std = ["alloc", "glam?/std", "nalgebra?/std"]
 alloc = []
-libm = ["dep:libm"]
+# glam's libm feature would override std in all-features builds.
+libm = ["dep:libm", "glam?/nostd-libm", "nalgebra?/libm"]
+glam = ["dep:glam"]
+nalgebra = ["dep:nalgebra"]
 # Nightly `portable_simd` lanes for `batch` kernels.
 simd = []
 # 3D conformal geometric algebra `R(4,1)` (`liebe_core::cga`).
@@ -20,13 +23,15 @@ cga = []
 serde = ["dep:serde"]
 
 [dependencies]
+glam = { workspace = true, features = ["f64"], optional = true }
+nalgebra = { workspace = true, optional = true }
 libm = { workspace = true, optional = true }
 serde = { version = "=1.0.230", default-features = false, optional = true }
 
 [dev-dependencies]
 criterion = { version = "=0.8.2", default-features = false }
-glam.workspace = true
-nalgebra.workspace = true
+glam = { workspace = true, default-features = true }
+nalgebra = { workspace = true, default-features = true }
 proptest.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 

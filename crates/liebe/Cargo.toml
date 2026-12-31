@@ -12,6 +12,8 @@ publish.workspace = true
 default = ["std", "cga"]
 std = ["liebe-core/std"]
 libm = ["liebe-core/libm"]
+glam = ["liebe-core/glam"]
+nalgebra = ["liebe-core/nalgebra"]
 # Nightly `portable_simd` lanes for the `batch` kernels.
 simd = ["liebe-core/simd"]
 # 3D conformal geometric algebra (`liebe::cga`).

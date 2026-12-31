@@ -21,6 +21,8 @@
 //! | --- | --- | --- |
 //! | `std` | yes | Standard floating-point functions |
 //! | `libm` | no | Math functions on targets without `std` |
+//! | `glam` | no | Vector, matrix and Lie group conversions with glam |
+//! | `nalgebra` | no | Fixed-size vector, matrix and Lie group conversions with nalgebra |
 //! | `cga` | yes | Conformal geometry in `liebe::cga` |
 //! | `simd` | no | Portable SIMD for the batch kernels |
 //! | `serde` | no | Checked serialization of fixed-size [core geometry](liebe_core) and static frame tags |

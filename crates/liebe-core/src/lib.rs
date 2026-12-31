@@ -43,6 +43,8 @@
 //! | `std` | Yes | Uses standard library math and enables `alloc`. |
 //! | `alloc` | Via `std` | Enables `batch` and the runtime `frames::FrameTree`. |
 //! | `libm` | No | Provides math functions when `std` is off. |
+//! | `glam` | No | Enables `interop` conversions with glam vectors, matrices and transforms. |
+//! | `nalgebra` | No | Enables `interop` conversions with fixed-size nalgebra types. |
 //! | `simd` | No | Enables nightly portable SIMD for lane operations and batch kernels. |
 //! | `cga` | Yes | Enables the `cga` module for conformal geometry in `R(4,1)`. |
 //! | `serde` | No | Serializes fixed-size geometry and static frame tags without an allocator. |
@@ -70,6 +72,8 @@ pub mod batch;
 #[cfg(feature = "cga")]
 pub mod cga;
 pub mod frames;
+#[cfg(any(feature = "glam", feature = "nalgebra"))]
+pub mod interop;
 pub mod lanes;
 pub mod lie;
 pub mod linalg;
