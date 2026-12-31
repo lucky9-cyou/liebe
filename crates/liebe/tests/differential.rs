@@ -7,7 +7,7 @@ use liebe::kinematics::differential::qp::{Halfspace, QpError};
 use liebe::kinematics::differential::{DifferentialError, DifferentialIk, Task, TaskLinearization};
 use liebe::kinematics::{Chain, Kinematics, Screw, task};
 use liebe::numeric::central_difference;
-use liebe::{LieGroup, Line, Matrix, Plane, Se3, Vec3, Vector};
+use liebe::{LieGroup, Line, Matrix, Plane, Se3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 use robots::{arm7, ur5};
 
@@ -40,9 +40,11 @@ fn check<const D: usize>(
 ) {
     let arm = arm7();
     let at = |q| task(&DifferentialIk::new(&arm, &q, DT));
-    let numeric = central_difference(|delta| at(q + delta).residual(), 1e-5);
-    // O(h² + ε/h) with unit link lengths, away from the logarithm's branch cut.
-    assert!((*at(q).jacobian() - numeric).max_abs() < 1e-9);
+    let h = 1e-5;
+    let numeric = central_difference(|delta| at(q + delta).residual(), h);
+    // Second-order truncation and cancellation in the two evaluations,
+    // over seven unit-scale joints and the final task residual.
+    assert_close!(*at(q).jacobian(), numeric, 8.0 * (h * h + f64::EPSILON / h));
 }
 
 struct CoupledJoints;
@@ -94,7 +96,8 @@ proptest! {
 
         let free = (weight * gain * (target - q) - 0.25 * q) / (weight + 0.25 + damping);
         let expected = free.clamp(-0.4, 0.6).clamp((-1.0 - q) / DT, (1.0 - q) / DT);
-        prop_assert!((v[0] - expected).abs() <= 16.0 * f64::EPSILON);
+        // Form two weighted rows, divide by the summed curvature, then clip at unit speed.
+        assert_close!(v[0], expected, 16.0 * f64::EPSILON);
         prop_assert!(v[0] >= -0.4 && v[0] <= 0.6);
         prop_assert_eq!(report.task_residuals(), Vector([(q - target).abs(), q.abs()]));
         prop_assert!(report.iterations() > 0);
@@ -121,9 +124,11 @@ fn seven_axis_arm_tracks_a_smooth_pose_path_without_jumps() {
         // A 40 s⁻¹ servo following a path at < 0.4 units/s lags by < 0.01.
         assert!(report.task_residuals()[0] < 0.01, "{i}: {report:?}");
         assert!(v.iter().all(|x| x.abs() <= 0.4));
-        assert!((v - previous).iter().all(|x| x.abs() <= 5.0 * DT + f64::EPSILON));
+        // The step bounds are physical. One unit-scale ulp covers rounding
+        // the bound or the integrated position before the difference.
+        assert_close!(v, previous, 5.0 * DT + f64::EPSILON);
         let next = q + v * DT;
-        assert!((next - q).iter().all(|x| x.abs() <= 0.4 * DT + f64::EPSILON));
+        assert_close!(next, q, 0.4 * DT + f64::EPSILON);
         assert_eq!(next, arm.clamp(next));
         q = next;
         previous = v;
@@ -134,7 +139,9 @@ fn seven_axis_arm_tracks_a_smooth_pose_path_without_jumps() {
 fn wrist_crosses_a_singularity_at_bounded_speed() {
     let arm = ur5();
     let center = Vector([0.3, -1.1, 0.8, 0.4, 0.0, -0.6]);
-    assert!(arm.kinematics(&center).manipulability() < 1e-12);
+    // The aligned wrist gives zero volume. For this fixed pose require
+    // the six-column Gram elimination to resolve zero to 64 ulps per column.
+    assert_close!(arm.kinematics(&center).manipulability(), 0.0, 64.0 * f64::EPSILON * 6.0);
     let mut q = center - Vector::unit(4) * 0.1;
     for i in -499..=500 {
         let target = arm.forward(&(center + Vector::unit(4) * (0.1 * f64::from(i) * DT)));
@@ -143,6 +150,8 @@ fn wrist_crosses_a_singularity_at_bounded_speed() {
         let (v, _) = step.solve(&[step.linearize(&target).objective().gain(50.0)]).unwrap();
         assert!(v.iter().all(|x| x.abs() <= 0.2));
         q += v * DT;
+        // The 0.1 rad/s target gives about 0.002 rad lag at gain 50.
+        // The tool offset adds a translation component to the twist.
         assert!((target.inverse() * arm.forward(&q)).log().norm() < 0.003);
     }
     assert!(q[4] > 0.09, "the wrist did not pass through zero: {q:?}");
@@ -163,6 +172,7 @@ fn barrier_slows_at_both_joint_limits() {
             q += v * DT;
             assert!(q[0].abs() <= 1.0);
         }
+        // At gain ¼ the speed after 29 updates is 2.5 × (¾)²⁹ < 0.001.
         assert!(previous_speed < 0.001);
     }
 }
@@ -215,7 +225,9 @@ fn integrating_a_saturated_velocity_cannot_round_through_the_stop() {
         let (v, _) = step.solve(&[target.objective().gain(1000.0)]).unwrap();
         let next = q + v * DT;
         assert!(next[0].abs() <= 1.0, "{next:?}");
-        assert!((1.0 - next[0].abs()) <= 12.0 * f64::EPSILON);
+        // The 4ε safety margin acts on a step of length < 2. Allow
+        // another four unit-scale ulps for forming and integrating it.
+        assert_close!(next[0].abs(), 1.0, 12.0 * f64::EPSILON);
     }
 }
 
@@ -291,7 +303,7 @@ fn braking_keeps_both_stops_reachable_over_successive_steps() {
                 }
                 // The barrier moves at most beta times the remaining distance.
                 // A stalled update is smaller than one position ulp.
-                assert!(S::ONE - sign * q[0] <= S::EPSILON / beta);
+                assert_close!((sign * q[0]).to_f64(), 1.0, (S::EPSILON / beta).to_f64());
             }
         }
     }
@@ -336,7 +348,7 @@ fn braking_uses_the_acceleration_opposing_motion() {
         let target = step.linearize(&Vector([sign * 2.0]));
         let (v, _) = step.solve(&[target.objective().gain(10.0)]).unwrap();
         // 0.375 = 1 × 0.125 + 1² / (2 × 2). Each root contributes at most one ulp.
-        assert!((v[0] - sign).abs() <= 4.0 * f64::EPSILON);
+        assert_close!(v[0], sign, 4.0 * f64::EPSILON);
     }
 }
 
@@ -373,7 +385,7 @@ fn f32_braking_reserves_position_roundoff_at_low_acceleration() {
         previous = v;
     }
     // At one ulp per tick, v²/(2a) costs 6 ulps and the rounding reserve 12.
-    assert!(1.0 - q[0] <= 20.0 * f32::EPSILON);
+    assert_close!(q[0], 1.0, 20.0 * f32::EPSILON);
 }
 
 #[test]
@@ -410,7 +422,7 @@ fn cancelling_task_rows_do_not_create_a_descent_ray() {
     let task = TaskLinearization::new(Vector([0.1, 0.2, -0.3]), Matrix([[1.0, 3.0]; 3]));
     let (v, _) = step.solve(&[task.objective()]).unwrap();
     // The mean target vanishes to rounding in the three-term sum.
-    assert!((v[0] + 3.0 * v[1]).abs() < 4.0 * f64::EPSILON);
+    assert_close!(v[0] + 3.0 * v[1], 0.0, 3.0 * f64::EPSILON);
 }
 
 #[test]
@@ -421,8 +433,8 @@ fn a_resolved_task_after_cancellation_releases_the_bound() {
     let task = TaskLinearization::new(Vector([1e16, -1e16, -6.0]), Matrix([[1.0]; 3]));
     let (v, _) = step.solve(&[task.objective()]).unwrap();
     // The large terms cancel exactly, leaving 3 v − 6 = 0.
-    // Four roundings at speed 2 cover scaling, division and the final step.
-    assert!((v[0] - 2.0).abs() < 8.0 * f64::EPSILON);
+    // Scaling, division and the final step round at speed 2.
+    assert_close!(v[0], 2.0, 3.0 * f64::EPSILON * 2.0);
 }
 
 #[test]
@@ -448,7 +460,8 @@ fn repeated_half_ulp_additions_cannot_create_a_descent_ray() {
         let (v, _) = step.solve(&[task.objective()]).unwrap();
         let mean = S::lit(16. / 34.) * S::EPSILON;
         // Average at most one ulp per term and allow a two-term dot product.
-        assert!((v[0] + S::lit(3.) * v[1] + mean).abs() < S::lit(4.) * S::EPSILON);
+        let error = v[0] + S::lit(3.) * v[1] + mean;
+        assert_close!(error.to_f64(), 0.0, 3.0 * S::EPSILON.to_f64());
     }
     check::<f64>();
     check::<f32>();

@@ -6,7 +6,7 @@
 //! acceleration bounds, and linear inequalities are enforced by the [active set](qp).
 //!
 //! ```
-//! use liebe::{Se3, Vector, Vec3};
+//! use liebe::{Se3, Vector, Vec3, assert_close};
 //! use liebe::kinematics::{Chain, Screw, task};
 //! use liebe::kinematics::differential::{DifferentialIk, DifferentialError};
 //!
@@ -24,7 +24,8 @@
 //! ])?;
 //! q += velocity * dt;
 //! assert_eq!(report.active_count(), 1);
-//! assert!((q[0] - 0.251).abs() < 1e-15);
+//! // One product and one addition on a unit slider.
+//! assert_close!(q[0], 0.251, 2.0 * f64::EPSILON);
 //! # Ok::<(), DifferentialError>(())
 //! ```
 

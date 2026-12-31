@@ -4,6 +4,10 @@ use liebe::kinematics::differential::qp::{Equalities, Halfspace, QpError, solve,
 use liebe::{Mat3, Matrix, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
+// For two starts, budget the linear-row residual of each seven-joint solve.
+// |xᵢ| ≤ 0.3 and |aᵢ| ≤ 1 give 1 + |b| + Σ |aᵢ xᵢ| ≤ 1 + 2·7·0.3.
+const CORNER_ROUNDOFF: f64 = 2.0 * 64.0 * f64::EPSILON * (1.0 + 2.0 * 7.0 * 0.3);
+
 /// Solve the full saddle system for one candidate face, by pivoted Gaussian elimination.
 /// No projection, PSD factorization or multiplier sign test is shared with the solver.
 fn stationary(h: Mat3<f64>, g: Vec3<f64>, active: &[Halfspace<f64, 3>]) -> Option<Vec3<f64>> {
@@ -25,6 +29,7 @@ fn stationary(h: Mat3<f64>, g: Vec3<f64>, active: &[Halfspace<f64, 3>]) -> Optio
         let pivot =
             (j..n).fold(j, |p, i| if system[i][j].abs() > system[p][j].abs() { i } else { p });
         system.swap(j, pivot);
+        // At most six pivots on unit-scale rows, with a division and multiply-add per row.
         if system[j][j].abs() <= 32.0 * f64::EPSILON {
             return None;
         }
@@ -74,11 +79,14 @@ proptest! {
             halfspaces.push(Halfspace::new(Vector::unit(i), upper[i]));
             halfspaces.push(Halfspace::new(-Vector::unit(i), -lower[i]));
         }
-        // O(ε) elimination error, with headroom for the condition number of a
-        // nearly parallel face. Rank-deficient costs can have many minimizers.
+        // The independent saddle solve has ≤ 6 rows. Use the QP row budget
+        // 8(n+1)ε, allowing six bits of loss when faces are nearly parallel.
+        // At a feasible point |b| ≤ 4 and Σ |aᵢ xᵢ| ≤ 3·1.75.
+        let roundoff = 8.0 * 7.0 * f64::EPSILON * 64.0;
+        let tolerance = roundoff * (1.0 + 4.0 + 3.0 * 1.75);
         let feasible = |x: Vec3<f64>| {
-            halfspaces.iter().all(|row| row.normal().dot(&x) <= row.offset() + 1e-11)
-                && equations.iter().all(|row| (row.normal().dot(&x) - row.offset()).abs() <= 1e-11)
+            halfspaces.iter().all(|row| row.normal().dot(&x) <= row.offset() + tolerance)
+                && equations.iter().all(|row| (row.normal().dot(&x) - row.offset()).abs() <= tolerance)
         };
         let cost = |x: Vec3<f64>| 0.5 * x.dot(&(h * x)) + g.dot(&x);
         prop_assert!(feasible(answer.x()));
@@ -99,8 +107,9 @@ proptest! {
                     best = cost(x);
                 }
         }
-        prop_assert!((cost(answer.x()) - best).abs() <= 1e-10 * (1.0 + best.abs()),
-            "obtained {:?} at {:?}, exhaustive optimum {best}", cost(answer.x()), answer.x());
+        // The minimizer need not be unique. Each objective has absolute term
+        // sum ≤ ½·3²·3·1.75² + 3·1.75 < 48, including all cross terms.
+        assert_close!(cost(answer.x()), best, roundoff * (2.0 * 48.0), "at {:?}", answer.x());
     }
 }
 
@@ -145,7 +154,8 @@ fn hierarchical_equalities_compress_repeated_and_dependent_rows() {
         fixed.as_slice(),
     )
     .unwrap();
-    assert!((solution.x() - Vector([1.0, 2.0, 3.0])).norm() <= 64.0 * f64::EPSILON);
+    // Two orthogonalization passes and back substitution with ‖x‖ = √14 < 4.
+    assert_close!((solution.x() - Vector([1.0, 2.0, 3.0])).norm(), 0.0, 16.0 * f64::EPSILON * 4.0);
 }
 
 #[test]
@@ -156,7 +166,8 @@ fn flat_cost_with_linear_descent_needs_a_blocking_constraint() {
     let hi = Vector([f64::INFINITY; 2]);
     assert_eq!(solve(&h, &g, &lo, &hi, &[], &[]), Err(QpError::Unbounded));
     let answer = solve(&h, &g, &lo, &hi, &[Halfspace::new(Vector([-1.0, 1.0]), 2.0)], &[]).unwrap();
-    assert!((answer.x() - Vector([-0.75, 1.25])).norm() < 16.0 * f64::EPSILON);
+    // One Givens rotation to project the step and one to recover x.
+    assert_close!((answer.x() - Vector([-0.75, 1.25])).norm(), 0.0, 12.0 * f64::EPSILON);
 }
 
 #[test]
@@ -276,7 +287,9 @@ fn redundant_bound_on_an_implicitly_fixed_coordinate() {
             &equalities,
         )
         .unwrap();
-        assert!((solution.x() - Vector([0.0, 3.0, -2.0]) * sign).norm() < 64.0 * f64::EPSILON);
+        // Two row rotations in three coordinates, ‖x‖ = √13 < 4.
+        let error = solution.x() - Vector([0.0, 3.0, -2.0]) * sign;
+        assert_close!(error.norm(), 0.0, 12.0 * f64::EPSILON * 4.0);
     }
 }
 
@@ -316,10 +329,17 @@ proptest! {
         let constraints = contacts.map(|a| Halfspace::new(a, a.dot(&optimum)));
         let x = solve(&h, &g, &lower, &upper, &constraints, &equalities)?.x();
         prop_assert!((0..7).all(|i| lower[i] <= x[i] && x[i] <= upper[i]));
-        prop_assert!(constraints.iter().all(|row| row.normal().dot(&x) <= row.offset() + 1e-12));
-        prop_assert!(plane.dot(&(x - optimum)).abs() <= 1e-12);
+        // Seven-coordinate row checks use 8(N+1)ε. Allow one more dot
+        // product for x − optimum, with |b| ≤ 7 and Σ |aᵢ xᵢ| ≤ 14.
+        let tolerance = 2.0 * 64.0 * f64::EPSILON * (1.0 + 7.0 + 14.0);
+        prop_assert!(constraints.iter().all(|row| row.normal().dot(&x) <= row.offset() + tolerance));
+        assert_close!(plane.dot(&(x - optimum)), 0.0, tolerance);
         let gap = (x - optimum).dot(&((h * (x + optimum)) * 0.5 + g));
-        prop_assert!(gap.abs() <= 1e-11, "KKT objective gap {gap}");
+        // Four non-box rows have multipliers of unit magnitude. Both
+        // seven-term products round. The bounds |Hᵢⱼ| ≤ 7 and |gᵢ| ≤ 54
+        // give |(H(x+x*)/2+g)ᵢ| ≤ 128.
+        let evaluation = 32.0 * f64::EPSILON * 7.0 * 128.0;
+        assert_close!(gap, 0.0, 4.0 * tolerance + evaluation, "KKT objective gap");
     }
 }
 
@@ -395,7 +415,9 @@ fn exact_corner_from_six_active_velocity_limits_is_feasible() {
     let previous = Vector([0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.2394707524211753]);
     let warm = solve_from(&h, &g, &lo, &hi, &[], &equalities, &previous).unwrap();
     let cold = solve(&h, &g, &lo, &hi, &[], &equalities).unwrap();
-    assert!((cold.x() - warm.x()).norm() < 1e-11);
+    // Recovering coordinates from six stops can amplify row errors. Allow
+    // six bits for this fixed set of normalized Jacobian rows.
+    assert_close!((cold.x() - warm.x()).norm(), 0.0, 64.0 * CORNER_ROUNDOFF);
 }
 
 proptest! {
@@ -411,7 +433,9 @@ proptest! {
         let equalities = normals.map(|a| Halfspace::new(a, a.dot(&previous)));
         let warm = solve_from(&h, &g, &lo, &hi, &[], &equalities, &previous)?;
         let cold = solve(&h, &g, &lo, &hi, &[], &equalities)?;
-        prop_assert!((cold.x() - warm.x()).norm() < 1e-10);
+        // Arbitrary normals can be nearly dependent on active box faces.
+        // Budget up to nine bits for the change from row to coordinate error.
+        assert_close!((cold.x() - warm.x()).norm(), 0.0, 512.0 * CORNER_ROUNDOFF);
     }
 }
 
@@ -445,7 +469,8 @@ fn a_sharp_box_corner_completes_the_projection() {
     let eq = normals.map(|a| Halfspace::new(a, a.dot(&previous)));
     let warm = solve_from(&h, &Vector::zeros(), &lo, &hi, &[], &eq, &previous).unwrap();
     let cold = solve(&h, &Vector::zeros(), &lo, &hi, &[], &eq).unwrap();
-    assert!((cold.x() - warm.x()).norm() < 1e-10);
+    // A sharp corner from the same three-normal family as the property above.
+    assert_close!((cold.x() - warm.x()).norm(), 0.0, 512.0 * CORNER_ROUNDOFF);
 }
 
 #[test]
@@ -460,7 +485,8 @@ fn warm_start_must_already_be_feasible() {
     assert_eq!(solve_at(Vector([1.0, 1.0])), Err(QpError::Infeasible));
     assert_eq!(solve_at(Vector([f64::NAN, 0.0])), Err(QpError::NonFinite));
     let answer = solve_at(Vector([0.0, 1.0])).unwrap();
-    assert!((answer.x() - Vector([0.5, 0.5])).norm() < 16.0 * f64::EPSILON);
+    // Projection onto the unit-offset line uses a single two-axis rotation.
+    assert_close!((answer.x() - Vector([0.5, 0.5])).norm(), 0.0, 12.0 * f64::EPSILON);
 }
 
 #[test]
@@ -567,7 +593,7 @@ fn assert_feasible_minimum<const N: usize, const M: usize>(tasks: [(Vector<f64, 
         .sum::<f64>();
     // A sum of squares has lower bound zero. Use the formation error of the
     // normal equations as an absolute optimality gap.
-    assert!(cost <= (N + 1) as f64 * f64::EPSILON * h.max_abs(), "{cost}");
+    assert_close!(cost, 0.0, (N + 1) as f64 * f64::EPSILON * h.max_abs());
 }
 
 #[test]
@@ -762,7 +788,8 @@ fn a_target_in_the_weak_gram_range_has_a_finite_minimum() {
         // The exact gap is a sum of two squares. Compare with three-term
         // normal-equation roundoff, independent of the null-space component.
         let gap = a.dot(&delta).squared() + weight * b.dot(&delta).squared();
-        assert!(gap <= S::lit(4.0) * S::EPSILON * h.max_abs());
+        let tolerance = S::lit(4.0) * S::EPSILON * h.max_abs();
+        assert_close!(gap.to_f64(), 0.0, tolerance.to_f64());
     }
 
     check::<f64>(32.0 * f64::EPSILON);

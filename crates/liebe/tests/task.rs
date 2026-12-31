@@ -1,12 +1,8 @@
 //! Geometric residuals for a right perturbation `[v; ω]` of the link.
 
-#[path = "../../liebe-core/tests/common/mod.rs"]
-mod common;
-
-use common::assert_close;
 use liebe::kinematics::task;
 use liebe::numeric::central_difference;
-use liebe::{LieGroup, Manifold, Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Matrix, Scalar, Se3, So3, Vec3, Vector, assert_close};
 
 #[test]
 fn at_identity_position_and_orientation_select_complementary_twist_blocks() {

@@ -34,7 +34,7 @@
 //!
 //! ```
 //! use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair, Sphere};
-//! use liebe::{Se3, So3, Vec3};
+//! use liebe::{Se3, So3, Vec3, assert_close};
 //!
 //! let forearm = Capsule::new(Vec3::zeros(), Vec3::new(0.0, 0.0, 0.4), 0.05_f64);
 //! let ball = Sphere::new(Vec3::zeros(), 0.1);
@@ -44,13 +44,15 @@
 //! let there = Se3::new(So3::IDENTITY, Vec3::new(0.5, 0.0, 0.2));
 //! let contact = pair.query(&here, &there, 1.0).unwrap();
 //!
-//! assert!((contact.distance() - 0.35).abs() < 1e-12); // 0.5 − 0.05 − 0.1
-//! assert!((contact.normal() - Vec3::new(1.0, 0.0, 0.0)).norm() < 1e-12);
+//! // Unit-scale projection, normalization and subtraction of the two radii.
+//! let tolerance = 16.0 * f64::EPSILON;
+//! assert_close!(contact.distance(), 0.35, tolerance); // 0.5 − 0.05 − 0.1
+//! assert_close!((contact.normal() - Vec3::new(1.0, 0.0, 0.0)).norm(), 0.0, tolerance);
 //! assert!(pair.query(&here, &there, 0.3).is_none()); // farther than max_distance
 //!
 //! // Moving the ball along +x increases the distance at unit rate.
 //! let [_, d_ball] = contact.gradient(&here, &there);
-//! assert!((d_ball[0] - 1.0).abs() < 1e-12);
+//! assert_close!(d_ball[0], 1.0, tolerance);
 //! ```
 
 use core::ops::Mul;

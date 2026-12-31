@@ -31,12 +31,19 @@ pub(crate) fn determinant<S: Scalar, const K: usize>(mut a: Matrix<S, K, K>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assert_close;
 
     #[test]
     fn determinant_matches_cofactors() {
         let a = Matrix([[4.0, 2.0, 0.6], [2.0, 5.0, 1.0], [0.6, 1.0, 3.0]]);
         let expected = 4.0 * (15.0 - 1.0) - 2.0 * (6.0 - 0.6) + 0.6 * (2.0 - 3.0);
-        assert!((determinant(a) - expected).abs() < 1e-12);
+        // Both elimination and the cofactor sum have three products on
+        // the determinant scale. The absolute cofactor sum is < 68.
+        assert_close!(determinant(a), expected, 16.0 * f64::EPSILON * 68.0);
+    }
+
+    #[test]
+    fn dependent_rows_have_zero_determinant() {
         assert_eq!(determinant(Matrix([[1.0, 2.0], [2.0, 4.0]])), 0.0);
     }
 }

@@ -1,8 +1,12 @@
 //! Sphere and capsule distances: brute-force minima, witnesses, gradients, degenerate cases.
 
 use liebe::kinematics::proximity::{Capsule, Contact, DistanceQuery, ShapePair, Sphere};
-use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
+
+// The axis-aligned examples only round a short sum of radii and offsets
+// and a normalization, at unit length.
+const AXIAL_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -38,7 +42,7 @@ fn brute_force(a: [Vec3<f64>; 2], ra: f64, b: [Vec3<f64>; 2], rb: f64, steps: us
     };
     (0..=steps)
         .map(|i| to_segment(a[0] + (a[1] - a[0]) * (i as f64 / steps as f64)))
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, |nearest, d| if d.is_nan() || d < nearest { d } else { nearest })
         - ra
         - rb
 }
@@ -76,10 +80,12 @@ proptest! {
         let steps = 4000;
         let sampled = brute_force(wa, a.radius(), wb, b.radius(), steps);
         let resolution = (wa[1] - wa[0]).norm() / steps as f64;
-        // The exact minimum never exceeds a sampled one, and the grid misses it by at most
-        // one step along segment a.
-        prop_assert!(contact.distance() <= sampled + 1e-12, "{contact:?} vs {sampled}");
-        prop_assert!(contact.distance() >= sampled - resolution - 1e-12, "{contact:?} vs {sampled}");
+        // Each world endpoint has norm ≤ 3√3. Allow 64 ulps per
+        // projection on the relative length scale and one grid step
+        // in the direction where sampling can miss the true minimum.
+        let roundoff = 2.0 * 64.0 * f64::EPSILON * 12.0;
+        prop_assert!(contact.distance() <= sampled + roundoff, "{contact:?} vs {sampled}");
+        prop_assert!(contact.distance() >= sampled - resolution - roundoff, "{contact:?} vs {sampled}");
     }
 
     #[test]
@@ -87,9 +93,12 @@ proptest! {
         (a, ta, b, tb) in (capsule(), pose(), capsule(), pose()),
     ) {
         let c = ShapePair::new(a, b).contact(&ta, &tb);
-        prop_assert!((c.normal().norm() - 1.0).abs() < 1e-12);
-        // p_b − p_a = d n, so the witnesses certify the distance.
-        prop_assert!((c.point_b() - c.point_a() - c.normal() * c.distance()).norm() < 1e-12);
+        // A three-component normalization followed by a second norm.
+        assert_close!(c.normal().norm(), 1.0, 16.0 * f64::EPSILON);
+        // p_b − p_a = d n. Each witness lies within 3√3 + 0.3 < 6
+        // of the origin. Allow for subtracting both rounded offsets.
+        let error = (c.point_b() - c.point_a() - c.normal() * c.distance()).norm();
+        assert_close!(error, 0.0, 32.0 * f64::EPSILON * 12.0);
     }
 
     #[test]
@@ -98,22 +107,24 @@ proptest! {
     ) {
         let pair = ShapePair::new(a, b);
         let c = pair.contact(&ta, &tb);
-        // Near a touching core the distance has a cone singularity; skip it.
-        prop_assume!(c.distance() + a.radius() + b.radius() > 1e-3);
+        // The norm's third derivative grows as the inverse squared core gap.
+        let min_gap = 1e-3;
+        prop_assume!(c.distance() + a.radius() + b.radius() > min_gap);
         let gradient = c.gradient(&ta, &tb);
         for (side, perturb_b) in [(0, false), (1, true)] {
-            let h = 1e-6;
-            for (k, (forward, backward)) in differences(&pair, &ta, &tb, perturb_b, h).into_iter().enumerate() {
-                // A feature switch makes the two one-sided slopes differ; the gradient is
-                // then one of them, and the check below is skipped.
+            let h = 1e-6_f64;
+            // Second-order truncation on the closest admissible pair,
+            // plus subtraction error at the scale of the two endpoints.
+            let tolerance = 8.0 * ((h / min_gap).powi(2) + f64::EPSILON * 12.0 / h);
+            let slopes = differences(&pair, &ta, &tb, perturb_b, h);
+            for (k, (forward, backward)) in slopes.into_iter().enumerate() {
+                // A slope jump above 100h can indicate a feature switch,
+                // where a centered derivative need not match either side.
                 if (forward - backward).abs() > 1e-4 {
                     continue;
                 }
                 let central = 0.5 * (forward + backward);
-                prop_assert!(
-                    (gradient[side][k] - central).abs() < 1e-5,
-                    "side {side}, direction {k}: {} vs {central}", gradient[side][k],
-                );
+                assert_close!(gradient[side][k], central, tolerance, "side {side}, direction {k}");
             }
         }
     }
@@ -126,7 +137,8 @@ fn spheres_are_a_closed_form() {
     let c = pair.contact(&translation(1.0, 2.0, 0.0), &translation(1.0, 4.0, 0.0));
     // Centers (1, 2, 0) and (1.1, 4, 0).
     let expected = (0.1f64.powi(2) + 4.0).sqrt() - 0.75;
-    assert!((c.distance() - expected).abs() < 1e-15);
+    // Two ulps of the dominant separation cover translation and taking the norm.
+    assert_close!(c.distance(), expected, 2.0 * f64::EPSILON * 2.0);
 }
 
 #[test]
@@ -134,19 +146,19 @@ fn parallel_capsules_measure_their_offset() {
     let rod = Capsule::new(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.1);
     let pair = ShapePair::new(rod, rod);
     let c = pair.contact(&Se3::IDENTITY, &translation(0.3, 0.5, 0.0));
-    assert!((c.distance() - 0.3).abs() < 1e-15, "{c:?}");
-    assert!((c.normal() - v3(0.0, 1.0, 0.0)).norm() < 1e-15);
+    assert_close!(c.distance(), 0.3, AXIAL_ROUNDOFF, "{c:?}");
+    assert_close!((c.normal() - v3(0.0, 1.0, 0.0)).norm(), 0.0, AXIAL_ROUNDOFF);
     // Exactly parallel: sliding along the rods changes nothing, the offset changes d at unit rate.
     let [_, d_b] = c.gradient(&Se3::IDENTITY, &translation(0.3, 0.5, 0.0));
-    assert!(d_b[0].abs() < 1e-15 && (d_b[1] - 1.0).abs() < 1e-15);
+    assert_close!(d_b.segment(0), Vector([0.0, 1.0]), AXIAL_ROUNDOFF);
 }
 
 #[test]
 fn collinear_capsules_meet_end_to_end() {
     let rod = Capsule::new(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.1);
     let c = ShapePair::new(rod, rod).contact(&Se3::IDENTITY, &translation(1.5, 0.0, 0.0));
-    assert!((c.distance() - 0.3).abs() < 1e-15, "{c:?}");
-    assert!((c.point_a() - v3(1.1, 0.0, 0.0)).norm() < 1e-15);
+    assert_close!(c.distance(), 0.3, AXIAL_ROUNDOFF, "{c:?}");
+    assert_close!((c.point_a() - v3(1.1, 0.0, 0.0)).norm(), 0.0, AXIAL_ROUNDOFF);
 }
 
 #[test]
@@ -165,8 +177,8 @@ fn crossing_cores_report_minus_the_radii_without_nan() {
     let x = Capsule::new(v3(-1.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.1);
     let y = Capsule::new(v3(0.0, -1.0, 0.0), v3(0.0, 1.0, 0.0), 0.2);
     let c = ShapePair::new(x, y).contact(&Se3::IDENTITY, &Se3::IDENTITY);
-    assert!((c.distance() + 0.3).abs() < 1e-15);
-    assert!((c.normal().norm() - 1.0).abs() < 1e-15);
+    assert_close!(c.distance(), -0.3, AXIAL_ROUNDOFF);
+    assert_close!(c.normal().norm(), 1.0, AXIAL_ROUNDOFF);
     let [ga, gb] = c.gradient(&Se3::IDENTITY, &Se3::IDENTITY);
     assert!(ga.iter().chain(gb.iter()).all(|g| g.is_finite()));
 }
@@ -176,7 +188,7 @@ fn query_respects_max_distance_and_keeps_nan() {
     let pair = ShapePair::new(Sphere::new(Vec3::zeros(), 0.1), Sphere::new(Vec3::zeros(), 0.1));
     let tb = translation(1.0, 0.0, 0.0);
     assert!(pair.query(&Se3::IDENTITY, &tb, 0.7).is_none());
-    assert!((pair.query(&Se3::IDENTITY, &tb, 0.9).unwrap().distance() - 0.8).abs() < 1e-15);
+    assert_close!(pair.query(&Se3::IDENTITY, &tb, 0.9).unwrap().distance(), 0.8, AXIAL_ROUNDOFF);
     // A NaN pose must not look like "far away".
     let nan = translation(f64::NAN, 0.0, 0.0);
     assert!(
@@ -204,7 +216,8 @@ fn f32_capsules_agree_with_f64() {
     let b = Capsule::new(v3(0.3, 1.0, -0.5), v3(0.4, 1.0, 0.5), 0.05);
     let pose = Se3::exp(Vector([0.1, -0.2, 0.3, 0.4, 0.1, -0.3]));
     let c = ShapePair::new(a, b).contact(&Se3::IDENTITY, &pose);
-    assert!((f64::from(c32.distance()) - c.distance()).abs() < 1e-6, "{c32:?} vs {c:?}");
+    // Single-precision exp, core projection and gap on metre-length rods.
+    assert_close!(f64::from(c32.distance()), c.distance(), 8.0 * f32::EPSILON, "{c32:?} vs {c:?}");
 }
 
 #[test]

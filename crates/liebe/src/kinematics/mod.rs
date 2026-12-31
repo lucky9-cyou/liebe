@@ -21,7 +21,7 @@
 //! of exponentials.
 //!
 //! ```
-//! use liebe::{LieGroup, Se3, So3, Vec3, Vector};
+//! use liebe::{Se3, So3, Vec3, Vector, assert_close};
 //! use liebe::kinematics::{Chain, IkOptions, Screw};
 //!
 //! // A planar two-link arm: links of 1 m turning about z.
@@ -35,9 +35,12 @@
 //! let target = arm.forward(&elbow_up);
 //!
 //! let mut q = Vector([0.1, 0.5]);
-//! let report = arm.solve_ik(&target, &mut q, &IkOptions::default());
+//! let options = IkOptions::default();
+//! let report = arm.solve_ik(&target, &mut q, &options);
 //! assert!(report.converged());
-//! assert!((arm.forward(&q).translation() - target.translation()).norm() < 1e-9);
+//! // The damped inverse can amplify rounding by up to 1/(2λ) on this 2 m arm.
+//! let tolerance = 32.0 * f64::EPSILON * 2.0 / (2.0 * options.translation_damping);
+//! assert_close!((arm.forward(&q).translation() - target.translation()).norm(), 0.0, tolerance);
 //! ```
 pub mod analytic;
 mod chain;

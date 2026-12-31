@@ -3,13 +3,17 @@
 #[path = "../../robots.rs"]
 pub mod robots;
 
-use core::f64::consts::FRAC_PI_2;
+use core::f64::consts::{FRAC_PI_2, TAU};
 
 use liebe::kinematics::{Chain, IkOptions, Screw, Tree, TreeError};
-use liebe_core::numeric::central_difference;
-use liebe_core::{LieGroup, Matrix, Se3, So3, Vec3, Vector};
+use liebe::numeric::central_difference;
+use liebe::{LieGroup, Matrix, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 use robots::{arm7, ur5};
+
+// Sample the local IK basin only where the velocity ellipsoid retains
+// at least a thousandth of the unit six-dimensional volume.
+const REGULAR_VOLUME: f64 = 1e-3;
 
 const fn v3(x: f64, y: f64, z: f64) -> Vec3<f64> {
     Vec3::new(x, y, z)
@@ -34,10 +38,6 @@ fn joints<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N>> {
     proptest::array::uniform(-r..=r).prop_map(Vector)
 }
 
-fn max_abs<const R: usize, const C: usize>(m: Matrix<f64, R, C>) -> f64 {
-    m.max_abs()
-}
-
 fn check_jacobians<const N: usize>(chain: &Chain<f64, N>, q: &Vector<f64, N>) {
     let k = chain.kinematics(q);
     let h = 1e-6;
@@ -45,10 +45,18 @@ fn check_jacobians<const N: usize>(chain: &Chain<f64, N>, q: &Vector<f64, N>) {
     let inverse = chain.forward(q).inverse();
     let body = central_difference(|delta| (inverse * moved(delta)).log(), h);
     let space = central_difference(|delta| (moved(delta) * inverse).log(), h);
-    assert!(max_abs(k.body_jacobian() - body) < 1e-8);
-    assert!(max_abs(k.space_jacobian() - space) < 1e-8);
-    assert!(max_abs(k.pose().adjoint() * k.body_jacobian() - k.space_jacobian()) < 1e-12);
-    assert!(max_abs(k.pose().to_matrix() - chain.forward(q).to_matrix()) < 1e-14);
+    // Up to seven motions and a home transform on arms of metre scale.
+    // The centered stencil adds O(h²) truncation and loses a factor 1/h
+    // when subtracting two rounded poses.
+    let difference = 4.0 * (N + 1) as f64 * (h * h + f64::EPSILON / h);
+    assert_close!(k.body_jacobian(), body, difference);
+    assert_close!(k.space_jacobian(), space, difference);
+    // Two adjoint transports include cross products with a lever arm
+    // of a few metres. Forward and reverse products round in different orders.
+    let transport = 64.0 * f64::EPSILON * (N + 1) as f64 * 4.0;
+    assert_close!(k.pose().adjoint() * k.body_jacobian(), k.space_jacobian(), transport);
+    let composition = 5.0 * f64::EPSILON * (N + 1) as f64;
+    assert_close!(k.pose().to_matrix(), chain.forward(q).to_matrix(), composition);
 }
 
 proptest! {
@@ -61,7 +69,8 @@ proptest! {
             .zip(q.iter())
             .fold(Matrix::identity(), |m, (s, &qi)| m * Se3::exp(s.twist() * qi).to_matrix());
         let expected = product * chain.home().to_matrix();
-        prop_assert!(max_abs(chain.forward(&q).to_matrix() - expected) < 1e-13);
+        // Each of seven factors takes a quaternion and a matrix route.
+        assert_close!(chain.forward(&q).to_matrix(), expected, 32.0 * f64::EPSILON * 7.0);
     }
 
     #[test]
@@ -83,7 +92,9 @@ proptest! {
     fn screw_transport_is_the_adjoint(q in joints::<6>(3.0), k in 0usize..6) {
         let g = ur5().forward(&q);
         let s = ur5().screws()[k];
-        prop_assert!(((g * s).twist() - g.adjoint() * s.twist()).norm() < 1e-13);
+        // Two rotations and a cross product, or six length-six dot products.
+        let error = (g * s).twist() - g.adjoint() * s.twist();
+        assert_close!(error.norm(), 0.0, 32.0 * f64::EPSILON * 6.0);
     }
 
     #[test]
@@ -92,7 +103,7 @@ proptest! {
         let chain = ur5();
         let target = chain.forward(&q);
         let mut guess = q + noise;
-        prop_assume!(chain.kinematics(&q).manipulability() > 1e-3);
+        prop_assume!(chain.kinematics(&q).manipulability() > REGULAR_VOLUME);
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
         prop_assert!(report.converged(), "{report:?}");
         prop_assert!(report.iterations() < 50);
@@ -103,7 +114,7 @@ proptest! {
         let chain = arm7();
         let target = chain.forward(&q);
         let mut guess = q + noise;
-        prop_assume!(chain.kinematics(&q).manipulability() > 1e-3);
+        prop_assume!(chain.kinematics(&q).manipulability() > REGULAR_VOLUME);
         let report = chain.solve_ik(&target, &mut guess, &IkOptions::default());
         prop_assert!(report.converged(), "{report:?}");
     }
@@ -138,10 +149,14 @@ proptest! {
         let poses = tree.forward(&q.0);
         let first = Chain::new([s[0], s[1], s[2], s[3]], chain.home());
         let second = Chain::new([s[0], s[4], s[5], s[6]], chain.home());
-        let close = |a: Se3<f64>, b: Se3<f64>| max_abs(a.to_matrix() - b.to_matrix()) < 1e-13;
+        // Four joints per branch, with independent products in the local
+        // and space frames and a final conversion to homogeneous coordinates.
+        let tolerance = 64.0 * f64::EPSILON * 4.0;
         let other_q = Vector::concat(q.segment::<1>(0), q.segment::<3>(4));
-        prop_assert!(close(poses[tip.index()], first.forward(&q.segment(0))));
-        prop_assert!(close(poses[other.index()], second.forward(&other_q)));
+        let a = first.forward(&q.segment(0));
+        let b = second.forward(&other_q);
+        assert_close!(poses[tip.index()].to_matrix(), a.to_matrix(), tolerance);
+        assert_close!(poses[other.index()].to_matrix(), b.to_matrix(), tolerance);
         prop_assert_eq!(tree.parent(tip), tree.joint(2));
     }
 }
@@ -167,29 +182,37 @@ fn joint_twists_ignore_the_length_of_a_finite_nonzero_axis() {
 #[test]
 fn prismatic_and_helical_joints_move_as_their_screws_say() {
     let slide = Chain::new([Screw::prismatic(v3(0.0, 0.0, 3.0))], Se3::IDENTITY);
-    assert!((slide.forward(&Vector([0.25])).translation() - v3(0.0, 0.0, 0.25)).norm() < 1e-15);
+    // Normalizing the axis and multiplying by an exact quarter at unit scale.
+    let displacement = slide.forward(&Vector([0.25])).translation();
+    assert_close!((displacement - v3(0.0, 0.0, 0.25)).norm(), 0.0, 4.0 * f64::EPSILON);
 
     // A quarter turn about z through (1, 0, 0) advancing 0.1 per radian.
     let pitch = 0.1;
     let screw = Screw::helical(v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0), pitch);
     let nut = Chain::new([screw], Se3::IDENTITY);
     let moved = nut.forward(&Vector([FRAC_PI_2])) * v3(2.0, 0.0, 0.0);
-    assert!((moved - v3(1.0, 1.0, pitch * FRAC_PI_2)).norm() < 1e-14);
-    assert!((screw.pitch() - pitch).abs() < 1e-15);
+    // The input point has norm two. Recovering the pitch
+    // needs only a dot product with the unit axis.
+    let expected = v3(1.0, 1.0, pitch * FRAC_PI_2);
+    assert_close!((moved - expected).norm(), 0.0, 16.0 * f64::EPSILON * 2.0);
+    assert_close!(screw.pitch(), pitch, 4.0 * f64::EPSILON);
 }
 
 #[test]
 fn revolute_screws_are_their_axis_lines() {
     let (axis, point) = (v3(0.0, 2.0, 0.0), v3(0.3, -1.0, 0.7));
     let line = Screw::revolute(axis, point).axis().unwrap();
-    let expected = liebe_core::Line::through(point, axis.normalized());
-    assert!((line.direction() - expected.direction()).norm() < 1e-15);
-    assert!((line.moment() - expected.moment()).norm() < 1e-15);
+    let expected = liebe::Line::through(point, axis.normalized());
+    // The normalized axis is a coordinate direction, so only a
+    // unit-scale cross product and pitch subtraction can round.
+    let tolerance = 4.0 * f64::EPSILON;
+    assert_close!((line.direction() - expected.direction()).norm(), 0.0, tolerance);
+    assert_close!((line.moment() - expected.moment()).norm(), 0.0, tolerance);
     assert!(Screw::<f64>::prismatic(axis).axis().is_none());
 
     // The helical axis strips the pitch from the moment.
     let helical = Screw::helical(axis, point, 0.4).axis().unwrap();
-    assert!((helical.moment() - expected.moment()).norm() < 1e-15);
+    assert_close!((helical.moment() - expected.moment()).norm(), 0.0, tolerance);
 }
 
 #[test]
@@ -210,10 +233,11 @@ fn a_transformed_revolute_axis_fixes_its_points() {
     let (axis, origin) = screw.revolute_axis().unwrap();
     // Frame change, normalization and the screw exponential cost a few dozen ulps.
     let tolerance = 64.0 * f64::EPSILON;
-    assert!((axis.norm() - 1.0).abs() <= tolerance);
-    assert!(axis.dot(&origin).abs() <= tolerance * (1.0 + origin.norm()));
+    assert_close!(axis.norm(), 1.0, tolerance);
+    assert_close!(axis.dot(&origin), 0.0, tolerance * (1.0 + origin.norm()));
     for point in [origin, origin + axis] {
-        assert!((screw.motion(1.4) * point - point).norm() <= tolerance * (1.0 + point.norm()));
+        let displacement = screw.motion(1.4) * point - point;
+        assert_close!(displacement.norm(), 0.0, tolerance * (1.0 + point.norm()));
     }
 }
 
@@ -232,19 +256,24 @@ fn manipulability_is_frame_invariant_and_vanishes_at_singularities() {
     let k = chain.kinematics(&q);
     // Choose a fixed tool offset that brings the tip to the space origin at this q.
     let space = Chain::new(*chain.screws(), chain.home() * k.pose().inverse()).kinematics(&q);
-    assert!(max_abs(space.body_jacobian() - k.space_jacobian()) < 1e-12);
-    assert!(k.manipulability() > 1e-3);
-    assert!((k.manipulability() - space.manipulability()).abs() < 1e-12);
+    // Transport the six columns through the two changes of frame.
+    assert_close!(space.body_jacobian(), k.space_jacobian(), 2.0 * 64.0 * f64::EPSILON * 6.0);
+    assert!(k.manipulability() > REGULAR_VOLUME);
+    // Each six-column Gram determinant combines six-term dot products
+    // with six elimination steps. Allow for both coordinate systems.
+    let tolerance = 2.0 * 64.0 * f64::EPSILON * 6.0;
+    assert_close!(k.manipulability(), space.manipulability(), tolerance);
 
     // Wrist singularity: q5 = 0 aligns the axes of joints 4 and 6.
     let wrist = chain.kinematics(&Vector([0.3, -1.1, 0.8, 0.4, 0.0, -0.6]));
-    assert!(wrist.manipulability() < 1e-12);
+    assert_close!(wrist.manipulability(), 0.0, tolerance);
 
     // Fewer than six joints still get a meaningful measure.
     let z = v3(0.0, 0.0, 1.0);
     let planar = Chain::new([Screw::revolute(z, v3(0.0, 0.0, 0.0))], translation(1.0, 0.0, 0.0));
     let one = planar.kinematics(&Vector([0.7])).manipulability();
-    assert!((one - 2f64.sqrt()).abs() < 1e-14, "‖[v; ω]‖ = ‖[0, 1, 0, 0, 0, 1]‖, got {one}");
+    // One transported column has two unit components, followed by a norm.
+    assert_close!(one, 2f64.sqrt(), 16.0 * f64::EPSILON * 2.0, "‖[v; ω]‖ = ‖[0, 1, 0, 0, 0, 1]‖");
 }
 
 #[test]
@@ -255,7 +284,12 @@ fn ik_stays_finite_at_the_elbow_singularity() {
     let mut q = Vector([0.4, -0.3, 0.3, 0.2, 0.9, 0.1]);
     let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
     assert!(q.iter().all(|x| x.is_finite()));
-    assert!(report.translation_error() < 1e-6 && report.rotation_error() < 1e-6, "{report:?}");
+    // At full extension the reach varies quadratically in elbow angle.
+    // Require half the bits of accuracy on the metre/radian scale even if
+    // damping prevents convergence in the allotted iterations.
+    let tolerance = 4.0 * f64::EPSILON.sqrt();
+    assert_close!(report.translation_error(), 0.0, tolerance, "{report:?}");
+    assert_close!(report.rotation_error(), 0.0, tolerance, "{report:?}");
 }
 
 #[test]
@@ -350,7 +384,8 @@ fn zero_damping_recognizes_a_stationary_solution_on_a_slider() {
         let mut q = Vector([0.0]);
         let reached = slider.solve_ik(&target, &mut q, &settings);
         assert!(reached.converged(), "{reached:?}");
-        assert!((q[0] - 0.2).abs() <= settings.translation_tolerance);
+        // This unit slider maps the configured translation tolerance directly to q.
+        assert_close!(q[0], 0.2, settings.translation_tolerance);
     }
 }
 
@@ -407,7 +442,11 @@ fn null_space_objective_keeps_the_task() {
         v
     };
     let report = chain.solve_ik_with(&target, &mut q, &options, pull);
-    assert!(report.translation_error() < 1e-6 && report.rotation_error() < 1e-6, "{report:?}");
+    // Holding a metre-scale pose while projecting a secondary step can
+    // accumulate a few dozen ulps per projection over the full iteration budget.
+    let tolerance = 64.0 * f64::EPSILON * options.max_iterations as f64;
+    assert_close!(report.translation_error(), 0.0, tolerance, "{report:?}");
+    assert_close!(report.rotation_error(), 0.0, tolerance, "{report:?}");
     assert!(q[2] > q_task[2] + 0.1, "the secondary objective moved nothing: {q:?}");
 }
 
@@ -421,7 +460,10 @@ fn ik_does_not_wander_from_a_poorly_conditioned_start() {
     let mut q = q_target + Vector([0.345_548_819, 0.245_141_079, 0.0, 0.0, 0.0, 0.0]);
     let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
     assert!(report.converged() && report.iterations() < 15, "{report:?}");
-    assert!((q - q_target).norm() < 1e-6, "converged to another branch: {q:?}");
+    // Solving normal equations squares the Jacobian condition number.
+    // Even with half the bits lost, the branch must match at radian scale.
+    let tolerance = 6.0 * f64::EPSILON.sqrt();
+    assert_close!((q - q_target).norm(), 0.0, tolerance, "converged to another branch: {q:?}");
 }
 
 #[test]
@@ -432,8 +474,9 @@ fn f32_chain_tracks_f64() {
         Se3::new(So3::IDENTITY, Vec3::new(2.0, 0.0, 0.0)),
     );
     let p = arm.forward(&Vector([0.3, 0.9])).translation();
-    let expected = [0.3f32.cos() + 1.2f32.cos(), 0.3f32.sin() + 1.2f32.sin(), 0.0];
-    assert!((0..3).all(|i| (p[i] - expected[i]).abs() < 1e-5));
+    let expected = Vector([0.3f32.cos() + 1.2f32.cos(), 0.3f32.sin() + 1.2f32.sin(), 0.0]);
+    // Two single-precision rotations on an arm of length two.
+    assert_close!(p, expected, 32.0 * f32::EPSILON * 2.0);
 }
 
 /// A planar two-link arm with link lengths `l`, in any scalar type.
@@ -507,7 +550,7 @@ fn ur5_ik_converges_from_far_starts_in_most_cases() {
     let (mut tried, mut converged) = (0, 0);
     while tried < 2000 {
         let (q, noise) = strategy.new_tree(&mut runner).unwrap().current();
-        if chain.kinematics(&q).manipulability() <= 1e-3 {
+        if chain.kinematics(&q).manipulability() <= REGULAR_VOLUME {
             continue;
         }
         let mut guess = q + noise;
@@ -543,11 +586,19 @@ fn ur5_far_start_stall_is_covered_by_the_analytic_solver() {
     assert!(report.translation_error().is_finite() && report.rotation_error().is_finite());
 
     let solutions = ThreeParallel::new(&chain).unwrap().solve(&target);
-    assert!(solutions.iter().any(|s| max_abs_angle(&(Vector(*s) - q)) < 1e-9), "{solutions:?}");
+    let mut nearest = f64::INFINITY;
+    for angles in solutions.iter() {
+        let error = max_abs_angle(&(Vector(*angles) - q));
+        assert!(error.is_finite(), "{angles:?}");
+        nearest = nearest.min(error);
+    }
+    // The analytic roots include a full-turn reduction after the six
+    // joint rotations and inverse trigonometric evaluations.
+    assert_close!(nearest, 0.0, 64.0 * f64::EPSILON * TAU, "{solutions:?}");
 }
 
 fn max_abs_angle<const N: usize>(d: &Vector<f64, N>) -> f64 {
-    use core::f64::consts::{PI, TAU};
+    use core::f64::consts::PI;
     d.map(|x| (x + PI).rem_euclid(TAU) - PI).max_abs()
 }
 
@@ -649,11 +700,15 @@ proptest! {
         let reference = chain.kinematics(&q);
         prop_assert_eq!(branch.path(), tree.path(tip));
         prop_assert_eq!(branch.path().len(), 4);
-        // Reverse and forward products incur different rounding in the adjoints.
-        prop_assert!(max_abs(branch.pose().to_matrix() - reference.pose().to_matrix()) < 1e-13);
+        // Reverse and forward products round differently in four adjoint
+        // transports, each with a metre-scale cross product and rotation.
+        let tolerance = 64.0 * f64::EPSILON * 4.0;
+        assert_close!(branch.pose().to_matrix(), reference.pose().to_matrix(), tolerance);
         for i in 0..4 {
-            prop_assert!((branch.body_jacobian()[i] - reference.body_jacobian().column(i)).norm() < 1e-13);
-            prop_assert!((branch.space_jacobian()[i] - reference.space_jacobian().column(i)).norm() < 1e-13);
+            let body = branch.body_jacobian()[i] - reference.body_jacobian().column(i);
+            let space = branch.space_jacobian()[i] - reference.space_jacobian().column(i);
+            assert_close!(body.norm(), 0.0, tolerance, "body column {i}");
+            assert_close!(space.norm(), 0.0, tolerance, "space column {i}");
         }
     }
 }
@@ -673,8 +728,9 @@ fn base_and_tip_jacobians_pair_with_wrenches_in_their_own_frames() {
     let space_power = power(motion.space_jacobian() * rates, space_load);
     let joint_torque = chain.space_jacobian(&q).transpose() * space_load;
     // Both transports involve several cross products and a quaternion product.
-    assert!((tip_power - space_power).abs() < 64.0 * f64::EPSILON);
-    assert!((tip_power - rates.dot(&joint_torque)).abs() < 64.0 * f64::EPSILON);
+    let tolerance = 48.0 * f64::EPSILON;
+    assert_close!(tip_power, space_power, tolerance);
+    assert_close!(tip_power, rates.dot(&joint_torque), tolerance);
 }
 
 #[test]

@@ -57,6 +57,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Kinematics, proximity and active-set tests now record error budgets in terms of precision, problem scale and arithmetic depth.
 - Time seeded and multistart IK in a Criterion bench. Correctness tests check the success of each seeded target independently.
 - Pass `qp::Halfspace::new(a, b)` to `solve`, `solve_from` and `DifferentialIk::inequalities`. Equalities use the boundary of each halfspace.
 - `DifferentialIk::solve_hierarchy` accepts an array of levels and returns a velocity and `Report`. Bounded motion uses separate lower and upper stopping speeds.

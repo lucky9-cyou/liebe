@@ -270,12 +270,15 @@ impl<S: Scalar, const N: usize> PivotedLdlt<S, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assert_close;
 
     #[test]
     fn cholesky_solves_the_original_system() {
         let a = Matrix([[4.0, 2.0, 0.6], [2.0, 5.0, 1.0], [0.6, 1.0, 3.0]]);
         let b = Vector([1.0, 2.0, 3.0]);
-        assert!((a * Cholesky::try_new(a).unwrap().solve(b) - b).norm() < 1e-14);
+        // Three pivots, two triangular solves and the final product at scale ‖b‖.
+        let error = a * Cholesky::try_new(a).unwrap().solve(b) - b;
+        assert_close!(error.norm(), 0.0, 10.0 * f64::EPSILON * b.norm());
     }
 
     #[test]

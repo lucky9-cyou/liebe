@@ -21,7 +21,7 @@ impl<S: Scalar, const N: usize> DifferentialIk<'_, S, N> {
     /// level, highest priority first. An empty level contributes a zero norm.
     ///
     /// ```
-    /// use liebe::{Se3, Vector, Vec3};
+    /// use liebe::{Se3, Vector, Vec3, assert_close};
     /// use liebe::kinematics::{Chain, Screw};
     /// use liebe::kinematics::differential::{DifferentialIk, DifferentialError};
     ///
@@ -34,7 +34,8 @@ impl<S: Scalar, const N: usize> DifferentialIk<'_, S, N> {
     ///     &[hold_tip.objective()],
     ///     &[extend_first.objective()],
     /// ])?;
-    /// assert!((v - Vector([0.5, -0.5])).norm() < 1e-14);
+    /// // Two projections with short dot products on unit-scale velocities.
+    /// assert_close!((v - Vector([0.5, -0.5])).norm(), 0.0, 32.0 * f64::EPSILON);
     /// assert_eq!(report.task_residuals(), Vector([0.0, 1.0]));
     /// # Ok::<(), DifferentialError>(())
     /// ```

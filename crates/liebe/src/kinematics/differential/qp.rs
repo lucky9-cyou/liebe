@@ -263,7 +263,7 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
 /// minimizer along a poorly resolved direction.
 ///
 /// ```
-/// use liebe::{Matrix, Vector};
+/// use liebe::{Matrix, Vector, assert_close};
 /// use liebe::kinematics::differential::qp;
 ///
 /// let solution = qp::solve(
@@ -271,7 +271,8 @@ impl<S: Scalar, const N: usize> Equalities<S, N> {
 ///     &Vector::zeros(), &Vector([2.0, 2.0]),
 ///     &[qp::Halfspace::new(Vector([1.0, 1.0]), 1.0)], &[],
 /// )?;
-/// assert!((solution.x() - Vector([0.5, 0.5])).norm() < 1e-14);
+/// // Project onto x₁ + x₂ = 1 with one rotation and back substitution.
+/// assert_close!((solution.x() - Vector([0.5, 0.5])).norm(), 0.0, 16.0 * f64::EPSILON);
 /// assert_eq!(solution.active_count(), 1);
 /// # Ok::<(), qp::QpError>(())
 /// ```
