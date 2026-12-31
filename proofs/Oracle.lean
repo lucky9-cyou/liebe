@@ -5,7 +5,8 @@ import LiebeProofs
 Every output below is computed by evaluating, at `Rat`, the very definitions the theorems in
 `LiebeProofs` are stated about (`MV.gp`, `MV.wedge`, `MV.join`, `MV.sandwich`, `MV.reflect`,
 `MV.normalized`, `Lie.Sim3.mul`/`act`/`inv`, `Lie.conj`, `Basis.cumulative`,
-`Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs`). Arithmetic is exact; inputs are
+`Rot.gramSchmidt`, `Rot.gradient`, `Series.*Coeffs` and `Series.*Term`, `Exp.wCoeffs`/`Exp.kpow`,
+`Exp.expSeries`). Arithmetic is exact; inputs are
 deterministic (a fixed-seed LCG) and dyadic wherever the theorems allow, so they are exactly
 representable in `f64`. `crates/liebe-core/tests/oracle.rs` replays every case.
 
@@ -468,6 +469,147 @@ def series : List Case :=
       outputs := [("value", [Series.horner Series.expM1OverXCoeffs x]),
         ("bound", [pow x 4 / 120])] })
 
+/-! ## True values of the coefficient functions, in both `series.rs` branches
+
+`Series.*Term` and `Exp.*` define the functions by their power series; the oracle sums them
+far past any `series.rs` truncation, so `value` is the true function to within `bound`
+(the first omitted term, checked to dominate a decreasing alternating tail). Two more
+numbers let the Rust replay derive a principled tolerance without knowing the formulas:
+
+- `truncation`: where `series.rs` takes its series branch (same switches as
+  `docs/decisions.md`), the first term it omits; `0` in the closed-form branch.
+- `condition`: `Σ |terms| / |value|` of the expression `series.rs` evaluates in that branch,
+  so the rounding error is `≲ condition · ε` relative to `value`. -/
+
+def absQ (r : Rat) : Rat := if r < 0 then -r else r
+
+/-- Terms of an even series past which a partial sum is exact to far below `f64`. -/
+def fullTerms : Nat := 40
+
+/-- `Σ_{k<N} f k xᵏ` for a coefficient function. -/
+def psEval (f : Series.PS) (x : Rat) (N : Nat := 2 * fullTerms + 1) : Rat :=
+  (List.range N).foldl (fun acc k => acc + f k * x ^ k) 0
+
+def sinQ (x : Rat) : Rat := psEval Series.sin x
+def cosQ (x : Rat) : Rat := psEval Series.cos x
+def expQ (x : Rat) : Rat := psEval Series.exp x
+
+/-- An even coefficient series summed to `fullTerms`, with its first omitted term and whether
+the tail decreases from there on (so that term bounds an alternating tail). -/
+def evenValue (t : Nat → Rat) (x : Rat) : Rat × Rat × Bool :=
+  let term (n : Nat) := absQ (t n * x ^ (2 * n))
+  (Series.evenPartialSum t fullTerms x, term fullTerms,
+    (List.range 8).all fun j => term (fullTerms + j + 1) ≤ term (fullTerms + j))
+
+/-- The `f64` switch of the cancelling coefficients (`SMALL_EPS_HIGH`). -/
+def epsHigh : Rat := 1 / 10
+
+def evenCase (name : String) (t : Nat → Rat) (x : Rat) (seriesBranch : Bool)
+    (rustTerms : Nat) (closedTerms : List Rat) : Case :=
+  let (value, bound, decreasing) := evenValue t x
+  let truncation := if seriesBranch then absQ (t rustTerms * x ^ (2 * rustTerms)) else 0
+  let terms := if seriesBranch
+    then (List.range rustTerms).map fun n => absQ (t n * x ^ (2 * n))
+    else closedTerms.map absQ
+  let numerator := if seriesBranch then value else closedTerms.foldl (· + ·) 0
+  let condition := if seriesBranch || value == 0 then 1
+    else terms.foldl (· + ·) 0 / absQ numerator
+  { name, inputs := [("x", [x])],
+    outputs := [("value", [value]), ("bound", [bound]), ("truncation", [truncation]),
+      ("condition", [condition])],
+    checks := [("tail decreases", decreasing), ("bound is far below f64", bound < 1 / 10 ^ 40)] }
+
+def seriesFull : List Case :=
+  let small : List Rat := [0, 1/2^20, 1/2^12, 1/2^8, 3/2^7, 1/16, 3/32]
+  let large : List Rat := [1/8, 1/4, 1/2, 3/4, 1, 3/2, 2, 5/2, 3]
+  let all := small ++ large
+  let thetaMinusSin := all.zipIdx.map fun (θ, i) =>
+    evenCase s!"theta_minus_sin_over_cube/{i}" Series.thetaMinusSinTerm θ (θ < epsHigh) 4
+      [θ, -sinQ θ]
+  let sinMinusCos := all.zipIdx.map fun (u, i) =>
+    evenCase s!"sin_minus_cos_over_cube/{i}" Series.sinMinusCosTerm u (u < epsHigh) 4
+      [sinQ u, -u * cosQ u]
+  -- `se3_q` sums eight terms of `c₃` and `c₄` while `θ² < 1`.
+  let qs : List Rat := [0, 1/2^12, 1/16, 1/4, 1/2, 3/4, 15/16, 1, 9/8, 3/2, 2, 5/2, 3]
+  let c3 := qs.zipIdx.map fun (θ, i) =>
+    evenCase s!"se3_c3/{i}" Series.se3C3Term θ (θ * θ < 1) 8 [θ * θ, 2 * cosQ θ, -2]
+  let c4 := qs.zipIdx.map fun (θ, i) =>
+    evenCase s!"se3_c4/{i}" Series.se3C4Term θ (θ * θ < 1) 8
+      [2 * θ, -3 * sinQ θ, θ * cosQ θ]
+  thetaMinusSin ++ sinMinusCos ++ c3 ++ c4
+
+/-- `W(σ, θ)`: `A`, `B`, `C` from `Exp.wCoeffs`, with per-coefficient truncation and condition
+for the branch `series::sim3_w` takes (`|z|² < 1`: a 20-term sum of the same series;
+otherwise the closed forms in `θ`, `sinc θ`, `(1 − cos θ)/θ²` and `e^σ`). -/
+def sim3W : List Case :=
+  let points : List (Rat × Rat) :=
+    [(0, 0), (1/4, 0), (0, 1/4), (1/8, 1/2), (-1/2, 1/2), (3/4, 1/2), (-3/4, 1/4),
+     (1/2^20, 1/2^20), (-1/2^10, 3/4), (1, 0), (0, 1), (1, 1/2), (-1, 1), (2, 1), (1/2, 2),
+     (-2, 3), (3, 1/2), (-3, 2), (1/4, 3)]
+  let N := 120
+  points.zipIdx.map fun ((σ, θ), i) =>
+    let θ2 := θ * θ
+    let (a, b, c) := Exp.wCoeffs σ θ2 N
+    let term (n : Nat) : Rat × Rat × Rat :=
+      let k := Exp.kpow θ2 σ n
+      let w := 1 / (Series.factorial (n + 1) : Rat)
+      (absQ (w * k.p), absQ (w * k.q), absQ (w * k.r))
+    -- A majorant of the coefficient magnitudes: with `M = max(|σ|, θ, 1)`, the recurrence of
+    -- `KPoly.mul` by `(σ, 1, 0)` gives `|pₙ| ≤ Mⁿ`, `|qₙ₊₁| ≤ |pₙ| + M|qₙ| + M²|rₙ|` and
+    -- `|rₙ₊₁| ≤ |qₙ| + M|rₙ|`; its terms over `(n + 1)!` shrink by at least half from `N` on,
+    -- so twice the term at `N` bounds the tail of all three sums.
+    let M := [absQ σ, θ, 1].foldl max 0
+    let majorant : Nat → Rat × Rat × Rat := fun n =>
+      (List.range n).foldl (fun (m : Rat × Rat × Rat) k =>
+        (M ^ (k + 1), M ^ k + M * m.2.1 + M * M * m.2.2, m.2.1 + M * m.2.2)) (1, 0, 0)
+    let size (n : Nat) := let (x, y, z) := majorant n; (x + y + z) / (Series.factorial (n + 1) : Rat)
+    let tailBound := 2 * size N
+    let tail : Rat × Rat × Rat := (tailBound, tailBound, tailBound)
+    let decreasing := (List.range 4).all fun j => 2 * size (N + j + 1) ≤ size (N + j)
+    let inside := σ * σ + θ2 < 1
+    -- Rust: `A = exp_m1_over_x(σ)`, a closed form with `κ ≈ 1` (or its 4-term series).
+    let (b20, c20) := let (_, b20, c20) := Exp.wCoeffs σ θ2 21; (b20, c20)
+    let sumAbs (f : Rat × Rat × Rat → Rat) (n : Nat) := (List.range n).foldl (fun s k => s + f (term k)) 0
+    let s := expQ σ
+    let sinc := if θ == 0 then 1 else sinQ θ / θ
+    let cosc := if θ == 0 then 1/2 else (1 - cosQ θ) / θ2
+    let z2 := σ * σ + θ2
+    let ratio (num v : Rat) := if v == 0 then 1 else num / absQ v
+    let (κb, κc, tb, tc) := if inside
+      then (ratio (sumAbs (·.2.1) 21) b, ratio (sumAbs (·.2.2) 21) c, absQ (b - b20), absQ (c - c20))
+      else (ratio ((absQ σ * (s * absQ sinc + absQ a) + s * θ2 * absQ cosc) / z2) b,
+            ratio ((s * absQ σ * absQ cosc + absQ a + s * absQ sinc) / z2) c, 0, 0)
+    { name := s!"sim3_w/{i}", inputs := [("sigma", [σ]), ("theta", [θ])],
+      outputs := [("abc", [a, b, c]), ("bound", [tail.1, tail.2.1, tail.2.2]),
+        ("truncation", [0, tb, tc]), ("condition", [1, κb, κc])],
+      checks := [("tail decreases", decreasing),
+        ("bound is far below f64", tail.1 + tail.2.1 + tail.2.2 < 1 / 10 ^ 40)] }
+
+/-- The motor exponential of a twist `ξ = [v; ω]`, `B = −½ (v·e0i + ω·e_jk)`, as the series
+`Exp.expSeries` of the proven geometric product. Rotation angles `‖ω‖ < π`, so the
+principal `log` returns the twist. `bound` is `2‖B‖₁ᴺ/N!`: the geometric product is
+submultiplicative in the `ℓ¹` norm of blade coefficients. -/
+def motorExp : Gen (List Case) := (List.range 24).mapM fun i => do
+  let v ← dyadics 3
+  let ω ← dyadics 3
+  -- Scale `ω` to `‖ω‖∞ ≤ 3/4` (angle ≤ 1.3 < π); a few cases are pure translations or tiny.
+  let scale : Rat := if i % 6 == 0 then 0 else if i % 6 == 1 then 1 / 2 ^ 20 else 1 / 4
+  let ω := ω.map (· * scale)
+  let xi := v ++ ω
+  let B := Pga.MV.line (-ω[0]! / 2) (-ω[1]! / 2) (-ω[2]! / 2) (-v[0]! / 2) (-v[1]! / 2) (-v[2]! / 2)
+  let N := 80
+  let m := Exp.expSeries B N
+  let l1 := (mvList B).foldl (fun s x => s + absQ x) 0
+  let bound := 2 * l1 ^ N / (Series.factorial N : Rat)
+  let unit := m * Pga.MV.reverse m
+  return {
+    name := s!"motor_exp/{i}"
+    inputs := [("twist", xi)]
+    outputs := [("motor", motorList m), ("bound", [bound])]
+    checks := [("motor is even", onlyIn evenIdx m), ("tail ratio ≤ ½", 2 * l1 ≤ (N + 1 : Nat)),
+      ("bound is far below f64", bound < 1 / 10 ^ 40),
+      ("exp is a rigid motion", absQ (unit.s - 1) < 1 / 10 ^ 40 && absQ unit.e0123 < 1 / 10 ^ 40)] }
+
 /-! ## Driver -/
 
 def run (gen : Gen (List Case)) (seed : Nat) : List Case := (gen.run seed).1
@@ -487,7 +629,12 @@ def categories : List (String × String × List Case) :=
    ("spline_basis", "Cumulative cubic basis B̃₁..₃ and its u-derivatives", splineBasis),
    ("rot6d", "Rot6D Gram–Schmidt on inputs with rational norms", run rot6d 9),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
-   ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series)]
+   ("series", "Truncated small-angle series at dyadic arguments below the f64 switches", series),
+   ("series_full", "True values of the cancelling coefficients in both series.rs branches",
+      seriesFull),
+   ("sim3_w", "Sim(3) translation factor W(σ, θ) = A I + B K + C K², both branches", sim3W),
+   ("motor_exp", "Motor exponential of twists [v; ω] as the geometric-product series",
+      run motorExp 11)]
 
 end Oracle
 

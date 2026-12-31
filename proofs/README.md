@@ -61,6 +61,14 @@ cargo test --workspace            # replays them (tests/oracle.rs, tests/pga.rs,
   motors, `m m⁻¹ = 1`, `R ∈ SO(3)`, Gram–Schmidt witnesses) and the reflection sign rules.
   A failed check makes it exit nonzero.
 - CI reruns the oracle and fails if `fixtures/` changes, so fixtures can never go stale.
+- Transcendental coefficients (`theta_minus_sin_over_cube`, `sin_minus_cos_over_cube`,
+  `se3_q`, `sim3_w`) and the motor exponential are defined in `Diff/Series.lean` and
+  `Exp.lean` by their power series: closed forms are checked against explicit term formulas
+  through `x²⁰`, `W(σ, ω) = Σ (σI + K)ⁿ/(n + 1)!` is reduced to the division-free recurrence
+  `series.rs` runs (`power_coeffs`, `kpoly_matrix`), and `exp B = Σ Bᵏ/k!` uses the proven
+  geometric product. The oracle sums them far past any truncation with a checked tail bound,
+  and reports per case the truncation and cancellation of the branch `series.rs` takes, from
+  which the Rust replay derives its tolerance.
 - The Rust loader is `crates/liebe-core/tests/common/oracle.rs`. It is the single place
   where Lean's multivector field order is mapped to blades. Tolerances are given in ulp of
   the largest exact component, and are 0 ulp for polynomial formulas. Set

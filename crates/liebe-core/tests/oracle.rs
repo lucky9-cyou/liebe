@@ -14,6 +14,13 @@
 //!
 //! Measured headroom (`LIEBE_ORACLE_REPORT=1`): `EXACT` checks are bit-exact, `DIVIDED` ones
 //! stay within 3 ulp and `NORMALIZED` ones within 8 ulp.
+//!
+//! Transcendental functions (`series_full`, `sim3_w`, `motor_exp`) are compared against their
+//! true values, which the oracle sums from their power series far past any truncation. Their
+//! tolerance comes from the fixture itself (`branch_tolerance`): the truncation `series.rs`
+//! makes in its series branch, plus `8κ + 4` ulp for the cancellation `κ` of the evaluated
+//! expression. Measured: at most 0.7 of that budget (27 ulp for `sin_minus_cos_over_cube` just
+//! below its `0.1` switch, almost all truncation); motor `exp`/`log` within 2 ulp.
 
 mod common;
 
@@ -21,7 +28,7 @@ use common::oracle::{Case, assert_ulps, load};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{
     Bivector, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Se3, Sim3, So3, Vec3,
-    series,
+    Vector, series,
 };
 
 const EXACT: f64 = 0.0;
@@ -253,5 +260,68 @@ fn series_match_the_oracle() {
             other => panic!("unknown series `{other}`"),
         };
         c.check("value", [actual], 4.0);
+    });
+}
+
+/// The tolerance for comparing against a true function value: the `series.rs` truncation the
+/// oracle reports (zero in the closed-form branch), plus rounding that grows with the
+/// cancellation `condition = Σ|terms|/|value|` of the evaluated expression (`8 κ + 4` ulp:
+/// a handful of roundings per term, as for `DIVIDED`).
+fn branch_tolerance(value: f64, truncation: f64, condition: f64) -> f64 {
+    truncation / common::oracle::ulp(value) + 8.0 * condition + 4.0
+}
+
+/// `series.rs` against the true coefficient functions (the oracle sums their power series far
+/// past every truncation), in both branches: below the switch the error is the reported
+/// truncation, above it the closed form's rounding scaled by its cancellation.
+#[test]
+fn coefficient_functions_match_the_oracle_in_both_branches() {
+    for_each_case("series_full", |c| {
+        let (kind, _) = c.name.split_once('/').expect("series cases are `kind/index`");
+        let x = c.input_scalar("x");
+        let actual = match kind {
+            "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(x),
+            "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
+            "se3_c3" => series::se3_q(x).1,
+            "se3_c4" => series::se3_q(x).2,
+            other => panic!("unknown series `{other}`"),
+        };
+        let value = c.output_scalar("value");
+        let ulps =
+            branch_tolerance(value, c.output_scalar("truncation"), c.output_scalar("condition"));
+        c.check("value", [actual], ulps);
+    });
+}
+
+/// `series::sim3_w` against `W = Σ (σI + K)ⁿ/(n + 1)!` (`Exp.wCoeffs`), coefficient by
+/// coefficient, in the unit-disc series branch and the closed-form branch.
+#[test]
+fn sim3_w_matches_the_oracle() {
+    for_each_case("sim3_w", |c| {
+        let (a, b, cc) = series::sim3_w(c.input_scalar("sigma"), c.input_scalar("theta"));
+        let exact = c.output::<3>("abc");
+        let truncation = c.output::<3>("truncation");
+        let condition = c.output::<3>("condition");
+        for (k, actual) in [a, b, cc].into_iter().enumerate() {
+            let ulps = branch_tolerance(exact[k], truncation[k], condition[k]);
+            assert_ulps(&[actual], &[exact[k]], ulps, &format!("{} `abc`[{k}]", c.name));
+        }
+    });
+}
+
+/// `Motor::exp` and `Se3::exp` against the exponential series of the proven geometric product
+/// (`Exp.expSeries`), and `log` back to the dyadic twist. The closed form rounds through
+/// `cos u`, `sinc u` and `sin_minus_cos_over_cube(u)` into a few products (`DIVIDED`); `log`
+/// reads a motor that was itself rounded on the way in and divides by `sinc u` once more.
+#[test]
+fn motor_exponential_matches_the_oracle() {
+    for_each_case("motor_exp", |c| {
+        let xi = c.input::<6>("twist");
+        c.check("motor", motor_array(Motor::exp(Bivector::from_twist(xi))), DIVIDED);
+        c.check("motor", motor_array(Se3::exp(Vector(xi)).motor()), DIVIDED);
+        let exact = motor(c.output("motor"));
+        assert_ulps(&exact.log().twist(), &xi, DIVIDED, &format!("{} log", c.name));
+        let se3 = Se3::from_motor(exact).log();
+        assert_ulps(&se3.0, &xi, DIVIDED, &format!("{} Se3::log", c.name));
     });
 }
