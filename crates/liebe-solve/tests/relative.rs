@@ -30,8 +30,8 @@ fn both_hands_track_a_box_without_changing_the_grasp() {
             .relative(left, right, left_from_right, 1.0)
             .solve(&q, &options);
         assert!(solution.summary().converged());
-        assert!(solution.residuals()[1].translation.unwrap() < 1e-9);
-        assert!(solution.residuals()[1].rotation.unwrap() < 1e-9);
+        assert!(solution.residuals()[1].translation().unwrap() < 1e-9);
+        assert!(solution.residuals()[1].rotation().unwrap() < 1e-9);
         q = solution.into_q();
         let hands = tree.forward(&q);
         for (hand, grip) in [(left, left_from_box), (right, right_from_box)] {

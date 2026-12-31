@@ -368,10 +368,14 @@ exceeds one. The minimum applies when the equality Jacobian is zero or the
 scaled penalty would overflow. If the violation exceeds `reduction_ratio`
 times its previous value, the penalty grows by `penalty_growth` (default 10).
 The growth factor must be finite and greater than one. Feasibility
-is measured in the weighted goal units. `solution.residuals`
-lists unweighted goal residuals in insertion order.
-`solution.worst_residual()` returns the largest translation and rotation
-residuals separately. Check the signed distances of separation goals in
+is measured in the weighted goal units.
+
+`solution.residuals` lists unweighted results in goal insertion order.
+Each `GoalResidual` has three read-only attributes. `translation` gives a
+length and `rotation` an angle in radians. Separation goals report only
+`distance`, which is negative for overlapping shapes. Unconstrained
+components are `None`. `solution.worst_residual()` returns the largest
+translation and rotation residuals separately. Check clearance in
 `solution.residuals` as well. Goals can conflict even when
 `solution.summary.converged()` is true.
 

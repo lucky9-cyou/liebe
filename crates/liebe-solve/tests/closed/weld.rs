@@ -127,7 +127,7 @@ fn a_weld_reports_the_unscaled_gap_across_length_units() {
         let solution =
             chain.ik().solve_constrained(&[0.0, gap], &mut AugmentedLagrangian::default());
         assert!(solution.summary().converged(), "{solution:?}");
-        assert_eq!(solution.residuals()[0].translation, Some(gap));
+        assert_eq!(solution.residuals()[0].translation(), Some(gap));
     }
 }
 

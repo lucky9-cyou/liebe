@@ -101,7 +101,7 @@ fn rod_length_residual_stays_finite_across_scales() {
         let solution =
             mechanism.ik().solve_constrained(&[0.0; 2], &mut AugmentedLagrangian::default());
         assert!(solution.summary().converged(), "{solution:?}");
-        assert_eq!(solution.residuals()[0].translation, Some(0.0));
+        assert_eq!(solution.residuals()[0].translation(), Some(0.0));
     }
 }
 

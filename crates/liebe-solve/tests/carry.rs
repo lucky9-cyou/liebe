@@ -36,7 +36,7 @@ fn rigid_grasp_survives_a_conflicting_relative_measurement() {
     solver.inner.options = options;
     let soft = tasks.clone().goal(closure.clone()).solve(&q, &options);
     assert!(soft.summary().converged(), "{soft:?}");
-    assert!(soft.residuals()[2].translation.unwrap() > 1e-4);
+    assert!(soft.residuals()[2].translation().unwrap() > 1e-4);
 
     let solution = tasks.constraint(closure).solve_constrained(&q, &mut solver);
     assert!(solution.summary().converged(), "{solution:?}");

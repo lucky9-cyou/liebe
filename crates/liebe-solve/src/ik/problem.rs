@@ -42,7 +42,7 @@ use crate::{
 ///     .solve(&[0.0, 0.5], &LmOptions::default());
 ///
 /// assert!(solution.summary().converged());
-/// assert!(solution.residuals()[0].translation.unwrap() < 1e-9);
+/// assert!(solution.residuals()[0].translation().unwrap() < 1e-9);
 /// assert!(solution.q()[1] >= 0.0);
 /// ```
 #[derive(Clone, Debug)]
@@ -477,8 +477,9 @@ impl<S: Scalar, Report> IkSolution<S, Report> {
     /// Separation goals report signed distances only in [`Self::residuals`].
     pub fn worst_residual(&self) -> (S, S) {
         let translation =
-            liebe::linalg::max_abs(self.residuals.iter().filter_map(|r| r.translation));
-        let rotation = liebe::linalg::max_abs(self.residuals.iter().filter_map(|r| r.rotation));
+            liebe::linalg::max_abs(self.residuals.iter().filter_map(GoalResidual::translation));
+        let rotation =
+            liebe::linalg::max_abs(self.residuals.iter().filter_map(GoalResidual::rotation));
         (translation, rotation)
     }
 }

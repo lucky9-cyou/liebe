@@ -373,8 +373,11 @@ fn report<'py, S: Copy, R>(
 ) -> Solution<'py, R> {
     let summary = convert_summary(*solution.summary());
     let worst = solution.worst_residual();
-    let residuals =
-        solution.residuals().iter().map(|r| (r.translation, r.rotation, r.distance)).collect();
+    let residuals = solution
+        .residuals()
+        .iter()
+        .map(|r| (r.translation(), r.rotation(), r.distance()))
+        .collect();
     (solution.into_q().into_pyarray(py), summary, residuals, worst)
 }
 

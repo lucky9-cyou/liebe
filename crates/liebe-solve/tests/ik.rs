@@ -196,7 +196,7 @@ fn a_robust_loss_bounds_the_pull_of_an_unreachable_goal() {
     let squared = goals(Loss::Squared).solve(&rest, &options());
     let huber = goals(Loss::Huber(1e-3)).solve(&rest, &options());
     let worst = |s: &liebe_solve::ik::IkSolution<f64>| {
-        liebe::linalg::max_abs(s.residuals()[..4].iter().map(|r| r.translation.unwrap()))
+        liebe::linalg::max_abs(s.residuals()[..4].iter().map(|r| r.translation().unwrap()))
     };
     assert!(worst(&huber) < worst(&squared), "{} vs {}", worst(&huber), worst(&squared));
 }
@@ -208,8 +208,8 @@ fn orientation_goals_leave_position_free() {
     let solution = IkProblem::from(&arm)
         .orientation(arm.end_effector(), target, 1.0)
         .solve(&[0.3; 6], &options());
-    assert!(solution.residuals()[0].rotation.unwrap() < 1e-9);
-    assert_eq!(solution.residuals()[0].translation, None);
+    assert!(solution.residuals()[0].rotation().unwrap() < 1e-9);
+    assert_eq!(solution.residuals()[0].translation(), None);
 }
 
 /// Check each target so a gain elsewhere cannot hide a lost solution.
@@ -252,7 +252,7 @@ fn ik_diagnostics_describe_the_joint_values_transferred_to_the_caller() {
         .position(arm.end_effector(), Vec3::zeros(), 1.0)
         .solve(&[0.0], &options());
     let distance = arm.forward(&solution.joints()).translation().norm();
-    assert_eq!(solution.residuals()[0].translation, Some(distance));
+    assert_eq!(solution.residuals()[0].translation(), Some(distance));
     assert_eq!(solution.summary().final_cost(), 0.5 * distance * distance);
     let buffer = solution.q().as_ptr();
     let q = solution.into_q();
@@ -318,9 +318,9 @@ fn multistart_replays_the_winning_step_bit_for_bit() {
         assert_eq!(summary.termination(), LmTermination::MaxIterations);
         assert_eq!((summary.iterations(), summary.successful_steps()), (1, 1));
         let [error] = solution.residuals() else { panic!("one position goal") };
-        assert_eq!(error.rotation, None);
-        assert_eq!(error.distance, None);
-        [x, y, summary.initial_cost(), summary.final_cost(), error.translation.unwrap()]
+        assert_eq!(error.rotation(), None);
+        assert_eq!(error.distance(), None);
+        [x, y, summary.initial_cost(), summary.final_cost(), error.translation().unwrap()]
     }
 
     // The winning residual goes from (−4, 3) to (−2, 3/2). All five numbers
@@ -355,8 +355,8 @@ fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
             solution.joints::<6>().0.map(f64::to_bits),
             solution.summary().initial_cost().to_bits(),
             solution.summary().final_cost().to_bits(),
-            goal.translation.map(f64::to_bits),
-            goal.rotation.map(f64::to_bits),
+            goal.translation().map(f64::to_bits),
+            goal.rotation().map(f64::to_bits),
         )
     };
     let arm = limited(ur5(), 3.0);

@@ -49,7 +49,7 @@ fn partial_goals_report_lengths_even_when_their_squares_are_out_of_range() {
             .solve(&[0.0], &LmOptions::default());
         assert!(solution.summary().converged(), "{solution:?}");
         for r in solution.residuals() {
-            assert_eq!(r.translation, Some(5.0 * length));
+            assert_eq!(r.translation(), Some(5.0 * length));
         }
     }
 }
@@ -68,7 +68,7 @@ fn angular_goals_report_tiny_turns_in_radians() {
         .solve(&[0.0], &LmOptions::default());
     assert!(solution.summary().converged(), "{solution:?}");
     for r in solution.residuals() {
-        assert_eq!(r.rotation, Some(angle));
+        assert_eq!(r.rotation(), Some(angle));
     }
 }
 
@@ -86,7 +86,7 @@ fn axis_locks_position_and_direction_but_leaves_roll_free() {
         let pose = arm.forward(&solution.joints());
         assert!((pose.translation() - target.translation()).norm() < TOLERANCE);
         assert!((pose.rotation() * Vec3::unit(2) - axis).norm() < TOLERANCE);
-        assert!(solution.residuals()[0].rotation.unwrap() < TOLERANCE);
+        assert!(solution.residuals()[0].rotation().unwrap() < TOLERANCE);
         pose.rotation()
     });
     assert!((a.inverse() * b).angle() > 1.0);
@@ -120,8 +120,8 @@ fn look_at_tracks_the_bearing_from_the_moving_origin() {
     let bearing = (point - pose.translation()).normalized();
     assert!(solution.summary().converged());
     assert!((pose.rotation() * local.normalized() - bearing).norm() < TOLERANCE);
-    assert!(solution.residuals()[0].rotation.unwrap() < TOLERANCE);
-    assert_eq!(solution.residuals()[0].translation, None);
+    assert!(solution.residuals()[0].rotation().unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals()[0].translation(), None);
 }
 
 #[test]
@@ -136,8 +136,8 @@ fn displaced_tool_point_reaches_a_world_line() {
     let placed = arm.forward(&solution.joints()) * local;
     assert!(solution.summary().converged());
     assert!((placed - point).cross(&axis.normalized()).norm() < TOLERANCE);
-    assert!(solution.residuals()[0].translation.unwrap() < TOLERANCE);
-    assert_eq!(solution.residuals()[0].rotation, None);
+    assert!(solution.residuals()[0].translation().unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals()[0].rotation(), None);
 }
 
 #[test]
@@ -151,8 +151,8 @@ fn displaced_tool_point_reaches_a_world_plane() {
     let placed = arm.forward(&solution.joints()) * local;
     assert!(solution.summary().converged());
     assert!((placed[2] - 0.7).abs() < TOLERANCE);
-    assert!(solution.residuals()[0].translation.unwrap() < TOLERANCE);
-    assert_eq!(solution.residuals()[0].rotation, None);
+    assert!(solution.residuals()[0].translation().unwrap() < TOLERANCE);
+    assert_eq!(solution.residuals()[0].rotation(), None);
 }
 
 #[test]

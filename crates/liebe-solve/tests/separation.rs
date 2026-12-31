@@ -4,8 +4,8 @@
 #[path = "../../robots.rs"]
 pub mod robots;
 
-use liebe::kinematics::Chain;
-use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair};
+use liebe::kinematics::proximity::{Capsule, DistanceQuery, ShapePair, Sphere};
+use liebe::kinematics::{Chain, Screw};
 use liebe::{Se3, Vec3, Vector};
 use liebe_solve::LmOptions;
 use liebe_solve::ik::{Anchor, IkProblem, IkSolution};
@@ -62,8 +62,28 @@ fn avoid<Q: DistanceQuery<f64> + Send + Sync + 'static>(obstacle: impl Fn(Vec3<f
     let (translation, rotation) = constrained.worst_residual();
     assert!(translation < 1e-6 && rotation < 1e-6, "{constrained:?}");
     assert!(distance(&constrained) >= MARGIN - 1e-6, "clearance {}", distance(&constrained));
-    let reported = constrained.residuals()[1].distance.unwrap();
+    let reported = constrained.residuals()[1].distance().unwrap();
     assert!((reported - distance(&constrained)).abs() < 1e-12);
+}
+
+#[test]
+fn overlapping_spheres_report_only_signed_distance() {
+    let x = Vec3::<f64>::unit(0);
+    let slider = Chain::new([Screw::prismatic(x)], Se3::IDENTITY);
+    let tip = slider.end_effector();
+    let spheres = ShapePair::new(Sphere::new(Vec3::zeros(), 0.5), Sphere::new(x, 0.75));
+    let solution = IkProblem::from(&slider)
+        .limit(tip, 0.0, 0.0)
+        .position(tip, x, 1.0)
+        .separation(tip, Anchor::World, spheres, 0.5)
+        .solve(&[0.0], &LmOptions::default());
+
+    let [position, separation] = solution.residuals() else { panic!("two goals") };
+    assert_eq!(position.translation(), Some(1.0));
+    assert_eq!(position.distance(), None);
+    assert_eq!(separation.translation(), None);
+    assert_eq!(separation.rotation(), None);
+    assert_eq!(separation.distance(), Some(-0.25));
 }
 
 #[test]

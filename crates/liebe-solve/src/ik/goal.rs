@@ -188,15 +188,56 @@ impl<S: Scalar> Goal<S> {
 }
 
 /// Unweighted residuals for one goal, with `None` for each unconstrained component.
+///
+/// A separation goal reports only the signed distance. Other goals report
+/// a length, an angle or both.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::ik::GoalResidual;
+///
+/// fn negate_length(residual: &mut GoalResidual<f64>) {
+///     residual.translation = Some(-1.0);
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::ik::GoalResidual;
+///
+/// fn replace_angle(residual: &mut GoalResidual<f64>) {
+///     residual.rotation = Some(-1.0);
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::ik::GoalResidual;
+///
+/// fn add_clearance(residual: &mut GoalResidual<f64>) {
+///     residual.distance = Some(1.0);
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct GoalResidual<S> {
+    translation: Option<S>,
+    rotation: Option<S>,
+    distance: Option<S>,
+}
+
+impl<S: Copy> GoalResidual<S> {
     /// Euclidean position residual, including the distance to a target line or plane.
-    pub translation: Option<S>,
+    pub const fn translation(&self) -> Option<S> {
+        self.translation
+    }
+
     /// Angular residual in radians, using only the direction for axis and look-at goals.
-    pub rotation: Option<S>,
-    /// The signed distance between the two shapes for separation goals.
-    pub distance: Option<S>,
+    pub const fn rotation(&self) -> Option<S> {
+        self.rotation
+    }
+
+    /// Signed distance between shapes for a separation goal, negative on penetration.
+    pub const fn distance(&self) -> Option<S> {
+        self.distance
+    }
 }
 
 impl<S: Scalar> Target<S> {

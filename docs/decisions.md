@@ -267,7 +267,8 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - `IkProblem` 与 `ClosedChain` 在构造时取得树的快照，重复求解和各起点用 `Arc<Tree<S>>` 共享它。已有快照可直接传给 `IkProblem::from`。每次更新坐标 `φ` 时同时计算关节值 `q(φ)` 和斜率 `dq/dφ`，所有因子读取同一份结果。间距目标在两端位姿相同时为残差和雅可比复用最近一次距离查询，每个起点独立保存。
 - `IkProblem::solve_multistart` 启用 `rayon` 时并行求解，关闭时顺序求解。非 NaN 代价优先，再按代价从小到大、输入序号从小到大选解，全为 NaN 时保留第一个结果。起点元素须满足 `Send`，距离查询须满足 `Send + Sync`。
 - Rust 的 `IkSolution` 用 `q()`、`residuals()` 和 `summary()` 只读借出同一解的关节坐标、残差和求解报告。需要接管关节向量时，`into_q()` 消耗结果并移交原缓冲区。Python 保留 `q`、`residuals` 和 `summary` 属性。
-- 两种接口都按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。向量残差用 `scaled_norm` 计算长度，避免平方溢出或下溢改变报告值。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
+- 两种接口都按添加顺序报告各目标和硬约束的无权残差。`GoalResidual` 用 `translation()` 读取欧氏距离，用 `rotation()` 读取弧度角。分离目标只用 `distance()` 报告有符号距离，穿透时为负。未约束的分量为 `None`。Python 保留同名只读属性。
+- 向量残差用 `scaled_norm` 计算长度，避免平方溢出或下溢改变报告值。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
 - 可选的 `liebe_solve::parry` 适配器用 `parry_pose` 导出位姿，用 `se3_from_parry` 和 `vec3_from_parry` 导入位姿和向量。转换时在 `[w, x, y, z]` 和 `[x, y, z, w]` 之间重排四元数分量。
 - CI 分别以全功能和 `cargo test -p liebe-solve --no-default-features` 运行[多起点测试](../crates/liebe-solve/tests/ik.rs)。两个正交移动关节在阻尼 `λ = 1` 时一步走完一半误差，越界则反射。串行与 Rayon 求解共用手算的 `f32`、`f64` 位模式，核对同代价选解、关节值、初末代价与位置误差，避免依赖各平台三角函数的末位舍入。
 - [UR5 多起点基准](benchmarks.md#multistart-inverse-kinematics)和正确性测试共用目标与初值。位置误差低于 1 µm 且转角误差低于 1 µrad 才算到达目标。Criterion 分别测量 16 和 64 个起点的求解耗时，以及随机、解析、混合初值的耗时。
