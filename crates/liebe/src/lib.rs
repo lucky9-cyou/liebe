@@ -8,7 +8,9 @@
 //!   zero-cost coordinate [`frames`];
 //! - [`spline`]: continuous-time cumulative B-splines on any Lie group;
 //! - [`kinematics`]: product-of-exponentials chains and trees, damped IK and closed-form
-//!   Paden–Kahan IK.
+//!   Paden–Kahan IK;
+//! - [`dynamics`]: rigid-body integrators on `SO(3) × ℝ³` — a variational integrator that
+//!   conserves momentum maps, plus Runge–Kutta–Munthe-Kaas and Crouch–Grossman.
 //!
 //! Solvers that need `std` — manifold Levenberg–Marquardt, sparse normal equations, spline
 //! fitting and optimization-based IK — live in the `liebe-solve` crate.
@@ -58,5 +60,6 @@ extern crate std;
 
 pub use liebe_core::*;
 
+pub mod dynamics;
 pub mod kinematics;
 pub mod spline;

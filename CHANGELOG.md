@@ -14,6 +14,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.
 - `kinematics::analytic`: IK-Geo subproblems SP5 (`rotate_three_onto`) and SP6 (`rotate_pairs_into_planes`), and `real_roots` for quartics by root isolation with safeguarded Newton (accurate on repeated roots).
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
+- `liebe::dynamics`: rigid-body integrators on `SO(3) × ℝ³` behind one `Integrator` trait — `Lgvi` (Lee–Leok–McClamroch Lie-group variational integrator, second order; spatial angular momentum and symmetry momentum maps conserved to round-off, energy error bounded), `RkMk4` (fourth-order Runge–Kutta–Munthe-Kaas) and `CrouchGrossman3`; configuration-dependent `Loads` (torque in the body frame, force in the world frame). About 70 ns per LGVI step.
 
 ### Changed
 

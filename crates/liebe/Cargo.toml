@@ -25,6 +25,11 @@ serde_json.workspace = true
 # library changing its rounding must not move our baselines.
 nalgebra = "=0.34.2"
 glam = "=0.30.10"
+criterion = { version = "=0.8.2", default-features = false }
+
+[[bench]]
+name = "dynamics"
+harness = false
 
 [lints]
 workspace = true
