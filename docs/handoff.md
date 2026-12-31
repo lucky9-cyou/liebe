@@ -45,7 +45,7 @@
 ```bash
 git clone git@github.com:lucky9-cyou/liebe.git && cd liebe
 source /workspace/yanglin/.toolchain-env.sh     # Rust nightly + Lean(elan)，带 USTC 镜像
-cargo test --workspace --all-features           # 当前约 495 个测试，必须全绿
+cargo test --workspace --all-features           # 当前约 510 个测试，必须全绿
 cargo run -p liebe --example rotations          # 另有 pga_geometry / frames / spline / similarity
 ```
 
@@ -76,11 +76,11 @@ cargo run -p liebe --example rotations          # 另有 pga_geometry / frames /
 | :--- | :--- | :--- |
 | `liebe-core` | no_std、不需要分配器、零依赖（libm 可选） | `pga`（R(3,0,1)：Plane/Line/Point/Motor/Bivector）、`so3`/`se3`/`sim3`（exp/log、左右雅可比及其逆、Ad、ad）、`series`（全部 θ 分支）、`rot`（Rot6D/Rot9D、3×3 SVD）、`frames`（编译期坐标系；`FrameTree` 需要 `alloc`）、`batch`（SoA，`simd` 可选）、`align`（Kabsch/Umeyama、Karcher 均值）、`linalg`、`scalar`、`lie` |
 | `liebe` | no_std + alloc；根部重新导出 `liebe_core::*` | `spline`（累积三次李群 B 样条、`SplitSe3Spline`）、`kinematics`（PoE 链和树、DLS IK、`analytic` 解析 IK：SP1–SP6、UR 系、球形腕）、`dynamics`（LGVI/RK-MK4/CG3 刚体积分器；`multibody`：RNEA/CRBA/ABA/质心动量） |
-| `liebe-solve` | std；`faer` 可选 | `manifold`、`problem`、`lm`（LM、鲁棒核）、`sparse`/`faer_cholesky`、`fit`（SplineFitter、IMU）、`ik`（优化 IK、限位、解析初值）、`global`（chordal、Shonan 加证书） |
+| `liebe-solve` | std；`faer`、`parry` 可选 | `manifold`、`problem`、`lm`（LM、鲁棒核）、`sparse`/`faer_cholesky`、`fit`（SplineFitter、IMU）、`ik`（优化 IK、限位、解析初值、避障 `Goal::separation`、`General6R` 通用 6R 全部逆解）、`homotopy`（同伦延拓）、`global`（chordal、Shonan 加证书）、`parry`（外部碰撞库适配器） |
 | `bindings/liebe-py` | PyO3 abi3 | `liebe.so3`/`se3`/`sim3`/`rot`/`pga`，以及 `liebe.torch` 的 autograd |
 | `proofs/` | Lean 4，无 Mathlib、无公理 | Tier 1 代数、Tier 2 导数、`lake exe oracle` 生成有理数 fixture，由 Rust 逐条对拍（f64 和 f32 都有） |
 
-**交接时可能还有几个分支没合并**：CGA 和同伦延拓（通用 6R 逆解）。负责人会等它们合并完再交给你，所以你拿到的 `main` 应该已经包含它们。用 `git log --oneline | head -30` 确认一下。
+**交接时可能还有一个分支没合并**：CGA。负责人会等它合并完再交给你，所以你拿到的 `main` 应该已经包含它。用 `git log --oneline | head -30` 确认一下。
 
 ---
 
@@ -285,7 +285,7 @@ pub fn compose(&self, other: &Self) -> Self { *self * *other }
 
 ### 5.0 开工前
 
-1. 确认 `main` 已经包含 CGA 和同伦延拓这两个分支（看 `git log`）。
+1. 确认 `main` 已经包含 CGA 分支（看 `git log`）。
 2. 跑一遍 §3，记下基线测试数。
 3. 新建一个分支，例如 `git switch -c api-round`。整个 API 改造期间**不要穿插其他功能**。
 
