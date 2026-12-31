@@ -788,34 +788,34 @@ fn reference_products<S: Scalar>(a: Mv<S>, b: Mv<S>) -> Products<S> {
     ]
 }
 
-fn replay_products(products: impl Fn(Mv, Mv) -> Products<f64>) {
+fn replay_products(api: &str, products: impl Fn(Mv, Mv) -> Products<f64>) {
     for c in product_cases() {
         let a = Mv(blades_from_lean(c.input("a")));
         let b = Mv(blades_from_lean(c.input("b")));
         for (key, product) in products(a, b) {
-            c.check(key, blades_to_lean(product.0), 0.0);
+            c.check(api, key, blades_to_lean(product.0), 0.0);
         }
     }
 }
 
-fn replay_products_f32(products: impl Fn(Mv<f32>, Mv<f32>) -> Products<f32>) {
+fn replay_products_f32(api: &str, products: impl Fn(Mv<f32>, Mv<f32>) -> Products<f32>) {
     for c in product_cases() {
         let a = Mv(blades_from_lean(c.input_f32("a")));
         let b = Mv(blades_from_lean(c.input_f32("b")));
         for (key, product) in products(a, b) {
-            c.check_f32(key, blades_to_lean(product.0), 0.0);
+            c.check(api, key, blades_to_lean(product.0), 0.0);
         }
     }
 }
 
 #[test]
 fn reference_algebra_matches_the_lean_oracle() {
-    replay_products(reference_products);
+    replay_products("reference_products", reference_products);
 }
 
 #[test]
 fn reference_algebra_matches_the_lean_oracle_in_f32() {
-    replay_products_f32(reference_products);
+    replay_products_f32("reference_products", reference_products);
 }
 
 #[test]

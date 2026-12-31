@@ -3,7 +3,7 @@
 //! The fixtures are exact evaluations of the proven definitions, so a refactor or a SIMD
 //! rewrite that keeps `lake build` green but changes a formula fails here.
 //!
-//! Tolerances are in units of the largest exact component (see `common::oracle::assert_ulps`):
+//! Tolerances are in units of the largest exact component (see `common::oracle::Case::check`):
 //! - `EXACT` (0 ulp): polynomial formulas on small dyadic inputs. Every intermediate is a
 //!   dyadic with few bits, so `f64` arithmetic is exact and any deviation is a wrong formula.
 //! - `DIVIDED` (8 ulp): one or two roundings from a division or square root feeding a short
@@ -30,7 +30,7 @@
 
 mod common;
 
-use common::oracle::{Case, assert_ulps, load};
+use common::oracle::{Case, load};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{
     Bivector, LieAlgebra, LieGroup, Line, Mat3, Matrix, Motor, Plane, Point, Reflect, Scalar, Se3,
@@ -85,18 +85,18 @@ fn incidence_matches_the_oracle() {
         let (p, q) = (Plane::from_array(c.input("plane_p")), Plane::from_array(c.input("plane_q")));
         let (l, k) = (line(c.input("line_l")), line(c.input("line_k")));
         let (x, y) = (Point::from_array(c.input("point_x")), Point::from_array(c.input("point_y")));
-        c.check("p_meet_q", (p ^ q).to_array(), EXACT);
-        c.check("p_meet_l", (p ^ l).to_array(), EXACT);
-        c.check("l_meet_p", (l ^ p).to_array(), EXACT);
-        c.check("p_meet_x", [p ^ x], EXACT);
-        c.check("x_meet_p", [x ^ p], EXACT);
-        c.check("l_meet_k", [l ^ k], EXACT);
-        c.check("x_join_y", (x & y).to_array(), EXACT);
-        c.check("x_join_l", (x & l).to_array(), EXACT);
-        c.check("l_join_x", (l & x).to_array(), EXACT);
-        c.check("dual_p", (!p).to_array(), EXACT);
-        c.check("dual_x", (!x).to_array(), EXACT);
-        c.check("dual_l", (!l).to_array(), EXACT);
+        c.check("Plane^Plane", "p_meet_q", (p ^ q).to_array(), EXACT);
+        c.check("Plane^Line", "p_meet_l", (p ^ l).to_array(), EXACT);
+        c.check("Line^Plane", "l_meet_p", (l ^ p).to_array(), EXACT);
+        c.check("Plane^Point", "p_meet_x", [p ^ x], EXACT);
+        c.check("Point^Plane", "x_meet_p", [x ^ p], EXACT);
+        c.check("Line^Line", "l_meet_k", [l ^ k], EXACT);
+        c.check("Point&Point", "x_join_y", (x & y).to_array(), EXACT);
+        c.check("Point&Line", "x_join_l", (x & l).to_array(), EXACT);
+        c.check("Line&Point", "l_join_x", (l & x).to_array(), EXACT);
+        c.check("!Plane", "dual_p", (!p).to_array(), EXACT);
+        c.check("!Point", "dual_x", (!x).to_array(), EXACT);
+        c.check("!Line", "dual_l", (!l).to_array(), EXACT);
     });
 }
 
@@ -104,26 +104,28 @@ fn incidence_matches_the_oracle() {
 fn motor_algebra_matches_the_oracle() {
     for_each_case("pga_motor", |c| {
         let (m, n) = (Motor::from_array(c.input("m")), Motor::from_array(c.input("n")));
-        c.check("m_times_n", (m * n).to_array(), EXACT);
-        c.check("reverse_m", m.reverse().to_array(), EXACT);
-        c.check("study_m", m.study_residuals(), EXACT);
-        c.check("inverse_m", m.inverse().to_array(), DIVIDED);
+        c.check("Motor*Motor", "m_times_n", (m * n).to_array(), EXACT);
+        c.check("Motor::reverse", "reverse_m", m.reverse().to_array(), EXACT);
+        c.check("Motor::study_residuals", "study_m", m.study_residuals(), EXACT);
+        c.check("Motor::inverse", "inverse_m", m.inverse().to_array(), DIVIDED);
         c.check(
+            "Plane*Plane",
             "p_times_q",
             (Plane::from_array(c.input("plane_p")) * Plane::from_array(c.input("plane_q")))
                 .to_array(),
             EXACT,
         );
         c.check(
+            "Motor::normalized",
             "normalized_raw",
             Motor::from_array(c.input("raw")).normalized().to_array(),
             DIVIDED,
         );
         let t = c.input::<3>("translation");
         let rigid = Motor::new(So3::from_quaternion(c.input("quaternion")), vec3(t));
-        c.check("rigid", rigid.to_array(), DIVIDED);
+        c.check("Motor::new", "rigid", rigid.to_array(), DIVIDED);
         let exact_rigid = Motor::from_array(c.output("rigid"));
-        assert_ulps(&exact_rigid.translation().0, &t, DIVIDED, &format!("{} translation", c.name));
+        c.check("Motor::translation", "in.translation", exact_rigid.translation().0, DIVIDED);
     });
 }
 
@@ -131,10 +133,25 @@ fn motor_algebra_matches_the_oracle() {
 fn sandwiches_match_the_oracle() {
     for_each_case("pga_sandwich", |c| {
         let m = Motor::from_array(c.input("m"));
-        c.check("plane", (m * Plane::from_array(c.input("plane"))).to_array(), EXACT);
-        c.check("point", (m * Point::from_array(c.input("point"))).to_array(), EXACT);
-        c.check("line", (m * line(c.input("line"))).to_array(), EXACT);
-        c.check("bivector", (m * Bivector::from_array(c.input("bivector"))).to_array(), EXACT);
+        c.check(
+            "Motor*Plane",
+            "plane",
+            (m * Plane::from_array(c.input("plane"))).to_array(),
+            EXACT,
+        );
+        c.check(
+            "Motor*Point",
+            "point",
+            (m * Point::from_array(c.input("point"))).to_array(),
+            EXACT,
+        );
+        c.check("Motor*Line", "line", (m * line(c.input("line"))).to_array(), EXACT);
+        c.check(
+            "Motor*Bivector",
+            "bivector",
+            (m * Bivector::from_array(c.input("bivector"))).to_array(),
+            EXACT,
+        );
     });
 }
 
@@ -143,11 +160,31 @@ fn reflections_match_the_oracle() {
     for_each_case("pga_reflect", |c| {
         let mirror = Plane::from_array(c.input("mirror"));
         let (x, y) = (Point::from_array(c.input("point_x")), Point::from_array(c.input("point_y")));
-        c.check("plane", mirror.reflect(Plane::from_array(c.input("plane"))).to_array(), DIVIDED);
-        c.check("point_x", mirror.reflect(x).to_array(), DIVIDED);
-        c.check("line", mirror.reflect(line(c.input("line"))).to_array(), DIVIDED);
-        c.check("reflected_join", mirror.reflect(x & y).to_array(), DIVIDED);
-        c.check("join_of_reflections", (mirror.reflect(x) & mirror.reflect(y)).to_array(), DIVIDED);
+        c.check(
+            "Plane::reflect(Plane)",
+            "plane",
+            mirror.reflect(Plane::from_array(c.input("plane"))).to_array(),
+            DIVIDED,
+        );
+        c.check("Plane::reflect(Point)", "point_x", mirror.reflect(x).to_array(), DIVIDED);
+        c.check(
+            "Plane::reflect(Line)",
+            "line",
+            mirror.reflect(line(c.input("line"))).to_array(),
+            DIVIDED,
+        );
+        c.check(
+            "Plane::reflect(Line)",
+            "reflected_join",
+            mirror.reflect(x & y).to_array(),
+            DIVIDED,
+        );
+        c.check(
+            "Point&Point",
+            "join_of_reflections",
+            (mirror.reflect(x) & mirror.reflect(y)).to_array(),
+            DIVIDED,
+        );
     });
 }
 
@@ -157,11 +194,11 @@ fn reflections_match_the_oracle() {
 fn so3_matches_the_oracle() {
     for_each_case("so3", |c| {
         let (a, b) = (rotation(c.input("a")), rotation(c.input("b")));
-        c.check("a_unit", a.quaternion(), NORMALIZED);
-        c.check("a_matrix", mat3_array(&a.to_matrix()), NORMALIZED);
-        c.check("a_times_b", (a * b).quaternion(), NORMALIZED);
-        c.check("a_times_b_matrix", mat3_array(&(a * b).to_matrix()), NORMALIZED);
-        c.check("a_times_vector", (a * vec3(c.input("vector"))).0, NORMALIZED);
+        c.check("So3::from_quaternion", "a_unit", a.quaternion(), NORMALIZED);
+        c.check("So3::to_matrix", "a_matrix", mat3_array(&a.to_matrix()), NORMALIZED);
+        c.check("So3*So3", "a_times_b", (a * b).quaternion(), NORMALIZED);
+        c.check("So3*So3", "a_times_b_matrix", mat3_array(&(a * b).to_matrix()), NORMALIZED);
+        c.check("So3*Vec3", "a_times_vector", (a * vec3(c.input("vector"))).0, NORMALIZED);
     });
 }
 
@@ -178,14 +215,19 @@ fn sim3_matches_the_oracle() {
     for_each_case("sim3", |c| {
         let (a, b) = (sim3(c, "a"), sim3(c, "b"));
         let ab = a * b;
-        c.check("ab_rotation", mat3_array(&ab.rotation().to_matrix()), NORMALIZED);
-        c.check("ab_translation", ab.translation().0, NORMALIZED);
-        c.check("ab_scale", [ab.scale()], EXACT);
-        c.check("a_point", (a * vec3(c.input("point"))).0, NORMALIZED);
+        c.check("Sim3*Sim3", "ab_rotation", mat3_array(&ab.rotation().to_matrix()), NORMALIZED);
+        c.check("Sim3*Sim3", "ab_translation", ab.translation().0, NORMALIZED);
+        c.check("Sim3*Sim3", "ab_scale", [ab.scale()], EXACT);
+        c.check("Sim3*Vec3", "a_point", (a * vec3(c.input("point"))).0, NORMALIZED);
         let inverse = a.inverse();
-        c.check("a_inverse_rotation", mat3_array(&inverse.rotation().to_matrix()), NORMALIZED);
-        c.check("a_inverse_translation", inverse.translation().0, NORMALIZED);
-        c.check("a_inverse_scale", [inverse.scale()], 1.0);
+        c.check(
+            "Sim3::inverse",
+            "a_inverse_rotation",
+            mat3_array(&inverse.rotation().to_matrix()),
+            NORMALIZED,
+        );
+        c.check("Sim3::inverse", "a_inverse_translation", inverse.translation().0, NORMALIZED);
+        c.check("Sim3::inverse", "a_inverse_scale", [inverse.scale()], 1.0);
     });
 }
 
@@ -194,9 +236,9 @@ fn adjoints_match_the_oracle() {
     for_each_case("adjoint", |c| {
         let (q, t) = (rotation(c.input("quaternion")), vec3(c.input("translation")));
         let se3 = Se3::new(q, t);
-        c.check::<36>("se3", flatten(&se3.adjoint()), NORMALIZED);
+        c.check::<36>("Se3::adjoint", "se3", flatten(&se3.adjoint()), NORMALIZED);
         let sim3 = Sim3::new(q, t, c.input_scalar("scale"));
-        c.check::<49>("sim3", flatten(&sim3.adjoint()), NORMALIZED);
+        c.check::<49>("Sim3::adjoint", "sim3", flatten(&sim3.adjoint()), NORMALIZED);
     });
 }
 
@@ -206,7 +248,7 @@ fn adjoints_match_the_oracle() {
 fn rot6d_matches_the_oracle() {
     for_each_case("rot6d", |c| {
         let rot = Rot6D::new(vec3(c.input("a1")), vec3(c.input("a2")));
-        c.check("matrix", mat3_array(&rot.to_matrix()), NORMALIZED);
+        c.check("Rot6D::to_matrix", "matrix", mat3_array(&rot.to_matrix()), NORMALIZED);
     });
 }
 
@@ -219,7 +261,7 @@ fn rot6d_vjp_matches_the_oracle() {
         let rot = Rot6D::new(vec3(c.input("a1")), vec3(c.input("a2")));
         let kappa = c.output_scalar("condition_sq").sqrt();
         let gradient = rot.vjp(&mat3(c.input("grad")));
-        c.check("gradient", gradient.0, 8.0 + 8.0 * kappa);
+        c.check("Rot6D::vjp", "gradient", gradient.0, 8.0 + 8.0 * kappa);
     });
 }
 
@@ -236,9 +278,9 @@ fn rot9d_matches_the_oracle() {
         let gap = (s1 + s2).min(s1 + s3).min(s2 + s3);
         let kappa = s1 / gap;
         let projection = Rot9D::from_matrix(&mat3(c.input("matrix"))).project();
-        c.check("rotation", mat3_array(&projection.rotation()), 16.0 * kappa);
+        c.check("Rot9D::project", "rotation", mat3_array(&projection.rotation()), 16.0 * kappa);
         let gradient = projection.vjp(&mat3(c.input("grad")));
-        c.check("gradient", mat3_array(&gradient), 32.0 * kappa * kappa);
+        c.check("Projection::vjp", "gradient", mat3_array(&gradient), 32.0 * kappa * kappa);
     });
 }
 
@@ -249,10 +291,10 @@ fn rot9d_matches_the_oracle() {
 fn rot9d_projection_and_scaled_vjp_match_both_sides_of_the_cut() {
     for_each_case("rot9d_cut", |c| {
         let projection = Rot9D::from_matrix(&mat3(c.input("matrix"))).project();
-        c.check::<9>("rotation", flatten(&projection.rotation()), EXACT);
+        c.check::<9>("Rot9D::project", "rotation", flatten(&projection.rotation()), EXACT);
         let gradient = projection.vjp(&mat3(c.input("grad")));
         let scaled = gradient * c.input_scalar("divisor_f64");
-        c.check::<9>("scaled_gradient", flatten(&scaled), DIVIDED);
+        c.check::<9>("Projection::vjp", "scaled_gradient", flatten(&scaled), DIVIDED);
     });
 }
 
@@ -266,20 +308,31 @@ fn rot9d_projection_and_scaled_vjp_match_both_sides_of_the_cut() {
 fn series_match_the_oracle() {
     for_each_case("series", |c| {
         let (kind, _) = c.name.split_once('/').expect("series cases are `kind/index`");
-        let actual = match kind {
-            "sinc" => series::sinc(c.input_scalar("x")),
-            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(c.input_scalar("x")),
-            "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(c.input_scalar("x")),
-            "jl_inv_gamma" => series::jl_inv_gamma(c.input_scalar("x")),
-            "atan2_over_y" => series::atan2_over_y(c.input_scalar("y"), c.input_scalar("x")),
-            "exp_m1_over_x" => series::exp_m1_over_x(c.input_scalar("x")),
+        let (api, actual) = match kind {
+            "sinc" => ("series::sinc", series::sinc(c.input_scalar("x"))),
+            "one_minus_cos_over_sq" => (
+                "series::one_minus_cos_over_sq",
+                series::one_minus_cos_over_sq(c.input_scalar("x")),
+            ),
+            "theta_minus_sin_over_cube" => (
+                "series::theta_minus_sin_over_cube",
+                series::theta_minus_sin_over_cube(c.input_scalar("x")),
+            ),
+            "jl_inv_gamma" => ("series::jl_inv_gamma", series::jl_inv_gamma(c.input_scalar("x"))),
+            "atan2_over_y" => (
+                "series::atan2_over_y",
+                series::atan2_over_y(c.input_scalar("y"), c.input_scalar("x")),
+            ),
+            "exp_m1_over_x" => {
+                ("series::exp_m1_over_x", series::exp_m1_over_x(c.input_scalar("x")))
+            }
             other => panic!("unknown series `{other}`"),
         };
         let bound = c.output_scalar("bound");
         let unit = common::oracle::ulp(c.output_scalar("value"));
         assert!((0.0..unit).contains(&bound), "{}: {bound:e} exceeds one ulp", c.name);
-        c.check("value", [actual], 4.0);
-        c.check("reference", [actual], 4.0);
+        c.check(api, "value", [actual], 4.0);
+        c.check(api, "reference", [actual], 4.0);
     });
 }
 
@@ -384,25 +437,33 @@ fn coefficient_functions_match_the_oracle_in_both_branches() {
     for_each_case("series_full", |c| {
         let (kind, _) = c.name.split_once('/').expect("series cases are `kind/index`");
         let x = c.input_scalar("x");
-        let actual = match kind {
-            "sinc" => series::sinc(x),
-            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(x),
-            "jl_inv_gamma" => series::jl_inv_gamma(x),
-            "atan2_over_y" => series::atan2_over_y(c.input_scalar("y"), x),
-            "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(x),
-            "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
-            "se3_c3" => series::se3_q(x).1,
-            "se3_c4" => series::se3_q(x).2,
-            "se3_d1" => series::se3_q_derivatives(x).0,
-            "se3_d2" => series::se3_q_derivatives(x).1,
-            "se3_d3" => series::se3_q_derivatives(x).2,
+        let (api, actual) = match kind {
+            "sinc" => ("series::sinc", series::sinc(x)),
+            "one_minus_cos_over_sq" => {
+                ("series::one_minus_cos_over_sq", series::one_minus_cos_over_sq(x))
+            }
+            "jl_inv_gamma" => ("series::jl_inv_gamma", series::jl_inv_gamma(x)),
+            "atan2_over_y" => {
+                ("series::atan2_over_y", series::atan2_over_y(c.input_scalar("y"), x))
+            }
+            "theta_minus_sin_over_cube" => {
+                ("series::theta_minus_sin_over_cube", series::theta_minus_sin_over_cube(x))
+            }
+            "sin_minus_cos_over_cube" => {
+                ("series::sin_minus_cos_over_cube", series::sin_minus_cos_over_cube(x))
+            }
+            "se3_c3" => ("series::se3_q.1", series::se3_q(x).1),
+            "se3_c4" => ("series::se3_q.2", series::se3_q(x).2),
+            "se3_d1" => ("series::se3_q_derivatives.0", series::se3_q_derivatives(x).0),
+            "se3_d2" => ("series::se3_q_derivatives.1", series::se3_q_derivatives(x).1),
+            "se3_d3" => ("series::se3_q_derivatives.2", series::se3_q_derivatives(x).2),
             other => panic!("unknown series `{other}`"),
         };
         let value = c.output_scalar("value");
         assert!((0.0..1e-40).contains(&c.output_scalar("bound")), "{}", c.name);
         let ulps =
             branch_tolerance(value, c.output_scalar("truncation"), c.output_scalar("condition"));
-        c.check("value", [actual], ulps);
+        c.check(api, "value", [actual], ulps);
     });
 }
 
@@ -415,11 +476,9 @@ fn sim3_w_matches_the_oracle() {
         let exact = c.output::<3>("abc");
         let truncation = c.output::<3>("truncation");
         let condition = c.output::<3>("condition");
-        for (k, actual) in [a, b, cc].into_iter().enumerate() {
-            let ulps = branch_tolerance(exact[k], truncation[k], condition[k]);
-            assert_ulps(&[actual], &[exact[k]], ulps, &format!("{} `abc`[{k}]", c.name));
-        }
-        c.checked::<f64>("abc");
+        let ulps =
+            core::array::from_fn(|k| branch_tolerance(exact[k], truncation[k], condition[k]));
+        c.check_w([a, b, cc], ulps);
     });
 }
 
@@ -431,12 +490,17 @@ fn sim3_w_matches_the_oracle() {
 fn motor_exponential_matches_the_oracle() {
     for_each_case("motor_exp", |c| {
         let xi = c.input::<6>("twist");
-        c.check("motor", Motor::exp(Bivector::from_twist(Vector(xi))).to_array(), DIVIDED);
-        c.check("motor", Se3::exp(Vector(xi)).motor().to_array(), DIVIDED);
+        c.check(
+            "Motor::exp",
+            "motor",
+            Motor::exp(Bivector::from_twist(Vector(xi))).to_array(),
+            DIVIDED,
+        );
+        c.check("Se3::exp", "motor", Se3::exp(Vector(xi)).motor().to_array(), DIVIDED);
         let exact = Motor::from_array(c.output("motor"));
-        assert_ulps(&exact.log().twist().0, &xi, DIVIDED, &format!("{} log", c.name));
+        c.check("Motor::log", "in.twist", exact.log().twist().0, DIVIDED);
         let se3 = Se3::from_motor(exact).log();
-        assert_ulps(&se3.0, &xi, DIVIDED, &format!("{} Se3::log", c.name));
+        c.check("Se3::log", "in.twist", se3.0, DIVIDED);
     });
 }
 
@@ -449,13 +513,10 @@ fn so3_exponential_and_logarithm_match_the_oracle() {
         let omega = Vector(c.input::<6>("twist")).segment::<3>(3);
         let [w, yz, zx, xy, ..] = c.output::<8>("motor");
         let q = [w, -yz, -zx, -xy];
-        let actual = So3::exp(omega).quaternion();
-        let what = format!("{} So3::exp", c.name);
-        assert_ulps(&actual, &q, DIVIDED, &what);
-        assert_ulps(&actual[1..], &q[1..], DIVIDED, &what);
-        for reference in [q, q.map(|x| -x)] {
+        c.check_rotor(So3::exp(omega), DIVIDED);
+        for (api, reference) in [("So3::log(q)", q), ("So3::log(-q)", q.map(|x| -x))] {
             let log = So3::from_quaternion(reference).log();
-            assert_ulps(&log.0, &omega.0, DIVIDED, &format!("{} So3::log", c.name));
+            c.check_omega(api, log, DIVIDED);
         }
     });
 }
@@ -475,12 +536,32 @@ where
     G: liebe_core::LieJacobian<D, Scalar = f64> + LieAlgebra<D>,
 {
     let xi = Vector(c.input::<D>("tangent"));
-    c.check::<N>("ad", flatten(&G::ad(xi)), EXACT);
+    c.check::<N>("LieAlgebra::ad", "ad", flatten(&G::ad(xi)), EXACT);
     let (cl, cr) = (c.output_scalar("condition"), c.output_scalar("condition_r"));
-    c.check::<N>("jl", flatten(&G::left_jacobian(xi)), jacobian_tolerance(cl));
-    c.check::<N>("jl_inv", flatten(&G::left_jacobian_inv(xi)), jacobian_tolerance(cl));
-    c.check::<N>("jr", flatten(&G::right_jacobian(xi)), jacobian_tolerance(cr));
-    c.check::<N>("jr_inv", flatten(&G::right_jacobian_inv(xi)), jacobian_tolerance(cr));
+    c.check::<N>(
+        "LieJacobian::left_jacobian",
+        "jl",
+        flatten(&G::left_jacobian(xi)),
+        jacobian_tolerance(cl),
+    );
+    c.check::<N>(
+        "LieJacobian::left_jacobian_inv",
+        "jl_inv",
+        flatten(&G::left_jacobian_inv(xi)),
+        jacobian_tolerance(cl),
+    );
+    c.check::<N>(
+        "LieJacobian::right_jacobian",
+        "jr",
+        flatten(&G::right_jacobian(xi)),
+        jacobian_tolerance(cr),
+    );
+    c.check::<N>(
+        "LieJacobian::right_jacobian_inv",
+        "jr_inv",
+        flatten(&G::right_jacobian_inv(xi)),
+        jacobian_tolerance(cr),
+    );
 }
 
 /// `So3`, `Se3` and `Sim3` Jacobians against `Σ ad_ζⁿ/(n + 1)!` (`Jacobian.jlApply`) and its
@@ -505,14 +586,14 @@ fn sim3_exponential_and_logarithm_match_the_oracle() {
     for c in fixture.cases.iter().filter(|c| c.name.starts_with("sim3/")) {
         let zeta = Vector(c.input("tangent"));
         let pose = Sim3::exp(zeta);
-        c.check::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
-        c.check("translation", pose.translation().0, DIVIDED);
-        c.check("scale", [pose.scale()], 2.0);
+        c.check::<9>("Sim3::exp", "rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check("Sim3::exp", "translation", pose.translation().0, DIVIDED);
+        c.check("Sim3::exp", "scale", [pose.scale()], 2.0);
 
         let r = So3::from_matrix(&mat3(c.output("rotation")));
         let [scale] = c.output("scale");
         let exact = Sim3::new(r, vec3(c.output("translation")), scale);
-        assert_ulps(&exact.log().0, &zeta.0, NORMALIZED, &format!("{} Sim3::log", c.name));
+        c.check("Sim3::log", "in.tangent", exact.log().0, NORMALIZED);
     }
 }
 
@@ -524,16 +605,16 @@ fn extended_poses_match_the_oracle() {
         let xi = Vector(c.input("tangent"));
         let q = rotation(c.input("quaternion"));
         let g = Se23::new(q, xi.segment(0), xi.segment(3));
-        c.check::<81>("adjoint", flatten(&g.adjoint()), NORMALIZED);
+        c.check::<81>("Se23::adjoint", "adjoint", flatten(&g.adjoint()), NORMALIZED);
 
         let pose = Se23::exp(xi);
-        c.check::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
-        c.check("velocity", pose.velocity().0, DIVIDED);
-        c.check("position", pose.position().0, DIVIDED);
+        c.check::<9>("Se23::exp", "rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check("Se23::exp", "velocity", pose.velocity().0, DIVIDED);
+        c.check("Se23::exp", "position", pose.position().0, DIVIDED);
 
         let r = So3::from_matrix(&mat3(c.output("rotation")));
         let exact = Se23::new(r, vec3(c.output("velocity")), vec3(c.output("position")));
-        assert_ulps(&exact.log().0, &xi.0, NORMALIZED, &format!("{} Se23::log", c.name));
+        c.check("Se23::log", "in.tangent", exact.log().0, NORMALIZED);
     });
 }
 
@@ -547,11 +628,32 @@ fn half_turn_logarithms_match_the_oracle() {
         let q = c.input::<4>("quaternion");
         assert_eq!(q[0], 0.0, "{}: a half turn has w = 0", c.name);
         let rotation = So3::from_quaternion(q);
-        c.check("so3_log", rotation.log().0, DIVIDED);
+        c.check("So3::log", "so3_log", rotation.log().0, DIVIDED);
         let t = vec3(c.input("translation"));
         let m = Motor::new(rotation, t);
-        c.check("motor", m.to_array(), DIVIDED);
-        c.check("twist", m.log().twist().0, DIVIDED);
-        c.check("twist", Se3::new(rotation, t).log().0, DIVIDED);
+        c.check("Motor::new", "motor", m.to_array(), DIVIDED);
+        c.check("Motor::log", "twist", m.log().twist().0, DIVIDED);
+        c.check("Se3::log", "twist", Se3::new(rotation, t).log().0, DIVIDED);
+    });
+}
+
+#[test]
+#[should_panic(expected = "non-finite tolerance")]
+fn an_infinite_budget_cannot_hide_a_wrong_result() {
+    let case = &load("motor_exp").cases[0];
+    case.check("Motor::exp", "motor", [0.0; 8], f64::INFINITY);
+}
+
+/// Bound the oracle's own residual separately from the error of the Rust kernel.
+#[test]
+fn rational_reference_tails_stay_below_1e_40() {
+    for category in ["motor_exp", "jacobians", "se23"] {
+        for_each_case(category, |c| {
+            assert!((0.0..1e-40).contains(&c.output_scalar("bound")), "{}", c.name);
+        });
+    }
+    for_each_case("sim3_w", |c| {
+        let bound = c.output::<3>("bound");
+        assert!(bound.iter().all(|&x| x >= 0.0) && bound.iter().sum::<f64>() < 1e-40, "{}", c.name);
     });
 }

@@ -21,6 +21,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use liebe_core::linalg::max_abs;
+use liebe_core::{Scalar, So3, Vec3};
 use serde_json::Value;
 
 /// One fixture file: a category of cases.
@@ -57,61 +58,54 @@ pub fn load(category: &str) -> Fixture {
         })
         .collect::<Vec<_>>();
     assert!(!cases.is_empty(), "{category}: no cases");
-    Fixture { category: json["category"].as_str().unwrap_or(category).to_owned(), cases }
+    assert_eq!(json["category"], category, "mislabelled fixture");
+    Fixture { category: category.to_owned(), cases }
 }
 
-fn numbers(object: &Value, key: &str, case: &str) -> Vec<f64> {
-    object[key]
-        .as_array()
-        .unwrap_or_else(|| panic!("{case}: missing array `{key}`"))
-        .iter()
-        .map(|pair| {
-            let decimal = pair[1].as_str().expect("number is [\"p/q\", \"decimal\"]");
-            decimal.parse::<f64>().unwrap_or_else(|e| panic!("{case}: `{decimal}`: {e}"))
-        })
-        .collect()
+/// Decimal parsing and spacing at the actual precision of the kernel.
+pub trait Precision: Scalar + core::str::FromStr<Err = core::num::ParseFloatError> {
+    /// Spacing at the magnitude of this value, widened after subtraction.
+    fn spacing(self) -> f64;
 }
 
-/// Like [`numbers`], but rounded straight from the 40-digit decimal to `f32` (one correct
-/// rounding, not `f64` then `f32`).
-fn numbers_f32(object: &Value, key: &str, case: &str) -> Vec<f32> {
-    object[key]
-        .as_array()
-        .unwrap_or_else(|| panic!("{case}: missing array `{key}`"))
-        .iter()
-        .map(|pair| {
-            let decimal = pair[1].as_str().expect("number is [\"p/q\", \"decimal\"]");
-            decimal.parse::<f32>().unwrap_or_else(|e| panic!("{case}: `{decimal}`: {e}"))
-        })
-        .collect()
+impl Precision for f64 {
+    fn spacing(self) -> f64 {
+        ulp(self)
+    }
 }
 
-fn fixed<T, const N: usize>(values: Vec<T>, key: &str, case: &str) -> [T; N] {
-    let len = values.len();
-    values.try_into().unwrap_or_else(|_| panic!("{case}: `{key}` has {len} entries, expected {N}"))
+impl Precision for f32 {
+    fn spacing(self) -> f64 {
+        f64::from(ulp_f32(self))
+    }
+}
+
+fn numbers<S: Precision, const N: usize>(object: &Value, key: &str, case: &str) -> [S; N] {
+    let entries = object[key].as_array().unwrap_or_else(|| panic!("{case}: missing array `{key}`"));
+    assert_eq!(entries.len(), N, "{case}: wrong length for `{key}`");
+    core::array::from_fn(|i| {
+        let decimal = entries[i][1].as_str().expect("number is [\"p/q\", \"decimal\"]");
+        decimal.parse().unwrap_or_else(|e| panic!("{case}: `{decimal}`: {e}"))
+    })
 }
 
 impl Case {
-    /// Report a successful comparison, including checks with component-specific tolerances.
-    pub fn checked<S>(&self, key: &str) {
-        if std::env::var_os("LIEBE_ORACLE_COVERAGE").is_some() {
-            std::eprintln!(
-                "oracle-checked {} {} {} {key}",
-                std::any::type_name::<S>(),
-                self.category,
-                self.name,
-            );
-        }
+    /// Input rounded once from the oracle decimal to the kernel precision.
+    ///
+    /// # Panics
+    /// Fails if the requested array is missing or malformed.
+    pub fn input_as<S: Precision, const N: usize>(&self, key: &str) -> [S; N] {
+        numbers(&self.inputs, key, &self.name)
     }
 
     /// The input array `key`, which must have `N` entries.
     pub fn input<const N: usize>(&self, key: &str) -> [f64; N] {
-        fixed(numbers(&self.inputs, key, &self.name), key, &self.name)
+        self.input_as(key)
     }
 
     /// The exact output array `key`, rounded to `f64`, which must have `N` entries.
     pub fn output<const N: usize>(&self, key: &str) -> [f64; N] {
-        fixed(numbers(&self.outputs, key, &self.name), key, &self.name)
+        numbers(&self.outputs, key, &self.name)
     }
 
     /// The single input number `key`.
@@ -124,20 +118,14 @@ impl Case {
         self.output::<1>(key)[0]
     }
 
-    /// Asserts that `actual` matches the exact output `key` within `ulps` (see [`assert_ulps`]).
-    pub fn check<const N: usize>(&self, key: &str, actual: [f64; N], ulps: f64) {
-        assert_ulps(&actual, &self.output::<N>(key), ulps, &format!("{} `{key}`", self.name));
-        self.checked::<f64>(key);
-    }
-
     /// The input array `key` rounded to `f32`.
     pub fn input_f32<const N: usize>(&self, key: &str) -> [f32; N] {
-        fixed(numbers_f32(&self.inputs, key, &self.name), key, &self.name)
+        self.input_as(key)
     }
 
     /// The exact output array `key` rounded to `f32`.
     pub fn output_f32<const N: usize>(&self, key: &str) -> [f32; N] {
-        fixed(numbers_f32(&self.outputs, key, &self.name), key, &self.name)
+        numbers(&self.outputs, key, &self.name)
     }
 
     /// The single input number `key`, rounded to `f32`.
@@ -145,75 +133,121 @@ impl Case {
         self.input_f32::<1>(key)[0]
     }
 
-    /// Asserts that the `f32` `actual` matches the exact output `key` within `ulps` `f32` ulps
-    /// (see [`assert_ulps_f32`]).
-    pub fn check_f32<const N: usize>(&self, key: &str, actual: [f32; N], ulps: f64) {
-        assert_ulps_f32(
-            &actual,
-            &self.output_f32::<N>(key),
-            ulps,
-            &format!("{} `{key}` (f32)", self.name),
-        );
-        self.checked::<f32>(key);
+    /// Compare an API result with a whole output or, for inverse maps, an `in.*` array.
+    ///
+    /// # Panics
+    /// Fails for a missing reference, wrong size or component outside the budget.
+    pub fn check<const N: usize>(
+        &self,
+        api: &str,
+        key: &str,
+        actual: [impl Precision; N],
+        ulps: f64,
+    ) {
+        let exact = match key.strip_prefix("in.") {
+            Some(input) => self.input_as::<_, N>(input),
+            None => numbers(&self.outputs, key, &self.name),
+        };
+        self.compare(api, key, &actual, &exact, ulps);
+    }
+
+    /// Compare derivatives with respect to time against derivatives in the knot coordinate.
+    ///
+    /// # Panics
+    /// Fails if any component misses the budget after the exact power-of-two conversion.
+    pub fn check_derivative<S: Precision, const N: usize>(
+        &self,
+        api: &str,
+        key: &str,
+        actual: [S; N],
+        divisor: S,
+        ulps: f64,
+    ) {
+        let exact: [S; N] = numbers(&self.outputs, key, &self.name);
+        self.compare(api, key, &actual, &exact.map(|x| x / divisor), ulps);
+    }
+
+    /// Compare the coefficients of `W` separately, each on its own scale and budget.
+    ///
+    /// # Panics
+    /// Fails if any coefficient misses its budget.
+    pub fn check_w<S: Precision>(&self, actual: [S; 3], ulps: [f64; 3]) {
+        let exact: [S; 3] = numbers(&self.outputs, "abc", &self.name);
+        for k in 0..3 {
+            let api = format!("series::sim3_w.{k}");
+            self.compare(&api, "abc", &[actual[k]], &[exact[k]], ulps[k]);
+        }
+    }
+
+    /// Compare a rotation to the rotor in the reference motor, also on the vector part's scale.
+    ///
+    /// # Panics
+    /// Fails if either comparison misses the budget.
+    pub fn check_rotor<S: Precision>(&self, actual: So3<S>, ulps: f64) {
+        let [w, yz, zx, xy, ..] = numbers::<S, 8>(&self.outputs, "motor", &self.name);
+        let exact = [w, -yz, -zx, -xy];
+        let q = actual.quaternion();
+        self.compare("So3::exp", "motor", &q, &exact, ulps);
+        self.compare("So3::exp(vector)", "motor", &q[1..], &exact[1..], ulps);
+    }
+
+    /// Compare the logarithm of either reference quaternion with the angular part of the twist.
+    ///
+    /// # Panics
+    /// Fails if any component misses the budget.
+    pub fn check_omega<S: Precision>(&self, api: &str, actual: Vec3<S>, ulps: f64) {
+        let twist = self.input_as::<S, 6>("twist");
+        self.compare(api, "in.twist", &actual.0, &twist[3..], ulps);
+    }
+
+    // Keep the only coverage emission inside the assertion, after the final component.
+    fn compare<S: Precision>(&self, api: &str, key: &str, actual: &[S], exact: &[S], ulps: f64) {
+        let precision = std::any::type_name::<S>();
+        let what = format!("{} {api} `{key}` ({precision})", self.name);
+        assert_ulps(actual, exact, ulps, &what);
+        if std::env::var_os("LIEBE_ORACLE_COVERAGE").is_some() {
+            std::eprintln!(
+                "oracle-checked {precision} {} {} {key} {api}",
+                self.category,
+                self.name
+            );
+        }
     }
 }
 
 /// The spacing of `f64`s at `x`, `ulp(x)`.
 pub fn ulp(x: f64) -> f64 {
     let x = x.abs();
-    f64::from_bits(x.to_bits() + 1) - x
-}
-
-/// Asserts `|actualᵢ − exactᵢ| ≤ ulps · ulp(max_j |exact_j|)` for every component.
-///
-/// Errors are measured in units of the largest exact component, because that is what the
-/// rounding of a sum of products bounds: a component that cancels to almost zero still
-/// carries the absolute error of its largest term. `ulps = 0` demands bit-exact results,
-/// which polynomial formulas on small dyadic inputs must deliver (every intermediate is
-/// representable). An all-zero output is measured in units of `ulp(1)`.
-///
-/// Set `LIEBE_ORACLE_REPORT=1` (with `--nocapture`) to print the worst error of every check,
-/// e.g. to see how much headroom a tolerance has before tightening it.
-pub fn assert_ulps(actual: &[f64], exact: &[f64], ulps: f64, what: &str) {
-    assert_eq!(actual.len(), exact.len(), "{what}: length");
-    let scale = max_abs(exact.iter().copied());
-    let unit = ulp(if scale > 0.0 { scale } else { 1.0 });
-    if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {
-        let worst = max_abs(actual.iter().zip(exact).map(|(a, e)| (a - e) / unit));
-        eprintln!("oracle: {what}: {worst:.2} ulp (tolerance {ulps})");
-    }
-    for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
-        let err = (a - e).abs();
-        assert!(
-            err <= ulps * unit,
-            "{what}[{i}]: |{a:e} − {e:e}| = {err:e} = {:.1} ulp > {ulps} ulp\n  actual = {actual:?}\n  exact  = {exact:?}",
-            err / unit,
-        );
-    }
+    x.next_up() - x
 }
 
 /// The spacing of `f32`s at `x`.
 pub fn ulp_f32(x: f32) -> f32 {
     let x = x.abs();
-    f32::from_bits(x.to_bits() + 1) - x
+    x.next_up() - x
 }
 
-/// [`assert_ulps`] in `f32` ulps. The exact values arrive rounded to `f32`, which costs at most
-/// half an ulp of the comparison.
-pub fn assert_ulps_f32(actual: &[f32], exact: &[f32], ulps: f64, what: &str) {
+/// `|actualᵢ − exactᵢ| ≤ ulps · ulp(max_j |exact_j|)` for every component.
+///
+/// Cancellation in a sum of products can leave small components with errors on the
+/// scale of larger terms. An all-zero array uses `ulp(1)`. Subtract in f64 so an
+/// f32 difference is measured without another rounding to the kernel precision.
+fn assert_ulps<S: Precision>(actual: &[S], exact: &[S], ulps: f64, what: &str) {
+    assert!(!exact.is_empty(), "{what}: empty comparison");
     assert_eq!(actual.len(), exact.len(), "{what}: length");
     let scale = max_abs(exact.iter().copied());
-    let unit = f64::from(ulp_f32(if scale > 0.0 { scale } else { 1.0 }));
+    let unit = if scale == S::ZERO { S::ONE } else { scale }.spacing();
+    let budget = ulps * unit;
+    assert!(budget.is_finite() && budget >= 0.0, "{what}: negative or non-finite tolerance");
+    let errors = actual.iter().zip(exact).map(|(&a, &e)| (a.to_f64() - e.to_f64()).abs());
     if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {
-        let worst =
-            max_abs(actual.iter().zip(exact).map(|(&a, &e)| (f64::from(a) - f64::from(e)) / unit));
+        let worst = max_abs(errors.clone().map(|err| err / unit));
         eprintln!("oracle: {what}: {worst:.2} ulp (tolerance {ulps})");
     }
-    for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
-        let err = (f64::from(a) - f64::from(e)).abs();
+    for (i, err) in errors.enumerate() {
         assert!(
-            err <= ulps * unit,
-            "{what}[{i}]: |{a:e} − {e:e}| = {err:e} = {:.1} ulp > {ulps} ulp\n  actual = {actual:?}\n  exact  = {exact:?}",
+            err <= budget,
+            "{what}[{i}]: error {err:e} = {:.1} ulp > {ulps} ulp\n  actual = {actual:?}\n  exact  = {exact:?}",
             err / unit,
         );
     }

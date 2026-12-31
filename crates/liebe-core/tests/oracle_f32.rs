@@ -14,7 +14,7 @@
 
 mod common;
 
-use common::oracle::{Case, assert_ulps_f32, load};
+use common::oracle::{Case, load};
 use liebe_core::rot::{Rot6D, Rot9D};
 use liebe_core::{
     Bivector, LieAlgebra, LieGroup, LieJacobian, Line, Mat3, Matrix, Motor, Plane, Point, Reflect,
@@ -69,18 +69,18 @@ fn incidence_matches_the_oracle_in_f32() {
         let (l, k) = (line(c.input_f32("line_l")), line(c.input_f32("line_k")));
         let (x, y) =
             (Point::from_array(c.input_f32("point_x")), Point::from_array(c.input_f32("point_y")));
-        c.check_f32("p_meet_q", (p ^ q).to_array(), EXACT);
-        c.check_f32("p_meet_l", (p ^ l).to_array(), EXACT);
-        c.check_f32("l_meet_p", (l ^ p).to_array(), EXACT);
-        c.check_f32("p_meet_x", [p ^ x], EXACT);
-        c.check_f32("x_meet_p", [x ^ p], EXACT);
-        c.check_f32("l_meet_k", [l ^ k], EXACT);
-        c.check_f32("x_join_y", (x & y).to_array(), EXACT);
-        c.check_f32("x_join_l", (x & l).to_array(), EXACT);
-        c.check_f32("l_join_x", (l & x).to_array(), EXACT);
-        c.check_f32("dual_p", (!p).to_array(), EXACT);
-        c.check_f32("dual_x", (!x).to_array(), EXACT);
-        c.check_f32("dual_l", (!l).to_array(), EXACT);
+        c.check("Plane^Plane", "p_meet_q", (p ^ q).to_array(), EXACT);
+        c.check("Plane^Line", "p_meet_l", (p ^ l).to_array(), EXACT);
+        c.check("Line^Plane", "l_meet_p", (l ^ p).to_array(), EXACT);
+        c.check("Plane^Point", "p_meet_x", [p ^ x], EXACT);
+        c.check("Point^Plane", "x_meet_p", [x ^ p], EXACT);
+        c.check("Line^Line", "l_meet_k", [l ^ k], EXACT);
+        c.check("Point&Point", "x_join_y", (x & y).to_array(), EXACT);
+        c.check("Point&Line", "x_join_l", (x & l).to_array(), EXACT);
+        c.check("Line&Point", "l_join_x", (l & x).to_array(), EXACT);
+        c.check("!Plane", "dual_p", (!p).to_array(), EXACT);
+        c.check("!Point", "dual_x", (!x).to_array(), EXACT);
+        c.check("!Line", "dual_l", (!l).to_array(), EXACT);
     });
 }
 
@@ -88,35 +88,42 @@ fn incidence_matches_the_oracle_in_f32() {
 fn motors_and_sandwiches_match_the_oracle_in_f32() {
     for_each_case("pga_motor", |c| {
         let (m, n) = (Motor::from_array(c.input_f32("m")), Motor::from_array(c.input_f32("n")));
-        c.check_f32("m_times_n", (m * n).to_array(), EXACT);
-        c.check_f32("reverse_m", m.reverse().to_array(), EXACT);
-        c.check_f32("study_m", m.study_residuals(), EXACT);
-        c.check_f32("inverse_m", m.inverse().to_array(), DIVIDED);
+        c.check("Motor*Motor", "m_times_n", (m * n).to_array(), EXACT);
+        c.check("Motor::reverse", "reverse_m", m.reverse().to_array(), EXACT);
+        c.check("Motor::study_residuals", "study_m", m.study_residuals(), EXACT);
+        c.check("Motor::inverse", "inverse_m", m.inverse().to_array(), DIVIDED);
         let (p, q) =
             (Plane::from_array(c.input_f32("plane_p")), Plane::from_array(c.input_f32("plane_q")));
-        c.check_f32("p_times_q", (p * q).to_array(), EXACT);
-        c.check_f32(
+        c.check("Plane*Plane", "p_times_q", (p * q).to_array(), EXACT);
+        c.check(
+            "Motor::normalized",
             "normalized_raw",
             Motor::from_array(c.input_f32("raw")).normalized().to_array(),
             DIVIDED,
         );
         let t = vec3(c.input_f32("translation"));
         let rigid = Motor::new(rotation(c.input_f32("quaternion")), t);
-        c.check_f32("rigid", rigid.to_array(), DIVIDED);
+        c.check("Motor::new", "rigid", rigid.to_array(), DIVIDED);
         let exact = Motor::from_array(c.output_f32("rigid"));
-        assert_ulps_f32(
-            &exact.translation().0,
-            &t.0,
-            DIVIDED,
-            &format!("{} translation (f32)", c.name),
-        );
+        c.check("Motor::translation", "in.translation", exact.translation().0, DIVIDED);
     });
     for_each_case("pga_sandwich", |c| {
         let m = Motor::from_array(c.input_f32("m"));
-        c.check_f32("plane", (m * Plane::from_array(c.input_f32("plane"))).to_array(), EXACT);
-        c.check_f32("point", (m * Point::from_array(c.input_f32("point"))).to_array(), EXACT);
-        c.check_f32("line", (m * line(c.input_f32("line"))).to_array(), EXACT);
-        c.check_f32(
+        c.check(
+            "Motor*Plane",
+            "plane",
+            (m * Plane::from_array(c.input_f32("plane"))).to_array(),
+            EXACT,
+        );
+        c.check(
+            "Motor*Point",
+            "point",
+            (m * Point::from_array(c.input_f32("point"))).to_array(),
+            EXACT,
+        );
+        c.check("Motor*Line", "line", (m * line(c.input_f32("line"))).to_array(), EXACT);
+        c.check(
+            "Motor*Bivector",
             "bivector",
             (m * Bivector::from_array(c.input_f32("bivector"))).to_array(),
             EXACT,
@@ -131,11 +138,22 @@ fn reflections_match_the_oracle_in_f32() {
         let (x, y) =
             (Point::from_array(c.input_f32("point_x")), Point::from_array(c.input_f32("point_y")));
         let plane = Plane::from_array(c.input_f32("plane"));
-        c.check_f32("plane", mirror.reflect(plane).to_array(), DIVIDED);
-        c.check_f32("point_x", mirror.reflect(x).to_array(), DIVIDED);
-        c.check_f32("line", mirror.reflect(line(c.input_f32("line"))).to_array(), DIVIDED);
-        c.check_f32("reflected_join", mirror.reflect(x & y).to_array(), DIVIDED);
-        c.check_f32(
+        c.check("Plane::reflect(Plane)", "plane", mirror.reflect(plane).to_array(), DIVIDED);
+        c.check("Plane::reflect(Point)", "point_x", mirror.reflect(x).to_array(), DIVIDED);
+        c.check(
+            "Plane::reflect(Line)",
+            "line",
+            mirror.reflect(line(c.input_f32("line"))).to_array(),
+            DIVIDED,
+        );
+        c.check(
+            "Plane::reflect(Line)",
+            "reflected_join",
+            mirror.reflect(x & y).to_array(),
+            DIVIDED,
+        );
+        c.check(
+            "Point&Point",
             "join_of_reflections",
             (mirror.reflect(x) & mirror.reflect(y)).to_array(),
             DIVIDED,
@@ -150,11 +168,11 @@ fn groups_match_the_oracle_in_f32() {
     for_each_case("so3", |c| {
         let (a, b) = (rotation(c.input_f32("a")), rotation(c.input_f32("b")));
         let ab = a * b;
-        c.check_f32("a_unit", a.quaternion(), NORMALIZED);
-        c.check_f32::<9>("a_matrix", flatten(&a.to_matrix()), NORMALIZED);
-        c.check_f32("a_times_b", ab.quaternion(), NORMALIZED);
-        c.check_f32::<9>("a_times_b_matrix", flatten(&ab.to_matrix()), NORMALIZED);
-        c.check_f32("a_times_vector", (a * vec3(c.input_f32("vector"))).0, NORMALIZED);
+        c.check("So3::from_quaternion", "a_unit", a.quaternion(), NORMALIZED);
+        c.check::<9>("So3::to_matrix", "a_matrix", flatten(&a.to_matrix()), NORMALIZED);
+        c.check("So3*So3", "a_times_b", ab.quaternion(), NORMALIZED);
+        c.check::<9>("So3*So3", "a_times_b_matrix", flatten(&ab.to_matrix()), NORMALIZED);
+        c.check("So3*Vec3", "a_times_vector", (a * vec3(c.input_f32("vector"))).0, NORMALIZED);
     });
     for_each_case("sim3", |c| {
         let g = |p: &str| {
@@ -166,25 +184,26 @@ fn groups_match_the_oracle_in_f32() {
         };
         let (a, b) = (g("a"), g("b"));
         let ab = a * b;
-        c.check_f32::<9>("ab_rotation", flatten(&ab.rotation().to_matrix()), NORMALIZED);
-        c.check_f32("ab_translation", ab.translation().0, NORMALIZED);
-        c.check_f32("ab_scale", [ab.scale()], EXACT);
-        c.check_f32("a_point", (a * vec3(c.input_f32("point"))).0, NORMALIZED);
+        c.check::<9>("Sim3*Sim3", "ab_rotation", flatten(&ab.rotation().to_matrix()), NORMALIZED);
+        c.check("Sim3*Sim3", "ab_translation", ab.translation().0, NORMALIZED);
+        c.check("Sim3*Sim3", "ab_scale", [ab.scale()], EXACT);
+        c.check("Sim3*Vec3", "a_point", (a * vec3(c.input_f32("point"))).0, NORMALIZED);
         let inverse = a.inverse();
-        c.check_f32::<9>(
+        c.check::<9>(
+            "Sim3::inverse",
             "a_inverse_rotation",
             flatten(&inverse.rotation().to_matrix()),
             NORMALIZED,
         );
-        c.check_f32("a_inverse_translation", inverse.translation().0, NORMALIZED);
+        c.check("Sim3::inverse", "a_inverse_translation", inverse.translation().0, NORMALIZED);
         // The scales are small dyadics, so only the reciprocal rounds.
-        c.check_f32("a_inverse_scale", [inverse.scale()], 1.0);
+        c.check("Sim3::inverse", "a_inverse_scale", [inverse.scale()], 1.0);
     });
     for_each_case("adjoint", |c| {
         let (q, t) = (rotation(c.input_f32("quaternion")), vec3(c.input_f32("translation")));
-        c.check_f32::<36>("se3", flatten(&Se3::new(q, t).adjoint()), NORMALIZED);
+        c.check::<36>("Se3::adjoint", "se3", flatten(&Se3::new(q, t).adjoint()), NORMALIZED);
         let sim3 = Sim3::new(q, t, c.input_scalar_f32("scale"));
-        c.check_f32::<49>("sim3", flatten(&sim3.adjoint()), NORMALIZED);
+        c.check::<49>("Sim3::adjoint", "sim3", flatten(&sim3.adjoint()), NORMALIZED);
     });
 }
 
@@ -193,12 +212,32 @@ where
     G: LieJacobian<D, Scalar = f32> + LieAlgebra<D>,
 {
     let xi = Vector(c.input_f32::<D>("tangent"));
-    c.check_f32::<N>("ad", flatten(&G::ad(xi)), EXACT);
+    c.check::<N>("LieAlgebra::ad", "ad", flatten(&G::ad(xi)), EXACT);
     let tolerance = |key: &str| 8.0 + 8.0 * c.output_scalar(key);
-    c.check_f32::<N>("jl", flatten(&G::left_jacobian(xi)), tolerance("condition"));
-    c.check_f32::<N>("jl_inv", flatten(&G::left_jacobian_inv(xi)), tolerance("condition"));
-    c.check_f32::<N>("jr", flatten(&G::right_jacobian(xi)), tolerance("condition_r"));
-    c.check_f32::<N>("jr_inv", flatten(&G::right_jacobian_inv(xi)), tolerance("condition_r"));
+    c.check::<N>(
+        "LieJacobian::left_jacobian",
+        "jl",
+        flatten(&G::left_jacobian(xi)),
+        tolerance("condition"),
+    );
+    c.check::<N>(
+        "LieJacobian::left_jacobian_inv",
+        "jl_inv",
+        flatten(&G::left_jacobian_inv(xi)),
+        tolerance("condition"),
+    );
+    c.check::<N>(
+        "LieJacobian::right_jacobian",
+        "jr",
+        flatten(&G::right_jacobian(xi)),
+        tolerance("condition_r"),
+    );
+    c.check::<N>(
+        "LieJacobian::right_jacobian_inv",
+        "jr_inv",
+        flatten(&G::right_jacobian_inv(xi)),
+        tolerance("condition_r"),
+    );
 }
 
 /// Repeated rotations must not count as distinct cases merely because the case names differ.
@@ -240,19 +279,14 @@ fn sim3_exponential_and_logarithm_match_the_oracle_in_f32() {
     for c in fixture.cases.iter().filter(|c| c.name.starts_with("sim3/")) {
         let zeta = Vector(c.input_f32("tangent"));
         let pose = Sim3::exp(zeta);
-        c.check_f32::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
-        c.check_f32("translation", pose.translation().0, DIVIDED);
-        c.check_f32("scale", [pose.scale()], 2.0);
+        c.check::<9>("Sim3::exp", "rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check("Sim3::exp", "translation", pose.translation().0, DIVIDED);
+        c.check("Sim3::exp", "scale", [pose.scale()], 2.0);
 
         let r = So3::from_matrix(&mat3(c.output_f32("rotation")));
         let [scale] = c.output_f32("scale");
         let exact = Sim3::new(r, vec3(c.output_f32("translation")), scale);
-        assert_ulps_f32(
-            &exact.log().0,
-            &zeta.0,
-            NORMALIZED,
-            &format!("{} Sim3::log (f32)", c.name),
-        );
+        c.check("Sim3::log", "in.tangent", exact.log().0, NORMALIZED);
     }
 }
 
@@ -264,16 +298,16 @@ fn extended_poses_match_the_oracle_f32() {
         let xi = Vector(c.input_f32("tangent"));
         let q = rotation(c.input_f32("quaternion"));
         let g = Se23::new(q, xi.segment(0), xi.segment(3));
-        c.check_f32::<81>("adjoint", flatten(&g.adjoint()), NORMALIZED);
+        c.check::<81>("Se23::adjoint", "adjoint", flatten(&g.adjoint()), NORMALIZED);
 
         let pose = Se23::exp(xi);
-        c.check_f32::<9>("rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
-        c.check_f32("velocity", pose.velocity().0, DIVIDED);
-        c.check_f32("position", pose.position().0, DIVIDED);
+        c.check::<9>("Se23::exp", "rotation", flatten(&pose.rotation().to_matrix()), DIVIDED);
+        c.check("Se23::exp", "velocity", pose.velocity().0, DIVIDED);
+        c.check("Se23::exp", "position", pose.position().0, DIVIDED);
 
         let r = So3::from_matrix(&mat3(c.output_f32("rotation")));
         let exact = Se23::new(r, vec3(c.output_f32("velocity")), vec3(c.output_f32("position")));
-        assert_ulps_f32(&exact.log().0, &xi.0, NORMALIZED, &format!("{} Se23::log", c.name));
+        c.check("Se23::log", "in.tangent", exact.log().0, NORMALIZED);
     });
 }
 
@@ -283,13 +317,10 @@ fn so3_exponential_and_logarithm_match_the_oracle_in_f32() {
         let omega = Vector(c.input_f32::<6>("twist")).segment::<3>(3);
         let [w, yz, zx, xy, ..] = c.output_f32::<8>("motor");
         let q = [w, -yz, -zx, -xy];
-        let actual = So3::exp(omega).quaternion();
-        let what = format!("{} So3::exp (f32)", c.name);
-        assert_ulps_f32(&actual, &q, DIVIDED, &what);
-        assert_ulps_f32(&actual[1..], &q[1..], DIVIDED, &what);
-        for reference in [q, q.map(|x| -x)] {
+        c.check_rotor(So3::exp(omega), DIVIDED);
+        for (api, reference) in [("So3::log(q)", q), ("So3::log(-q)", q.map(|x| -x))] {
             let log = So3::from_quaternion(reference).log();
-            assert_ulps_f32(&log.0, &omega.0, DIVIDED, &format!("{} So3::log (f32)", c.name));
+            c.check_omega(api, log, DIVIDED);
         }
     });
 }
@@ -298,24 +329,24 @@ fn so3_exponential_and_logarithm_match_the_oracle_in_f32() {
 fn exponentials_and_half_turns_match_the_oracle_in_f32() {
     for_each_case("motor_exp", |c| {
         let xi = Vector(c.input_f32("twist"));
-        c.check_f32("motor", Motor::exp(Bivector::from_twist(xi)).to_array(), DIVIDED);
-        c.check_f32("motor", Se3::exp(xi).motor().to_array(), DIVIDED);
+        c.check("Motor::exp", "motor", Motor::exp(Bivector::from_twist(xi)).to_array(), DIVIDED);
+        c.check("Se3::exp", "motor", Se3::exp(xi).motor().to_array(), DIVIDED);
         let exact = Motor::from_array(c.output_f32("motor"));
-        assert_ulps_f32(&exact.log().twist().0, &xi.0, DIVIDED, &format!("{} log (f32)", c.name));
+        c.check("Motor::log", "in.twist", exact.log().twist().0, DIVIDED);
         let se3 = Se3::from_motor(exact).log();
-        assert_ulps_f32(&se3.0, &xi.0, DIVIDED, &format!("{} Se3::log (f32)", c.name));
+        c.check("Se3::log", "in.twist", se3.0, DIVIDED);
     });
     for_each_case("half_turn", |c| {
         let q = c.input_f32::<4>("quaternion");
         let [w, ..] = q;
         assert_eq!(w, 0.0, "{}: a half turn has w = 0", c.name);
         let rotation = So3::from_quaternion(q);
-        c.check_f32("so3_log", rotation.log().0, DIVIDED);
+        c.check("So3::log", "so3_log", rotation.log().0, DIVIDED);
         let t = vec3(c.input_f32("translation"));
         let m = Motor::new(rotation, t);
-        c.check_f32("motor", m.to_array(), DIVIDED);
-        c.check_f32("twist", m.log().twist().0, DIVIDED);
-        c.check_f32("twist", Se3::new(rotation, t).log().0, DIVIDED);
+        c.check("Motor::new", "motor", m.to_array(), DIVIDED);
+        c.check("Motor::log", "twist", m.log().twist().0, DIVIDED);
+        c.check("Se3::log", "twist", Se3::new(rotation, t).log().0, DIVIDED);
     });
 }
 
@@ -328,7 +359,7 @@ fn rot6d_vjp_matches_the_oracle_in_f32() {
         let rot = Rot6D::new(vec3(c.input_f32("a1")), vec3(c.input_f32("a2")));
         let kappa = c.output_scalar("condition_sq").sqrt();
         let gradient = rot.vjp(&mat3(c.input_f32("grad")));
-        c.check_f32("gradient", gradient.0, 8.0 + 8.0 * kappa);
+        c.check("Rot6D::vjp", "gradient", gradient.0, 8.0 + 8.0 * kappa);
     });
 }
 
@@ -336,15 +367,16 @@ fn rot6d_vjp_matches_the_oracle_in_f32() {
 fn rotation_representations_match_the_oracle_in_f32() {
     for_each_case("rot6d", |c| {
         let rot = Rot6D::new(vec3(c.input_f32("a1")), vec3(c.input_f32("a2")));
-        c.check_f32::<9>("matrix", flatten(&rot.to_matrix()), NORMALIZED);
+        c.check::<9>("Rot6D::to_matrix", "matrix", flatten(&rot.to_matrix()), NORMALIZED);
     });
     for_each_case("rot9d", |c| {
         let [s1, s2, s3] = c.input::<3>("signed_singular_values");
         assert!(Vector([s1, s2, s3]).is_finite());
         let kappa = s1 / (s1 + s2).min(s1 + s3).min(s2 + s3);
         let projection = Rot9D::from_matrix(&mat3(c.input_f32("matrix"))).project();
-        c.check_f32::<9>("rotation", flatten(&projection.rotation()), 16.0 * kappa);
-        c.check_f32::<9>(
+        c.check::<9>("Rot9D::project", "rotation", flatten(&projection.rotation()), 16.0 * kappa);
+        c.check::<9>(
+            "Projection::vjp",
             "gradient",
             flatten(&projection.vjp(&mat3(c.input_f32("grad")))),
             32.0 * kappa * kappa,
@@ -359,10 +391,10 @@ fn rotation_representations_match_the_oracle_in_f32() {
 fn rot9d_projection_and_scaled_vjp_match_both_sides_of_the_cut_f32() {
     for_each_case("rot9d_cut", |c| {
         let projection = Rot9D::from_matrix(&mat3(c.input_f32("matrix"))).project();
-        c.check_f32::<9>("rotation", flatten(&projection.rotation()), EXACT);
+        c.check::<9>("Rot9D::project", "rotation", flatten(&projection.rotation()), EXACT);
         let gradient = projection.vjp(&mat3(c.input_f32("grad")));
         let scaled = gradient * c.input_scalar_f32("divisor_f32");
-        c.check_f32::<9>("scaled_gradient", flatten(&scaled), DIVIDED);
+        c.check::<9>("Projection::vjp", "scaled_gradient", flatten(&scaled), DIVIDED);
     });
 }
 
@@ -373,47 +405,56 @@ fn series_match_the_oracle_in_f32() {
     for_each_case("series", |c| {
         let (kind, _) = c.name.split_once('/').expect("`kind/index`");
         let x = || c.input_scalar_f32("x");
-        let actual = match kind {
-            "sinc" => series::sinc(x()),
-            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(x()),
-            "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(x()),
-            "jl_inv_gamma" => series::jl_inv_gamma(x()),
-            "atan2_over_y" => {
-                series::atan2_over_y(c.input_scalar_f32("y"), c.input_scalar_f32("x"))
+        let (api, actual) = match kind {
+            "sinc" => ("series::sinc", series::sinc(x())),
+            "one_minus_cos_over_sq" => {
+                ("series::one_minus_cos_over_sq", series::one_minus_cos_over_sq(x()))
             }
-            "exp_m1_over_x" => series::exp_m1_over_x(x()),
+            "theta_minus_sin_over_cube" => {
+                ("series::theta_minus_sin_over_cube", series::theta_minus_sin_over_cube(x()))
+            }
+            "jl_inv_gamma" => ("series::jl_inv_gamma", series::jl_inv_gamma(x())),
+            "atan2_over_y" => (
+                "series::atan2_over_y",
+                series::atan2_over_y(c.input_scalar_f32("y"), c.input_scalar_f32("x")),
+            ),
+            "exp_m1_over_x" => ("series::exp_m1_over_x", series::exp_m1_over_x(x())),
             other => panic!("unknown series `{other}`"),
         };
-        c.check_f32("value", [actual], 4.0);
-        c.check_f32("reference", [actual], 4.0);
+        c.check(api, "value", [actual], 4.0);
+        c.check(api, "reference", [actual], 4.0);
     });
     for_each_case("series_full", |c| {
         let (kind, _) = c.name.split_once('/').expect("`kind/index`");
         let x = c.input_scalar_f32("x");
-        let actual = match kind {
-            "sinc" => series::sinc(x),
-            "one_minus_cos_over_sq" => series::one_minus_cos_over_sq(x),
-            "jl_inv_gamma" => series::jl_inv_gamma(x),
-            "atan2_over_y" => series::atan2_over_y(c.input_scalar_f32("y"), x),
-            "theta_minus_sin_over_cube" => series::theta_minus_sin_over_cube(x),
-            "sin_minus_cos_over_cube" => series::sin_minus_cos_over_cube(x),
-            "se3_c3" => series::se3_q(x).1,
-            "se3_c4" => series::se3_q(x).2,
-            "se3_d1" => series::se3_q_derivatives(x).0,
-            "se3_d2" => series::se3_q_derivatives(x).1,
-            "se3_d3" => series::se3_q_derivatives(x).2,
+        let (api, actual) = match kind {
+            "sinc" => ("series::sinc", series::sinc(x)),
+            "one_minus_cos_over_sq" => {
+                ("series::one_minus_cos_over_sq", series::one_minus_cos_over_sq(x))
+            }
+            "jl_inv_gamma" => ("series::jl_inv_gamma", series::jl_inv_gamma(x)),
+            "atan2_over_y" => {
+                ("series::atan2_over_y", series::atan2_over_y(c.input_scalar_f32("y"), x))
+            }
+            "theta_minus_sin_over_cube" => {
+                ("series::theta_minus_sin_over_cube", series::theta_minus_sin_over_cube(x))
+            }
+            "sin_minus_cos_over_cube" => {
+                ("series::sin_minus_cos_over_cube", series::sin_minus_cos_over_cube(x))
+            }
+            "se3_c3" => ("series::se3_q.1", series::se3_q(x).1),
+            "se3_c4" => ("series::se3_q.2", series::se3_q(x).2),
+            "se3_d1" => ("series::se3_q_derivatives.0", series::se3_q_derivatives(x).0),
+            "se3_d2" => ("series::se3_q_derivatives.1", series::se3_q_derivatives(x).1),
+            "se3_d3" => ("series::se3_q_derivatives.2", series::se3_q_derivatives(x).2),
             other => panic!("unknown series `{other}`"),
         };
-        c.check_f32("value", [actual], branch_tolerance(c.output_scalar("condition_f32")));
+        c.check(api, "value", [actual], branch_tolerance(c.output_scalar("condition_f32")));
     });
     for_each_case("sim3_w", |c| {
         let (a, b, cc) = series::sim3_w(c.input_scalar_f32("sigma"), c.input_scalar_f32("theta"));
-        let (exact, condition) = (c.output_f32::<3>("abc"), c.output::<3>("condition"));
-        for (k, actual) in [a, b, cc].into_iter().enumerate() {
-            let what = format!("{} `abc`[{k}] (f32)", c.name);
-            assert_ulps_f32(&[actual], &[exact[k]], branch_tolerance(condition[k]), &what);
-        }
-        c.checked::<f32>("abc");
+        let condition = c.output::<3>("condition");
+        c.check_w([a, b, cc], condition.map(branch_tolerance));
     });
 }
 

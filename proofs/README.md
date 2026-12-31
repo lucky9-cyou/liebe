@@ -217,8 +217,15 @@ sampled inputs. They do not prove the Rust implementation correct for all inputs
 - CI regenerates into an empty directory to catch missing, stale and extra files.
   To check result coverage locally, run
   `LIEBE_ORACLE_COVERAGE=1 cargo test --workspace --all-features -- --show-output > replay.log && python3 proofs/check_replay.py < replay.log`.
-  Each successful array comparison records its precision, category, case and field.
-  The coverage check excludes bound, truncation and conditioning metadata.
+  The Rust assertion records the actual precision, category, case, reference
+  field and API after every component passes. An `in.` prefix marks an inverse
+  map compared with an input. The contracts in [check_replay.py](check_replay.py)
+  list the case counts, API checks and rounding metadata for each category.
+  Update them when adding a fixture or a replay. The checker requires exactly
+  one report per comparison and precision. A second `Motor::exp` report cannot
+  replace a missing `Se3::exp` report. It also rejects duplicate JSON keys.
+  To exercise these checks on a real log, run
+  `python3 -B proofs/test_check_replay.py < replay.log`.
 - Transcendental coefficients (`theta_minus_sin_over_cube`, `sin_minus_cos_over_cube`,
   `se3_q`, `se3_q_derivatives`, `sim3_w`) and the motor exponential are defined in `Diff/Series.lean` and
   `Exp.lean` by their power series: closed forms are checked against explicit term formulas

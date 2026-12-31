@@ -123,7 +123,7 @@ impl<S: Scalar> Weights<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::oracle::Case;
+    use super::oracle::Precision;
     use super::*;
     use crate::{Vector, assert_close};
 
@@ -155,36 +155,28 @@ mod tests {
     /// Lean's `Basis.jet (Basis.cumulative j) u` gives derivatives in `u`. Power-of-two
     /// steps make the conversion to time exact, leaving 4 ulp for rounding the input
     /// and evaluating the cubic polynomials.
-    fn replay_basis<S: Scalar>(
-        input_scalar: fn(&Case, &str) -> S,
-        output: fn(&Case, &str) -> [S; 3],
-        assert_ulps: fn(&[S], &[S], f64, &str),
-    ) {
-        for c in &oracle::load("spline_basis").cases {
-            let u = input_scalar(c, "u");
-            for step in [S::ONE, S::lit(0.25)] {
+    fn replay_basis<S: Precision>() {
+        let fixture = oracle::load("spline_basis");
+        assert_eq!(fixture.category, "spline_basis");
+        for c in &fixture.cases {
+            let [u] = c.input_as::<S, 1>("u");
+            for (api, step) in [("Basis::at(1)", S::ONE), ("Basis::at(1/4)", S::lit(0.25))] {
                 let basis = Basis::at(u, step);
-                let rate = output(c, "du").map(|x| x / step);
-                let curvature = output(c, "du2").map(|x| x / (step * step));
-                let what = |key: &str| format!("{} `{key}` (step {step:?})", c.name);
-                assert_ulps(&basis.value, &output(c, "value"), 4.0, &what("value"));
-                assert_ulps(&basis.rate, &rate, 4.0, &what("rate"));
-                assert_ulps(&basis.curvature, &curvature, 4.0, &what("curvature"));
-            }
-            for key in ["value", "du", "du2"] {
-                c.checked::<S>(key);
+                c.check(api, "value", basis.value, 4.0);
+                c.check_derivative(api, "du", basis.rate, step, 4.0);
+                c.check_derivative(api, "du2", basis.curvature, step * step, 4.0);
             }
         }
     }
 
     #[test]
     fn basis_matches_the_lean_oracle() {
-        replay_basis(Case::input_scalar, Case::output, oracle::assert_ulps);
+        replay_basis::<f64>();
     }
 
     #[test]
     fn basis_matches_the_lean_oracle_in_f32() {
-        replay_basis(Case::input_scalar_f32, Case::output_f32, oracle::assert_ulps_f32);
+        replay_basis::<f32>();
     }
 }
 

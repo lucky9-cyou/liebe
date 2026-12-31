@@ -7,93 +7,72 @@
 
 mod common;
 
-use common::oracle::{Case, load};
-use liebe_core::{Scalar, So3, Vector, cga};
+use common::oracle::{Case, Precision, load};
+use liebe_core::{So3, Vector, cga};
 
 const EXACT: f64 = 0.0;
 /// A normalization or square root followed by a sandwich costs up to 3 ulp in these fixtures.
 /// The composed similarity includes both steps and gets twice the budget (measured ≤ 5 ulp).
 const NORMALIZED: f64 = 8.0;
 
-/// Round Lean's decimals directly to the precision used by the kernels and the ulp checks.
-trait OracleScalar: Scalar {
-    fn input<const N: usize>(case: &Case, key: &str) -> [Self; N];
-    fn check<const N: usize>(case: &Case, key: &str, actual: [Self; N], ulps: f64);
-}
-
-impl OracleScalar for f64 {
-    fn input<const N: usize>(case: &Case, key: &str) -> [Self; N] {
-        case.input(key)
-    }
-
-    fn check<const N: usize>(case: &Case, key: &str, actual: [Self; N], ulps: f64) {
-        case.check(key, actual, ulps);
-    }
-}
-
-impl OracleScalar for f32 {
-    fn input<const N: usize>(case: &Case, key: &str) -> [Self; N] {
-        case.input_f32(key)
-    }
-
-    fn check<const N: usize>(case: &Case, key: &str, actual: [Self; N], ulps: f64) {
-        case.check_f32(key, actual, ulps);
-    }
-}
-
-fn points<S: OracleScalar>(case: &Case) -> (cga::Point<S>, cga::Point<S>) {
-    let point = |key| cga::Point::new(Vector(S::input(case, key)));
+fn points<S: Precision>(case: &Case) -> (cga::Point<S>, cga::Point<S>) {
+    let point = |key| cga::Point::new(Vector(case.input_as::<S, _>(key)));
     (point("x"), point("y"))
 }
 
-fn sphere<S: OracleScalar>(case: &Case, key: &str) -> cga::Sphere<S> {
-    cga::Sphere::try_from_array(S::input(case, key)).expect("oracle spheres have e0 ≠ 0")
+fn sphere<S: Precision>(case: &Case, key: &str) -> cga::Sphere<S> {
+    cga::Sphere::try_from_array(case.input_as::<S, _>(key)).expect("oracle spheres have e0 ≠ 0")
 }
 
-fn check_products<S: OracleScalar>() {
+fn check_products<S: Precision>() {
     for case in &load("cga_products").cases {
-        let v = cga::Versor::from_array(S::input(case, "v"));
-        let w = cga::Versor::from_array(S::input(case, "w"));
-        S::check(case, "v_times_w", (v * w).to_array(), EXACT);
-        S::check(case, "reverse_v", v.reverse().to_array(), EXACT);
+        let v = cga::Versor::from_array(case.input_as::<S, _>("v"));
+        let w = cga::Versor::from_array(case.input_as::<S, _>("w"));
+        case.check("Versor*Versor", "v_times_w", (v * w).to_array(), EXACT);
+        case.check("Versor::reverse", "reverse_v", v.reverse().to_array(), EXACT);
 
         let (a, b) = (sphere::<S>(case, "sphere_a"), sphere::<S>(case, "sphere_b"));
-        let circle = cga::Circle::from_array(S::input(case, "circle"));
-        S::check(case, "a_meet_b", (a ^ b).to_array(), EXACT);
-        S::check(case, "circle_meet_a", (circle ^ a).to_array(), EXACT);
-        S::check(case, "dual_a", (!a).to_array(), EXACT);
+        let circle = cga::Circle::from_array(case.input_as::<S, _>("circle"));
+        case.check("Sphere^Sphere", "a_meet_b", (a ^ b).to_array(), EXACT);
+        case.check("Circle^Sphere", "circle_meet_a", (circle ^ a).to_array(), EXACT);
+        case.check("!Sphere", "dual_a", (!a).to_array(), EXACT);
 
         let (x, y) = points::<S>(case);
-        S::check(case, "point_x", x.to_array(), EXACT);
-        S::check(case, "x_join_y", (x & y).to_array(), EXACT);
+        case.check("Point::new", "point_x", x.to_array(), EXACT);
+        case.check("Point&Point", "x_join_y", (x & y).to_array(), EXACT);
     }
 }
 
-fn check_sandwiches<S: OracleScalar>() {
+fn check_sandwiches<S: Precision>() {
     for case in &load("cga_sandwich").cases {
-        let v = cga::Versor::from_array(S::input(case, "v"));
+        let v = cga::Versor::from_array(case.input_as::<S, _>("v"));
         let sphere = sphere::<S>(case, "sphere");
-        let circle = cga::Circle::from_array(S::input(case, "circle"));
-        let pair = cga::PointPair::from_array(S::input(case, "pair"));
-        S::check(case, "sphere", (v * sphere).to_array(), EXACT);
-        S::check(case, "circle", (v * circle).to_array(), EXACT);
-        S::check(case, "pair", (v * pair).to_array(), EXACT);
+        let circle = cga::Circle::from_array(case.input_as::<S, _>("circle"));
+        let pair = cga::PointPair::from_array(case.input_as::<S, _>("pair"));
+        case.check("Versor*Sphere", "sphere", (v * sphere).to_array(), EXACT);
+        case.check("Versor*Circle", "circle", (v * circle).to_array(), EXACT);
+        case.check("Versor*PointPair", "pair", (v * pair).to_array(), EXACT);
     }
 }
 
-fn check_geometry<S: OracleScalar>() {
+fn check_geometry<S: Precision>() {
     for case in &load("cga_geometry").cases {
         let (x, y) = points::<S>(case);
-        let translator = cga::Motor::translator(Vector(S::input(case, "translation")));
-        let rotor = cga::Motor::rotor(So3::from_quaternion(S::input(case, "quaternion")));
-        let [scale] = S::input(case, "scale");
+        let translator = cga::Motor::translator(Vector(case.input_as::<S, _>("translation")));
+        let rotor = cga::Motor::rotor(So3::from_quaternion(case.input_as::<S, _>("quaternion")));
+        let [scale] = case.input_as::<S, _>("scale");
         let dilator = cga::Similarity::dilator(scale);
         let similarity = cga::Similarity::from(translator * rotor) * dilator;
-        S::check(case, "translated", (translator * x).to_array(), EXACT);
-        S::check(case, "rotated", (rotor * x).to_array(), NORMALIZED);
-        S::check(case, "dilated", (dilator * x).to_array(), NORMALIZED);
-        S::check(case, "similarity", (similarity * x).to_array(), 2.0 * NORMALIZED);
-        S::check(case, "inner_xy", [-S::HALF * x.distance_squared(&y)], EXACT);
+        case.check("Motor::translator*Point", "translated", (translator * x).to_array(), EXACT);
+        case.check("Motor::rotor*Point", "rotated", (rotor * x).to_array(), NORMALIZED);
+        case.check("Similarity::dilator*Point", "dilated", (dilator * x).to_array(), NORMALIZED);
+        case.check("Similarity*Point", "similarity", (similarity * x).to_array(), 2.0 * NORMALIZED);
+        case.check(
+            "Point::distance_squared",
+            "inner_xy",
+            [-S::HALF * x.distance_squared(&y)],
+            EXACT,
+        );
     }
 }
 

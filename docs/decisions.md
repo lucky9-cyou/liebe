@@ -558,6 +558,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 
 在 `proofs/` 运行 `lake build` 和 `lake exe oracle`，使用有理数求值生成 [fixtures](../proofs/fixtures)。CI 核对生成源码、已有 fixture 的差异和新生成的文件。修改公式、重构或优化 SIMD 后，核对 Rust 的 [f64](../crates/liebe-core/tests/oracle.rs)、[f32](../crates/liebe-core/tests/oracle_f32.rs)、PGA、CGA 与样条测试。加 `LIEBE_ORACLE_REPORT=1` 并传 `--nocapture` 可查看逐项误差。
 
+- [回放清单](../proofs/check_replay.py) 独立指定每类的用例数、字段和 API。Rust 按实际标量类型，在逐分量断言通过后才记录一次比对。反向映射与原始输入核对，按 `in.字段` 单独记录。CI 要求每项在两种精度下各出现一次，也拒绝重复的 JSON 键和同一运算的重复输入。
 - 误差单位是最大精确分量对应的 ulp。小二进制有理数上的精确多项式要求 0 ulp。`DIVIDED` 与 `NORMALIZED` 分别给除法或开方、浮点归一化后的短运算链 8 和 16 ulp。`motor_exp` 用 `DIVIDED`。
 - `series_full` 和 `sim3_w` 的双精度预算为该分支的截断误差加 `8κ + 4` ulp，`κ` 按表达式的抵消程度计算。单精度使用 `8κ + 4` ulp。Rot9D 投影与 VJP 的预算分别按 `16κ`、`32κ²` ulp 计算，此处 `κ` 由带符号奇异值之和决定。
 - `series` 先用省略项给出独立的误差预算，再核对高阶有理数区间。`series_full` 在两种精度的切换点及两侧检查旋转系数，包括 `γ` 接近 `2π` 的极点和 `atan2(y,x)/y` 在 `x < 0`、`y → 0⁺` 的情况。

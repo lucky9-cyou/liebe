@@ -74,6 +74,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Lean replay coverage now identifies the API as well as the case, precision and field. Only successful comparisons can register a result. CI mutates replay data to check the gate.
 - The spline tests now diagnose stale unused-code expectations in the shared fixture loader.
 - Document numerical thresholds for homotopy, arm recovery, Shonan, DLS and inertia validation. Clarify Python naming and docs.rs configuration.
 - `Eigenpair.value`, `vector` and `residual` → read-only methods. The vector is borrowed and the result is marked `must_use`.

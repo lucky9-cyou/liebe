@@ -88,12 +88,12 @@ fn typed_products<S: Scalar>(a: Mv<S>, b: Mv<S>) -> Products<S> {
 
 #[test]
 fn typed_products_match_the_lean_oracle() {
-    super::replay_products(typed_products);
+    super::replay_products("typed_products", typed_products);
 }
 
 #[test]
 fn typed_products_match_the_lean_oracle_in_f32() {
-    super::replay_products_f32(typed_products);
+    super::replay_products_f32("typed_products", typed_products);
 }
 
 /// Bilinearity reduces each product to 16 × 16 blade pairs. Individual signs
