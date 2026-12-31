@@ -197,11 +197,16 @@ impl<S: Scalar> Manifold for S2<S> {
     type Tangent = Vector<S, 2>;
 
     /// `exp_x(v) = cos‖v‖ x + (sin‖v‖/‖v‖) v` with `v = B(x) δ`.
+    ///
+    /// The result is unit up to rounding and is renormalized without a check: a
+    /// non-finite step yields NaN (as for [`Vector`]) instead of panicking, so the
+    /// solver rejects that trial through its gain ratio.
     #[inline]
     fn boxplus(&self, delta: Vector<S, 2>) -> Self {
         let v = self.basis() * delta;
         let theta = v.norm();
-        Self::new(self.0 * theta.cos() + v * sinc(theta))
+        let w = self.0 * theta.cos() + v * sinc(theta);
+        Self(w * (S::ONE / w.norm()))
     }
 
     /// `B(y)ᵀ log_y(x)` with `log_y(x) = θ u/‖u‖`, `u = x − (y·x) y`, `θ = atan2(‖u‖, y·x)`.

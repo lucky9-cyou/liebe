@@ -24,6 +24,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe-solve`: `PositiveScalar ⊞` clamps to the normal range of its own scalar
   type instead of the `f32` range, so `f64` values outside `[1e-38, 3e38]` survive
   a zero step. A NaN step now stays NaN instead of becoming the lower bound.
+- `liebe-solve`: `S2 ⊞` returns NaN on a non-finite step instead of panicking, so
+  one bad linear solve no longer aborts the whole optimization.
 
 ## [0.1.0] - TBD
 

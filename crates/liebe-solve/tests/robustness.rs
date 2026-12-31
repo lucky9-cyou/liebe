@@ -1,10 +1,10 @@
 //! Regressions for solver edge cases found by the numerics review: non-finite
 //! inputs, steps that are never accepted, and precision-dependent defaults.
 
-use liebe_core::{Matrix, Scalar, Vector};
+use liebe_core::{Matrix, Scalar, Vec3, Vector};
 use liebe_solve::{
-    Factor, Jacobians, Keys, LevenbergMarquardt, Manifold, PositiveScalar, Problem, Termination,
-    Values, VarId,
+    Factor, Jacobians, Keys, LevenbergMarquardt, Manifold, PositiveScalar, Problem, S2,
+    Termination, Values, VarId,
 };
 
 /// `r = x − target`, with a Jacobian supplied by the test (possibly wrong).
@@ -90,4 +90,21 @@ fn positive_scalar_clamps_to_the_normal_range_of_its_own_type() {
 #[test]
 fn positive_scalar_propagates_a_nan_step() {
     assert!(PositiveScalar::new(2.0_f64).boxplus(Vector([f64::NAN])).get().is_nan());
+}
+
+/// `S2 ⊞` went through the checked constructor and panicked on a NaN step,
+/// aborting a whole solve before the gain ratio could reject the trial.
+#[test]
+fn sphere_propagates_a_nan_step_instead_of_panicking() {
+    let x = S2::new(Vec3::new(0.0, 0.0, 1.0));
+    assert!(x.boxplus(Vector([f64::NAN, 0.0])).get().iter().all(|c| c.is_nan()));
+    assert!(x.boxplus(Vector([f64::INFINITY, 0.0])).get().iter().all(|c| c.is_nan()));
+}
+
+#[test]
+fn sphere_step_stays_unit_length() {
+    let x = S2::new(Vec3::new(0.3, -0.4, 0.8));
+    for step in [[0.0, 0.0], [1e-9, 2e-9], [0.7, -1.3], [3.0, 2.0]] {
+        assert!((x.boxplus(Vector(step)).get().norm() - 1.0).abs() < 4.0 * f64::EPSILON);
+    }
 }
