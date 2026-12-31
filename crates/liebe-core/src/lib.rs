@@ -3,9 +3,11 @@
 //! - [`pga`]: plane-based 3D PGA `R(3,0,1)` — planes, lines, points, motors.
 //! - [`so3`], [`se3`], [`sim3`]: Lie groups with exp/log, adjoints, Jacobians.
 //! - [`rot`]: ML rotation representations (`Rot6D`, `Rot9D`) with analytic VJPs.
+//! - `batch` (feature `alloc`): structure-of-arrays kernels, SIMD with feature `simd`.
 //!
 //! Conventions are fixed in `docs/decisions.md`; read it before touching the math.
 #![no_std]
+#![cfg_attr(feature = "simd", feature(portable_simd))]
 
 #[cfg(not(any(feature = "std", feature = "libm")))]
 compile_error!("liebe-core needs the `std` or the `libm` feature for transcendental functions");
@@ -13,6 +15,11 @@ compile_error!("liebe-core needs the `std` or the `libm` feature for transcenden
 #[cfg(feature = "std")]
 extern crate std;
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
+#[cfg(feature = "alloc")]
+pub mod batch;
 pub mod lie;
 pub mod linalg;
 pub mod pga;

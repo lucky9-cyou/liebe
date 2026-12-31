@@ -10,6 +10,16 @@
 | :--- | :--- | :--- |
 | `portable_simd` | Motor 乘法、三明治积、批处理内核 | cargo feature `simd` |
 
+## 批处理（`liebe_core::batch`，feature `alloc`）
+- 结构数组（SoA）存储：每个坐标一列。内核只写一次，对 `Lanes` 泛型：整块走一个寄存器宽的 `Simd`（有 AVX 时 256 位，否则 128 位），尾部走标量本身。关闭 `simd` 时 API 和结果都不变。
+- 循环按 `as_chunks` 切块，并在循环前断言各列等长，消除全部边界检查。这样即使不开 `simd`，LLVM 也会自动向量化大多数内核。
+- AVX-512 也只用 256 位：在 Zen 5 上实测 512 位并不更快；在 Intel 服务器核心上 512 位运算会降频，LLVM 在那里默认也优先用 256 位。
+- 内核用 `EXPLICIT_LANES` 选择执行方式。短的无分支内核交给 LLVM 自动向量化，它会自选宽度并展开，结果更快；带逐 lane 选择和超越函数调用的内核（`log`），或列数超出 LLVM 运行时别名检查预算的内核（`transform_each`，11 列），走显式 `Simd`。数据见 `docs/benchmarks-batch.md`。
+- 逐元素内核（`rotate_each`、`*`、`exp`、`log`、`transform_each`）与标量类型**逐位一致**：求值顺序照抄 `linalg`/`series`；`mul_add` 只在标量路径也融合时才融合；超越函数逐 lane 调用 `Scalar`。测试用 `==` 断言，包括 `target-cpu=native`。
+- 单个旋转或 Motor 作用于整批时先转成矩阵，误差相对输入量级在几个 ulp 内。
+- 外部交错数据只经 `from_aos`/`to_aos` 进出，按普通 `&[S]` 读取，不要求对齐。
+- `batch` 里的系数函数是 `series` 的逐 lane 副本，二者由逐位一致测试绑定；以后 `series` 若改成对 `Lanes` 泛型，可以合并成一份。
+
 ## 存储与基底
 | 类型 | 存储 | 说明 |
 | :--- | :--- | :--- |
