@@ -107,6 +107,13 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。
 - `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
 
+### 定长坐标与标量
+
+- `Vector::<S, K>::concat(a, b)` 按 `[a; b]` 拼接，编译期检查输入维数之和等于 `K`，用 `segment` 拆分。`v.to_column()` 得到单列矩阵，`m.set_column(j, &v)` 写入第 `j` 列。
+- `Vec3::any_perpendicular` 对有限向量给出确定的垂直单位向量，零向量取正 x 轴。非零时选择分量绝对值最小的坐标轴作叉积，先按最大绝对分量缩放，避免平方溢出或下溢。选轴切换处方向可能跳变。
+- `Tangent::coordinates` 取出定长坐标，`from_coordinates` 恢复切向量。对 `In<F, T>`，这一对操作只去掉或加上坐标系标记，不改变分量。
+- `Scalar::INFINITY` 表示正无穷。`floor`、`ceil` 按原精度向下、向上取整。`total_cmp` 沿用 Rust 浮点全序，包括有符号零和 NaN。
+
 ### 向量归约
 
 - `Vector::max_abs`、`Matrix::max_abs` 和迭代器上的 `linalg::max_abs` 返回最大绝对分量，空输入取零。有 NaN 时返回 NaN，即使同时出现无穷大。`Vector::is_finite` 要求每个分量都有限。

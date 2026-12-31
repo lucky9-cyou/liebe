@@ -1,5 +1,6 @@
 //! Sealed floating-point scalar abstraction (`f32` / `f64` only).
 
+use core::cmp::Ordering;
 use core::fmt::Debug;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
@@ -58,6 +59,8 @@ pub trait Scalar:
     const MIN_POSITIVE: Self;
     /// Largest finite value.
     const MAX: Self;
+    /// Positive infinity.
+    const INFINITY: Self;
     /// Series switch for ratios whose only hazard near zero is division by zero.
     const SMALL_EPS_LOW: Self;
     /// Series switch for coefficients whose relative error grows as `ε/θ²`.
@@ -90,6 +93,12 @@ pub trait Scalar:
     fn ln_1p(self) -> Self;
     /// `|self|`.
     fn abs(self) -> Self;
+    /// `⌊self⌋`, rounded toward negative infinity.
+    fn floor(self) -> Self;
+    /// `⌈self⌉`, rounded toward positive infinity.
+    fn ceil(self) -> Self;
+    /// IEEE 754 total order, including signed zeros and NaNs.
+    fn total_cmp(&self, other: &Self) -> Ordering;
     /// Larger of two values (NaN-ignoring).
     fn max(self, other: Self) -> Self;
     /// Smaller of two values (NaN-ignoring).
@@ -139,6 +148,7 @@ macro_rules! impl_scalar {
             const EPSILON: Self = $t::EPSILON;
             const MIN_POSITIVE: Self = $t::MIN_POSITIVE;
             const MAX: Self = $t::MAX;
+            const INFINITY: Self = $t::INFINITY;
             const SMALL_EPS_LOW: Self = $low;
             const SMALL_EPS_HIGH: Self = $high;
             const STUDY_TOL: Self = $study;
@@ -158,6 +168,11 @@ macro_rules! impl_scalar {
             #[inline(always)]
             fn abs(self) -> Self {
                 $t::abs(self)
+            }
+
+            #[inline(always)]
+            fn total_cmp(&self, other: &Self) -> Ordering {
+                $t::total_cmp(self, other)
             }
 
             #[inline(always)]
@@ -223,6 +238,8 @@ macro_rules! paste_libm {
             exp_m1 => expm1() -> Self;
             ln => log() -> Self;
             ln_1p => log1p() -> Self;
+            floor => floor() -> Self;
+            ceil => ceil() -> Self;
         }
     };
     (f32) => {
@@ -235,6 +252,8 @@ macro_rules! paste_libm {
             exp_m1 => expm1f() -> Self;
             ln => logf() -> Self;
             ln_1p => log1pf() -> Self;
+            floor => floorf() -> Self;
+            ceil => ceilf() -> Self;
         }
     };
 }
@@ -284,6 +303,45 @@ pub(crate) fn power_of_two_near<S: Scalar>(x: S) -> S {
 #[cfg(test)]
 mod tests {
     use super::Scalar;
+
+    #[test]
+    fn rounding_brackets_signed_fractional_values() {
+        fn check<S: Scalar>() {
+            assert_eq!((-S::HALF).floor(), -S::ONE);
+            assert_eq!(S::HALF.ceil(), S::ONE);
+            assert_eq!(S::ONE / (-S::HALF).ceil(), -S::INFINITY);
+            assert_eq!(S::ONE / S::HALF.floor(), S::INFINITY);
+            assert_eq!(S::MAX.ceil(), S::MAX);
+            assert_eq!((-S::MAX).floor(), -S::MAX);
+            assert!(S::lit(f64::NAN).floor().is_nan());
+            assert!(S::lit(f64::NAN).ceil().is_nan());
+        }
+        check::<f32>();
+        check::<f64>();
+    }
+
+    #[test]
+    fn total_order_distinguishes_signed_zeros_and_nan_payloads() {
+        fn check<S: Scalar>(signaling: S, quiet: S) {
+            let ordered = [
+                -quiet,
+                -signaling,
+                -S::INFINITY,
+                -S::ZERO,
+                S::ZERO,
+                S::INFINITY,
+                signaling,
+                quiet,
+            ];
+            for [a, b] in ordered.array_windows() {
+                assert!(a.total_cmp(b).is_lt());
+                assert!(b.total_cmp(a).is_gt());
+                assert!(a.total_cmp(a).is_eq());
+            }
+        }
+        check(f32::from_bits(0x7f80_0001), f32::NAN);
+        check(f64::from_bits(0x7ff0_0000_0000_0001), f64::NAN);
+    }
 
     #[test]
     fn mul_add_matches_target_rounding() {

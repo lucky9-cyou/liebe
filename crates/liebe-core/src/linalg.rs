@@ -146,6 +146,31 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
         Self([S::ZERO; N])
     }
 
+    /// `[a; b]`, with `A + B = N` checked at compile time.
+    ///
+    /// ```
+    /// use liebe_core::Vector;
+    ///
+    /// const X: Vector<f64, 3> = Vector::concat(Vector([1.0, 2.0]), Vector([3.0]));
+    /// assert_eq!(X.segment::<2>(0), Vector([1.0, 2.0]));
+    /// assert_eq!(X.segment::<1>(2), Vector([3.0]));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use liebe_core::Vector;
+    ///
+    /// const X: Vector<f64, 2> = Vector::concat(Vector([1.0, 2.0]), Vector([3.0]));
+    /// ```
+    #[inline(always)]
+    pub const fn concat<const A: usize, const B: usize>(a: Vector<S, A>, b: Vector<S, B>) -> Self {
+        const { assert!(A + B == N) }
+        let mut joined = Self::zeros();
+        let (first, second) = joined.0.split_at_mut(A);
+        first.copy_from_slice(&a.0);
+        second.copy_from_slice(&b.0);
+        joined
+    }
+
     /// The `i`-th standard basis vector, or zero if `i >= N`.
     #[inline(always)]
     pub fn unit(i: usize) -> Self {
@@ -203,6 +228,12 @@ impl<S: Scalar, const N: usize> Vector<S, N> {
         Matrix::from_fn(|i, j| self[i] * rhs[j])
     }
 
+    /// The `N × 1` matrix with this vector as its only column.
+    #[inline(always)]
+    pub fn to_column(&self) -> Matrix<S, N, 1> {
+        Matrix(self.0.map(|x| [x]))
+    }
+
     /// The sub-vector of length `M` starting at `start`.
     ///
     /// # Panics
@@ -241,6 +272,27 @@ impl<S: lanes::Lanes> Vec3<S> {
 }
 
 impl<S: Scalar> Vec3<S> {
+    /// A unit vector orthogonal to this finite vector, or `+x` for zero.
+    ///
+    /// The direction can jump when the least aligned coordinate axis changes.
+    #[inline]
+    pub fn any_perpendicular(&self) -> Self {
+        let scale = self.max_abs();
+        if scale == S::ZERO {
+            return Self::unit(0);
+        }
+        // Crossing with the least aligned axis keeps a component of magnitude one.
+        let [x, y, z] = self.0.map(S::abs);
+        let axis = if x <= y && x <= z {
+            0
+        } else if y <= z {
+            1
+        } else {
+            2
+        };
+        self.map(|v| v / scale).cross(&Self::unit(axis)).normalized()
+    }
+
     /// Orthonormal tangent basis `[b₁ b₂]` with `b₁ × b₂ = self` for a **unit** normal.
     ///
     /// The Duff et al. (2017) construction is valid at both poles. Choose a fixed normal
@@ -304,6 +356,18 @@ impl<S: Scalar, const R: usize, const C: usize> Matrix<S, R, C> {
     #[inline(always)]
     pub fn column(&self, j: usize) -> Vector<S, R> {
         Vector::from_fn(|i| self[i][j])
+    }
+
+    /// Overwrites column `j` with `src`.
+    ///
+    /// # Panics
+    ///
+    /// If `j >= C` and the matrix has at least one row.
+    #[inline(always)]
+    pub fn set_column(&mut self, j: usize, src: &Vector<S, R>) {
+        for (row, &x) in self.iter_mut().zip(src.iter()) {
+            row[j] = x;
+        }
     }
 
     /// The `BR × BC` block at `(r0, c0)`.

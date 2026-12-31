@@ -45,6 +45,16 @@ impl<F: Frame, T: Tangent> Tangent for In<F, T> {
     const DIM: usize = T::DIM;
 
     #[inline(always)]
+    fn coordinates(&self) -> Self::Coordinates {
+        self.value.coordinates()
+    }
+
+    #[inline(always)]
+    fn from_coordinates(coordinates: Self::Coordinates) -> Self {
+        Self::new(T::from_coordinates(coordinates))
+    }
+
+    #[inline(always)]
     fn from_slice(slice: &[Self::Scalar]) -> Self {
         Self::new(T::from_slice(slice))
     }

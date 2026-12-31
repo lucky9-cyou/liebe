@@ -5,7 +5,7 @@ mod se2;
 use core::mem::{align_of, size_of};
 
 use liebe_core::frames::{In, InFrame, Transform, frames};
-use liebe_core::{LieGroup, Manifold, Vector};
+use liebe_core::{LieGroup, Manifold, Tangent, Vector};
 use proptest::prelude::*;
 use se2::{Se2, any_se2, any_tangent, distance};
 
@@ -42,6 +42,14 @@ fn debug_names_the_frames() {
 }
 
 proptest! {
+    #[test]
+    fn tangent_coordinates_round_trip_with_or_without_a_frame(xi in any_tangent()) {
+        let tagged: In<Camera, Vector<f64, 3>> = In::from_coordinates(xi);
+        prop_assert_eq!(tagged.into_inner(), xi);
+        prop_assert_eq!(tagged.coordinates(), xi);
+        prop_assert_eq!(Vector::from_coordinates(xi.coordinates()), xi);
+    }
+
     #[test]
     fn composition_acts_like_sequential_application(
         a in any_se2(), b in any_se2(), x in -3.0..3.0f64, y in -3.0..3.0f64,

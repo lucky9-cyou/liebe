@@ -17,6 +17,12 @@ pub trait Tangent: Copy {
     /// Dimension of the tangent space.
     const DIM: usize;
 
+    /// The fixed-size coordinates, dropping any frame tags.
+    fn coordinates(&self) -> Self::Coordinates;
+
+    /// Restores the tangent type and its frame without changing coordinates.
+    fn from_coordinates(coordinates: Self::Coordinates) -> Self;
+
     /// The vector stored in the first `DIM` entries of `slice`.
     ///
     /// # Panics
@@ -32,6 +38,16 @@ impl<S: Scalar, const N: usize> Tangent for Vector<S, N> {
     type Scalar = S;
     type Coordinates = Self;
     const DIM: usize = N;
+
+    #[inline(always)]
+    fn coordinates(&self) -> Self {
+        *self
+    }
+
+    #[inline(always)]
+    fn from_coordinates(coordinates: Self) -> Self {
+        coordinates
+    }
 
     #[inline(always)]
     fn from_slice(slice: &[S]) -> Self {
