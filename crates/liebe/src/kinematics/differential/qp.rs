@@ -348,6 +348,22 @@ impl<S: Scalar, const N: usize> Active<S, N> {
         Ok(())
     }
 
+    /// `‖Q_free a‖²` for coordinates `r = Q a`. Both active sets must agree
+    /// on which normals can change the dimension of the face.
+    fn free_slope(&self, a: &Vector<S, N>, r: &Vector<S, N>) -> Option<S> {
+        let slope = r[self.rank..].iter().fold(S::ZERO, |sum, &v| sum + v.squared());
+        let tolerance = precision::<S, N>();
+        if slope > tolerance.squared() {
+            return Some(slope);
+        }
+        // A large coefficient on a coordinate fixed by the face contributes
+        // nothing to the slope. Keep small, well-resolved bounds on free axes.
+        let moving = Vector::<S, N>::from_fn(|j| {
+            if self.q[self.rank..].iter().any(|q| q[j] != S::ZERO) { a[j] } else { S::ZERO }
+        });
+        (slope > (tolerance * largest(&moving)).squared()).then_some(slope)
+    }
+
     /// `Q_freeᵀ u_free`.
     fn free(&self, u: &Vector<S, N>) -> Vector<S, N> {
         (self.rank..N).fold(Vector::zeros(), |x, i| x + Vector(self.q[i]) * u[i])
@@ -373,12 +389,17 @@ impl<S: Scalar, const N: usize> Active<S, N> {
                 r[j] = S::ZERO;
             }
         }
-        if r[k].abs() <= precision::<S, N>() || !r[k].is_finite() {
+        if r[k] == S::ZERO || !r[k].is_finite() {
             return Err(QpError::NumericalFailure);
         }
         self.l[k] = r.0;
         self.ids[k] = id;
         self.rank += 1;
+        self.clear_fixed();
+        Ok(())
+    }
+
+    fn clear_fixed(&mut self) {
         // A coordinate fixed by a linear combination of active rows has a
         // numerically zero projection. Leaving rotation noise here can turn
         // a constant linear cost into a spurious unbounded descent ray.
@@ -389,7 +410,6 @@ impl<S: Scalar, const N: usize> Active<S, N> {
                 }
             }
         }
-        Ok(())
     }
 
     /// Deleting a row leaves a single superdiagonal to eliminate.
@@ -407,6 +427,7 @@ impl<S: Scalar, const N: usize> Active<S, N> {
             }
             self.l[i][i + 1] = S::ZERO;
         }
+        self.clear_fixed();
     }
 }
 
@@ -679,6 +700,7 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
         let direction = step.direction;
         let mut length = if step.ray { S::lit(f64::INFINITY) } else { S::ONE };
         let mut blocker = None;
+        let mut positive_slope = false;
         for row in self.rows() {
             let row = row?;
             if active.contains(row.id) {
@@ -686,20 +708,31 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
             }
             let slope = row.a.dot(&direction);
             if slope > tolerance * row.a.map(S::abs).dot(&direction.map(S::abs)) {
+                positive_slope = true;
                 let distance = (row.b - row.a.dot(x)) / slope;
                 if distance < length {
-                    length = if distance < S::ZERO { S::ZERO } else { distance };
-                    blocker = Some(row);
+                    // A dependent normal has zero slope in exact arithmetic.
+                    // Givens roundoff can give it a positive slope at a vertex.
+                    let r = active.q * row.a;
+                    if active.free_slope(&row.a, &r).is_some() {
+                        length = if distance < S::ZERO { S::ZERO } else { distance };
+                        blocker = Some((row.id, r));
+                    }
                 }
             }
         }
-        if let Some(row) = blocker {
+        if let Some((id, r)) = blocker {
             *x += direction * length;
-            active.insert(row.id, active.q * row.a)?;
+            active.insert(id, r)?;
             return Ok(true);
         }
         if step.ray {
-            return Err(QpError::Unbounded);
+            // A positive slope unresolved at working precision cannot certify a ray.
+            return Err(if positive_slope {
+                QpError::NumericalFailure
+            } else {
+                QpError::Unbounded
+            });
         }
         *x += direction;
         Ok(false)
@@ -737,9 +770,11 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                 *iterations += 1;
                 let r = active.q * row.a;
                 let z = active.coefficients(r);
-                let slope = r[active.rank..].iter().fold(S::ZERO, |sum, &v| sum + v.squared());
-                let independent = slope > tolerance.squared();
-                let mut length = if independent { (row.a.dot(x) - row.b) / slope } else { S::MAX };
+                let slope = active.free_slope(&row.a, &r);
+                let mut length = match slope {
+                    Some(s) => (row.a.dot(x) - row.b) / s,
+                    None => S::MAX,
+                };
                 let mut blocker = None;
                 for i in active.fixed..active.rank {
                     if z[i] > tolerance {
@@ -750,11 +785,11 @@ impl<S: Scalar, const N: usize> Constraints<'_, S, N> {
                         }
                     }
                 }
-                if !independent && blocker.is_none() {
+                if slope.is_none() && blocker.is_none() {
                     active.refine(x, row.a.dot(x) - row.b, z)?;
                     break;
                 }
-                if independent {
+                if slope.is_some() {
                     *x -= active.free(&r) * length;
                 }
                 multiplier += length;

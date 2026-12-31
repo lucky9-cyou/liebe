@@ -495,3 +495,26 @@ fn the_largest_finite_upper_bound_still_blocks_an_unbounded_ray() {
             .unwrap();
     assert_eq!(answer.x(), Vector([f64::MAX]));
 }
+
+#[test]
+fn a_dependent_row_cannot_block_motion_along_a_face() {
+    // The box projection (1, −1, 1) also satisfies both inequalities. Four
+    // rows are tight there although their normals have rank three.
+    let g = Vector([-6.0_f64, 1.0, -8.0]);
+    let rows = [(Vector([-1.0, 1.0, 1.0]), 0.0), (Vector([-1.0, 0.0, 1.0]), 0.0)];
+    let upper = Vector([1.0; 3]);
+    let solution = solve(&Matrix::identity(), &g, &-upper, &upper, &rows, &[]).unwrap();
+    // Three Givens rotations and the final projection onto the box.
+    assert!((solution.x() - Vector([1.0, -1.0, 1.0])).norm() <= 16.0 * f64::EPSILON);
+    assert_eq!(solution.active_count(), 4);
+}
+
+#[test]
+fn a_small_coefficient_on_a_free_variable_can_limit_a_ray() {
+    let g = Vector([0.0_f32, -1.0]);
+    let upper = Vector([f32::INFINITY; 2]);
+    let rows = [(Vector([1.0, 2e-6]), 1e-4)];
+    let fixed = [(Vector::unit(0), 0.0)];
+    let solution = solve(&Matrix::zeros(), &g, &-upper, &upper, &rows, &fixed).unwrap();
+    assert_eq!(solution.x(), Vector([0.0, 1e-4 / 2e-6]));
+}

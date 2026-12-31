@@ -210,3 +210,27 @@ fn unrepresentably_large_stop_velocity_does_not_lock_the_joint() {
     let (v, _) = step.solve(&[target.objective()]).unwrap();
     assert_eq!(v, Vector([0.5]));
 }
+
+#[test]
+fn coupled_joint_limits_meeting_at_rest_admit_a_descent_step() {
+    let arm = arm7();
+    let q = Vector([0.25, 0.75, 0.0, -1.0, -0.5, 0.75, -0.25]);
+    let delta = Vector([0.0, -0.1, -0.1, -0.2, 0.2, -0.2, -0.1]);
+    let target = arm.forward(&(q + delta));
+    let rows = [
+        (Vector([0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]), 0.0),
+        (Vector([0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0]), 0.0),
+        (Vector([0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), 0.0),
+    ];
+    let step = DifferentialIk::new(&arm, &q, 0.01)
+        .velocity_limits(Vector([-0.5; 7]), Vector([0.5; 7]))
+        .inequalities(&rows);
+    let pose = step.linearize(&target);
+    let (velocity, _) = step.solve(&[pose.objective()]).unwrap();
+    // Two nonzero entries per row, with the seven-joint QR roundoff budget.
+    for (normal, limit) in rows {
+        assert!(normal.dot(&velocity) <= limit + 64.0 * f64::EPSILON);
+    }
+    let residual = pose.residual();
+    assert!((residual + *pose.jacobian() * velocity).norm() < residual.norm());
+}
