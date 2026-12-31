@@ -53,11 +53,9 @@
 | `dynamics::multibody::FloatingBase` | 多根树共享 SE(3) 基座。机体系速度顺序为 `[v; ω; q̇]`，提供雅可比、质量阵、RNEA、ABA、动量与能量。数值秩不足时正动力学返回 `None`。 |
 | `dynamics::multibody::GeneralizedAlpha` | 定步长积分固定或浮动基座开链系统。步末载荷可随状态和时间变化，高频阻尼可调，失败保留原状态。 |
 
+| [Pinocchio 对拍](../crates/liebe/tests/pinocchio.rs) | Pinocchio 3.9.0 独立生成 541 个分量，覆盖固定及浮动基座同一棵树的动力学、局部外力、质心和固定基座导数。 |
+
 ## 尚待解决
-
-- **多体动力学**。与 Pinocchio 对拍。
-
-## 已确认的规划
 
 | 方向 | 范围与前置条件 |
 | --- | --- |
