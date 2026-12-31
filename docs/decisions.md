@@ -114,4 +114,37 @@ let r = Mat3::identity() + sinc(theta) * k + one_minus_cos_over_sq(theta) * (k *
 ```
 
 ## 提交规范
-- 提交信息格式 `type: summary`，例如 `feat: add SO3 exp/log`、`fix: ...`、`docs: ...`、`test: ...`、`build: ...`、`perf: ...`。
+
+采用 [Conventional Commits 1.0](https://www.conventionalcommits.org/)：
+
+```
+type(scope): summary
+
+body
+
+footer
+```
+
+- **type**：`feat`、`fix`、`perf`、`refactor`、`test`、`docs`、`build`、`ci`、`chore`。
+- **scope**：受影响的 crate 或模块，如 `core`、`so3`、`pga`、`frames`、`spline`、`optim`、`py`、`proofs`。
+- **summary**：祈使句、英文小写开头、不加句号、不超过 72 个字符。
+- **body**：必须写。空一行后说明做了什么、为什么这样做，以及关键的设计取舍、数值结论和测试覆盖。每行不超过 72 个字符，可以用列表。
+- **footer**：破坏性改动写 `BREAKING CHANGE: ...`；最后一行固定是 `Co-Authored-By`。
+- **合并提交**：标题写 `merge(scope): summary`，body 列出这次合进来的内容，例如新的公开 API、测试数量、推迟的事项。
+
+示例：
+
+```
+feat(spline): add cumulative cubic B-splines on Lie groups
+
+Evaluate pose, body velocity and acceleration of a uniform cumulative
+cubic B-spline over any `G: LieGroup<DOF>`, following design §5.2.
+
+- Cache Ω_k = log(T_k⁻¹ T_{k+1}) at construction, so evaluation costs
+  three `exp` calls and no `log` or allocation.
+- `linearize(t)` returns the four control-point Jacobians under right
+  perturbation; checked against central differences.
+- Out-of-range `t` panics in debug builds and clamps in release builds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+```
