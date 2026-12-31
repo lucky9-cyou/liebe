@@ -39,7 +39,7 @@ use super::{Chain, Fit, Solutions, StructureError, require, rotate, rotate_onto,
 /// ], Se3::new(flip, last - z * 0.107));
 /// let q = Vector([0.4_f64, -0.7, 0.2, -1.7, 0.15, 1.4, -0.2]);
 /// let roots = SevenOffset::new(&arm).unwrap().solve(&arm.forward(&q), q[6]);
-/// assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < 1e-12));
+/// assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12));
 /// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,7 +74,10 @@ impl<S: Scalar> SevenOffset<S> {
     /// A continuous family at a shoulder or wrist singularity is represented by a
     /// feasible member. Close to a reach extremum or tangent circles, small pose
     /// perturbations can produce much larger changes in joint angles.
-    pub fn solve(&self, target: &Se3<S>, q7: S) -> Solutions<[S; 7], 8> {
+    /// The solve uses the phase of `q7` and returns the prescribed angle
+    /// unchanged. Reduce very large angles before calling [`Chain::forward`]
+    /// to avoid overflow in the screw exponential.
+    pub fn solve(&self, target: &Se3<S>, q7: S) -> Solutions<Vector<S, 7>, 8> {
         let infinity = Vector([S::INFINITY; 7]);
         self.solve_with_limits(target, q7, (-infinity, infinity))
     }
@@ -91,7 +94,7 @@ impl<S: Scalar> SevenOffset<S> {
         target: &Se3<S>,
         q7: S,
         limits: (Vector<S, 7>, Vector<S, 7>),
-    ) -> Solutions<[S; 7], 8> {
+    ) -> Solutions<Vector<S, 7>, 8> {
         let mut roots = Solutions::new(Fit::Exact);
         if !q7.is_finite() || !(limits.0[6] <= q7 && q7 <= limits.1[6]) {
             return roots;
@@ -106,7 +109,8 @@ impl<S: Scalar> SevenOffset<S> {
         let elbow = if fourth.lo == fourth.hi { fourth } else { free };
         // Transform the wrist point through the short tool offset first, keeping
         // the products with the longer base translation out of the subtraction.
-        let tip_from_wrist = self.chain.home().inverse() * self.chain.screws()[6].motion(-q7);
+        let tip_from_wrist =
+            self.chain.home().inverse() * self.chain.screws()[6].motion(-principal(q7));
         let rotation = target.rotation() * tip_from_wrist.rotation();
         let reach = *target * (tip_from_wrist * self.wrist) - self.shoulder.centre;
         let p = rotation.inverse() * reach;
@@ -125,14 +129,14 @@ impl<S: Scalar> SevenOffset<S> {
                 };
                 let turn = So3::from_axis_angle(self.elbow.hinge, q4);
                 let remaining = rotation * (turn * pair).inverse();
-                let mut triples = self.shoulder.angles(remaining, [free; 3]);
-                if triples.len() == 1 {
-                    triples = self.shoulder.angles(remaining, shoulder);
-                }
-                for [q1, q2, q3] in triples {
+                let decomposition = self.shoulder.decompose(remaining);
+                // A single branch may represent a whole family at a pole.
+                // Regular pairs go to admit() for the endpoint correction.
+                let limits = if decomposition.is_single() { shoulder } else { [free; 3] };
+                for Vector([q1, q2, q3]) in decomposition.angles(limits) {
                     let q = Vector([q1, q2, q3, q4, q5, q6, q7]);
                     if let Some(solution) = self.admit(target, q, &bounds) {
-                        roots.push(solution.0);
+                        roots.push(solution);
                     }
                 }
             }
@@ -175,7 +179,7 @@ impl<S: Scalar> SevenOffset<S> {
         }
         // Even a gap inside the structural tolerance can move the tool by
         // more than roundoff when the wrist turns about the actual screw.
-        let error = self.chain.forward(&q).inverse() * *target;
+        let error = self.chain.forward(&q.map(principal)).inverse() * *target;
         (error.translation().norm() <= self.elbow.precision
             && error.rotation().angle() <= roundoff::<S>())
         .then_some(q)
@@ -190,7 +194,7 @@ impl<S: Scalar> SevenOffset<S> {
         fixed: Vector<S, 7>,
         limits: &[Limit<S>; 7],
     ) -> Option<Vector<S, 7>> {
-        let kinematics = self.chain.kinematics(&q);
+        let kinematics = self.chain.kinematics(&q.map(principal));
         let residual = (kinematics.pose().inverse() * *target).log();
         let body_jacobian = kinematics.body_jacobian();
         let j = Matrix::<S, 6, 7>::from_fn(|i, k| {

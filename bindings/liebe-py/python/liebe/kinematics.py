@@ -383,7 +383,11 @@ class SphericalWrist:
 
 
 class SevenSrs:
-    """Analytic IK for a spherical shoulder, revolute elbow and spherical wrist."""
+    """Analytic IK for a spherical shoulder, revolute elbow and spherical wrist.
+
+    Each row of ``Solutions.angles`` contains seven joint angles in chain order.
+    ``feasible_psi`` returns pairs of swivel bounds in radians.
+    """
 
     def __init__(self, chain: Chain) -> None:
         self._native = _kin.SevenSrs(chain._native)
@@ -424,7 +428,11 @@ class SevenSrs:
         return _solutions(roots, 7)
 
     def feasible_psi(self, target: ArrayLike) -> _Array:
-        """Sorted closed intervals ``(m, 2)`` in ``[−π, π]`` respecting the chain's limits."""
+        """Sorted, disjoint closed intervals ``[lo, hi]`` of shape ``(m, 2)``.
+
+        The swivel is in ``[−π, π]`` and respects the chain's joint limits.
+        A wrapping range is split at ±π. An isolated angle has ``lo == hi``.
+        """
         intervals = self._native.feasible_psi(_vector(target, 7, "target"))
         return np.asarray(intervals, dtype=np.float64).reshape(-1, 2)
 

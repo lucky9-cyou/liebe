@@ -412,12 +412,13 @@ impl PySevenSrs {
         } else {
             self.solver.solve(&target, psi)
         };
-        Ok(angles(roots, |q| q))
+        Ok(angles(roots, |q| q.0))
     }
 
     fn feasible_psi(&self, target: Row<7>) -> PyResult<Vec<(f64, f64)>> {
         let target = target.rigid_motion()?;
-        Ok(self.solver.feasible_psi(&target, self.limits).iter().collect())
+        let intervals = self.solver.feasible_psi(&target, self.limits);
+        Ok(intervals.iter().map(|interval| (interval.lo(), interval.hi())).collect())
     }
 }
 

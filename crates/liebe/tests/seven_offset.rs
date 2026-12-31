@@ -31,16 +31,16 @@ fn flange(q: Vector<f64, 7>) -> Se3<f64> {
     pose * Se3::from_translation(z * 0.107)
 }
 
-fn same_angles(q: Vector<f64, 7>, joints: [f64; 7]) -> bool {
+fn same_angles(q: Vector<f64, 7>, joints: Vector<f64, 7>) -> bool {
     // Near a reach extremum, O(ε) of Cartesian rounding can cost O(√ε) in a joint.
-    q.iter().zip(joints).all(|(angle, found)| {
+    q.iter().zip(joints.iter()).all(|(angle, found)| {
         let gap = angle - found;
         gap.sin().atan2(gap.cos()).abs() < 1e-7
     })
 }
 
-fn verify_pose(arm: &Chain<f64, 7>, target: Se3<f64>, joints: [f64; 7]) {
-    let error = (arm.forward(&Vector(joints)).inverse() * target).log().norm();
+fn verify_pose(arm: &Chain<f64, 7>, target: Se3<f64>, joints: Vector<f64, 7>) {
+    let error = (arm.forward(&joints).inverse() * target).log().norm();
     assert!(error < 1e-12, "{joints:?} gave pose error {error:e}");
 }
 
@@ -67,7 +67,7 @@ proptest! {
         let bounded = solver.solve_with_limits(&target, q[6], arm.limits());
         prop_assert!(bounded.iter().any(|s| same_angles(q, s)), "lost {:?} in {:?}", q, bounded);
         for joint in bounded {
-            prop_assert_eq!(Vector(joint), arm.clamp(Vector(joint)));
+            prop_assert_eq!(joint, arm.clamp(joint));
             verify_pose(&arm, target, joint);
         }
     }
@@ -82,7 +82,7 @@ fn both_elbows_both_wrist_branches_and_both_shoulders_are_distinct() {
     let roots = solver.solve(&target, q[6]);
     assert_eq!(roots.len(), 8);
     for (i, joint) in roots.iter().enumerate() {
-        assert!(roots.iter().take(i).all(|other| !same_angles(Vector(joint), other)));
+        assert!(roots.iter().take(i).all(|other| !same_angles(joint, other)));
         verify_pose(&arm, target, joint);
     }
 }
@@ -100,7 +100,7 @@ fn a_change_of_base_and_tool_preserves_the_joint_solutions() {
     let q = Vector([0.5, -0.7, 0.1, -2.1, 1.2, 1.4, -0.1]);
     let target = world_from_base * flange(q) * flange_from_tool;
     let roots = SevenOffset::new(&transformed).unwrap().solve(&target, q[6]);
-    assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < 1e-12));
+    assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12));
     for joint in roots {
         verify_pose(&transformed, target, joint);
     }
@@ -170,7 +170,7 @@ fn wrist_tangency_and_elbow_extension_allow_locked_joints() {
     for (q4, q5) in [(straight, 0.6), (-1.2, FRAC_PI_2), (-1.2, -FRAC_PI_2)] {
         let q = Vector([0.4, -0.8, 0.2, q4, q5, 1.4, -0.2]);
         let target = arm.forward(&q);
-        assert_eq!(solver.solve_with_limits(&target, q[6], (q, q)).get(0), Some(q.0));
+        assert_eq!(solver.solve_with_limits(&target, q[6], (q, q)).get(0), Some(q));
         let roots = solver.solve(&target, q[6]);
         assert!(roots.iter().any(|joint| same_angles(q, joint)), "{roots:?}");
         for joint in roots {
@@ -282,7 +282,7 @@ fn a_gap_within_the_structure_tolerance_cannot_create_false_exact_roots() {
             assert!(roots.iter().any(|joint| same_angles(q, joint)));
         }
         for joint in roots {
-            let error = arm.forward(&Vector(joint)).inverse() * target;
+            let error = arm.forward(&joint).inverse() * target;
             assert!(error.translation().norm() <= roundoff * length, "{error:?}");
             assert!(error.rotation().angle() <= roundoff, "{error:?}");
         }
@@ -332,7 +332,7 @@ fn an_oblique_wrist_keeps_its_shallow_intersection_in_f32() {
     let target = arm.forward(&q);
     let roots = SevenOffset::new(&arm).unwrap().solve(&target, q[6]);
     // At the smallest trusted sine, ε / sin² θ reaches √ε in the recovered angles.
-    assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < f32::EPSILON.sqrt()));
+    assert!(roots.iter().any(|joint| (joint - q).norm() < f32::EPSILON.sqrt()));
 }
 
 #[test]
@@ -344,9 +344,9 @@ fn single_precision_keeps_the_input_and_pose() {
     let roots = solver.solve_with_limits(&target, q[6], arm.limits());
     // The forward sweep, reach reconstruction and decomposition cost a few dozen ulps.
     let tolerance = 64.0 * f32::EPSILON;
-    assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < tolerance));
+    assert!(roots.iter().any(|joint| (joint - q).norm() < tolerance));
     for joint in roots {
-        assert!((arm.forward(&Vector(joint)).inverse() * target).log().norm() < tolerance);
+        assert!((arm.forward(&joint).inverse() * target).log().norm() < tolerance);
     }
 }
 
@@ -386,7 +386,7 @@ fn a_locked_wrist_at_a_short_reach_uses_the_prescribed_angles() {
         0.5496011032782087,
     ]);
     let target = arm.forward(&q);
-    assert_eq!(solver.solve_with_limits(&target, q[6], (q, q)).get(0), Some(q.0));
+    assert_eq!(solver.solve_with_limits(&target, q[6], (q, q)).get(0), Some(q));
 }
 
 #[test]
@@ -398,9 +398,9 @@ fn all_panda_limit_corners_retain_their_admissible_joint_vector() {
         let q = Vector::from_fn(|i| if mask & (1 << i) != 0 { hi[i] } else { lo[i] });
         let target = arm.forward(&q);
         let roots = solver.solve_with_limits(&target, q[6], arm.limits());
-        assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < 1e-12), "{q:?}");
+        assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12), "{q:?}");
         for joint in roots {
-            assert_eq!(arm.clamp(Vector(joint)), Vector(joint));
+            assert_eq!(arm.clamp(joint), joint);
             verify_pose(&arm, target, joint);
         }
     }
@@ -411,7 +411,7 @@ fn neutral_wrist_and_shoulder_recover_the_home_coordinates() {
     let arm = panda::<f64>();
     let solver = SevenOffset::new(&arm).unwrap();
     let roots = solver.solve(&arm.home(), 0.0);
-    assert!(roots.iter().any(|joint| Vector(joint).norm() < 1e-12), "{roots:?}");
+    assert!(roots.iter().any(|joint| joint.norm() < 1e-12), "{roots:?}");
 }
 
 #[test]
@@ -481,7 +481,7 @@ fn an_isolated_active_limit_survives_roundoff_in_the_other_axes() {
         let roots = solver.solve_with_limits(&target, q[6], arm.limits());
         assert!(roots.iter().any(|joint| same_angles(q, joint)), "{q:?}");
         for joint in roots {
-            assert_eq!(arm.clamp(Vector(joint)), Vector(joint));
+            assert_eq!(arm.clamp(joint), joint);
             verify_pose(&arm, target, joint);
         }
     }
@@ -514,8 +514,34 @@ fn a_skew_elbow_and_nonorthogonal_wrist_keep_the_same_reach_equation() {
     let q = Vector([0.4, -0.7, 0.2, -1.7, 0.15, 1.4, -0.2]);
     let target = chain.forward(&q);
     let roots = solver.solve(&target, q[6]);
-    assert!(roots.iter().any(|joint| (Vector(joint) - q).norm() < 1e-12));
+    assert!(roots.iter().any(|joint| (joint - q).norm() < 1e-12));
     for joint in roots {
         verify_pose(&chain, target, joint);
+    }
+}
+
+#[test]
+fn a_finite_seventh_joint_keeps_its_phase_and_prescribed_value() {
+    let arm = panda::<f64>();
+    let solver = SevenOffset::new(&arm).unwrap();
+    for q7 in [1e100_f64, -1e155, 1e300, -f64::MAX] {
+        let phase = q7.sin().atan2(q7.cos());
+        let q = Vector([0.4, -0.7, 0.2, -1.7, 0.15, 1.4, phase]);
+        let target = flange(q);
+        let mut prescribed = q;
+        prescribed[6] = q7;
+        let locked = solver.solve_with_limits(&target, q7, (prescribed, prescribed));
+        assert_eq!(locked.get(0), Some(prescribed));
+        let roots = solver.solve(&target, q7);
+        assert_eq!(roots.len(), 8);
+        for mut joint in roots {
+            assert_eq!(joint[6], q7);
+            // The independent forward model uses rotations directly, so its
+            // angular argument reduction stays accurate even on huge inputs.
+            let error = (flange(joint).inverse() * target).log().norm();
+            assert!(error <= 256.0 * f64::EPSILON);
+            joint[6] = phase;
+            verify_pose(&arm, target, joint);
+        }
     }
 }

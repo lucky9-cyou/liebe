@@ -1,5 +1,8 @@
 //! A spherical shoulder, a revolute elbow and a spherical wrist.
 
+mod intervals;
+
+pub use intervals::{Interval, Intervals};
 use liebe_core::{LieGroup, Mat3, Scalar, Se3, So3, Vec3, Vector};
 
 use super::super::subproblem::{principal, roundoff};
@@ -49,7 +52,10 @@ use super::{
 /// let target = arm.forward(&q);
 /// let psi = solver.psi(&q).unwrap();
 /// let solutions = solver.solve(&target, psi);
-/// assert!(solutions.iter().any(|joint| (Vector(joint) - q).norm() < 1e-12));
+/// assert!(solutions.iter().any(|joint| (joint - q).norm() < 1e-12));
+/// let margin = Vector([0.1; 7]);
+/// let intervals = solver.feasible_psi(&target, (q - margin, q + margin));
+/// assert!(intervals.iter().any(|interval| interval.contains(psi)));
 /// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,7 +90,7 @@ impl<S: Scalar> SevenSrs<S> {
         if reach.norm() <= self.elbow.precision {
             return None;
         }
-        let shoulder = self.shoulder.product([q[0], q[1], q[2]]);
+        let shoulder = self.shoulder.product(q.segment(0));
         let u = reach.normalized();
         let axis = shoulder * u;
         // Match the inverse solve's rounded reach at chart boundaries. Very
@@ -110,7 +116,7 @@ impl<S: Scalar> SevenSrs<S> {
     /// Elbow bends merge within relative distance `8ε` of either reach
     /// extremum. Outside this band they can still be close, since their
     /// separation grows with the square root of the gap.
-    pub fn solve(&self, target: &Se3<S>, psi: S) -> Solutions<[S; 7], 8> {
+    pub fn solve(&self, target: &Se3<S>, psi: S) -> Solutions<Vector<S, 7>, 8> {
         let infinity = Vector([S::INFINITY; 7]);
         self.solve_with_limits(target, psi, (-infinity, infinity))
     }
@@ -119,6 +125,8 @@ impl<S: Scalar> SevenSrs<S> {
     ///
     /// Pass [`Chain::limits`] to use a chain's limits. One admissible representative per
     /// branch is selected modulo full turns, including at a spherical singularity.
+    /// At very large stops a floating-point spacing larger than the phase
+    /// tolerance can leave a branch without a representable angle.
     /// A joint interval shorter than one full turn keeps distinct numerical
     /// bends near an extremum. A joint limit can distinguish them even if an
     /// unbounded solve would report a double root. Locking all three shoulder
@@ -133,7 +141,7 @@ impl<S: Scalar> SevenSrs<S> {
         target: &Se3<S>,
         psi: S,
         limits: (Vector<S, 7>, Vector<S, 7>),
-    ) -> Solutions<[S; 7], 8> {
+    ) -> Solutions<Vector<S, 7>, 8> {
         let mut roots = Solutions::new(Fit::Exact);
         if !psi.is_finite() {
             return roots;
@@ -163,7 +171,7 @@ impl<S: Scalar> SevenSrs<S> {
         &self,
         target: &Se3<S>,
         limits: (Vector<S, 7>, Vector<S, 7>),
-    ) -> Solutions<(S, S), MAX_CUTS> {
+    ) -> Intervals<S> {
         let branches = self.branches(target, limits);
         let mut cuts = Cuts::new();
         for branch in branches.iter() {
@@ -176,24 +184,7 @@ impl<S: Scalar> SevenSrs<S> {
                 !left.is_empty() && !right.is_empty()
             })
         };
-        let cuts = cuts.sorted();
-        let mut intervals = Solutions::new(Fit::Exact);
-        let mut start = None;
-        for (i, &psi) in cuts.iter().enumerate() {
-            let inside =
-                cuts.get(i + 1).map(|&next| (psi + next) * S::HALF).filter(|&mid| feasible(mid));
-            match (start, inside) {
-                (None, Some(mid)) => start = Some(endpoint(psi, mid, feasible)),
-                (Some(lo), None) => {
-                    let mid = (cuts[i - 1] + psi) * S::HALF;
-                    intervals.push((lo, endpoint(psi, mid, feasible)));
-                    start = None;
-                }
-                (None, None) if feasible(psi) => intervals.push((psi, psi)),
-                _ => {}
-            }
-        }
-        intervals
+        Intervals::from_cuts(cuts.sorted(), feasible)
     }
 
     /// The rotation of `G = target M⁻¹` and the reach `G w − s`.
@@ -241,27 +232,8 @@ impl<S: Scalar> SevenSrs<S> {
         };
         let branch = |q4| {
             let turn = So3::from_axis_angle(elbow.hinge, q4);
-            let reach = elbow.reach(q4);
-            if reach.norm() <= elbow.precision {
-                return None;
-            }
-            let local = reach.normalized();
-            // Normalizing a short reach near a fold loses its direction.
             let prescribed = fixed_shoulder.or_else(|| fixed_arm.map(|arm| arm * turn.inverse()));
-            let u = if let Some(shoulder) = prescribed {
-                let residual = (shoulder * reach - direction).norm();
-                if !residual.is_finite() || residual > elbow.precision {
-                    return None;
-                }
-                shoulder * local
-            } else {
-                direction.normalized()
-            };
-            let frame = |z: Vec3<S>, x: Vec3<S>| Mat3::from_columns(&x, &z.cross(&x), &z);
-            let shoulder = So3::from_matrix(
-                &(frame(u, meridian(u, direction))
-                    * frame(local, self.elbow.reference(local)).transpose()),
-            );
+            let (u, shoulder) = elbow.swivel_frame(q4, direction, prescribed)?;
             let inverse = (shoulder * turn).inverse();
             Some(Branch {
                 shoulder: Orbit {
@@ -356,6 +328,35 @@ impl<S: Scalar> Elbow<S> {
         }
         let q4 = limit.lift(rotate_onto(self.hinge, direction - self.lower, self.upper).0)?;
         ((direction - self.wrist_reach(q4)).norm() <= self.precision).then_some(q4)
+    }
+
+    /// `Q₀ = [x, u × x, u] [x₀, u₀ × x₀, u₀]ᵀ` matches the reach at zero swivel.
+    fn swivel_frame(
+        &self,
+        q4: S,
+        direction: Vec3<S>,
+        prescribed: Option<So3<S>>,
+    ) -> Option<(Vec3<S>, So3<S>)> {
+        let reach = self.reach(q4);
+        if reach.norm() <= self.precision {
+            return None;
+        }
+        let local = reach.normalized();
+        // Normalizing a short measured reach near a fold loses its direction.
+        // A locked triple provides a more accurate unit vector.
+        let u = if let Some(shoulder) = prescribed {
+            let residual = (shoulder * reach - direction).norm();
+            if !residual.is_finite() || residual > self.precision {
+                return None;
+            }
+            shoulder * local
+        } else {
+            direction.normalized()
+        };
+        let frame = |z: Vec3<S>, x: Vec3<S>| Mat3::from_columns(&x, &z.cross(&x), &z);
+        let base = frame(u, meridian(u, direction));
+        let arm = frame(local, self.reference(local));
+        Some((u, So3::from_matrix(&(base * arm.transpose()))))
     }
 
     /// A smooth elbow reference over one full turn of this arm.
@@ -483,90 +484,52 @@ impl<S: Scalar> Ball<S> {
         Ok(Self { centre, axes: [first.k, middle.k, last.k] })
     }
 
-    fn product(&self, [alpha, beta, gamma]: [S; 3]) -> So3<S> {
+    fn product(&self, Vector([alpha, beta, gamma]): Vec3<S>) -> So3<S> {
         let [a, b, c] = self.axes;
         So3::from_axis_angle(a, alpha)
             * So3::from_axis_angle(b, beta)
             * So3::from_axis_angle(c, gamma)
     }
 
-    /// `R(a,α) R(b,β) R(c,γ) = R` by SP4 on `aᵀR c`, then SP1 twice.
-    pub(super) fn angles(&self, rotation: So3<S>, limits: [Limit<S>; 3]) -> Triples<S> {
-        let mut triples = Solutions::new(Fit::Exact);
+    /// `aᵀR c = aᵀR(b,β)c` gives the middle turns by SP4.
+    pub(super) fn decompose(&self, rotation: So3<S>) -> Decomposition<S> {
         let [a, b, c] = self.axes;
-        if let Some(joints) = locked(limits) {
-            if (rotation.inverse() * self.product(joints)).angle() <= roundoff::<S>() {
-                triples.push(joints);
-            }
-            return triples;
-        }
         let direction = rotation * c;
         let d = a.dot(&direction);
+        let across = a.cross(&direction);
+        let transverse2 = across.norm_squared();
+        let transverse = transverse2.sqrt();
+        let pole = Pole::classify(transverse, d);
+        let mut turns = Solutions::new(Fit::Exact);
         let (offset, radius, phase) = self.harmonic();
         let cosine = d - offset;
-        if cosine.abs() > radius + roundoff::<S>() {
-            return triples;
-        }
-        // Evaluate radius² − cosine² via ‖a × Rc‖² instead of subtracting
-        // 1 − d². Near a pole the subtraction loses the middle angle.
-        let sign = S::ONE.copysign(d);
-        let across = a.cross(&direction);
-        let gap = a.dot(&b) - sign * b.dot(&c);
-        let sine2 = across.norm_squared() * (S::ONE - S::TWO * sign * offset / (S::ONE + d.abs()))
-            - gap.squared();
-        let sine = if sine2 < S::ZERO { S::ZERO } else { sine2.sqrt() };
-        let spread = sine.atan2(cosine);
-        for beta in [wrap(phase + spread), wrap(phase - spread)] {
-            if let Some(q2) = limits[1].lift(beta)
-                && let Some((q1, q3)) = self.outer(rotation, beta, across, sign, limits)
-            {
-                triples.push([q1, q2, q3]);
-            }
-            if sine <= roundoff::<S>() * radius || across.norm() <= roundoff::<S>() {
-                break;
+        if cosine.abs() <= radius + roundoff::<S>() {
+            let sine = self.half_chord(transverse2, d, offset);
+            let spread = sine.atan2(cosine);
+            for beta in [wrap(phase + spread), wrap(phase - spread)] {
+                let turn = So3::from_axis_angle(b, beta);
+                let rotated = a.cross(&(turn * c));
+                // A height match alone cannot distinguish nearby directions at a pole.
+                if (rotated.norm() - transverse).abs() <= roundoff::<S>() {
+                    turns.push(MiddleTurn { beta, turn, rotated });
+                }
+                if matches!(pole, Pole::At(_)) || sine <= roundoff::<S>() * radius {
+                    break;
+                }
             }
         }
-        triples
+        Decomposition { ball: *self, rotation, across, pole, turns }
     }
 
-    /// Solve `R(a,α) R(b,β) c = R c` in the transverse plane, then peel off both turns.
-    fn outer(
-        &self,
-        rotation: So3<S>,
-        beta: S,
-        across: Vec3<S>,
-        sign: S,
-        limits: [Limit<S>; 3],
-    ) -> Option<(S, S)> {
+    /// `√(radius² − (d − offset)²)` via `‖a × Rc‖²`. Subtracting `1 − d²`
+    /// near a pole would lose the middle angle.
+    fn half_chord(&self, transverse2: S, d: S, offset: S) -> S {
         let [a, b, c] = self.axes;
-        let [first, _, last] = limits;
-        let turn = So3::from_axis_angle(b, beta);
-        let rotated = a.cross(&(turn * c));
-        // A height match alone cannot distinguish nearby directions at a pole.
-        if (rotated.norm() - across.norm()).abs() > roundoff::<S>() {
-            return None;
-        }
-        if across.norm() <= roundoff::<S>() {
-            // At a pole only α + sign γ is observable. If zero is excluded,
-            // at least one endpoint of the two allowed arcs is feasible.
-            let probe = a.any_perpendicular();
-            let phase = rotate_onto(a, probe, rotation * turn.inverse() * probe).0;
-            let candidates = [
-                S::ZERO,
-                principal(first.lo),
-                principal(first.hi),
-                wrap(phase - sign * principal(last.lo)),
-                wrap(phase - sign * principal(last.hi)),
-            ];
-            return candidates.into_iter().find_map(|alpha| {
-                Some((first.lift(alpha)?, last.lift(wrap(sign * (phase - alpha)))?))
-            });
-        }
-        let alpha = rotate_onto(a, rotated, across).0;
-        let residual = (So3::from_axis_angle(a, alpha) * turn).inverse() * rotation;
-        let probe = c.any_perpendicular();
-        let gamma = rotate_onto(c, probe, residual * probe).0;
-        Some((first.lift(alpha)?, last.lift(gamma)?))
+        let sign = S::ONE.copysign(d);
+        let gap = a.dot(&b) - sign * b.dot(&c);
+        let sine2 =
+            transverse2 * (S::ONE - S::TWO * sign * offset / (S::ONE + d.abs())) - gap.squared();
+        if sine2 < S::ZERO { S::ZERO } else { sine2.sqrt() }
     }
 
     /// `aᵀR c = aᵀR(b,β)c = offset + radius cos(β − phase)`.
@@ -577,7 +540,98 @@ impl<S: Scalar> Ball<S> {
     }
 }
 
-type Triples<S> = Solutions<[S; 3], 2>;
+type Triples<S> = Solutions<Vec3<S>, 2>;
+
+/// At a pole `R c = sign · a` and the two outer turns are coupled.
+#[derive(Clone, Copy)]
+enum Pole<S> {
+    At(S),
+    Away,
+}
+
+impl<S: Scalar> Pole<S> {
+    fn classify(transverse: S, height: S) -> Self {
+        if transverse <= roundoff::<S>() { Self::At(S::ONE.copysign(height)) } else { Self::Away }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MiddleTurn<S: Scalar> {
+    beta: S,
+    turn: So3<S>,
+    rotated: Vec3<S>,
+}
+
+/// The geometry of `R = R(a,α) R(b,β) R(c,γ)`, before imposing joint limits.
+pub(super) struct Decomposition<S: Scalar> {
+    ball: Ball<S>,
+    rotation: So3<S>,
+    across: Vec3<S>,
+    pole: Pole<S>,
+    turns: Solutions<MiddleTurn<S>, 2>,
+}
+
+impl<S: Scalar> Decomposition<S> {
+    /// A pole or tangent leaves a single middle turn.
+    pub(super) const fn is_single(&self) -> bool {
+        self.turns.len() == 1
+    }
+
+    /// The spherical decompositions in the three closed joint intervals.
+    pub(super) fn angles(&self, limits: [Limit<S>; 3]) -> Triples<S> {
+        let mut triples = Solutions::new(Fit::Exact);
+        if let Some(joints) = locked(limits) {
+            if (self.rotation.inverse() * self.ball.product(joints)).angle() <= roundoff::<S>() {
+                triples.push(joints);
+            }
+            return triples;
+        }
+        let [first, middle, last] = limits;
+        for turn in self.turns {
+            if let Some(q2) = middle.lift(turn.beta)
+                && let Some((q1, q3)) = self.outer(turn, first, last)
+            {
+                triples.push(Vector([q1, q2, q3]));
+            }
+        }
+        triples
+    }
+
+    /// Solve `R(a,α) R(b,β) c = R c` in the transverse plane, then peel off both turns.
+    fn outer(&self, middle: MiddleTurn<S>, first: Limit<S>, last: Limit<S>) -> Option<(S, S)> {
+        let [a, _, c] = self.ball.axes;
+        match self.pole {
+            Pole::At(sign) => {
+                let probe = a.any_perpendicular();
+                let phase = rotate_onto(a, probe, self.rotation * middle.turn.inverse() * probe).0;
+                coupled_angles(phase, sign, first, last)
+            }
+            Pole::Away => {
+                let alpha = rotate_onto(a, middle.rotated, self.across).0;
+                let residual =
+                    (So3::from_axis_angle(a, alpha) * middle.turn).inverse() * self.rotation;
+                let probe = c.any_perpendicular();
+                let gamma = rotate_onto(c, probe, residual * probe).0;
+                Some((first.lift(alpha)?, last.lift(gamma)?))
+            }
+        }
+    }
+}
+
+/// `α + sign γ = phase (mod 2π)`. If zero is excluded, the intersection of
+/// the two allowed arcs contains an endpoint of at least one arc.
+fn coupled_angles<S: Scalar>(phase: S, sign: S, first: Limit<S>, last: Limit<S>) -> Option<(S, S)> {
+    let candidates = [
+        S::ZERO,
+        principal(first.lo),
+        principal(first.hi),
+        wrap(phase - sign * principal(last.lo)),
+        wrap(phase - sign * principal(last.hi)),
+    ];
+    candidates
+        .into_iter()
+        .find_map(|alpha| Some((first.lift(alpha)?, last.lift(wrap(sign * (phase - alpha)))?)))
+}
 
 /// Two regular elbow bends and the double root used only if neither fits.
 #[derive(Clone, Copy)]
@@ -605,11 +659,11 @@ struct Branch<S: Scalar> {
 }
 
 impl<S: Scalar> Branch<S> {
-    fn append(&self, psi: S, roots: &mut Solutions<[S; 7], 8>) {
+    fn append(&self, psi: S, roots: &mut Solutions<Vector<S, 7>, 8>) {
         let (left, right) = self.angles(psi);
-        for [q1, q2, q3] in left {
-            for [q5, q6, q7] in right {
-                roots.push([q1, q2, q3, self.q4, q5, q6, q7]);
+        for Vector([q1, q2, q3]) in left {
+            for Vector([q5, q6, q7]) in right {
+                roots.push(Vector([q1, q2, q3, self.q4, q5, q6, q7]));
             }
         }
     }
@@ -619,6 +673,7 @@ impl<S: Scalar> Branch<S> {
     }
 }
 
+/// One joint's possibly unbounded stops, checked when choosing a representative.
 #[derive(Clone, Copy)]
 pub(super) struct Limit<S> {
     pub(super) lo: S,
@@ -637,7 +692,7 @@ impl<S: Scalar> Limit<S> {
         }
     }
 
-    /// One representative of `angle + 2πℤ` in this interval, allowing rounding at the ends.
+    /// `θ + 2πk` with `k = ⌈(lo − θ)/(2π)⌉`, reflected for an upper stop.
     pub(super) fn lift(self, angle: S) -> Option<S> {
         if !angle.is_finite() || self.lo.is_nan() || self.hi.is_nan() || self.hi < self.lo {
             return None;
@@ -645,26 +700,21 @@ impl<S: Scalar> Limit<S> {
         if self.lo <= angle && angle <= self.hi {
             return Some(angle);
         }
-        let lower = angle < self.lo;
-        let edge = if lower { self.lo } else { self.hi };
-        let gap = wrap(angle - principal(edge));
-        if gap.abs() <= roundoff::<S>() {
-            return Some(edge);
-        }
-        let lifted = if lower && gap < S::ZERO {
-            edge + gap + S::TWO * S::PI
-        } else if !lower && gap > S::ZERO {
-            edge + gap - S::TWO * S::PI
-        } else {
-            edge + gap
-        };
-        let candidate = self.round_to_bound(lifted);
-        // At very large angles the spacing between floats can exceed the
-        // requested correction. Only return a representable equivalent angle.
-        (self.lo <= candidate
-            && candidate <= self.hi
-            && wrap(principal(candidate) - angle).abs() <= roundoff::<S>())
-        .then_some(candidate)
+        let (near, far, sign) =
+            if angle < self.lo { (self.lo, self.hi, S::ONE) } else { (self.hi, self.lo, -S::ONE) };
+        // Count turns relative to the nearer stop. Multiplying a huge k by
+        // the rounded value of 2π would discard the phase of the solution.
+        let (lo, theta) = (sign * principal(near), sign * principal(angle));
+        let turn = S::TWO * S::PI;
+        let k = ((lo - theta) / turn).ceil();
+        let lifted = near + sign * (theta - lo + turn * k);
+        // Correct a last-bit error in the lift. Once one ulp exceeds 2π
+        // either stop can be the only representable solution.
+        let gap = |q| wrap(theta - sign * principal(q));
+        let corrected = lifted + sign * gap(lifted);
+        [near, lifted, corrected, far].into_iter().find(|&q| {
+            q.is_finite() && self.lo <= q && q <= self.hi && gap(q).abs() <= roundoff::<S>()
+        })
     }
 }
 
@@ -678,13 +728,14 @@ pub(super) struct Orbit<S: Scalar> {
 }
 
 /// A locked spherical joint has a known rotation even at an Euler pole.
-fn locked<S: Scalar>(limits: [Limit<S>; 3]) -> Option<[S; 3]> {
-    limits.iter().all(|l| l.lo.is_finite() && l.lo == l.hi).then(|| limits.map(|l| l.lo))
+fn locked<S: Scalar>(limits: [Limit<S>; 3]) -> Option<Vec3<S>> {
+    limits.iter().all(|l| l.lo.is_finite() && l.lo == l.hi).then(|| Vector(limits.map(|l| l.lo)))
 }
 
 impl<S: Scalar> Orbit<S> {
     fn angles(&self, psi: S) -> Triples<S> {
-        self.ball.angles(So3::from_axis_angle(self.axis, psi) * self.home, self.limits)
+        let rotation = So3::from_axis_angle(self.axis, psi) * self.home;
+        self.ball.decompose(rotation).angles(self.limits)
     }
 
     /// One feasible point on a free wrist joint's orbit. The spherical shoulder can
@@ -746,15 +797,15 @@ impl<S: Scalar> Orbit<S> {
 
         // If every swivel is a pole, the height equations are constant. The only
         // boundaries left are sums or differences of the two outer limits.
-        if a.cross(&self.axis).norm() <= roundoff::<S>()
-            && a.cross(&direction).norm() <= roundoff::<S>()
+        if let Pole::At(_) = Pole::classify(a.cross(&self.axis).norm(), a.dot(&self.axis))
+            && let Pole::At(sign) = Pole::classify(a.cross(&direction).norm(), a.dot(&direction))
         {
-            let beta = if a.dot(&direction) > S::ZERO { phase } else { wrap(phase + S::PI) };
+            let beta = if sign > S::ZERO { phase } else { wrap(phase + S::PI) };
             let probe = c.any_perpendicular();
             for alpha in [first.lo, first.hi] {
                 for gamma in [last.lo, last.hi] {
                     if alpha.is_finite() && gamma.is_finite() {
-                        let end = self.ball.product([alpha, beta, gamma]);
+                        let end = self.ball.product(Vector([alpha, beta, gamma]));
                         cuts.push(rotate_onto(self.axis, self.home * probe, end * probe).0);
                     }
                 }
@@ -819,29 +870,33 @@ impl<S: Scalar> Cuts<S> {
                 count += 1;
             }
         }
+        // A crossing just below π can absorb the right endpoint during
+        // deduplication. Keep the exact cut so the domain still ends at π.
         angles[count - 1] = S::PI;
         &angles[..count]
     }
 }
 
-/// An analytic crossing can round to the wrong side of a joint bound, especially
-/// at a spherical singularity. Keep the nearest feasible representative inside
-/// the known feasible cell. Isolated crossings are tested separately.
-fn endpoint<S: Scalar>(mut edge: S, mut inside: S, feasible: impl Fn(S) -> bool) -> S {
-    if feasible(edge) {
-        return edge;
+#[cfg(test)]
+mod tests {
+    use super::{Limit, principal};
+
+    #[test]
+    fn the_nearest_turn_survives_rounding_of_the_lift() {
+        // The two floats bracketing −3.1 + 26·2π differ in phase from
+        // −3.1 by 66ε and 62ε. Only the upper one fits the 64ε budget.
+        let limit = Limit { lo: 154.0_f64, hi: 161.0 };
+        let angle = limit.lift(-3.1).unwrap();
+        assert!((principal(angle) + 3.1).abs() <= 64.0 * f64::EPSILON);
+        assert!(limit.lo <= angle && angle <= limit.hi);
     }
-    // 64 halvings exceed the mantissa width of both supported scalars.
-    for _ in 0..64 {
-        let mid = (edge + inside) * S::HALF;
-        if mid == edge || mid == inside {
-            break;
-        }
-        if feasible(mid) {
-            inside = mid;
-        } else {
-            edge = mid;
-        }
+
+    #[test]
+    fn a_representable_stop_survives_spacing_larger_than_a_full_turn() {
+        let stop = 1e20_f64;
+        let limit = Limit { lo: stop.next_down(), hi: stop };
+        assert_eq!(limit.lift(principal(stop)), Some(stop));
+        let opposite = Limit { lo: -stop, hi: -stop.next_down() };
+        assert_eq!(opposite.lift(-principal(stop)), Some(-stop));
     }
-    inside
 }

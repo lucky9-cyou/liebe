@@ -308,6 +308,20 @@ def test_swivel_intervals_track_the_limited_joint_branch():
         assert solver.solve_with_limits(target, (lo + hi) / 2)
 
 
+def test_locked_joints_keep_a_single_swivel_and_the_original_joint_order():
+    q = np.array([0.2, -0.6, 0.1, 1.0, -0.5, 0.4, 0.2])
+    chain = srs().with_limits(q, q)
+    solver = kin.SevenSrs(chain)
+    target = chain.forward(q)
+    intervals = solver.feasible_psi(target)
+    assert intervals.shape == (1, 2)
+    lo, hi = intervals[0]
+    assert lo == hi
+    # SP1 recovers the isolated angle after a forward sweep and two rotations.
+    assert abs(lo - solver.psi(q)) <= 64 * np.finfo(float).eps
+    np.testing.assert_array_equal(solver.solve_with_limits(target, lo).angles, q[None])
+
+
 def test_coincident_centers_and_unreachable_swivel():
     solver = kin.SevenSrs(srs())
     assert solver.psi([0, 0, 0, np.pi, 0, 0, 0]) is None

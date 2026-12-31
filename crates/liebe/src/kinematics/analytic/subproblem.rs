@@ -473,6 +473,10 @@ pub(crate) fn rotate<S: Scalar>(k: Vec3<S>, theta: S, p: Vec3<S>) -> Vec3<S> {
 
 /// Reduce an arbitrary number of turns before combining angles of different magnitudes.
 pub(super) fn principal<S: Scalar>(angle: S) -> S {
+    // A principal angle may already be exactly on a joint stop.
+    if (-S::PI..=S::PI).contains(&angle) {
+        return angle;
+    }
     let (sin, cos) = angle.sin_cos();
     sin.atan2(cos)
 }

@@ -29,7 +29,7 @@
 //! [`SevenOffset`] fixes the seventh joint to handle a wrist offset as on the Franka Panda.
 //!
 //! All solvers work in `no_std` without heap allocation and store their answers
-//! in fixed-capacity [`Solutions`].
+//! in fixed-capacity [`Solutions`] for joint angles and [`Intervals`] for feasible swivels.
 //!
 //! ```
 //! use liebe::{Se3, So3, Vec3, Vector};
@@ -61,7 +61,9 @@ mod polynomial;
 mod solutions;
 mod subproblem;
 
-pub use arm::{SevenOffset, SevenSrs, SphericalWrist, StructureError, ThreeParallel};
+pub use arm::{
+    Interval, Intervals, SevenOffset, SevenSrs, SphericalWrist, StructureError, ThreeParallel,
+};
 pub use polynomial::real_roots;
 pub use solutions::{Fit, Solutions};
 pub use subproblem::{

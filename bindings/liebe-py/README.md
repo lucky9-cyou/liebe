@@ -185,8 +185,11 @@ subproblems, `rotate_onto` through `rotate_pairs_into_planes`, use the same
 layout, including one column for a single angle.
 
 For a seven-axis arm with spherical shoulder and wrist, specify the elbow
-swivel `psi`. The solver takes its limits from the chain. An unreachable
-pose returns an empty angle array of shape `(0, 7)`.
+swivel `psi`. Each solution has seven joint angles in chain order.
+`solve_with_limits` and `feasible_psi` use the chain's limits. The latter
+returns a sorted `(m, 2)` array of disjoint closed intervals `[lo, hi]` in
+radians. An isolated swivel has equal endpoints. An unreachable pose gives
+angles of shape `(0, 7)` and intervals of shape `(0, 2)`.
 
 ```python
 import numpy as np

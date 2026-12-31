@@ -26,7 +26,7 @@ fn fixing_the_optimized_last_joint_recovers_the_lm_solution() {
         assert!(translation < 1e-9 && rotation < 1e-9);
         let q = Vector::from_fn(|i| solution.q[i]);
         let roots = solver.solve_with_limits(&target, q[6], arm.limits());
-        assert!(roots.iter().any(|joints| (Vector(joints) - q).norm() < ANGLE_TOLERANCE));
+        assert!(roots.iter().any(|joints| (joints - q).norm() < ANGLE_TOLERANCE));
     }
 }
 
@@ -44,7 +44,7 @@ fn fixing_joint_seven_agrees_with_six_axis_homotopy() {
         .iter()
         .map(|joint| {
             assert_eq!(joint[6], q[6]);
-            Vector(joint).segment::<6>(0)
+            joint.segment::<6>(0)
         })
         .collect();
     assert_same_branches(&analytic, general, |a, b| angle_gap(a, b).norm() < ANGLE_TOLERANCE);

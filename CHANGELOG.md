@@ -54,6 +54,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `SevenSrs` and `SevenOffset` joint solutions `[S; 7]` → `Vector<S, 7>`. `feasible_psi` now returns `Intervals` of `Interval` values and hides storage capacity.
 - The generated conformal algebra kernel now passes the same Clippy rules as handwritten code.
 - Scalar constants now specify Sim3 translation and Jacobian series lengths without relying on storage size.
 - `Vec3Batch::rotate(&r)` → `rotate(r)` and `transform(&m)` → `transform(m)`. All coordinate batches use the same collection logic.

@@ -20,7 +20,7 @@ use liebe_core::{Scalar, Vec3, Vector};
 pub use offset::SevenOffset;
 pub use parallel::ThreeParallel;
 pub use spherical::SphericalWrist;
-pub use srs::SevenSrs;
+pub use srs::{Interval, Intervals, SevenSrs};
 
 use super::subproblem::{rotate, rotate_into_plane, rotate_onto, roundoff, tolerance, wrap};
 use super::{Fit, Solutions};

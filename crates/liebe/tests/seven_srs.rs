@@ -29,8 +29,8 @@ fn skew_arm() -> Chain<f64, 7> {
     Chain::new(screws, Se3::new(So3::exp(p(0.4, 0.3, -0.5)), wrist + p(0.3, 0.2, -0.1)))
 }
 
-fn same_angles(q: Vector<f64, 7>, other: [f64; 7]) -> bool {
-    q.iter().zip(other).all(|(theta, phi)| {
+fn same_angles(q: Vector<f64, 7>, other: Vector<f64, 7>) -> bool {
+    q.iter().zip(other.iter()).all(|(theta, phi)| {
         let d = theta - phi;
         d.sin().atan2(d.cos()).abs() < 1e-7
     })
@@ -44,7 +44,7 @@ fn verify(arm: &Chain<f64, 7>, q: Vector<f64, 7>) {
     assert_eq!(roots.fit(), Fit::Exact);
     assert!(roots.iter().any(|s| same_angles(q, s)), "lost {q:?} at {psi:?} in {roots:?}");
     for joint in roots {
-        let error = (arm.forward(&Vector(joint)).inverse() * target).log().norm();
+        let error = (arm.forward(&joint).inverse() * target).log().norm();
         assert!(error < 1e-12, "{joint:?} gave pose error {error:e}");
     }
 }
@@ -70,7 +70,7 @@ proptest! {
             for i in 0..64 {
                 let psi = -PI + (2.0 * PI / 64.0) * f64::from(i);
                 let allowed = ik.solve(&target,psi).iter().any(|s| s.iter().all(|a| a.abs() <= limit));
-                let included = ranges.iter().any(|(lo,hi)| lo <= psi && psi <= hi);
+                let included = ranges.iter().any(|range| range.contains(psi));
                 prop_assert_eq!(allowed, included,"q={:?}, limit={}, psi={}, intervals={:?}", q, limit, psi, ranges);
             }
         }
@@ -83,11 +83,13 @@ fn all_eight_configurations_reach_the_same_target() {
     let ik = SevenSrs::new(&arm).unwrap();
     let q = Vector([0.3, -0.7, 1.1, 0.4, -0.9, 0.6, -0.5]);
     let target = arm.forward(&q);
-    assert_eq!(ik.feasible_psi(&target, arm.limits()).iter().collect::<Vec<_>>(), [(-PI, PI)]);
+    let ranges = ik.feasible_psi(&target, arm.limits());
+    assert_eq!(ranges.len(), 1);
+    assert_eq!((ranges[0].lo(), ranges[0].hi()), (-PI, PI));
     let solutions = ik.solve(&target, ik.psi(&q).unwrap());
     assert_eq!(solutions.len(), 8);
     for (index, angles) in solutions.iter().enumerate() {
-        assert!(solutions.iter().take(index).all(|other| !same_angles(Vector(angles), other)));
+        assert!(solutions.iter().take(index).all(|other| !same_angles(angles, other)));
     }
 }
 
@@ -103,7 +105,7 @@ fn a_narrow_interval_and_an_isolated_swivel_are_preserved() {
         let limits = (q - around, q + around);
         let ranges = ik.feasible_psi(&target, limits);
         assert_eq!(ranges.len(), 1, "{ranges:?}");
-        let (lo, hi) = ranges.get(0).unwrap();
+        let (lo, hi) = (ranges[0].lo(), ranges[0].hi());
         assert!(lo <= psi + 1e-12 && psi - 1e-12 <= hi);
         assert!(hi - lo < 1e-6);
         if delta > 0.0 {
@@ -125,12 +127,12 @@ fn periodic_and_singular_joints_keep_their_allowed_representative() {
     assert!(!solutions.is_empty());
     for angles in solutions {
         assert!((0..7).all(|j| limits.0[j] <= angles[j] && angles[j] <= limits.1[j]));
-        assert!((arm.forward(&Vector(angles)).inverse() * target).log().norm() < 1e-12);
+        assert!((arm.forward(&angles).inverse() * target).log().norm() < 1e-12);
     }
     assert!(
         ik.feasible_psi(&target, limits)
             .iter()
-            .any(|(lo, hi)| lo <= psi + 1e-12 && psi - 1e-12 <= hi)
+            .any(|range| range.lo() <= psi + 1e-12 && psi - 1e-12 <= range.hi())
     );
 }
 
@@ -149,7 +151,7 @@ fn undefined_swivels_and_unreachable_targets_give_no_solutions() {
     let straight = ik.solve(&arm.home(), 0.0);
     assert!(!straight.is_empty());
     for q in straight {
-        assert!((arm.forward(&Vector(q)).inverse() * arm.home()).log().norm() < 1e-12);
+        assert!((arm.forward(&q).inverse() * arm.home()).log().norm() < 1e-12);
     }
 }
 
@@ -201,7 +203,7 @@ fn an_entirely_singular_shoulder_limits_the_sum_of_the_outer_angles() {
     limits.1[2] = 0.5;
     let ranges = ik.feasible_psi(&target, limits);
     let home = ik.psi(&Vector::zeros()).unwrap();
-    let (lo, hi) = ranges.get(0).unwrap();
+    let (lo, hi) = (ranges[0].lo(), ranges[0].hi());
     assert_eq!(ranges.len(), 1);
     assert!((lo - home - 0.6).abs() < 1e-12 && (hi - home - 0.8).abs() < 1e-12);
 }
@@ -216,12 +218,12 @@ fn interval_endpoints_are_attainable_near_a_wrist_singularity() {
     let limits = (q - margin, q + margin);
     let ranges = solver.feasible_psi(&target, limits);
     assert!(!ranges.is_empty());
-    for (lo, hi) in ranges {
-        for endpoint in [lo, hi] {
+    for range in &ranges {
+        for endpoint in [range.lo(), range.hi()] {
             let solutions = solver.solve_with_limits(&target, endpoint, limits);
             assert!(!solutions.is_empty());
             for joints in solutions {
-                assert!((arm.forward(&Vector(joints)).inverse() * target).log().norm() < 1e-12);
+                assert!((arm.forward(&joints).inverse() * target).log().norm() < 1e-12);
             }
         }
     }
@@ -242,9 +244,9 @@ fn single_precision_retains_the_swivel_and_poses() {
     let roots = ik.solve(&target, ik.psi(&q).unwrap());
     // The two spherical triples and FK sweep contribute a few dozen rounded operations.
     let tolerance = 64.0 * f32::EPSILON;
-    assert!(roots.iter().any(|angles| (Vector(angles) - q).norm() < tolerance));
+    assert!(roots.iter().any(|angles| (angles - q).norm() < tolerance));
     for angles in roots {
-        assert!((chain.forward(&Vector(angles)).inverse() * target).log().norm() < tolerance);
+        assert!((chain.forward(&angles).inverse() * target).log().norm() < tolerance);
     }
 }
 
@@ -267,7 +269,8 @@ fn a_locked_straight_elbow_survives_roundoff_in_the_reach() {
     let target = arm.forward(&q);
     let roots = ik.solve_with_limits(&target, ik.psi(&q).unwrap(), limits);
     assert!(roots.iter().any(|joints| same_angles(q, joints)));
-    assert_eq!(ik.feasible_psi(&target, limits).get(0), Some((-PI, PI)));
+    let ranges = ik.feasible_psi(&target, limits);
+    assert_eq!((ranges[0].lo(), ranges[0].hi()), (-PI, PI));
 }
 
 #[test]
@@ -292,10 +295,10 @@ fn locked_spherical_joints_keep_an_isolated_swivel_near_a_fold() {
         let q = Vector([0.1, -0.7, 1.1, bend, -0.9, 0.6, -0.5]);
         let target = arm.forward(&q);
         let psi = ik.psi(&q).unwrap();
-        assert_eq!(ik.solve_with_limits(&target, psi, (q, q)).get(0), Some(q.0));
+        assert_eq!(ik.solve_with_limits(&target, psi, (q, q)).get(0), Some(q));
         let ranges = ik.feasible_psi(&target, (q, q));
         assert_eq!(ranges.len(), 1);
-        let (lo, hi) = ranges.get(0).unwrap();
+        let (lo, hi) = (ranges[0].lo(), ranges[0].hi());
         assert_eq!(lo, hi);
         assert!((lo - psi).abs() < 1e-12);
     }
@@ -314,14 +317,14 @@ fn a_downward_reach_recovers_the_swivel_on_both_sides_of_the_south_pole() {
         let psi = solver.psi(&q).unwrap();
         let target = arm.forward(&q);
         let solutions = solver.solve(&target, psi);
-        assert!(solutions.iter().any(|root| (Vector(root) - q).norm() < tolerance));
+        assert!(solutions.iter().any(|root| (root - q).norm() < tolerance));
         for root in solutions {
-            let swivel = solver.psi(&Vector(root)).unwrap();
+            let swivel = solver.psi(&root).unwrap();
             assert!((swivel - psi).abs() < tolerance);
         }
         let margin = Vector([1e-8; 7]);
         let intervals = solver.feasible_psi(&target, (q - margin, q + margin));
-        assert!(intervals.iter().any(|(lo, hi)| lo <= psi && psi <= hi));
+        assert!(intervals.iter().any(|range| range.contains(psi)));
     }
 }
 
@@ -340,7 +343,11 @@ fn the_swivel_chart_is_the_same_for_the_configuration_and_its_target() {
         let intervals = solver.feasible_psi(&target, limits);
         // A locked shoulder gives an isolated angle reconstructed by SP1.
         let tolerance = 64.0 * f64::EPSILON;
-        assert!(intervals.iter().any(|(lo, hi)| lo <= psi + tolerance && psi <= hi + tolerance));
+        assert!(
+            intervals
+                .iter()
+                .any(|range| range.lo() <= psi + tolerance && psi <= range.hi() + tolerance)
+        );
     }
 }
 
@@ -384,8 +391,7 @@ fn an_axial_fold_cannot_admit_the_opposite_swivel_in_a_tight_joint_box() {
     assert!(solver.solve_with_limits(&target, psi + PI, limits).is_empty());
     let intervals = solver.feasible_psi(&target, limits);
     assert_eq!(intervals.len(), 1);
-    let (lo, hi) = intervals.get(0).unwrap();
-    assert!(lo <= psi && psi <= hi);
+    assert!(intervals[0].contains(psi));
 }
 
 #[test]
@@ -410,7 +416,7 @@ fn a_straight_elbow_has_one_bend_for_each_pair_of_spherical_branches() {
         for root in roots {
             assert_eq!(root[3], 0.0);
             // FK, the centre reconstruction and two spherical decompositions.
-            let residual = (arm.forward(&Vector(root)).inverse() * target).log();
+            let residual = (arm.forward(&root).inverse() * target).log();
             assert!(residual.norm() < 256.0 * f64::EPSILON);
         }
     }
@@ -456,7 +462,7 @@ fn limits_can_distinguish_bends_that_merge_in_an_unbounded_solve() {
         let limits = (q - margin, q + margin);
         assert_eq!(solver.solve_with_limits(&target, psi, limits).len(), 1);
         let ranges = solver.feasible_psi(&target, limits);
-        assert!(ranges.iter().any(|(lo, hi)| lo <= psi && psi <= hi));
+        assert!(ranges.iter().any(|range| range.contains(psi)));
     }
     check::<f32>(0.002, 0.001);
     check::<f64>(1e-7, 4e-8);
@@ -474,11 +480,11 @@ fn every_finite_swivel_preserves_its_phase_on_the_unit_circle() {
         for root in roots {
             // Compare on the circle. Subtracting the recovered angle from
             // the huge input would lose it. Both spherical joints are regular.
-            let recovered = solver.psi(&Vector(root)).unwrap();
+            let recovered = solver.psi(&root).unwrap();
             let tolerance = 256.0 * f64::EPSILON;
             assert!((recovered.sin() - psi.sin()).abs() < tolerance);
             assert!((recovered.cos() - psi.cos()).abs() < tolerance);
-            assert!((arm.forward(&Vector(root)).inverse() * target).log().norm() < tolerance);
+            assert!((arm.forward(&root).inverse() * target).log().norm() < tolerance);
         }
     }
 }
@@ -526,10 +532,10 @@ fn a_locked_shoulder_or_wrist_determines_the_bend_at_full_extension() {
         // A fixed spherical joint supplies a vector, resolving the angle
         // linearly, even where reach length has zero derivative.
         let tolerance = 256.0 * f64::EPSILON;
-        assert!((Vector(roots.get(0).unwrap()) - q).norm() <= tolerance);
+        assert!((roots.get(0).unwrap() - q).norm() <= tolerance);
         let ranges = solver.feasible_psi(&target, limits);
         assert_eq!(ranges.len(), 1);
-        let (lo, hi) = ranges.get(0).unwrap();
+        let (lo, hi) = (ranges[0].lo(), ranges[0].hi());
         assert_eq!(lo, hi);
         assert!((lo - psi).abs() <= tolerance);
     }
@@ -566,6 +572,36 @@ fn an_individual_joint_can_select_only_the_double_root_at_extension() {
         let ranges = solver.feasible_psi(&target, limits);
         // A single joint bound reduces a branch to a harmonic crossing.
         let tolerance = 256.0 * f64::EPSILON;
-        assert!(ranges.iter().any(|(lo, hi)| lo <= psi + tolerance && psi <= hi + tolerance));
+        assert!(
+            ranges
+                .iter()
+                .any(|range| range.lo() <= psi + tolerance && psi <= range.hi() + tolerance)
+        );
+    }
+}
+
+#[test]
+fn a_polar_shoulder_keeps_the_sum_or_difference_of_its_outer_angles() {
+    let arm = arm7();
+    let solver = SevenSrs::new(&arm).unwrap();
+    for beta in [0.0, PI] {
+        let q = Vector([0.4, beta, -0.1, 1.2, 0.3, 0.7, -0.2]);
+        let target = arm.forward(&q);
+        let psi = solver.psi(&q).unwrap();
+        let mut lo = q - Vector([0.1; 7]);
+        let mut hi = q + Vector([0.1; 7]);
+        lo[0] += 2.0 * PI;
+        hi[0] += 2.0 * PI;
+        lo[2] = q[2];
+        hi[2] = q[2];
+        let roots = solver.solve_with_limits(&target, psi, (lo, hi));
+        assert_eq!(roots.len(), 1);
+        let joint = roots.get(0).unwrap();
+        assert!(lo[0] <= joint[0] && joint[0] <= hi[0]);
+        assert_eq!(joint[2], q[2]);
+        // One spherical decomposition, a full turn and a seven-axis FK sweep.
+        let tolerance = 256.0 * f64::EPSILON;
+        assert!((joint[0] - q[0] - 2.0 * PI).abs() <= tolerance);
+        assert!((arm.forward(&joint).inverse() * target).log().norm() <= tolerance);
     }
 }
