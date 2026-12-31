@@ -1083,6 +1083,141 @@ def jacobians : Gen (List Case) := (List.range 72).mapM fun i => do
   let result := { result with outputs := result.outputs ++ [("ad", (block ad idx).flatten)] }
   return if group == 2 then sim3Exponential result ζ jl M N else result
 
+/-! ## Cumulative cubic splines on homogeneous matrices -/
+
+namespace SplineSample
+
+open Spline SplineJacobian
+
+def rows (x : Hom) : List (List Rat) :=
+  let a := x.A
+  [[a.a₁₁, a.a₁₂, a.a₁₃, x.b.x], [a.a₂₁, a.a₂₂, a.a₂₃, x.b.y],
+   [a.a₃₁, a.a₃₂, a.a₃₃, x.b.z], [0, 0, 0, x.w]]
+
+def ofRows (m : List (List Rat)) : Hom :=
+  let idx := [0, 1, 2]
+  ⟨m3Of (block m idx).flatten, v3Of (idx.map fun j => m[j]![3]!), m[3]![3]!⟩
+
+/-- All series use the same infinity-norm tail test as the Jacobian oracle. -/
+def exponential (ξ : Jacobian.Tangent Rat) : Hom × Rat :=
+  let x := Hom.hat ξ
+  let M := normInf (rows x)
+  let N := termsFor M 0
+  (x.expSeries N, 2 * M ^ N / (Series.factorial N : Rat))
+
+/-- A factor, its time derivatives and the first-order changes with respect to its
+two endpoint controls. Columns are in the ambient `[v; ω; σ]` order. -/
+structure Factor where
+  a : Hom
+  ai : Hom
+  η : Hom
+  η' : Hom
+  rate : Rat
+  curvature : Rat
+  jlInv : List (List Rat)
+  jrInv : List (List Rat)
+  bJr : List (List Rat)
+  bound : Rat
+  valid : Bool
+
+def factor (j : Fin 4) (u dt : Rat) (Ω : Jacobian.Tangent Rat) : Factor :=
+  let (b, du, du2) := Basis.jet (Basis.cumulative j) u
+  let rate := du / dt
+  let curvature := du2 / (dt * dt)
+  let (a, tail) := exponential (Ω.smul b)
+  let ai := ofRows ((inverse (rows a)).getD (identity 4))
+  let M := normInf (matrixOf (Jacobian.ad Ω))
+  let N := termsFor M 1
+  let jl := matrixOf (Jacobian.jlApply N Ω)
+  let jr := matrixOf (Jacobian.jlApply N Ω.neg)
+  let jlInv := (inverse jl).getD (identity 7)
+  let jrInv := (inverse jr).getD (identity 7)
+  let bJr := (matrixOf (Jacobian.jlApply N (Ω.smul (-b)))).map fun row => row.map (b * ·)
+  let τ := 2 * M ^ N / (Series.factorial (N + 1) : Rat)
+  -- Bound individual series and their inverses, before composition. Since 0 ≤ b ≤ 1
+  -- the bound for J_r(Ω) also covers b J_r(bΩ). Inversion costs at most 2‖X⁻¹‖²
+  -- when the norm of the inverse times the truncation error is below 1/2.
+  let k := max (normInf jlInv) (normInf jrInv)
+  let h := normInf (rows ai)
+  let bound := max (max tail (2 * h * h * tail)) (max τ (2 * k * k * τ))
+  let valid := rows (a * ai) == identity 4 && rows (ai * a) == identity 4 &&
+    matMul jl jlInv == identity 7 && matMul jr jrInv == identity 7 &&
+    0 ≤ b && b ≤ 1 && 2 * k * τ < 1 && 2 * h * tail < 1 && So3Jacobian.sq Ω.ω < piQ * piQ
+  ⟨a, ai, Hom.hat (Ω.smul rate), Hom.hat (Ω.smul curvature), rate, curvature,
+   jlInv, jrInv, bJr, bound, valid⟩
+
+/-- One column of the three control-point Jacobians. Differentiate the actual
+matrix products with dual numbers. Only `dΩ = J_r⁻¹ δ_head − J_l⁻¹ δ_tail` and
+`r = b J_r(b Ω) dΩ` require the Jacobians of the exponential. -/
+def column (factors : List Factor) (ti : Hom) (control direction : Nat) :
+    Hom × Hom × Hom := Id.run do
+  let e := Hom.hat (tangentOf (basisVector 7 direction))
+  let mut pose := perturb 1 (if control == 0 then e else 0)
+  let mut motion : Dual Hom × Dual Hom := (0, 0)
+  for (f, j) in factors.zipIdx do
+    let dΩ := if control == j then f.jlInv.map (fun row => -row[direction]!)
+      else if control == j + 1 then f.jrInv.map (fun row => row[direction]!)
+      else List.replicate 7 0
+    let r := Hom.hat (tangentOf ((matMul f.bJr (dΩ.map (fun x => [x]))).flatten))
+    let d := Hom.hat (tangentOf dΩ)
+    let a := perturb f.a r
+    pose := pose * a
+    motion := Spline.step a (Dual.inversePerturb f.ai r)
+      ⟨f.η, d.scale f.rate⟩ ⟨f.η', d.scale f.curvature⟩ motion
+  return (ti * pose.d, motion.1.d, motion.2.d)
+
+/-- Quantize only at serialization. Exact inversion produces thousands of digits
+per entry. Rounding to a multiple of `2⁻¹⁶⁰` keeps the fixture compact. -/
+def rounded (x : Rat) : Rat :=
+  let scale : Nat := 2 ^ 160
+  (((x * scale + 1/2).floor : Int) : Rat) / scale
+
+def sample (name : String) (idx : List Nat) (u dt : Rat) (base : Jacobian.Tangent Rat)
+    (increments : List (Jacobian.Tangent Rat)) : Case :=
+  let project (ξ : Jacobian.Tangent Rat) := idx.map fun i => (tangentList ξ)[i]!
+  let (t₀, tail) := exponential base
+  let factors := ([1, 2, 3] : List (Fin 4)).zipWith (fun j => factor j u dt) increments
+  let t := factors.foldl (fun x f => Jet.mul x (Jet.expFactor f.a f.η f.η')) (Jet.const 1)
+  let ti := factors.foldl (fun x f => f.ai * x) (1 : Hom)
+  let (ξ, ξ') := factors.foldl (fun s f => Spline.step f.a f.ai f.η f.η' s) (0, 0)
+  let pose := t₀ * t.v
+  let columns := (List.range 4).map fun k => idx.map (column factors ti k)
+  let blocks (get : Hom × Hom × Hom → Hom) :=
+    columns.flatMap fun cols => transposeRows (cols.map fun c => project (get c).vee)
+  let outputs := [("pose", if idx.length == 3 then m3List pose.A else (rows pose).flatten),
+    ("velocity", project ξ.vee), ("acceleration", project ξ'.vee),
+    ("pose_jacobians", blocks (·.1)), ("velocity_jacobians", blocks (·.2.1)),
+    ("acceleration_jacobians", blocks (·.2.2))]
+  let bound := factors.foldl (fun b f => max b f.bound) tail
+  { name
+    inputs := [("base", project base), ("u", [u]), ("step", [dt])] ++
+      increments.zipIdx.map (fun (Ω, i) => (s!"omega{i+1}", project Ω))
+    outputs := outputs.map (fun (key, xs) => (key, xs.map rounded)) ++ [("bound", [bound])]
+    checks := [("three regular factors below π", factors.length == 3 && factors.all (·.valid)),
+      ("primitive series and inverse bounds", bound < 1 / 10 ^ 40),
+      ("near-π rotation", !name.endsWith "/near_pi" || increments.any fun Ω =>
+        (piQ - 1 / 10 ^ 6) ^ 2 < So3Jacobian.sq Ω.ω),
+      ("matrix jet velocity", rows (Jet.velocity t ti) == rows ξ),
+      ("matrix jet acceleration", rows (Jet.acceleration t ti) == rows ξ'),
+      ("serialization error", outputs.all fun (_, xs) => xs.all fun x =>
+        absQ (rounded x - x) ≤ 1 / 2 ^ 161)] }
+
+def cases : List Case :=
+  let groups := [("so3", [3, 4, 5]), ("se3", List.range 6), ("sim3", List.range 7)]
+  groups.flatMap fun (group, idx) =>
+    let tangent (v ω : List Rat) (σ : Rat) := tangentOf
+      ((if idx.length == 3 then [0, 0, 0] else v) ++ ω ++ [if idx.length == 7 then σ else 0])
+    let base := tangent [1/4, -1/8, 1/2] [-1/4, 1/4, 1/8] (1/8)
+    let a := tangent [1/8, -3/4, 1/2] [1/4, -3/8, 1/2] (-1/4)
+    let c := tangent [-1/2, 1/4, 3/8] [-1/2, 1/8, 1/4] (1/8)
+    let inputs : List (String × Rat × Rat × List Rat) :=
+      [("start", 0, 1, [0, 0, 0]), ("interior", 3/8, 1/4, [1, 1/4, -3/4]),
+       ("near_pi", 1/2, 2, [0, 1647099/2^19, 0]), ("end", 1, 1/2, [1/8, -1/2, 1])]
+    inputs.map fun (name, u, dt, ω) =>
+      sample s!"{group}/{name}" idx u dt base [a, tangent [3/4, 1/2, -1/4] ω (3/8), c]
+
+end SplineSample
+
 /-! ## Extended poses: full nine-dimensional bracket series and independent vector columns -/
 
 def se23Of (l : List Rat) : Se23.Tangent Rat :=
@@ -1343,6 +1478,8 @@ def categories : List (String × String × List Case) :=
    ("adjoint", "SE(3) and Sim(3) adjoint matrices, row-major, tangent order [v; ω; σ]",
       run adjoint 8),
    ("spline_basis", "Cumulative cubic basis B̃₁..₃ and its u-derivatives", splineBasis),
+   ("spline", "Cumulative spline pose, body motion and right control-point Jacobians",
+      SplineSample.cases),
    ("rot6d", "Rot6D Gram–Schmidt and exact VJP on inputs with rational norms",
       run rot6d 9 ++ rot6dNear),
    ("rot9d", "Rot9D projection and exact VJP for M = R V Σ̃ Vᵀ", run rot9d 10),
