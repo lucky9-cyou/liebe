@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Python regressions check all plane and line coefficients, reject a zero quaternion in rotation comparisons and cover negative strides.
 - Compare weighted Karcher means against a Newton solve on the unit quaternion sphere.
 - An independent matrix exponential reference checks the coupled rigid-body RK-MK4 step with an off-center spring.
 - Paired NEES checks compare the invariant and ordinary filters with identical measurements across multiple seeds.

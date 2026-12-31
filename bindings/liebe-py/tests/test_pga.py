@@ -140,6 +140,25 @@ def test_pure_translation_twists(rng):
 # ---- Planes and lines under motion -----------------------------------------------------
 
 
+def test_plane_action_rotates_normal_and_shifts_offset(rng):
+    motor, r, t = random_motors(rng, 64)
+    n, d = rng.normal(size=(64, 3)), rng.normal(size=64)
+    moved = pga.act_plane(motor, pga.plane(n, d))
+    rn = np.einsum("nij,nj->ni", r, n)
+    assert_close(moved[..., 1:], rn, MOTION_TOL)
+    assert_close(moved[..., 0], d - np.sum(rn * t, axis=-1), MOTION_TOL)
+
+
+def test_line_action_transforms_plucker_coordinates(rng):
+    motor, r, t = random_motors(rng, 64)
+    p, u = rng.normal(size=(64, 3)), rng.normal(size=(64, 3))
+    moved = pga.act_line(motor, pga.line(p, u))
+    ru = np.einsum("nij,nj->ni", r, u)
+    rm = np.einsum("nij,nj->ni", r, np.cross(p, u))
+    assert_close(moved[..., :3], ru, MOTION_TOL)
+    assert_close(moved[..., 3:], rm + np.cross(t, ru), MOTION_TOL)
+
+
 def test_moved_planes_contain_moved_points(rng):
     m, _, _ = random_motors(rng, 64)
     p, q, r = (pga.point(rng.normal(size=(64, 3))) for _ in range(3))

@@ -7,7 +7,7 @@ import inspect
 import numpy as np
 import pytest
 from _stubs import assert_native_stub
-from conftest import assert_close, rotation_vectors, unit_quaternions
+from conftest import assert_close, rotation_vectors, same_rotation, unit_quaternions
 
 from liebe import _liebe, pga, rot, se3, sim3, so3
 
@@ -67,19 +67,26 @@ def test_float32_agrees_with_float64(rng):
     assert_close(single, omega, 16 * np.finfo(np.float32).eps * np.pi)
 
 
+def test_same_rotation_rejects_a_zero_quaternion():
+    identity = np.eye(4)[0]
+    assert same_rotation(-identity, identity)
+    assert not same_rotation(np.zeros(4), identity)
+
+
 @pytest.mark.parametrize(
-    "layout",
+    ("layout", "strides"),
     [
-        lambda a: a[::2],
-        lambda a: a[:, ::-1][:, ::-1],
-        lambda a: np.asfortranarray(a),
-        lambda a: a.T.copy().T,
+        (lambda a: a[::2], (8, 1)),
+        (lambda a: a[:, ::-1], (4, -1)),
+        (np.asfortranarray, (1, 16)),
+        (lambda a: a.reshape(2, 8, 4).swapaxes(0, 1), (4, 32, 1)),
     ],
     ids=["strided", "reversed", "fortran", "transposed"],
 )
-def test_non_contiguous_inputs(rng, layout):
+def test_non_contiguous_inputs(rng, layout, strides):
     q = unit_quaternions(rng, 16)
     view = layout(q)
+    assert view.strides == tuple(step * q.itemsize for step in strides)
     assert np.array_equal(so3.to_matrix(view), so3.to_matrix(np.ascontiguousarray(view)))
 
 

@@ -48,7 +48,8 @@ def unit_quaternions(rng: np.random.Generator, n: int) -> np.ndarray:
 
 def same_rotation(a: np.ndarray, b: np.ndarray, atol: float = ROTATION_TOL) -> bool:
     """``a`` and ``b`` are equal up to the quaternion sign."""
-    sign = np.sign(np.sum(a * b, axis=-1, keepdims=True))
+    dot = np.sum(a * b, axis=-1, keepdims=True)
+    sign = np.where(dot < 0, -1, 1)
     return np.allclose(a, sign * b, atol=atol, rtol=0)
 
 
