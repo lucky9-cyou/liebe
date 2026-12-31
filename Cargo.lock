@@ -814,6 +814,7 @@ dependencies = [
 name = "liebe-solve"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "faer",
  "liebe",
  "parry3d-f64",

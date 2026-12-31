@@ -1,8 +1,11 @@
 //! Optimization-based IK: random starts against the DLS solver, limits, redundancy, trees.
 
+#[path = "common/ik.rs"]
+mod cases;
 #[path = "../../robots.rs"]
 pub mod robots;
 
+use cases::{SEED, STARTS, Samples, TARGETS, Trial, limited, options, trials};
 use liebe::kinematics::{Chain, IkOptions, JointId, Screw, Tree};
 use liebe::{LieGroup, Scalar, Se3, So3, Vec3, Vector};
 use liebe_solve::ik::{AnalyticSeeds, Goal, IkProblem};
@@ -17,116 +20,48 @@ fn translation(x: f64, y: f64, z: f64) -> Se3<f64> {
     Se3::new(So3::IDENTITY, v3(x, y, z))
 }
 
-/// A deterministic stream of uniform samples, so the success rates below are reproducible.
-struct Samples(u64);
-
-impl Samples {
-    fn uniform(&mut self, lo: f64, hi: f64) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        lo + (hi - lo) * (self.0 >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    fn joints<const N: usize>(
-        &mut self,
-        lower: &Vector<f64, N>,
-        upper: &Vector<f64, N>,
-    ) -> Vector<f64, N> {
-        Vector::from_fn(|i| self.uniform(lower[i], upper[i]))
-    }
+/// The task requires position within 1 µm and orientation within 1 µrad.
+fn reached((translation, rotation): (f64, f64)) -> bool {
+    assert!(translation.is_finite() && rotation.is_finite(), "{translation:e}, {rotation:e}");
+    translation < 1e-6 && rotation < 1e-6
 }
 
-const REACHED: f64 = 1e-6;
-const STARTS: usize = 16;
-
-fn options() -> LmOptions<f64> {
-    LmOptions { max_iterations: 200, ..LmOptions::default() }
-}
-
-/// How often each solver reaches random targets from random starts inside the limits.
-#[derive(Debug, Default)]
-struct Tally {
-    trials: usize,
-    single: usize,
-    single_iterations: usize,
-    multistart: usize,
-    dls: usize,
-    dls_iterations: usize,
-    worst_residual: f64,
-}
-
-fn compare<const N: usize>(chain: &Chain<f64, N>, trials: usize, seed: u64) -> Tally {
+/// Joint limits split the search into basins that a single local solve cannot escape.
+fn assert_multistart_reaches_nearly_everything<const N: usize>(chain: &Chain<f64, N>, seed: u64) {
     let (lower, upper) = chain.limits();
     let inside = |q: &[f64]| (0..N).all(|i| lower[i] <= q[i] && q[i] <= upper[i]);
-    let reached = |(t, r): (f64, f64)| Vector([t, r]).max_abs() < REACHED;
-    let mut samples = Samples(seed);
-    let mut tally = Tally { trials, ..Tally::default() };
-    for _ in 0..trials {
-        let target = chain.forward(&samples.joints(&lower, &upper));
-        let starts: Vec<_> = (0..STARTS).map(|_| samples.joints(&lower, &upper).0).collect();
-        let problem = IkProblem::from(chain).pose(chain.end_effector(), target, 1.0);
-
-        let single = problem.solve(&starts[0], &options());
-        assert!(inside(single.q()), "optimization IK left the joint limits");
-        if reached(single.worst_residual()) {
-            tally.single += 1;
-            tally.single_iterations += single.summary().iterations;
-        }
-
+    let (mut single, mut multistart, mut dls) = (0, 0, 0);
+    for Trial { target, problem, starts } in trials(chain, seed, STARTS).take(TARGETS) {
+        let first = problem.solve(&starts[0], &options());
         let best = problem.solve_multistart(&starts, &options());
-        assert!(inside(best.q()), "optimization IK left the joint limits");
-        if reached(best.worst_residual()) {
-            tally.multistart += 1;
-            let (t, r) = best.worst_residual();
-            tally.worst_residual = Vector([tally.worst_residual, t, r]).max_abs();
-        }
+        assert!(inside(first.q()), "single-start IK left the joint limits");
+        assert!(inside(best.q()), "multistart IK left the joint limits");
+        assert!(best.summary().final_cost <= first.summary().final_cost);
+        single += usize::from(reached(first.worst_residual()));
+        multistart += usize::from(reached(best.worst_residual()));
 
         let mut q = Vector(starts[0]);
         let report = chain.solve_ik(&target, &mut q, &IkOptions::default());
-        if reached((report.translation_error(), report.rotation_error())) {
-            tally.dls += 1;
-            tally.dls_iterations += report.iterations();
-        }
+        dls += usize::from(reached((report.translation_error(), report.rotation_error())));
     }
-    let mean = |sum: usize, n: usize| sum as f64 / n.max(1) as f64;
-    eprintln!(
-        "{N}-DoF over {trials} targets: optim {} (mean {:.1} it), {STARTS}-start optim {} \
-         (worst residual {:.1e}), DLS {} (mean {:.1} it)",
-        tally.single,
-        mean(tally.single_iterations, tally.single),
-        tally.multistart,
-        tally.worst_residual,
-        tally.dls,
-        mean(tally.dls_iterations, tally.dls),
-    );
-    tally
-}
-
-fn limited<const N: usize>(chain: Chain<f64, N>, limit: f64) -> Chain<f64, N> {
-    chain.with_limits(Vector([-limit; N]), Vector([limit; N]))
-}
-
-/// Joint limits leave basins a single local solve cannot escape, for DLS and LM alike;
-/// a few starts fix that, and only the optimization solver offers them as one call.
-fn assert_multistart_reaches_nearly_everything(tally: &Tally) {
-    assert!(tally.multistart * 100 >= tally.trials * 97, "{tally:?}");
-    assert!(tally.multistart > tally.dls, "{tally:?}");
+    assert!(multistart * 100 >= TARGETS * 97, "{multistart}/{TARGETS}");
+    assert!(multistart > single, "{multistart} vs {single} from the first start");
+    assert!(multistart > dls, "{multistart} vs {dls} with DLS");
 }
 
 #[test]
 fn ur5_reaches_random_targets_within_wide_limits() {
-    assert_multistart_reaches_nearly_everything(&compare(&limited(ur5(), 3.0), 200, 0x5eed));
+    assert_multistart_reaches_nearly_everything(&limited(ur5(), 3.0), SEED);
 }
 
 #[test]
 fn ur5_reaches_random_targets_within_tight_limits() {
-    assert_multistart_reaches_nearly_everything(&compare(&limited(ur5(), 1.2), 200, 0xbeef));
+    assert_multistart_reaches_nearly_everything(&limited(ur5(), 1.2), 0xbeef);
 }
 
 #[test]
 fn seven_dof_arm_reaches_random_targets_within_limits() {
-    assert_multistart_reaches_nearly_everything(&compare(&limited(arm7(), 2.5), 200, 0xa7));
+    assert_multistart_reaches_nearly_everything(&limited(arm7(), 2.5), 0xa7);
 }
 
 #[test]
@@ -140,7 +75,7 @@ fn without_limits_one_start_reaches_every_target_of_the_redundant_arm() {
         let solution =
             IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0).solve(&q0.0, &options());
         let (t, r) = solution.worst_residual();
-        assert!(Vector([t, r]).max_abs() < REACHED, "{t:e}, {r:e}");
+        assert!(reached((t, r)), "{t:e}, {r:e}");
     }
 }
 
@@ -277,70 +212,31 @@ fn orientation_goals_leave_position_free() {
     assert_eq!(solution.residuals()[0].translation, None);
 }
 
-/// How analytic seeds compare with random starts on one arm.
-#[derive(Debug, Default)]
-struct Seeding {
-    random: usize,
-    analytic: usize,
-    mixed: usize,
-    random_time: f64,
-    analytic_time: f64,
-    mixed_time: f64,
-}
-
-fn compare_seeding(chain: &Chain<f64, 6>, trials: usize, seed: u64) -> Seeding {
-    use std::time::Instant;
-
-    let (lower, upper) = chain.limits();
-    let seeds = AnalyticSeeds::new(chain).expect("a closed-form arm");
-    let reached = |s: &liebe_solve::ik::IkSolution<f64>| {
-        let (t, r) = s.worst_residual();
-        Vector([t, r]).max_abs() < REACHED
-    };
-    let mut samples = Samples(seed);
-    let mut tally = Seeding::default();
-    for _ in 0..trials {
-        let target = chain.forward(&samples.joints(&lower, &upper));
-        let random: Vec<_> = (0..STARTS).map(|_| samples.joints(&lower, &upper).0).collect();
-        let problem = IkProblem::from(chain).pose(chain.end_effector(), target, 1.0);
-
-        let clock = Instant::now();
-        let best = problem.solve_multistart(&random, &options());
-        tally.random_time += clock.elapsed().as_secs_f64();
-        tally.random += usize::from(reached(&best));
-
-        let clock = Instant::now();
-        let best = problem.solve_multistart(seeds.starts(&target), &options());
-        tally.analytic_time += clock.elapsed().as_secs_f64();
-        tally.analytic += usize::from(reached(&best));
-
-        let clock = Instant::now();
-        let starts = seeds.starts(&target).chain(random.iter().take(4).copied());
-        let best = problem.solve_multistart(starts, &options());
-        tally.mixed_time += clock.elapsed().as_secs_f64();
-        tally.mixed += usize::from(reached(&best));
-    }
-    let per = |t: f64| 1e3 * t / trials as f64;
-    eprintln!(
-        "seeding over {trials} targets: {STARTS} random {} ({:.2} ms), analytic {} ({:.2} ms), \
-         analytic + 4 random {} ({:.2} ms)",
-        tally.random,
-        per(tally.random_time),
-        tally.analytic,
-        per(tally.analytic_time),
-        tally.mixed,
-        per(tally.mixed_time),
-    );
-    tally
-}
-
-/// Every reachable target has a closed-form solution, so its own basin is always among the
-/// seeds; random starts only find it by luck.
+/// Check each target so a gain elsewhere cannot hide a lost solution.
 #[test]
 fn analytic_seeds_beat_random_starts_on_a_limited_ur5() {
-    let tally = compare_seeding(&limited(ur5(), 3.0), 200, 0x5eed);
-    assert!(tally.analytic >= tally.random, "{tally:?}");
-    assert!(tally.mixed * 100 >= 200 * 99, "{tally:?}");
+    let arm = limited(ur5(), 3.0);
+    let seeds = AnalyticSeeds::new(&arm).expect("UR5 has closed-form IK");
+    for Trial { target, problem, starts } in trials(&arm, SEED, STARTS).take(TARGETS) {
+        let random = problem.solve_multistart(&starts, &options());
+        let analytic = problem.solve_multistart(seeds.starts(&target), &options());
+        let from_random = reached(random.worst_residual());
+        let from_analytic = reached(analytic.worst_residual());
+        assert!(!from_random || from_analytic, "only random starts reached {target:?}");
+    }
+}
+
+#[test]
+fn adding_four_random_starts_preserves_every_reachable_analytic_solution() {
+    let arm = limited(ur5(), 3.0);
+    let seeds = AnalyticSeeds::new(&arm).expect("UR5 has closed-form IK");
+    for trial in trials(&arm, SEED, STARTS).take(TARGETS) {
+        let analytic = trial.problem.solve_multistart(seeds.starts(&trial.target), &options());
+        let mixed = trial.mixed(&seeds);
+        assert!(reached(analytic.worst_residual()), "missed analytic target {:?}", trial.target);
+        assert!(mixed.summary().final_cost <= analytic.summary().final_cost);
+        assert!(reached(mixed.worst_residual()), "missed target {:?}", trial.target);
+    }
 }
 
 /// A single joint turning a unit arm about `z`.
@@ -453,52 +349,24 @@ fn multistart_replays_the_winning_step_bit_for_bit() {
 
 #[test]
 fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
-    use std::time::{Duration, Instant};
-
-    #[cfg(feature = "rayon")]
-    eprintln!("Rayon workers: {}", rayon::current_num_threads());
-    const TRIALS: usize = 16;
+    let bits = |solution: &liebe_solve::ik::IkSolution<f64>| {
+        let goal = solution.residuals()[0];
+        (
+            solution.joints::<6>().0.map(f64::to_bits),
+            solution.summary().initial_cost.to_bits(),
+            solution.summary().final_cost.to_bits(),
+            goal.translation.map(f64::to_bits),
+            goal.rotation.map(f64::to_bits),
+        )
+    };
     let arm = limited(ur5(), 3.0);
-    let (lower, upper) = arm.limits();
     for count in [16, 64] {
-        let mut samples = Samples(0x5eed);
-        let mut serial = Duration::ZERO;
-        let mut multistart = Duration::ZERO;
-        for _ in 0..TRIALS {
-            let target = arm.forward(&samples.joints(&lower, &upper));
-            let starts: Vec<_> = (0..count).map(|_| samples.joints(&lower, &upper).0).collect();
-            let problem = IkProblem::from(&arm).pose(arm.end_effector(), target, 1.0);
-
-            let clock = Instant::now();
-            let expected = starts
-                .iter()
-                .map(|q| problem.solve(q, &options()))
-                .reduce(|a, b| if b.summary().final_cost < a.summary().final_cost { b } else { a })
-                .unwrap();
-            serial += clock.elapsed();
-            let clock = Instant::now();
-            let actual = problem.solve_multistart(&starts, &options());
-            multistart += clock.elapsed();
-
+        for trial in trials(&arm, SEED, count).take(16) {
+            let expected = trial.serial();
+            let actual = trial.problem.solve_multistart(&trial.starts, &options());
             assert_eq!(actual, expected);
-            let bits = |solution: &liebe_solve::ik::IkSolution<f64>| {
-                let goal = solution.residuals()[0];
-                (
-                    solution.joints::<6>().0.map(f64::to_bits),
-                    solution.summary().initial_cost.to_bits(),
-                    solution.summary().final_cost.to_bits(),
-                    goal.translation.map(f64::to_bits),
-                    goal.rotation.map(f64::to_bits),
-                )
-            };
             assert_eq!(bits(&actual), bits(&expected));
         }
-        let ms = |elapsed: Duration| 1e3 * elapsed.as_secs_f64() / TRIALS as f64;
-        eprintln!(
-            "UR5 ±3 rad, {count} starts, mean of {TRIALS} targets: serial {:.3} ms, multistart {:.3} ms",
-            ms(serial),
-            ms(multistart)
-        );
     }
 }
 

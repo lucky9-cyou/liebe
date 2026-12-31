@@ -261,6 +261,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - 两种接口都按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。向量残差用 `scaled_norm` 计算长度，避免平方溢出或下溢改变报告值。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
 - 可选的 `liebe_solve::parry` 适配器用 `parry_pose` 导出位姿，用 `se3_from_parry` 和 `vec3_from_parry` 导入位姿和向量。转换时在 `[w, x, y, z]` 和 `[x, y, z, w]` 之间重排四元数分量。
 - CI 分别以全功能和 `cargo test -p liebe-solve --no-default-features` 运行[多起点测试](../crates/liebe-solve/tests/ik.rs)。两个正交移动关节在阻尼 `λ = 1` 时一步走完一半误差，越界则反射。串行与 Rayon 求解共用手算的 `f32`、`f64` 位模式，核对同代价选解、关节值、初末代价与位置误差，避免依赖各平台三角函数的末位舍入。
+- [UR5 多起点基准](benchmarks.md#multistart-inverse-kinematics)和正确性测试共用目标与初值。位置误差低于 1 µm 且转角误差低于 1 µrad 才算到达目标。Criterion 分别测量 16 和 64 个起点的求解耗时，以及随机、解析、混合初值的耗时。
 - `Goal` 的权重乘在残差上，代价按权重平方缩放。`Problem::add_constraint` 登记必须为零的 `Constraint`。IK 用 `constraint` 配合 `solve_constrained`，例如以双手相对位姿为硬约束，箱子位姿为软目标。约束权重须正且有限，影响可行性判定的尺度，不能使用鲁棒核。普通 `LevenbergMarquardt::solve` 对含硬约束的问题会 panic。
 - `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。报告的 `final_cost` 为原始目标，`violation` 为约束违反量。
 - 初始罚因子用自由列的曲率迹比。累加两组雅可比的加权平方和、相除和乘上 `initial_penalty` 时分离二进制指数，避免中间量溢出或下溢。约束曲率为零或最终罚因子超出标量范围时沿用 `initial_penalty`。非有限的雅可比或权重仍会导致 `NonFinite`。

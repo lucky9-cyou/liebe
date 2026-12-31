@@ -238,6 +238,27 @@ Replace `201` with an available logical CPU when reproducing the run.
 taskset -c 201 cargo test --locked --release -p liebe-solve --features faer --test scaling -- --ignored --nocapture
 ```
 
+## Multistart inverse kinematics
+
+The [UR5 benchmark](../crates/liebe-solve/benches/ik.rs) uses the same
+[targets and starts](../crates/liebe-solve/tests/common/ik.rs) as the
+[IK tests](../crates/liebe-solve/tests/ik.rs). Joint limits are ±3 rad,
+the random seed is `0x5eed` and LM has a budget of 200 iterations per start.
+Criterion reports time per batch and throughput in targets per second.
+
+- The seeding batch covers 200 targets. It compares 16 random starts,
+  analytic starts and analytic starts plus the first four random ones.
+  The timed loop includes generating analytic solutions. Random samples,
+  forward kinematics for the targets and problem setup are outside it.
+- Each 16- or 64-start batch solves 16 targets. `serial_reference` calls
+  `solve` for each start and selects the lowest cost. The `rayon` and
+  `serial` cases both call `solve_multistart` in their respective builds.
+
+```bash
+RAYON_NUM_THREADS=4 cargo bench --locked -p liebe-solve --bench ik
+cargo bench --locked -p liebe-solve --bench ik --no-default-features
+```
+
 ## Robot control and rotation averaging
 
 On the same EPYC 9K65 host and nightly toolchain, the
