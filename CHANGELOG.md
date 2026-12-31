@@ -15,6 +15,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 ### Fixed
 
 - `Rot6D` is now scale-invariant: the `‖a₁‖ > ε` guard was absolute, so tiny columns (e.g. `1e-8` in `f32`) were replaced by `e₁`, and huge ones overflowed. Its VJP is exact wherever the map is smooth (it used to clamp `‖u‖` at `ε` while the forward pass did not) and zero on the degenerate fallback branches.
+- `Mat3::svd` returns a right-handed `U` whenever `σ₃` is null, as documented; it used to read the sign of `−0.0` or rounding noise and could come out left-handed for rank-deficient matrices. `Rot9D` was unaffected.
 
 ## [0.1.0] - TBD
 

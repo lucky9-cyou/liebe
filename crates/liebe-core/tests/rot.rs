@@ -205,6 +205,38 @@ proptest! {
     }
 }
 
+/// Recorded by the numerics review: with a null `σ₃`, `copysign(1, ⟨a₃, n⟩)` read the sign of
+/// `−0.0` or of rounding noise, so `U` could come out left-handed despite the documentation.
+#[test]
+fn svd_completes_a_null_direction_right_handed() {
+    // Shrunk by proptest from the property below: the outer product `a bᵀ`.
+    let a = Vec3::new(1.9670333693617312, 0.811981970287621, -0.09693530492021825);
+    let b = Vec3::new(0.8766778563232184, 1.6191163982772254, -1.02065769539942);
+    let recorded = a.outer(&b);
+    let signed_zero = Matrix([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, -0.0]]);
+    for m in [recorded, signed_zero, Mat3::zeros()] {
+        let svd = m.svd();
+        assert_valid_svd(&m, &svd, 1e-14);
+        assert_close!(svd.u.determinant(), 1.0, 1e-14);
+    }
+}
+
+proptest! {
+    #[test]
+    fn svd_of_rank_two_matrices_has_right_handed_u(
+        a in any_matrix(2.0),
+        b in any_vector::<6>(2.0),
+    ) {
+        // `A Bᵀ` with `B` spanning two directions has an exactly null third singular value.
+        let (b1, b2) = (b.segment::<3>(0), b.segment::<3>(3));
+        let m = a * Mat3::from_columns(&b1, &b2, &Vec3::zeros()).transpose();
+        prop_assume!(m.svd().sigma[2] <= f64::EPSILON * m.svd().sigma[0]);
+        let svd = m.svd();
+        assert_valid_svd(&m, &svd, 1e-12);
+        assert_close!(svd.u.determinant(), 1.0, 1e-12);
+    }
+}
+
 #[test]
 fn svd_handles_repeated_and_degenerate_spectra() {
     let (u, v) = (Vec3::new(0.3, -1.2, 0.5), Vec3::new(-0.7, 0.1, 2.0));
