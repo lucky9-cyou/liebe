@@ -41,7 +41,10 @@ impl<S: Scalar> Axis<S> {
     fn of(screw: &Screw<S>, index: usize) -> Result<Self, Structure> {
         let omega = screw.omega();
         let n = omega.norm();
-        if n <= S::EPSILON || screw.pitch().abs() > tolerance::<S>() {
+        // `ω` is unit for revolute and helical screws and exactly zero for prismatic ones, so
+        // the same relative `√ε` that decides exactness elsewhere separates them; a pitch
+        // below it is rounding, not a helical joint.
+        if n <= tolerance::<S>() || screw.pitch().abs() > tolerance::<S>() {
             return Err(Structure::NotRevolute(index));
         }
         Ok(Self { k: omega * (S::ONE / n), o: omega.cross(&screw.v()) * (S::ONE / n.squared()) })
@@ -53,21 +56,27 @@ impl<S: Scalar> Axis<S> {
         self.o + rotate(self.k, theta, x - self.o)
     }
 
-    fn parallel(&self, other: &Self) -> bool {
-        self.k.cross(&other.k).norm() <= tolerance::<S>()
+    /// `sin θ` of the angle between the two axes; every structural test classifies by it.
+    fn sine_to(&self, other: &Self) -> S {
+        self.k.cross(&other.k).norm()
     }
 
-    /// The crossing point with `other`, if the two axes meet (PGA: `L₁ ∧ L₂ = 0`).
+    /// Parallel to within the relative `√ε` used for exactness throughout the solver.
+    fn parallel(&self, other: &Self) -> bool {
+        self.sine_to(other) <= tolerance::<S>()
+    }
+
+    /// The crossing point with `other`, if the two axes meet (PGA: `L₁ ∧ L₂ = 0`) at an angle
+    /// wide enough for the point to be trusted (see [`crossing_tolerance`]).
     fn meet(&self, other: &Self) -> Option<Vec3<S>> {
         let across = self.k.cross(&other.k);
-        let sin2 = across.norm_squared();
         let line = |a: &Self| liebe_core::Line::through(a.o, a.k);
         let coplanar = (line(self) ^ line(other)).abs();
         let scale = S::ONE + self.o.norm().max(other.o.norm());
-        if sin2 <= tolerance::<S>() || coplanar > tolerance::<S>() * scale {
+        if self.sine_to(other) <= crossing_tolerance::<S>() || coplanar > tolerance::<S>() * scale {
             return None;
         }
-        let s = (other.o - self.o).cross(&other.k).dot(&across) / sin2;
+        let s = (other.o - self.o).cross(&other.k).dot(&across) / across.norm_squared();
         Some(self.o + self.k * s)
     }
 
@@ -76,6 +85,18 @@ impl<S: Scalar> Axis<S> {
         let scale = S::ONE + point.norm();
         (offset - self.k * self.k.dot(&offset)).norm() <= tolerance::<S>() * scale
     }
+}
+
+/// The smallest `sin θ` at which two axes' crossing point is trusted: `ε^{1/4}`.
+///
+/// The point is `o₁ + s k₁` with `s ∝ 1/sin²θ`, so a direction error of `ε` moves it by about
+/// `ε/sin²θ`; at `sin θ = ε^{1/4}` that is `√ε`, the solver's exactness tolerance. Axes between
+/// `√ε` and `ε^{1/4}` apart (up to about 1° in `f32`, `1e-4` rad in `f64`) are therefore neither
+/// parallel nor reliably crossing, and the solvers reject such near-degenerate arms with a
+/// [`Structure`] error instead of returning inaccurate joint angles.
+#[inline(always)]
+fn crossing_tolerance<S: Scalar>() -> S {
+    tolerance::<S>().sqrt()
 }
 
 fn axes<S: Scalar>(chain: &Chain<S, 6>) -> Result<[Axis<S>; 6], Structure> {
@@ -94,7 +115,10 @@ const fn require(condition: bool, error: Structure) -> Result<(), Structure> {
     if condition { Ok(()) } else { Err(error) }
 }
 
-/// A unit vector perpendicular to `k`.
+/// A unit vector perpendicular to the unit vector `k`.
+///
+/// Crossing with `e₁` when `|k₁| < ½` (else `e₂`) keeps `‖k × e‖ ≥ ½`, so the normalization
+/// never divides by a small number.
 fn perpendicular<S: Scalar>(k: Vec3<S>) -> Vec3<S> {
     let e = if k[0].abs() < S::HALF {
         Vec3::new(S::ONE, S::ZERO, S::ZERO)
@@ -267,5 +291,39 @@ impl<S: Scalar> ThreeParallel<S> {
             }
         }
         branches.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn axis<S: Scalar>(theta: S) -> [Axis<S>; 2] {
+        let (sin, cos) = theta.sin_cos();
+        let o = Vec3::zeros();
+        [
+            Axis { k: Vec3::new(S::ZERO, S::ZERO, S::ONE), o },
+            Axis { k: Vec3::new(sin, S::ZERO, cos), o },
+        ]
+    }
+
+    /// The numerics review found `parallel` comparing `sin θ` and `meet` comparing `sin²θ` with
+    /// the same `√ε`. Both now classify through `sine_to` with the two documented thresholds;
+    /// this pins the three regimes in `f32` and `f64`.
+    #[test]
+    fn axes_classify_by_one_angle_with_documented_thresholds() {
+        let [a, b] = axis(1e-9f64);
+        assert!(a.parallel(&b) && a.meet(&b).is_none());
+        let [a, b] = axis(1e-6f64);
+        assert!(!a.parallel(&b) && a.meet(&b).is_none(), "gray zone");
+        let [a, b] = axis(1e-3f64);
+        assert!(!a.parallel(&b) && a.meet(&b).is_some_and(|p| p.norm() < 1e-12));
+
+        let [a, b] = axis(1e-4f32);
+        assert!(a.parallel(&b) && a.meet(&b).is_none());
+        let [a, b] = axis(0.5f32.to_radians());
+        assert!(!a.parallel(&b) && a.meet(&b).is_none(), "gray zone");
+        let [a, b] = axis(5f32.to_radians());
+        assert!(!a.parallel(&b) && a.meet(&b).is_some_and(|p| p.norm() < 1e-6));
     }
 }
