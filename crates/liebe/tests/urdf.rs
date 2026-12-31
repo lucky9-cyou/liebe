@@ -6,7 +6,7 @@ use liebe::dynamics::multibody::{Multibody, SpatialInertia};
 use liebe::kinematics::{Screw, Tree};
 use liebe::model::RobotModel;
 use liebe::numeric::central_difference;
-use liebe::{LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
 const BRANCH: &str = include_str!("fixtures/branch.urdf");
@@ -82,15 +82,16 @@ fn compound_fixed_tool_tracks_the_nearest_moving_link() {
     assert_eq!(tool.joint(), robot.joint("hinge"));
     let offset = Se3::from_translation(Vec3::new(0.5, 1.0, 0.0));
     // Four quarter turns and offsets of a few metres.
-    let tolerance = 32.0 * f64::EPSILON;
-    assert!((tool.offset().to_matrix() - offset.to_matrix()).max_abs() < tolerance);
+    let tolerance = 24.0 * f64::EPSILON;
+    assert_close!(tool.offset().to_matrix(), offset.to_matrix(), tolerance);
     let q = [-0.4, 0.2, 0.7];
     let actual = tool.pose(&robot.tree().forward(&q));
     let expected = reference_tree().forward(&q)[0] * offset;
-    assert!((actual.to_matrix() - expected.to_matrix()).max_abs() < tolerance);
+    assert_close!(actual.to_matrix(), expected.to_matrix(), tolerance);
     let mount = robot.link("mount").unwrap();
     assert_eq!(mount.joint(), None);
-    assert!((mount.pose(&[]).translation() - Vec3::new(1.0, 2.0, 0.0)).norm() < tolerance);
+    let gap = mount.pose(&[]).translation() - Vec3::new(1.0, 2.0, 0.0);
+    assert_close!(gap.norm(), 0.0, tolerance);
 }
 
 #[test]
@@ -163,8 +164,8 @@ fn rotational_and_parallel_axis_terms_include_fixed_attachments_only_once() {
     for (a, b) in actual.zip(expected) {
         assert_eq!(a.mass(), b.mass());
         // Two tensor rotations and parallel-axis shifts in each sum.
-        let tolerance = 32.0 * f64::EPSILON * b.to_matrix().max_abs();
-        assert!((a.to_matrix() - b.to_matrix()).max_abs() < tolerance);
+        let tolerance = 24.0 * f64::EPSILON * b.to_matrix().max_abs();
+        assert_close!(a.to_matrix(), b.to_matrix(), tolerance);
     }
 }
 
@@ -179,9 +180,9 @@ proptest! {
         let actual = robot.tree().forward(&q);
         // Each home pose chains up to five transforms. Rotational-axis
         // roundoff is amplified by spin and by the 4 m lever arm.
-        let tolerance = 64.0 * f64::EPSILON * (4.0 + spin.abs());
+        let tolerance = 48.0 * f64::EPSILON * (4.0 + spin.abs());
         for (a, b) in actual.iter().zip(expected) {
-            prop_assert!((a.to_matrix() - b.to_matrix()).max_abs() < tolerance);
+            assert_close!(a.to_matrix(), b.to_matrix(), tolerance);
         }
     }
 }
@@ -199,11 +200,8 @@ fn mass_matrix_and_torques_match_hand_written_multibody() {
     // A few hundred operations per branch. Compare in units of the
     // reference 1-norm to cover cancellations at the shoulder.
     let check = |computed: &[f64], expected: &[f64]| {
-        assert_eq!(computed.len(), expected.len());
         let scale: f64 = expected.iter().map(|x| x.abs()).sum();
-        for (a, b) in computed.iter().zip(expected) {
-            assert!((a - b).abs() < 128.0 * f64::EPSILON * scale, "{a} vs {b}");
-        }
+        assert_close!(computed, expected, 96.0 * f64::EPSILON * scale);
     };
     check(&actual, &torque);
     check(&model.mass_matrix(&q), &reference.mass_matrix(&q));
@@ -228,9 +226,9 @@ fn gravity_is_the_gradient_of_all_unmerged_links_potential() {
     // Central differences balance O(h²) against O(ε/h) at h = ε^(1/3).
     let h = f64::EPSILON.cbrt();
     let derivative = central_difference(potential, h);
-    for (torque, expected) in gravity.gravity_torques(&q.0).iter().zip(derivative[0]) {
-        assert!((torque - expected).abs() < 256.0 * h * h);
-    }
+    // Sum five link contributions on the scale of the gravitational potential.
+    let torque = gravity.gravity_torques(&q.0);
+    assert_close!(&torque[..], &derivative[0][..], 192.0 * f64::EPSILON / h);
 }
 
 #[test]
@@ -256,10 +254,11 @@ fn fixed_axis_rpy_order_and_quaternion_components_are_unambiguous() {
     ]);
     // Three rotations and the quaternion-to-matrix conversion.
     let pose = robot.link("b").unwrap().pose(&[]);
-    assert!((pose.rotation().to_matrix() - r).max_abs() < 16.0 * f32::EPSILON);
+    assert_close!(pose.rotation().to_matrix(), r, 12.0 * f32::EPSILON);
     let rotation = robot.link("c").unwrap().offset().rotation();
     let expected = So3::from_quaternion([4.0, 1.0, 2.0, 3.0]);
-    assert!((rotation.inverse() * expected).log().norm() < 8.0 * f32::EPSILON);
+    // Quaternion normalization and one relative rotation.
+    assert_close!((rotation.inverse() * expected).log().norm(), 0.0, 6.0 * f32::EPSILON);
 }
 
 fn pair(version: &str, kind: &str, fields: &str) -> String {
@@ -371,7 +370,8 @@ fn malformed_or_nonfinite_numbers_fail_before_any_motion_is_evaluated() {
         rejects(&pair("1.2", "continuous", fields), reason);
     }
     let large = pair("1.2", "fixed", r#"<origin xyz="1e60 0 0"/>"#);
-    assert!(RobotModel::<f32>::try_from_urdf(&large).is_err());
+    let error = RobotModel::<f32>::try_from_urdf(&large).unwrap_err();
+    assert!(error.to_string().contains("3 finite numbers"), "{error}");
 }
 
 #[test]
@@ -440,7 +440,8 @@ fn the_smallest_resolvable_moment_scales_with_the_largest() {
             };
             // Power-of-two scales place the axial moment exactly on the
             // 16ε resolution boundary or one ulp of the largest moment above it.
-            assert!(RobotModel::<S>::try_from_urdf(&rotor(16.0)).is_err());
+            let error = RobotModel::<S>::try_from_urdf(&rotor(16.0)).unwrap_err();
+            assert!(error.to_string().contains("positive definite"), "{error}");
             assert!(RobotModel::<S>::try_from_urdf(&rotor(17.0)).is_ok());
         }
     }

@@ -28,7 +28,7 @@ use crate::spline::{ControlPoint, Knots};
 /// motor needs no alignment: the logarithm already picks the short way round.
 ///
 /// ```
-/// use liebe::{LieGroup, So3, Vec3};
+/// use liebe::{LieGroup, So3, Vec3, assert_close};
 /// use liebe::spline::{Knots, So3Spline};
 ///
 /// let knots = Knots::new(0.0, 0.1, 6);
@@ -37,7 +37,8 @@ use crate::spline::{ControlPoint, Knots};
 ///     .collect();
 /// let spin = So3Spline::new(knots, points);
 /// assert_eq!(knots.segment_count(), 3);
-/// assert!((spin.sample(0.15).velocity()[2] - 2.0).abs() < 1e-12);
+/// // Three weighted rotation increments at a rate of 2 rad/s.
+/// assert_close!(spin.sample(0.15).velocity()[2], 2.0, 16.0 * f64::EPSILON * 2.0);
 /// ```
 ///
 /// A typed trajectory preserves the frames of its control points.

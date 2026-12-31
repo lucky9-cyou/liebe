@@ -5,7 +5,7 @@ use liebe::dynamics::multibody::{
 };
 use liebe::frames::{Transform, Twist, Wrench};
 use liebe::kinematics::{Screw, Tree};
-use liebe::{LieGroup, Manifold, Mat3, Scalar, Se3, So3, Vec3};
+use liebe::{LieGroup, Manifold, Mat3, Scalar, Se3, So3, Vec3, assert_close};
 use proptest::prelude::*;
 
 fn slider<S: Scalar>(mass: S) -> Multibody<S> {
@@ -54,8 +54,8 @@ proptest! {
             prop_assert_eq!(solve.state().time(), t);
             // Two residuals scaled by endpoint acceleration and propagated for two steps.
             let tolerance = 16.0 * f64::EPSILON.powf(0.75) * (1.0 + q.abs() + v.abs());
-            prop_assert!((solve.state().joint_positions()[0] - q).abs() <= tolerance);
-            prop_assert!((solve.state().joint_velocities()[0] - v).abs() <= tolerance);
+            assert_close!(solve.state().joint_positions()[0], q, tolerance);
+            assert_close!(solve.state().joint_velocities()[0], v, tolerance);
         }
     }
 }
@@ -78,11 +78,25 @@ fn high_frequency_spring_dissipation_tracks_the_spectral_radius() {
         let v = solve.state().joint_velocities()[0];
         q * q + v * v / 64.0
     };
-    // ωh = 8. Direct amplification over 24 steps gives E/E₀ ≈ 3.13e-25, 2.54e-7 and 1.
-    assert!(energy(0.0) < 1e-20);
-    assert!((2.5e-7..2.6e-7).contains(&energy(0.5)));
-    // At ρ∞ = 1 the linear oscillator preserves energy to the accumulated solve tolerance.
-    assert!((energy(1.0) - 1.0).abs() <= 24.0 * f64::EPSILON.powf(0.75));
+    // Iterate the scalar recurrence above in rational arithmetic for 24
+    // unforced steps with h = 1, k = 64, c = 0 and (q, v, a) = (1, 0, −64).
+    // The Newton tolerance applies to amplitudes, so compare √(E/E₀).
+    let tolerance = 24.0 * f64::EPSILON.powf(0.75);
+    for (rho, reference) in [(0.0, 3.1293118513058017e-25_f64), (0.5, 2.536607509608198e-7)] {
+        assert_close!(energy(rho).sqrt(), reference.sqrt(), tolerance, "ρ∞ = {rho}");
+    }
+    // At ρ∞ = 1 the linear oscillator preserves energy.
+    assert_close!(energy(1.0), 1.0, tolerance);
+}
+
+const COARSE_STEPS: u32 = 32;
+
+fn check_second_order(ratio: f64) {
+    // E(h)/E(h/2) = 4(1 + O(h)). The ratio amplifies the accumulated
+    // Newton residuals by the reciprocal fine-grid error O((h/2)⁻²).
+    let h = 1.0 / f64::from(COARSE_STEPS);
+    let residual = f64::from(2 * COARSE_STEPS) * f64::EPSILON.powf(0.75);
+    assert_close!(ratio, 4.0, 4.0 * h + residual / (0.5 * h).powi(2));
 }
 
 fn rotation_error(steps: u32) -> (f64, f64, f64) {
@@ -117,11 +131,10 @@ fn rotation_error(steps: u32) -> (f64, f64, f64) {
 
 #[test]
 fn noncommuting_rotations_in_free_fall_converge_at_second_order() {
-    let (angle, position, omega) = rotation_error(32);
-    let (fine_angle, fine_position, fine_omega) = rotation_error(64);
-    // A second-order global error shrinks by 4 under halving, up to its O(h³) term.
+    let (angle, position, omega) = rotation_error(COARSE_STEPS);
+    let (fine_angle, fine_position, fine_omega) = rotation_error(2 * COARSE_STEPS);
     for ratio in [angle / fine_angle, position / fine_position, omega / fine_omega] {
-        assert!((3.7..4.3).contains(&ratio), "{ratio}");
+        check_second_order(ratio);
     }
 }
 
@@ -156,12 +169,13 @@ fn base_and_sliding_mass_recoil_at_the_reduced_mass_frequency() {
         let base = start.inverse() * solve.state().world_from_base();
         let com = base.get().translation() + Vec3::unit(2) * ((q - 1.0) / 3.0);
         let momentum = solve.state().base_velocity().linear() * 3.0 + Vec3::unit(2) * qd;
+        // The internal force cancels, up to one Newton residual per step.
         let tolerance = f64::from(steps) * f64::EPSILON.powf(0.75);
-        assert!(com.norm() <= tolerance && momentum.norm() <= tolerance);
+        assert_close!(com.norm(), 0.0, tolerance);
+        assert_close!(momentum.norm(), 0.0, tolerance);
         (q - 3.0_f64.cos()).hypot(qd / 3.0 + 3.0_f64.sin())
     };
-    let ratio = error(32) / error(64);
-    assert!((3.7..4.3).contains(&ratio), "{ratio}");
+    check_second_order(error(COARSE_STEPS) / error(2 * COARSE_STEPS));
 }
 
 #[test]
@@ -185,7 +199,7 @@ fn constant_body_twist_follows_the_full_screw_through_a_half_turn() {
         Vec3::new(4.0_f64.sin(), 1.0 - 4.0_f64.cos(), 0.0) * 0.25,
     );
     // Two pose products, Study projection and a logarithm.
-    assert!(relative.get().boxminus(&expected).norm() < 32.0 * f64::EPSILON);
+    assert_close!(relative.get().boxminus(&expected).norm(), 0.0, 24.0 * f64::EPSILON);
 }
 
 #[test]
@@ -271,15 +285,18 @@ fn iteration_budget_exhaustion_keeps_the_previous_state() {
 #[test]
 fn initial_state_and_parameters_are_checked() {
     let model = slider(1.0);
+    let error = |time, q: &[f64], v: &[f64], h, rho| {
+        GeneralizedAlpha::try_new(&model, time, q, v, h, rho).unwrap_err()
+    };
     for rho in [-0.1, 1.1, f64::NAN] {
-        assert!(GeneralizedAlpha::try_new(&model, 0.0, &[0.0], &[0.0], 1.0, rho).is_err());
+        assert_eq!(error(0.0, &[0.0], &[0.0], 1.0, rho), AlphaError::SpectralRadius);
     }
     for h in [0.0, -0.1, f64::INFINITY] {
-        assert!(GeneralizedAlpha::try_new(&model, 0.0, &[0.0], &[0.0], h, 0.5).is_err());
+        assert_eq!(error(0.0, &[0.0], &[0.0], h, 0.5), AlphaError::Time);
     }
-    assert!(GeneralizedAlpha::try_new(&model, 0.0, &[], &[0.0], 1.0, 0.5).is_err());
-    assert!(GeneralizedAlpha::try_new(&model, 0.0, &[0.0], &[f64::NAN], 1.0, 0.5).is_err());
-    assert!(GeneralizedAlpha::try_new(&model, f64::MAX, &[0.0], &[0.0], 1.0, 0.5).is_err());
+    assert_eq!(error(0.0, &[], &[0.0], 1.0, 0.5), AlphaError::Dimension);
+    assert_eq!(error(0.0, &[0.0], &[f64::NAN], 1.0, 0.5), AlphaError::NonFinite);
+    assert_eq!(error(f64::MAX, &[0.0], &[0.0], 1.0, 0.5), AlphaError::Time);
 }
 
 #[test]
@@ -325,7 +342,7 @@ fn f32_average_acceleration_integrates_a_force_ramp() {
     }
     // The trapezoid rule is exact for linear acceleration, up to eight solve tolerances.
     let v = solve.state().joint_velocities()[0];
-    assert!((v - 1.5).abs() <= 8.0 * f32::EPSILON.powf(0.75));
+    assert_close!(v, 1.5, 8.0 * f32::EPSILON.powf(0.75));
 }
 
 #[test]
@@ -341,7 +358,8 @@ fn stiff_mode_resolves_a_small_endpoint_despite_a_large_initial_acceleration() {
     assert!(report.converged(), "{report:?}");
     // At ρ∞ = 0 the first step gives q' = q + h v − (ωh)² q'/2.
     let q = solve.state().joint_positions()[0];
-    assert!((513.0 * q - 1.0).abs() <= 2.0 * f64::EPSILON.powf(0.75));
+    // One Newton residual on each side of the endpoint balance.
+    assert_close!(513.0 * q, 1.0, 2.0 * f64::EPSILON.powf(0.75));
 }
 
 #[test]
@@ -381,9 +399,10 @@ fn nonsymmetric_velocity_feedback_requires_a_row_swap() {
         .unwrap();
     assert!(report.converged());
     // v' = x/2 gives [[0, 1], [2, 0]] x = [1, −2].
+    // The matrix has condition number 2 in the max norm.
     let v = solve.state().joint_velocities();
     let tolerance = 2.0 * f64::EPSILON.powf(0.75);
-    assert!((v[0] + 0.5).abs() <= tolerance && (v[1] - 0.5).abs() <= tolerance);
+    assert_close!(v, &[-0.5, 0.5][..], tolerance);
 }
 
 #[test]
@@ -404,7 +423,7 @@ fn f32_endpoint_times_track_small_steps_after_a_large_start_time() {
     // Integrating a rounded time ramp incurs at most half a timestamp ulp plus
     // 800 velocity roundings and the implicit acceleration tolerance.
     let tolerance = (0.5 * start + 800.0) * f32::EPSILON + f32::EPSILON.powf(0.75);
-    assert!((solve.state().joint_velocities()[0] - 0.5).abs() <= tolerance);
+    assert_close!(solve.state().joint_velocities()[0], 0.5, tolerance);
 }
 
 #[test]
@@ -444,7 +463,8 @@ fn f32_stiff_trapezoidal_velocity_is_consistent_with_displacement() {
     let q = solve.state().joint_positions()[0];
     let v = solve.state().joint_velocities()[0];
     // For a unit step the trapezoidal equations imply v = 2(q − 1) = −4k/(4 + k).
+    // The limiting velocity scale is 4. Allow one relative Newton tolerance.
     let tolerance = 4.0 * f32::EPSILON.powf(0.75);
-    assert!((v - 2.0 * (q - 1.0)).abs() <= tolerance, "{v} vs q={q}");
-    assert!((v + 4.0 * k / (4.0 + k)).abs() <= tolerance);
+    assert_close!(v, 2.0 * (q - 1.0), tolerance);
+    assert_close!(v, -4.0 * k / (4.0 + k), tolerance);
 }

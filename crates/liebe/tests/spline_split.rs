@@ -1,9 +1,14 @@
 //! The split `SO(3) × ℝ³` spline.
 
+#[path = "spline/difference.rs"]
+mod difference;
+
+use liebe::numeric::central_difference;
 use liebe::spline::{CubicSpline, Knots, SplitSe3Spline};
-use liebe_core::numeric::central_difference;
-use liebe_core::{LieGroup, Manifold, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Manifold, Matrix, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
+
+const EPS: f64 = f64::EPSILON;
 
 /// A vector with entries in `[-r, r]`.
 fn vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N>> {
@@ -55,26 +60,55 @@ fn covering_rejects_overflowing_acceleration_weights_in_f32() {
     let _ = Knots::covering(0.0, 6e-20_f32, 6e-20);
 }
 
+fn check_acceleration(spline: &SplitSe3Spline<f64>, t: f64) {
+    difference::check_acceleration(
+        spline.knots(),
+        t,
+        |s| spline.sample(s).linear_velocity(),
+        spline.sample(t).linear_acceleration(),
+    );
+}
+
+#[test]
+fn acceleration_at_the_turning_knot_matches_differences() {
+    // Across this knot the jerk changes sign. A centered stencil that
+    // straddles it returns −8 + 12h, even for an exact velocity.
+    let positions = [0.0, 0.0, 1.0, 0.0, 0.0].map(|x| Vec3::unit(0) * x);
+    let spline =
+        SplitSe3Spline::new(Knots::new(0.0, 0.5, 5), vec![So3::IDENTITY; 5], positions.to_vec());
+    assert_eq!(spline.sample(0.5).linear_acceleration(), -Vec3::unit(0) * 8.0);
+    // Include both directions of the one-sided stencil.
+    let offset = 0.25 * EPS.cbrt() * spline.knots().step();
+    for t in [0.5 - offset, 0.5, 0.5 + offset] {
+        check_acceleration(&spline, t);
+    }
+}
+
 proptest! {
     #[test]
     fn position_derivatives_match_central_differences((spline, t) in spline_and_time(1e-3)) {
-        let h = 1e-5;
-        let at = |t: f64| spline.sample(t);
-        let velocity =
-            central_difference(|Vector([dt])| at(t + dt).pose().translation(), h).column(0);
-        let acceleration =
-            central_difference(|Vector([dt])| at(t + dt).linear_velocity(), h).column(0);
-        prop_assert!((at(t).linear_velocity() - velocity).norm() < 1e-6);
-        prop_assert!((at(t).linear_acceleration() - acceleration).norm() < 1e-5);
+        // Balance O(h²) against ε/h in segment units. The weighted sum
+        // has four three-vector terms of norm at most 5√3 < 9.
+        let h = EPS.cbrt() * spline.knots().step();
+        let position = |Vector([dt])| spline.sample(t + dt).pose().translation();
+        let velocity = central_difference(position, h).column(0);
+        let gap = (spline.sample(t).linear_velocity() - velocity).norm();
+        assert_close!(gap, 0.0, 32.0 * EPS / h * 9.0);
+        check_acceleration(&spline, t);
     }
 
     #[test]
     fn attitude_is_the_rotation_spline((spline, t) in spline_and_time(0.0)) {
         let sample = spline.sample(t);
         let rotation = spline.attitude().sample(t);
-        prop_assert!(sample.pose().rotation().boxminus(&rotation.pose()).norm() < 1e-14);
-        prop_assert!((sample.angular_velocity() - rotation.velocity()).norm() < 1e-14);
-        prop_assert!(spline.evaluate(t).boxminus(&sample.pose()).norm() < 1e-13);
+        // Three rotation products and a relative log. The SE(3) comparison
+        // additionally cancels a translation of norm at most 5√3 < 9.
+        let tolerance = 32.0 * EPS;
+        let angle = sample.pose().rotation().boxminus(&rotation.pose()).norm();
+        assert_close!(angle, 0.0, tolerance);
+        assert_close!((sample.angular_velocity() - rotation.velocity()).norm(), 0.0, tolerance);
+        let gap = spline.evaluate(t).boxminus(&sample.pose()).norm();
+        assert_close!(gap, 0.0, 9.0 * tolerance);
     }
 
     #[test]
@@ -83,12 +117,19 @@ proptest! {
         let sample = spline.sample(t);
         let f = sample.specific_force(gravity);
         let acceleration = sample.pose().rotation() * f + gravity;
-        prop_assert!((acceleration - sample.linear_acceleration()).norm() < 1e-12);
+        // Two quaternion actions on p̈ − g. The four acceleration
+        // weights have absolute sum at most 4/Δt².
+        let scale = 4.0 * 9.0 / spline.knots().step().powi(2) + gravity.norm();
+        let gap = (acceleration - sample.linear_acceleration()).norm();
+        assert_close!(gap, 0.0, 10.0 * EPS * scale);
     }
 
     #[test]
     fn linearization_matches_central_differences((spline, t) in spline_and_time(0.0)) {
-        let h = 1e-6;
+        // Balance h² against ε/h. Three rotations and a logarithm
+        // contribute a few dozen roundings before differencing.
+        let h = EPS.cbrt();
+        let tolerance = 64.0 * EPS / h;
         let gravity = Vec3::new(0.1, -0.2, -9.81);
         let linear = spline.linearize(t);
         let knots = spline.knots();
@@ -105,8 +146,9 @@ proptest! {
                 |d| rotated(d).pose().rotation().boxminus(&linear.sample().pose().rotation()), h,
             );
             let gyro = central_difference(|d| rotated(d).angular_velocity(), h);
-            prop_assert!((linear.rotation_jacobians()[k] - attitude).max_abs() < 1e-5);
-            prop_assert!((linear.angular().velocity_jacobians()[k] - gyro).max_abs() < 1e-5);
+            assert_close!(linear.rotation_jacobians()[k], attitude, tolerance);
+            let rate = linear.angular().velocity_jacobians()[k];
+            assert_close!(rate, gyro, tolerance / knots.step());
 
             let moved = |delta: Vector<f64, 3>| {
                 let mut p = positions.clone();
@@ -118,8 +160,11 @@ proptest! {
             let position = central_difference(|d| moved(d).pose().translation(), h);
             let expected = linear.sample().pose().rotation().to_matrix().transpose()
                 * w.acceleration()[k];
-            prop_assert!((position - Matrix::identity() * w.position()[k]).max_abs() < 1e-6);
-            prop_assert!((force - expected).max_abs() < 1e-5);
+            // Each coordinate is ≤ 5. The force also includes gravity
+            // and acceleration weights with 1-norm at most 4/Δt².
+            let scale = gravity.norm() + 4.0 * 9.0 / knots.step().powi(2);
+            assert_close!(position, Matrix::identity() * w.position()[k], 5.0 * tolerance);
+            assert_close!(force, expected, scale * tolerance);
         }
     }
 }
@@ -142,7 +187,9 @@ fn pure_translation_agrees_with_the_coupled_spline() {
     );
     for i in 0..=20 {
         let t = 1.0 * f64::from(i) / 20.0;
-        assert!(split.evaluate(t).boxminus(&coupled.evaluate(t)).norm() < 1e-12, "t = {t}");
+        // The three motor products and the log cancel a translation of norm < 5.
+        let gap = split.evaluate(t).boxminus(&coupled.evaluate(t)).norm();
+        assert_close!(gap, 0.0, 64.0 * EPS * 5.0, "t = {t}");
     }
 }
 
@@ -159,8 +206,10 @@ fn pure_rotation_agrees_with_the_coupled_spline() {
     for i in 0..=20 {
         let t = 1.0 * f64::from(i) / 20.0;
         let (a, b) = (split.sample(t), coupled.sample(t));
-        assert!(a.pose().boxminus(&b.pose()).norm() < 1e-12, "t = {t}");
-        assert!((a.angular_velocity() - b.velocity().segment::<3>(3)).norm() < 1e-12, "t = {t}");
+        // Three rotation products, with an additional 1/Δt in the rate.
+        let gap = (a.angular_velocity() - b.velocity().segment::<3>(3)).norm();
+        assert_close!(a.pose().boxminus(&b.pose()).norm(), 0.0, 32.0 * EPS, "t = {t}");
+        assert_close!(gap, 0.0, 32.0 * EPS / split.knots().step(), "t = {t}");
     }
 }
 

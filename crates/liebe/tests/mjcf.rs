@@ -8,7 +8,7 @@ use liebe::dynamics::multibody::{Multibody, SpatialInertia};
 use liebe::kinematics::{Screw, Tree};
 use liebe::model::RobotModel;
 use liebe::numeric::central_difference;
-use liebe::{LieGroup, Mat3, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Mat3, Matrix, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
 const ARM: &str = include_str!("fixtures/arm.mjcf");
@@ -42,15 +42,14 @@ fn hand_built_arm() -> (Tree<f64>, Multibody<f64>) {
 
 fn assert_pose(actual: Se3<f64>, expected: Se3<f64>) {
     // A handful of unit motor products per link with coordinates below 6 m.
-    let error = (actual.to_matrix() - expected.to_matrix()).max_abs();
-    assert!(error < 128.0 * f64::EPSILON, "pose discrepancy {error:e}");
+    assert_close!(actual.to_matrix(), expected.to_matrix(), 16.0 * f64::EPSILON * 6.0);
 }
 
-fn assert_close(actual: &[f64], expected: &[f64]) {
+fn assert_dynamics(actual: &[f64], expected: &[f64]) {
     assert_eq!(actual.len(), expected.len());
     for (&a, &b) in actual.iter().zip(expected) {
         // World-to-link adjoints and three passes over the tree, including cancellation.
-        assert!((a - b).abs() < 512.0 * f64::EPSILON * (1.0 + b.abs()), "{a} vs {b}");
+        assert_close!(a, b, 384.0 * f64::EPSILON * (1.0 + b.abs()));
     }
 }
 
@@ -66,10 +65,10 @@ fn fixed_frames_and_branch_order_match_the_world_frame_tree() {
     assert_eq!(model.tree().parent(reach), Some(pivot));
     assert_eq!(model.tree().parent(bend), Some(pivot));
     assert_eq!(model.link("bracket").unwrap().joint(), Some(pivot));
-    assert_close(
-        &[model.tree().limits(pivot).0, model.tree().limits(pivot).1],
-        &[-FRAC_PI_4, 2.0 * PI / 3.0],
-    );
+    // The angular limits only require a degrees-to-radians conversion.
+    let (lower, upper) = model.tree().limits(pivot);
+    assert_close!(lower, -FRAC_PI_4, 2.0 * f64::EPSILON * FRAC_PI_4);
+    assert_close!(upper, 2.0 * PI / 3.0, 2.0 * f64::EPSILON * PI);
     assert_eq!(model.tree().limits(reach), (0.0, 0.75));
     assert_eq!(model.tree().limits(bend), (f64::NEG_INFINITY, f64::INFINITY));
     for q in [[0.0; 3], [FRAC_PI_2, 0.125, 0.0], [-0.4, 0.3, 0.7]] {
@@ -111,8 +110,7 @@ fn a_tilted_hinge_keeps_its_local_rotation_rate_after_many_turns() {
     // The unit local axis makes the angle exact. Allow a few ulps each
     // for the quaternion product, normalization and matrix conversion.
     for pose in [tree.forward(&[angle])[0], tree.kinematics(pivot, &[angle]).pose()] {
-        let error = (pose.rotation().to_matrix() - expected.to_matrix()).max_abs();
-        assert!(error < 16.0 * f32::EPSILON, "rotation error {error:e}");
+        assert_close!(pose.rotation().to_matrix(), expected.to_matrix(), 12.0 * f32::EPSILON);
     }
 }
 
@@ -176,16 +174,20 @@ fn rotated_principal_moments_and_full_tensors_match_hand_built_dynamics() {
     let (_, expected) = hand_built_arm();
     let actual = model.multibody(GRAVITY);
     for joint in model.tree().joints() {
-        let delta = actual.inertia(joint).to_matrix() - expected.inertia(joint).to_matrix();
-        assert!(delta.max_abs() < 32.0 * f64::EPSILON);
+        // Two tensor products plus the fixed bracket's parallel-axis shift.
+        assert_close!(
+            actual.inertia(joint).to_matrix(),
+            expected.inertia(joint).to_matrix(),
+            24.0 * f64::EPSILON,
+        );
     }
     let qd = [0.2, -0.3, 0.8];
     let qdd = [-0.4, 0.6, 0.1];
     for q in [[0.0; 3], [1.2, 0.6, -0.7], [-0.4, 0.3, 0.7]] {
-        assert_close(&actual.mass_matrix(&q), &expected.mass_matrix(&q));
+        assert_dynamics(&actual.mass_matrix(&q), &expected.mass_matrix(&q));
         let tau = expected.inverse_dynamics(&q, &qd, &qdd);
-        assert_close(&actual.inverse_dynamics(&q, &qd, &qdd), &tau);
-        assert_close(&actual.forward_dynamics(&q, &qd, &tau), &qdd);
+        assert_dynamics(&actual.inverse_dynamics(&q, &qd, &qdd), &tau);
+        assert_dynamics(&actual.forward_dynamics(&q, &qd, &tau), &qdd);
     }
 }
 
@@ -238,7 +240,7 @@ fn compound_joint_columns_differentiate_the_direct_pose() {
     let reference: Matrix<f64, 6, 2> = central_difference(|delta| tool_pose(q + delta), h);
     for (i, &column) in kinematics.body_jacobian().iter().enumerate() {
         // Central differences balance h² and ε/h, with a few products per pose.
-        assert!((column - reference.column(i)).norm() < 16.0 * h * h);
+        assert_close!((column - reference.column(i)).norm(), 0.0, 12.0 * f64::EPSILON / h);
     }
 }
 
@@ -269,12 +271,11 @@ fn anonymous_joints_keep_order_and_generated_names_in_single_precision() {
     let q = [0.75, core::f32::consts::FRAC_PI_2];
     let pose = model.link("body[1]").unwrap().pose(&model.tree().forward(&q));
     // The two half-angle quaternion products each round at single precision.
-    assert!((pose.translation() - Vec3::unit(1) * 0.75).norm() < 8.0 * f32::EPSILON);
-    assert!(pose.rotation().angle() < 8.0 * f32::EPSILON);
+    assert_close!((pose.translation() - Vec3::unit(1) * 0.75).norm(), 0.0, 6.0 * f32::EPSILON);
+    assert_close!(pose.rotation().angle(), 0.0, 6.0 * f32::EPSILON);
+    // Two joint projections of a 2 kg inertia.
     let mass = model.multibody(Vec3::zeros()).mass_matrix(&q);
-    for (&entry, expected) in mass.iter().zip([2.0, 0.0, 0.0, 0.5]) {
-        assert!((entry - expected).abs() < 32.0 * f32::EPSILON);
-    }
+    assert_close!(&mass[..], &[2.0, 0.0, 0.0, 0.5][..], 12.0 * f32::EPSILON * 2.0);
 }
 
 #[test]
@@ -344,8 +345,11 @@ fn axis_frames_orthogonalize_y_and_use_the_shortest_arc_from_z() {
 fn scaled_parallel_and_antiparallel_axes_do_not_define_an_orientation() {
     for y in [".1 .2 .3", "-.1 -.2 -.3"] {
         let source = document(&format!("<body xyaxes='1 2 3 {y}'/>"));
-        assert!(RobotModel::<f32>::try_from_mjcf(&source).is_err());
-        assert!(RobotModel::<f64>::try_from_mjcf(&source).is_err());
+        let single = RobotModel::<f32>::try_from_mjcf(&source).unwrap_err();
+        let double = RobotModel::<f64>::try_from_mjcf(&source).unwrap_err();
+        for error in [single, double] {
+            assert!(error.to_string().contains("linearly independent"), "{error}");
+        }
     }
 }
 
@@ -475,7 +479,8 @@ fn invalid_frames_and_nonfinite_results_fail_without_panicking() {
         rejected(&document(&format!("<body {attributes}/>")));
     }
     let huge = document("<body pos='0 0 1e45'/>");
-    assert!(RobotModel::<f32>::try_from_mjcf(&huge).is_err());
+    let error = RobotModel::<f32>::try_from_mjcf(&huge).unwrap_err();
+    assert!(error.to_string().contains("3 finite numbers"), "{error}");
     rejected(&document("<body><joint ref='1e300'/></body>"));
 }
 
@@ -490,7 +495,8 @@ fn a_finite_world_pose_cannot_hide_an_overflowing_local_offset() {
           </body>
         </body>"#,
     );
-    assert!(RobotModel::<f32>::try_from_mjcf(&source).is_err());
+    let error = RobotModel::<f32>::try_from_mjcf(&source).unwrap_err();
+    assert!(error.to_string().contains("overflows"), "{error}");
     assert!(RobotModel::<f64>::try_from_mjcf(&source).is_ok());
 }
 
@@ -506,8 +512,11 @@ fn full_inertia_cannot_have_zero_moment_about_an_oblique_hinge() {
     };
     let single = rod("1 1 6", "37 37 2 -1 -6 -6");
     let double = rod("1 1 3", "10 10 2 -1 -3 -3");
-    assert!(RobotModel::<f32>::try_from_mjcf(&single).is_err());
-    assert!(RobotModel::<f64>::try_from_mjcf(&double).is_err());
+    let single = RobotModel::<f32>::try_from_mjcf(&single).unwrap_err();
+    let double = RobotModel::<f64>::try_from_mjcf(&double).unwrap_err();
+    for error in [single, double] {
+        assert!(error.to_string().contains("positive definite"), "{error}");
+    }
 }
 
 #[test]
@@ -566,7 +575,7 @@ fn equivalent_urdf_and_mjcf_have_the_same_poses_and_torques_by_name() {
     let urdf_torque = urdf.multibody(GRAVITY).inverse_dynamics(&q, &qd, &qdd);
     let mjcf_torque =
         mjcf.multibody(GRAVITY).inverse_dynamics(&reorder(&q), &reorder(&qd), &reorder(&qdd));
-    assert_close(&mjcf_torque, &reorder(&urdf_torque));
+    assert_dynamics(&mjcf_torque, &reorder(&urdf_torque));
 }
 
 #[test]

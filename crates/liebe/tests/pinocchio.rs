@@ -7,7 +7,7 @@ use liebe::dynamics::multibody::{
 };
 use liebe::frames::{Transform, Twist, Wrench};
 use liebe::kinematics::{JointId, Screw, Tree};
-use liebe::{LieGroup, Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, Matrix, Scalar, Se3, So3, Vec3, Vector, assert_close};
 use serde_json::Value;
 
 const N: usize = 5;
@@ -104,14 +104,11 @@ fn compare<S: Scalar>(reference: &Value, key: &str, actual: impl IntoIterator<It
     let mut worst = 0.0;
     for (index, (&entry, target)) in actual.iter().zip(expected).enumerate() {
         let target = target.as_f64().expect("Pinocchio double");
-        let error = (entry.to_f64() - target).abs();
         let unit = S::EPSILON.to_f64() * (1.0 + target.abs());
-        assert!(
-            error <= 64.0 * unit,
-            "{precision} {key}[{index}] {entry:?} vs Pinocchio {target:?}, error {error:e}"
-        );
-        if error / unit > worst {
-            worst = error / unit;
+        assert_close!(entry.to_f64(), target, 64.0 * unit, "{precision} {key}[{index}]");
+        let error = (entry.to_f64() - target).abs() / unit;
+        if error > worst {
+            worst = error;
         }
     }
     if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {

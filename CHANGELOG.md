@@ -62,6 +62,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Motion, model and spline tests give scale and truncation budgets for dynamics, finite differences and interpolation.
 - Analytic IK tests derive separate angle and pose error budgets and check precise structure errors on seven-axis chains.
 - Python tests use explicit precision and scale budgets, including arrays crossing the documented parallel threshold.
 - Closed-loop tests compare accelerations with a reduced Lagrangian and reactions with independent pin forces and moments.

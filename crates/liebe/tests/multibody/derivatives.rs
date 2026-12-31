@@ -1,11 +1,12 @@
 //! Torque derivatives against perturbed RNEA, CRBA and a pendulum's closed form.
 
+use liebe::assert_close;
 use liebe::numeric::central_difference;
 use proptest::prelude::*;
 
 use super::{
     Link, Matrix, Multibody, Rng, Scalar, Screw, Se3, SpatialInertia, Tree, Vec3, Vector, Wrench,
-    arm7_model, max_abs, max_diff, tree30_model,
+    arm7_model, tree30_model,
 };
 
 /// Richardson extrapolation cancels the quadratic error of the central difference.
@@ -20,10 +21,9 @@ fn check_block<const N: usize>(
     let coarse = central_difference(perturbed, 2.0 * h);
     let reference = (fine * 4.0 - coarse) * (1.0 / 3.0);
     // O(h⁴) truncation plus O(ε/h) cancellation across up to 30 links in both passes.
-    let scale = 1.0 + max_abs(&tau.0) + reference.max_abs();
+    let scale = 1.0 + tau.max_abs() + reference.max_abs();
     let tolerance = 64.0 * (h.powi(4) + f64::EPSILON / h) * scale;
-    let error = (*analytic - reference).max_abs();
-    assert!(error <= tolerance, "{block}: {error} > {tolerance}");
+    assert_close!(*analytic, reference, tolerance, "derivative with respect to {block}");
 }
 
 fn check_derivatives<const N: usize>(model: &Multibody<f64>, rng: &mut Rng) {
@@ -104,8 +104,8 @@ fn check_pendulum<S: Scalar>() {
         let result = model.inverse_dynamics_derivatives(&[q], &[S::TWO], &[S::TWO]);
         // τ = mℓ² q̈ + mgℓ cos(q). Allow 16 ulp at the gravitational torque scale.
         let tolerance = S::lit(16.0) * S::EPSILON * g;
-        assert!((result.tau()[0] - (S::ONE + g * q.cos())).abs() <= tolerance);
-        assert!((result.dq()[0] + g * q.sin()).abs() <= tolerance);
+        assert_close!(result.tau(), &[S::ONE + g * q.cos()][..], tolerance.to_f64());
+        assert_close!(result.dq(), &[-g * q.sin()][..], tolerance.to_f64());
         assert_eq!(result.dqd(), &[S::ZERO]);
         assert_eq!(result.dqdd(), &[S::HALF]);
     }
@@ -143,10 +143,7 @@ fn check_polar_arm<S: Scalar>() {
     for (actual, expected) in [(result.dq(), dq), (result.dqd(), dqd), (result.dqdd(), dqdd)] {
         // Two placements and a wrench transport introduce a few dozen rounded operations.
         let tolerance = S::lit(32.0) * S::EPSILON * expected.max_abs();
-        assert!(
-            max_diff(actual, expected.as_flattened()) <= tolerance,
-            "{actual:?} vs {expected:?}"
-        );
+        assert_close!(actual, expected.as_flattened(), tolerance.to_f64());
     }
 }
 

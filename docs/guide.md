@@ -205,7 +205,7 @@ camera frame of the right increment.
 ```rust
 use liebe::frames::{In, Transform, frames};
 use liebe::spline::{Knots, Se3Spline};
-use liebe::{Se3, Vec3, Vector};
+use liebe::{Se3, Vec3, Vector, assert_close};
 
 frames!(World, Camera);
 let controls = [0.0, 1.0, 2.0, 3.0].into_iter()
@@ -214,8 +214,9 @@ let controls = [0.0, 1.0, 2.0, 3.0].into_iter()
 let path = Se3Spline::<f64, _>::new(Knots::new(0.0, 0.5, 4), controls);
 let sample = path.sample(0.25);
 let velocity: In<Camera, Vector<f64, 6>> = sample.velocity();
-assert!((sample.pose().get().translation()[0] - 1.5).abs() < 1e-15);
-assert!((velocity.get()[0] - 2.0).abs() < 1e-15);
+// Three increments with unit translations and rounded cubic weights.
+assert_close!(sample.pose().get().translation()[0], 1.5, 4.0 * f64::EPSILON);
+assert_close!(velocity.get()[0], 2.0, 4.0 * f64::EPSILON);
 assert!(path.try_sample(0.6).is_none());
 ```
 

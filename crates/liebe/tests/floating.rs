@@ -4,14 +4,14 @@
 #[path = "../../liebe-core/tests/common/mod.rs"]
 mod common;
 
-use common::{any_vector, assert_close, rotation_vector, stress_angle};
+use common::{any_vector, rotation_vector, stress_angle};
 use liebe::dynamics::multibody::{
     Base, CenterOfMass, FloatingBase, Link, Multibody, SpatialInertia, World,
 };
 use liebe::frames::{Transform, Twist, Wrench};
 use liebe::kinematics::{JointId, Screw, Tree};
 use liebe::numeric::central_difference;
-use liebe::{LieGroup, LieJacobian, Manifold, Mat3, Matrix, Se3, So3, Vec3, Vector};
+use liebe::{LieGroup, LieJacobian, Manifold, Mat3, Matrix, Se3, So3, Vec3, Vector, assert_close};
 use proptest::prelude::*;
 
 const N: usize = 5;
@@ -99,6 +99,7 @@ fn link_poses_and_body_jacobians_match_space_frame_differences() {
         assert_close!(poses[i].get().boxminus(&expected), Vector::zeros(), 64.0 * EPS);
         let columns = robot.body_jacobian(link, &Q.0);
         let measured = jacobian(&tree, link, Q);
+        // The differenced body log divides the placement error by 2h = 1/2.
         for (k, column) in columns.iter().enumerate() {
             assert_close!(column.into_inner(), measured.column(k), 192.0 * EPS);
         }
@@ -141,6 +142,7 @@ fn composite_mass_includes_base_and_all_coupling_columns() {
     let reference = metric(&tree(), Generalized::zeros());
     // Two factors of the differenced Jacobian per body and a six-body sum.
     assert_close!(mass, reference, 256.0 * EPS * reference.max_abs());
+    // Six body energies versus an eleven-term matrix-vector product.
     assert_close!(
         robot.kinetic_energy(&Q.0, motion(&RATE)),
         0.5 * RATE.dot(&(mass * RATE)),
@@ -174,6 +176,7 @@ fn inverse_dynamics_matches_lagranges_equations_in_a_right_chart() {
     // Richardson leaves O(h⁴) truncation and O(ε/h) roundoff in each derivative.
     let tolerance = (h.powi(4) + 64.0 * EPS / h) * (1.0 + expected.norm());
     assert_close!(Generalized::concat(force.into_inner(), joints(&tau)), expected, tolerance);
+    // Six world-frame projections weighted by mass and gravity.
     assert_close!(
         robot.potential_energy((pose(), &Q.0)),
         potential(&tree, Generalized::zeros()),
@@ -337,6 +340,7 @@ fn external_wrenches_project_onto_joint_and_base_coordinates() {
             &mut qdd,
         )
         .expect("positive articulated inertia");
+    // Joint elimination and substitution around a 6×6 base solve.
     assert_close!(Generalized::concat(a.into_inner(), joints(&qdd)), RATE, 256.0 * EPS);
 }
 

@@ -55,7 +55,7 @@ impl<S: Scalar> Multibody<S> {
     /// ```
     /// use liebe::dynamics::multibody::{Multibody, SpatialInertia};
     /// use liebe::kinematics::{Screw, Tree, TreeError};
-    /// use liebe::{Se3, Vec3};
+    /// use liebe::{Se3, Vec3, assert_close};
     ///
     /// let mut tree = Tree::new();
     /// let hinge = Screw::revolute(Vec3::unit(2), Vec3::zeros());
@@ -64,7 +64,8 @@ impl<S: Scalar> Multibody<S> {
     /// let model = Multibody::new(&tree, &[mass], Vec3::unit(1) * -9.81);
     /// let q = [core::f64::consts::FRAC_PI_2];
     /// let jac = model.inverse_dynamics_derivatives(&q, &[0.0], &[2.0]);
-    /// assert!((jac.dq()[0] + 9.81).abs() < 1e-12);
+    /// // One rotation and a moment arm at the scale of the gravitational torque.
+    /// assert_close!(jac.dq()[0], -9.81, 16.0 * f64::EPSILON * 9.81);
     /// assert_eq!(jac.dqd(), &[0.0]);
     /// assert_eq!(jac.dqdd(), model.mass_matrix(&q));
     /// # Ok::<(), TreeError>(())

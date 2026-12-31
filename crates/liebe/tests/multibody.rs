@@ -9,10 +9,11 @@ use liebe::dynamics::multibody::{
 };
 use liebe::frames::{InFrame, Transform, Twist, Wrench, frames, power};
 use liebe::kinematics::{JointId, Screw, Tree};
-use liebe::{LieAlgebra, LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector};
+use liebe::{LieAlgebra, LieGroup, Mat3, Matrix, Scalar, Se3, So3, Vec3, Vector, assert_close};
 
 frames!(World);
 
+const EPS: f64 = f64::EPSILON;
 const GRAVITY: Vec3<f64> = Vec3::new(0.0, 0.0, -9.81);
 
 // ---- Fixtures --------------------------------------------------------------------------------
@@ -131,20 +132,20 @@ fn max_abs<S: Scalar>(a: &[S]) -> S {
     liebe::linalg::max_abs(a.iter().copied())
 }
 
-fn max_diff<S: Scalar>(a: &[S], b: &[S]) -> S {
-    assert_eq!(a.len(), b.len());
-    liebe::linalg::max_abs(a.iter().zip(b).map(|(&x, &y)| x - y))
-}
-
 fn axpy(x: &[f64], h: f64, d: &[f64]) -> Vec<f64> {
     x.iter().zip(d).map(|(a, b)| a + h * b).collect()
 }
+
+// h ≈ ε^(1/5) balances fourth-order truncation with cancellation in a difference.
+const H: f64 = 1e-3;
+const DIFFERENCE_ERROR: f64 = H * H * H * H + EPS / H;
 
 /// Fourth-order central difference `(−f(2h) + 8f(h) − 8f(−h) + f(−2h)) / 12h`.
 ///
 /// The five-point stencil cancels the O(h²) term of `central_difference`.
 /// At h = 10⁻³ this keeps truncation on the scale of ε/h before summing link torques.
-fn derivative(f: impl Fn(f64) -> Vec<f64>, h: f64) -> Vec<f64> {
+fn derivative(f: impl Fn(f64) -> Vec<f64>) -> Vec<f64> {
+    let h = H;
     let (a, b, c, d) = (f(2.0 * h), f(h), f(-h), f(-2.0 * h));
     (0..a.len()).map(|i| (-a[i] + 8.0 * b[i] - 8.0 * c[i] + d[i]) / (12.0 * h)).collect()
 }
@@ -156,7 +157,7 @@ fn is_positive_definite(m: &[f64], n: usize) -> bool {
         for j in 0..=i {
             let s = m[i * n + j] - (0..j).map(|k| l[i * n + k] * l[j * n + k]).sum::<f64>();
             if i == j {
-                if s <= 0.0 {
+                if !s.is_finite() || s <= 0.0 {
                     return false;
                 }
                 l[i * n + i] = s.sqrt();
@@ -177,15 +178,12 @@ fn body_jacobians(tree: &Tree<f64>, q: &[f64]) -> Vec<Vec<Twist<Link>>> {
     let n = q.len();
     let mut columns = vec![vec![Twist::ZERO; n]; n];
     for k in 0..n {
-        let column = derivative(
-            |e| {
-                let mut moved = q.to_vec();
-                moved[k] += e;
-                let poses = tree.forward(&moved);
-                (0..n).flat_map(|i| (at[i].inverse() * poses[i]).log().0).collect()
-            },
-            1e-3,
-        );
+        let column = derivative(|e| {
+            let mut moved = q.to_vec();
+            moved[k] += e;
+            let poses = tree.forward(&moved);
+            (0..n).flat_map(|i| (at[i].inverse() * poses[i]).log().0).collect()
+        });
         for i in 0..n {
             columns[i][k] = Twist::new(Vector::from_fn(|r| column[6 * i + r]));
         }
@@ -223,9 +221,8 @@ fn reference_potential(tree: &Tree<f64>, inertias: &[SpatialInertia<f64>], q: &[
 fn lagrangian_torques(model: &Multibody<f64>, q: &[f64], qd: &[f64], qdd: &[f64]) -> Vec<f64> {
     let (tree, inertias) = arm7();
     let n = q.len();
-    let h = 1e-3;
     let mass = model.mass_matrix(q);
-    let mass_dot_qd = derivative(|e| mat_vec(&model.mass_matrix(&axpy(q, e, qd)), qd), h);
+    let mass_dot_qd = derivative(|e| mat_vec(&model.mass_matrix(&axpy(q, e, qd)), qd));
     let mut tau = mat_vec(&mass, qdd);
     for k in 0..n {
         let along_k = |e: f64| {
@@ -234,7 +231,7 @@ fn lagrangian_torques(model: &Multibody<f64>, q: &[f64], qd: &[f64], qdd: &[f64]
             let quadratic = dot(qd, &mat_vec(&model.mass_matrix(&moved), qd));
             vec![quadratic, reference_potential(&tree, &inertias, &moved)]
         };
-        let [d_quadratic, d_potential] = derivative(along_k, h)[..] else { unreachable!() };
+        let [d_quadratic, d_potential] = derivative(along_k)[..] else { unreachable!() };
         tau[k] += mass_dot_qd[k] - 0.5 * d_quadratic + d_potential;
     }
     tau
@@ -249,8 +246,11 @@ fn inertia_matrix_acts_like_momentum() {
         let inertia = rng.inertia();
         let twist = Twist::<Link>::new(Vector::from_fn(|_| rng.next()));
         let g = inertia.to_matrix();
-        assert!((g * twist.into_inner() - inertia.momentum(&twist).into_inner()).norm() < 1e-15);
-        assert!((g - g.transpose()).max_abs() < 1e-15);
+        // The dense and block multiplications sum the same short dot products in
+        // different orders. Spatial inertia stores the two cross blocks exactly.
+        let error = g * twist.into_inner() - inertia.momentum(&twist).into_inner();
+        assert_close!(error.norm(), 0.0, 4.0 * EPS);
+        assert_eq!(g, g.transpose());
     }
 }
 
@@ -264,15 +264,20 @@ fn transported_inertia_is_the_adjoint_congruence_and_keeps_kinetic_energy() {
         let moved = world_from_link * inertia.in_frame::<Link>();
         // G_a = Ad_{T_ba}ᵀ G_b Ad_{T_ba} with T_ba = pose⁻¹.
         let ad = pose.inverse().adjoint();
-        assert!(
-            (moved.get().to_matrix() - ad.transpose() * inertia.to_matrix() * ad).max_abs() < 1e-13
+        // Two 6×6 products and a frame change. The parallel-axis term has
+        // scale m ‖t‖² ≤ 3 · (3 · 2²), including cancellation in energy.
+        let tolerance = 12.0 * EPS * (1.0 + inertia.mass() * pose.translation().norm_squared());
+        assert_close!(
+            moved.get().to_matrix(),
+            ad.transpose() * inertia.to_matrix() * ad,
+            tolerance
         );
         // A body twist seen in {a} has the same kinetic energy.
         let twist = Twist::<Link>::new(Vector::from_fn(|_| rng.next()));
         let seen = world_from_link * twist;
-        assert!((moved.get().kinetic_energy(&seen) - inertia.kinetic_energy(&twist)).abs() < 1e-13);
+        assert_close!(moved.get().kinetic_energy(&seen), inertia.kinetic_energy(&twist), tolerance);
         let momentum = world_from_link * inertia.momentum(&twist);
-        assert!((moved.get().momentum(&seen) - momentum).get().norm() < 1e-13);
+        assert_close!((moved.get().momentum(&seen) - momentum).get().norm(), 0.0, tolerance);
     }
 }
 
@@ -283,8 +288,10 @@ fn inertia_round_trips_through_its_center_of_mass_form() {
     let inertia_c = a * a.transpose();
     let (mass, com) = (2.5, v3(0.1, -0.3, 0.2));
     let inertia = SpatialInertia::new(mass, com, inertia_c);
-    assert!((inertia.center_of_mass() - com).norm() < 1e-15);
-    assert!((inertia.inertia_about_com() - inertia_c).max_abs() < 1e-14);
+    // Forming and dividing the first moment costs two roundings. Shifting
+    // the tensor to the origin and back also rounds two cross products.
+    assert_close!((inertia.center_of_mass() - com).norm(), 0.0, 4.0 * EPS);
+    assert_close!(inertia.inertia_about_com(), inertia_c, 16.0 * EPS);
     assert!(SpatialInertia::try_new(-1.0, com, inertia_c).is_none());
     assert!(SpatialInertia::try_new(f64::NAN, com, inertia_c).is_none());
     assert!(SpatialInertia::try_new(mass, com, a).is_none() || a == a.transpose());
@@ -300,8 +307,9 @@ fn brackets_match_the_se3_adjoint_matrices() {
         let ad = Se3::ad(v.into_inner());
         let motion = bracket(&v, &Twist::new(w));
         let force = bracket_dual(&v, &Wrench::new(w));
-        assert!((motion.into_inner() - ad * w).norm() < 1e-15);
-        assert!((force.into_inner() + ad.transpose() * w).norm() < 1e-15);
+        // Each coordinate sums at most four products of unit-scale components.
+        assert_close!((motion.into_inner() - ad * w).norm(), 0.0, 4.0 * EPS);
+        assert_close!((force.into_inner() + ad.transpose() * w).norm(), 0.0, 4.0 * EPS);
     }
 }
 
@@ -314,8 +322,12 @@ fn mass_matrix_is_symmetric_positive_definite() {
         let n = model.len();
         for _ in 0..20 {
             let mass = model.mass_matrix(&rng.joints(n, 3.0));
-            let asymmetry = (0..n * n).map(|k| (mass[k] - mass[(k % n) * n + k / n]).abs());
-            assert!(liebe::linalg::max_abs(asymmetry) < 1e-14 * max_abs(&mass));
+            // CRBA copies the computed triangle, so symmetry is exact.
+            for i in 0..n {
+                for j in 0..i {
+                    assert_eq!(mass[i * n + j], mass[j * n + i]);
+                }
+            }
             assert!(is_positive_definite(&mass, n));
         }
     }
@@ -338,7 +350,9 @@ fn mass_matrix_matches_finite_difference_jacobians() {
         for _ in 0..5 {
             let q = rng.joints(tree.len(), 2.0);
             let (crba, reference) = (model.mass_matrix(&q), reference_mass(&tree, &inertias, &q));
-            assert!(max_diff(&crba, &reference) < 1e-9 * max_abs(&reference), "{q:?}");
+            // Two differenced Jacobians and up to 30 body terms in Jᵀ G J.
+            let tolerance = 8.0 * tree.len() as f64 * DIFFERENCE_ERROR * max_abs(&reference);
+            assert_close!(&crba[..], &reference[..], tolerance, "{q:?}");
         }
     }
 }
@@ -349,7 +363,9 @@ fn kinetic_energy_is_the_mass_matrix_quadratic_form() {
     let mut rng = Rng(8);
     let (q, qd) = (rng.joints(30, 2.0), rng.joints(30, 1.0));
     let quadratic = 0.5 * dot(&qd, &mat_vec(&model.mass_matrix(&q), &qd));
-    assert!((model.kinetic_energy(&q, &qd) - quadratic).abs() < 1e-12 * quadratic);
+    // Compare a 30-term quadratic form with 30 transported body energies.
+    let tolerance = 16.0 * 30.0 * EPS * quadratic;
+    assert_close!(model.kinetic_energy(&q, &qd), quadratic, tolerance);
 }
 
 // ---- Inverse and forward dynamics -----------------------------------------------------------------
@@ -367,7 +383,10 @@ fn inverse_dynamics_inverts_forward_dynamics() {
             let (mut qdd, mut back) = (vec![0.0; n], vec![0.0; n]);
             model.forward_dynamics_into(&mut ws, &q, &qd, &tau, Some(&external), &mut qdd);
             model.inverse_dynamics_into(&mut ws, &q, &qd, &qdd, Some(&external), &mut back);
-            assert!(max_diff(&back, &tau) < 1e-10 * (1.0 + max_abs(&tau)), "{q:?}");
+            // Two tree recursions with six-dimensional products, joint
+            // elimination, and cancellation against gravity and applied loads.
+            let tolerance = 64.0 * n as f64 * EPS * (1.0 + max_abs(&tau));
+            assert_close!(&back[..], &tau[..], tolerance, "{q:?}");
         }
     }
 }
@@ -398,7 +417,8 @@ fn external_link_wrenches_match_the_transposed_body_jacobian() {
         }
     }
     // The finite-difference body Jacobians set the same error scale as in the CRBA test.
-    assert!(max_diff(&loaded, &expected) < 1e-9 * (1.0 + max_abs(&expected)));
+    let tolerance = 8.0 * n as f64 * DIFFERENCE_ERROR * (1.0 + max_abs(&expected));
+    assert_close!(&loaded[..], &expected[..], tolerance);
 }
 
 #[test]
@@ -411,7 +431,10 @@ fn inverse_dynamics_is_mass_times_acceleration_plus_bias() {
             let expected =
                 axpy(&mat_vec(&model.mass_matrix(&q), &qdd), 1.0, &model.bias_forces(&q, &qd));
             let tau = model.inverse_dynamics(&q, &qd, &qdd);
-            assert!(max_diff(&tau, &expected) < 1e-11 * (1.0 + max_abs(&tau)));
+            // The split evaluation adds an n-term dot product to the bias
+            // after propagating accelerations and wrenches along each path.
+            let tolerance = 32.0 * n as f64 * EPS * (1.0 + max_abs(&tau));
+            assert_close!(&tau[..], &expected[..], tolerance);
         }
     }
 }
@@ -424,10 +447,10 @@ fn inverse_dynamics_matches_lagranges_equations() {
         let (q, qd, qdd) = (rng.joints(7, 3.0), rng.joints(7, 2.0), rng.joints(7, 5.0));
         let (rnea, lagrange) =
             (model.inverse_dynamics(&q, &qd, &qdd), lagrangian_torques(&model, &q, &qd, &qdd));
-        assert!(
-            max_diff(&rnea, &lagrange) < 1e-9 * (1.0 + max_abs(&rnea)),
-            "{rnea:?} vs {lagrange:?}"
-        );
+        // Three derivatives on a seven-link chain, including a difference
+        // of kinetic and potential terms that can cancel in the torque.
+        let tolerance = 16.0 * 7.0 * DIFFERENCE_ERROR * (1.0 + max_abs(&rnea));
+        assert_close!(&rnea[..], &lagrange[..], tolerance);
     }
 }
 
@@ -502,9 +525,11 @@ fn two_link_arm_matches_the_textbook_equations() {
             hc * (2.0 * qd[0] * qd[1] + qd[1] * qd[1]) + gravity[0],
             -hc * qd[0] * qd[0] + gravity[1],
         ];
-        assert!(max_diff(&model.mass_matrix(&q), &[m11, m12, m12, m22]) < 1e-13);
-        assert!(max_diff(&model.bias_forces(&q, &qd), &bias) < 1e-12);
-        assert!(max_diff(&model.gravity_torques(&q), &gravity) < 1e-12);
+        // Two placements and two wrench transforms, scaled by total mass and weight.
+        let tolerance = 64.0 * EPS * (m1 + m2);
+        assert_close!(&model.mass_matrix(&q)[..], &[m11, m12, m12, m22][..], tolerance);
+        assert_close!(&model.bias_forces(&q, &qd)[..], &bias[..], tolerance * g);
+        assert_close!(&model.gravity_torques(&q)[..], &gravity[..], tolerance * g);
     }
 }
 
@@ -532,7 +557,10 @@ fn energy_changes_by_the_work_of_the_joint_torques() {
         }
     }
     let work = dot(&tau, &axpy(&q, -1.0, &q0));
-    assert!((energy(&q, &qd) - e0 - work).abs() < 1e-8 * (1.0 + e0.abs()), "{work}");
+    // Global O(h⁴) truncation plus 200 RK4 steps, each with four
+    // evaluations of the seven-link acceleration.
+    let tolerance = 4.0 * 7.0 * (h.powi(4) + 200.0 * EPS) * (1.0 + e0.abs());
+    assert_close!(energy(&q, &qd) - e0, work, tolerance);
 }
 
 /// `q̇ᵀ (Ṁ − 2C) q̇ = 0`, with `C q̇ = h − g` from RNEA and `Ṁ` by differences of CRBA.
@@ -543,11 +571,13 @@ fn mass_matrix_rate_minus_twice_coriolis_is_skew() {
         let n = model.len();
         for _ in 0..10 {
             let (q, qd) = (rng.joints(n, 3.0), rng.joints(n, 2.0));
-            let mass_dot_qd =
-                derivative(|e| mat_vec(&model.mass_matrix(&axpy(&q, e, &qd)), &qd), 1e-3);
+            let mass_dot_qd = derivative(|e| mat_vec(&model.mass_matrix(&axpy(&q, e, &qd)), &qd));
             let coriolis = axpy(&model.bias_forces(&q, &qd), -1.0, &model.gravity_torques(&q));
-            let skew = dot(&qd, &mass_dot_qd) - 2.0 * dot(&qd, &coriolis);
-            assert!(skew.abs() < 1e-8 * (1.0 + dot(&qd, &mass_dot_qd).abs()), "{skew}");
+            // The difference acts on a dense n²-term quadratic form. The
+            // fifth derivative along q̇ amplifies the stencil error at high rates.
+            let rate = dot(&qd, &mass_dot_qd);
+            let tolerance = 4.0 * (n * n) as f64 * DIFFERENCE_ERROR * (1.0 + rate.abs());
+            assert_close!(rate, 2.0 * dot(&qd, &coriolis), tolerance);
         }
     }
 }
@@ -569,15 +599,14 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
             let com = poses.iter().zip(&inertias).fold(Vec3::zeros(), |sum, (pose, inertia)| {
                 sum + (*pose * inertia.center_of_mass()) * inertia.mass()
             }) * (1.0 / mass);
-            assert!((centroidal.center_of_mass() - com).norm() < 1e-13);
+            // Each summand uses a pose action and a mass weighting.
+            let roundoff = 12.0 * n as f64 * EPS;
+            assert_close!((centroidal.center_of_mass() - com).norm(), 0.0, roundoff);
 
-            let twists = derivative(
-                |e| {
-                    let moved = tree.forward(&axpy(&q, e, &qd));
-                    (0..n).flat_map(|i| (poses[i].inverse() * moved[i]).log().0).collect()
-                },
-                1e-3,
-            );
+            let twists = derivative(|e| {
+                let moved = tree.forward(&axpy(&q, e, &qd));
+                (0..n).flat_map(|i| (poses[i].inverse() * moved[i]).log().0).collect()
+            });
             let com_frame = Se3::new(So3::IDENTITY, com);
             let mut expected = Vector::<f64, 6>::zeros();
             for (i, inertia) in inertias.iter().enumerate() {
@@ -586,32 +615,26 @@ fn centroidal_momentum_is_the_sum_of_link_momenta() {
                 expected += link_from_com.transpose() * inertia.momentum(&twist).into_inner();
             }
             let scale = 1.0 + expected.norm();
-            assert!(
-                (centroidal.momentum().into_inner() - expected).norm() < 1e-9 * scale,
-                "{:?}",
-                centroidal.momentum()
-            );
+            // Differentiate n poses, then transport and sum six-vectors.
+            let tolerance = 16.0 * n as f64 * DIFFERENCE_ERROR * scale;
+            assert_close!((centroidal.momentum().into_inner() - expected).norm(), 0.0, tolerance);
             let summed =
                 columns.iter().zip(&qd).fold(Wrench::<CenterOfMass>::ZERO, |s, (c, &v)| s + *c * v);
-            assert!((summed - centroidal.momentum()).get().norm() < 1e-13 * scale);
+            assert_close!((summed - centroidal.momentum()).get().norm(), 0.0, roundoff * scale);
 
             // The CCRBI has the total mass and its centre of mass at the frame origin, and
             // the linear part of h_G is m ċ_G.
-            assert!((centroidal.inertia().mass() - mass).abs() < 1e-13 * mass);
-            assert!(centroidal.inertia().first_moment().norm() < 1e-12 * mass);
-            let com_rate = derivative(
-                |e| {
-                    let moved = tree.forward(&axpy(&q, e, &qd));
-                    let sum =
-                        moved.iter().zip(&inertias).fold(Vec3::zeros(), |s, (pose, inertia)| {
-                            s + (*pose * inertia.center_of_mass()) * inertia.mass()
-                        });
-                    sum.0.to_vec()
-                },
-                1e-3,
-            );
+            assert_close!(centroidal.inertia().mass(), mass, roundoff * mass);
+            assert_close!(centroidal.inertia().first_moment().norm(), 0.0, roundoff * mass);
+            let com_rate = derivative(|e| {
+                let moved = tree.forward(&axpy(&q, e, &qd));
+                let sum = moved.iter().zip(&inertias).fold(Vec3::zeros(), |s, (pose, inertia)| {
+                    s + (*pose * inertia.center_of_mass()) * inertia.mass()
+                });
+                sum.0.to_vec()
+            });
             let linear = centroidal.momentum().force();
-            assert!(max_diff(&linear.0, &com_rate) < 1e-9 * scale);
+            assert_close!(&linear.0[..], &com_rate[..], tolerance);
         }
     }
 }
@@ -657,7 +680,8 @@ fn f32_dynamics_stay_consistent() {
         let (q, qd, tau) = (pick(&mut rng, 3.0), pick(&mut rng, 2.0), pick(&mut rng, 20.0));
         let qdd = model.forward_dynamics(&q, &qd, &tau);
         let back = model.inverse_dynamics(&q, &qd, &qdd);
-        let err = max_diff(&back, &tau);
-        assert!(err < 1e-3 * (1.0 + max_abs(&tau)), "{err}");
+        // The same ABA/RNEA budget per link as in double precision.
+        let tolerance = 64.0 * 7.0 * f32::EPSILON * (1.0 + max_abs(&tau));
+        assert_close!(&back[..], &tau[..], tolerance);
     }
 }

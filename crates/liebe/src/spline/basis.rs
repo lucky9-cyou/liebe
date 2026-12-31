@@ -109,13 +109,16 @@ impl<S: Scalar> Weights<S> {
 mod tests {
     use super::oracle::Case;
     use super::*;
+    use crate::{Vector, assert_close};
 
     #[test]
     fn weights_sum_to_one_and_their_derivatives_to_zero() {
         let w = Basis::<f64>::at(0.37, 0.5).weights();
-        assert!((w.position().iter().sum::<f64>() - 1.0).abs() < 1e-15);
-        assert!(w.velocity().iter().sum::<f64>().abs() < 1e-15);
-        assert!(w.acceleration().iter().sum::<f64>().abs() < 1e-14);
+        // The four differences telescope. Curvature weights can reach 2/Δt².
+        let tolerance = 4.0 * f64::EPSILON;
+        assert_close!(w.position().iter().sum::<f64>(), 1.0, tolerance);
+        assert_close!(w.velocity().iter().sum::<f64>(), 0.0, tolerance);
+        assert_close!(w.acceleration().iter().sum::<f64>(), 0.0, 8.0 * tolerance);
     }
 
     #[test]
@@ -125,10 +128,11 @@ mod tests {
         // the end weights are (1, start₁, start₂) and Ωᵢ₊₄ gets no weight yet.
         let (end, start) = (Basis::<f64>::at(1.0, 0.5), Basis::<f64>::at(0.0, 0.5));
         let shifted = |s: [f64; 3], first: f64| [first, s[0], s[1]];
-        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-15);
-        assert!(close(end.value, shifted(start.value, 1.0)));
-        assert!(close(end.rate, shifted(start.rate, 0.0)));
-        assert!(close(end.curvature, shifted(start.curvature, 0.0)));
+        // Endpoint powers are exact. Only the cubic coefficients round.
+        let tolerance = 4.0 * f64::EPSILON;
+        assert_close!(Vector(end.value), Vector(shifted(start.value, 1.0)), tolerance);
+        assert_close!(Vector(end.rate), Vector(shifted(start.rate, 0.0)), tolerance);
+        assert_close!(Vector(end.curvature), Vector(shifted(start.curvature, 0.0)), tolerance);
         assert_eq!([start.value[2], start.rate[2], start.curvature[2]], [0.0; 3]);
     }
 

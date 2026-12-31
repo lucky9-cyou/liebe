@@ -28,7 +28,7 @@ use crate::{LieGroup, Matrix, Scalar, Se3, Vec3, Vector};
 /// use liebe::dynamics::multibody::{FloatingBase, Multibody, SpatialInertia};
 /// use liebe::frames::{Transform, Twist, Wrench};
 /// use liebe::kinematics::{Screw, Tree, TreeError};
-/// use liebe::{Mat3, Se3, Vec3};
+/// use liebe::{Mat3, Se3, Vec3, assert_close};
 ///
 /// // A 1 kg slider pushes against a 2 kg platform in free space.
 /// let mut tree = Tree::<f64>::new();
@@ -41,8 +41,9 @@ use crate::{LieGroup, Matrix, Scalar, Se3, Vec3, Vector};
 /// let (a, qdd) = robot.forward_dynamics(
 ///     (pose, &[0.0]), (Twist::ZERO, &[0.0]), (Wrench::ZERO, &[2.0]),
 /// ).expect("both bodies have positive mass");
-/// assert!((a.linear() + x).norm() < 1e-14);
-/// assert!((qdd[0] - 3.0).abs() < 1e-14);
+/// // One scalar elimination and a diagonal Cholesky solve.
+/// assert_close!((a.linear() + x).norm(), 0.0, 16.0 * f64::EPSILON);
+/// assert_close!(qdd[0], 3.0, 16.0 * f64::EPSILON);
 /// # Ok::<(), TreeError>(())
 /// ```
 ///

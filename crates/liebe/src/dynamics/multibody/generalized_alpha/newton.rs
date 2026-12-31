@@ -151,7 +151,7 @@ mod tests {
     use crate::dynamics::multibody::{FloatingBase, Multibody, SpatialInertia};
     use crate::frames::{Transform, Wrench};
     use crate::kinematics::Tree;
-    use crate::{LieGroup, LieJacobian, Mat3, Matrix, Se3, So3, Vec3};
+    use crate::{LieGroup, LieJacobian, Mat3, Matrix, Se3, So3, Vec3, assert_close};
 
     #[test]
     fn endpoint_derivative_includes_the_full_right_jacobian() {
@@ -179,6 +179,6 @@ mod tests {
             + gradient * Se3::right_jacobian(increment.into_inner()) * (2.0 / 27.0);
         let actual = Matrix::from_fn(|i, j| step.jacobian[6 * i + j]);
         // The pose composition, ABA and two samples contribute O(ε^(2/3)) each.
-        assert!((expected - actual).max_abs() <= 16.0 * f64::EPSILON.cbrt().powi(2));
+        assert_close!(actual, expected, 16.0 * f64::EPSILON.cbrt().powi(2));
     }
 }

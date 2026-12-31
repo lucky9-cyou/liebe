@@ -11,7 +11,7 @@
 //! ```
 //! use liebe::dynamics::multibody::{Multibody, SpatialInertia};
 //! use liebe::kinematics::{Screw, Tree, TreeError};
-//! use liebe::{Se3, Vec3};
+//! use liebe::{Se3, Vec3, assert_close};
 //!
 //! // A pendulum: one revolute joint about z, a 2 kg point mass 0.5 m along x.
 //! let mut tree = Tree::new();
@@ -22,9 +22,10 @@
 //!
 //! // Holding it horizontal takes m g l = 9.81 N·m.
 //! let tau = pendulum.gravity_torques(&[0.0]);
-//! assert!((tau[0] - 2.0 * 9.81 * 0.5).abs() < 1e-12);
+//! // Gravity projection and one moment arm at the scale of the weight.
+//! assert_close!(tau[0], 2.0 * 9.81 * 0.5, 8.0 * f64::EPSILON * 9.81);
 //! // M = m l² = 0.5 kg·m².
-//! assert!((pendulum.mass_matrix(&[0.3])[0] - 0.5).abs() < 1e-12);
+//! assert_close!(pendulum.mass_matrix(&[0.3])[0], 0.5, 8.0 * f64::EPSILON);
 //! # Ok::<(), TreeError>(())
 //! ```
 //!
