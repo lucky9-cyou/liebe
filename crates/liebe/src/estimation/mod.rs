@@ -16,9 +16,8 @@
 //! `δθ̇ = 0`, `δv̇ = g × δθ`, `δṗ = δv`. The transition depends only on gravity and time.
 //! The IMU noise map and the absolute-position observation do depend on the estimate.
 //!
-//! Input covariances must be finite and exactly symmetric. The diagonal-pivoted LDLᵀ
-//! check accepts zero-variance directions and rejects negative pivots, including those
-//! caused by rounding near a rank deficiency.
+//! All covariance inputs go through [`try_covariance`], which averages roundoff
+//! between triangles before checking for positive semidefiniteness.
 //!
 //! ```
 //! use liebe::{Mat3, Matrix, Se23, Vec3};
@@ -74,6 +73,49 @@ impl fmt::Display for FilterError {
 
 impl core::error::Error for FilterError {}
 
+/// Checks a covariance and returns its symmetric part `(P + Pᵀ) / 2`.
+///
+/// Products such as `G Q Gᵀ` can round differently in the two triangles. For each pair
+/// we allow `|Pᵢⱼ − Pⱼᵢ| ≤ 64 ε √Pᵢᵢ √Pⱼⱼ`. A zero variance requires zero covariance.
+///
+/// # Errors
+///
+/// Returns [`FilterError::InvalidCovariance`] for non-finite entries, excessive skew
+/// or failure of a diagonal-pivoted LDLᵀ check. Negative pivots are rejected even
+/// if caused by rounding near a rank deficiency.
+///
+/// ```
+/// use liebe::{Matrix, estimation::try_covariance};
+///
+/// let g = Matrix([[0.1_f64, 0.], [0.3, 1.]]);
+/// let p = try_covariance(g * 0.01 * g.transpose())?;
+/// assert_eq!(p, p.transpose());
+/// # Ok::<(), liebe::estimation::FilterError>(())
+/// ```
+pub fn try_covariance<S: Scalar, const N: usize>(
+    mut p: Matrix<S, N, N>,
+) -> Result<Matrix<S, N, N>, FilterError> {
+    if !p.max_abs().is_finite() || (0..N).any(|i| p[i][i] < S::ZERO) {
+        return Err(FilterError::InvalidCovariance);
+    }
+    if p != p.transpose() {
+        let sigma = Vector::<S, N>::from_fn(|i| p[i][i].sqrt());
+        // Budget both short matrix products in correlation units. Applying ε
+        // before multiplying the standard deviations avoids overflow.
+        let tolerance = S::lit(64.) * S::EPSILON;
+        for i in 0..N {
+            for j in 0..i {
+                if (p[i][j] - p[j][i]).abs() > tolerance * sigma[i] * sigma[j] {
+                    return Err(FilterError::InvalidCovariance);
+                }
+            }
+        }
+        p = symmetrize(p);
+    }
+    covariance_rank(p)?;
+    Ok(p)
+}
+
 /// A right-invariant extended Kalman filter with state `(R, v, p)` and known world gravity.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,7 +146,7 @@ impl<S: Scalar> InEkf<S> {
         covariance: Matrix<S, 9, 9>,
         gravity: Vec3<S>,
     ) -> Result<Self, FilterError> {
-        covariance_rank(covariance)?;
+        let covariance = try_covariance(covariance)?;
         if !gravity.iter().all(|x| x.is_finite()) || !state.to_matrix().max_abs().is_finite() {
             return Err(FilterError::NonFinite);
         }
@@ -138,7 +180,7 @@ impl<S: Scalar> InEkf<S> {
         dt: S,
         noise: Matrix<S, 6, 6>,
     ) -> Result<(), FilterError> {
-        check_imu(dt, noise)?;
+        let noise = imu_noise(dt, noise)?;
         let phi = transition(self.gravity, dt);
         let ImuStep { next, b, .. } =
             propagate(self.state, self.gravity, specific_force, angular_velocity, dt);
@@ -153,7 +195,7 @@ impl<S: Scalar> InEkf<S> {
     /// An invalid covariance, a singular innovation or a non-finite measurement or result
     /// returns a [`FilterError`] and leaves the estimate unchanged.
     pub fn update_position(&mut self, z: Vec3<S>, noise: Mat3<S>) -> Result<(), FilterError> {
-        covariance_rank(noise)?;
+        let noise = try_covariance(noise)?;
         let p = self.state.position();
         self.correct(observation(p), z - p, noise)
     }
@@ -181,12 +223,11 @@ impl<S: Scalar> InEkf<S> {
     }
 }
 
-fn check_imu<S: Scalar>(dt: S, noise: Matrix<S, 6, 6>) -> Result<(), FilterError> {
+fn imu_noise<S: Scalar>(dt: S, noise: Matrix<S, 6, 6>) -> Result<Matrix<S, 6, 6>, FilterError> {
     if !(dt.is_finite() && dt > S::ZERO) {
         return Err(FilterError::InvalidTimeStep);
     }
-    covariance_rank(noise)?;
-    Ok(())
+    try_covariance(noise)
 }
 
 /// `Φ = exp(A dt) = I + A dt + A² dt²/2` since `A³ = 0`.
@@ -326,9 +367,6 @@ fn symmetrize<S: Scalar, const N: usize>(mut p: Matrix<S, N, N>) -> Matrix<S, N,
 fn covariance_rank<S: Scalar, const N: usize>(
     mut p: Matrix<S, N, N>,
 ) -> Result<usize, FilterError> {
-    if p != p.transpose() || !p.max_abs().is_finite() {
-        return Err(FilterError::InvalidCovariance);
-    }
     for k in 0..N {
         let largest = (k + 1..N).fold(k, |j, i| if p[i][i] > p[j][j] { i } else { j });
         if largest != k {

@@ -422,3 +422,48 @@ fn a_distant_world_origin_does_not_erase_local_motion_or_gyro_uncertainty() {
     // With binary fractions the displacement is exact but below one world-position ulp.
     assert_eq!(step(Vec3::zeros()), step(x * 16_777_216.));
 }
+
+#[test]
+fn contact_and_position_observations_average_roundoff_before_conditioning() {
+    let mut noise = Mat3::identity();
+    noise[0][1] = 0.5;
+    noise[1][0] = 0.5 + f64::EPSILON;
+    let mean = (noise + noise.transpose()) * 0.5;
+    let foot = |covariance| {
+        FootContact::try_new(&leg(1.), &Vector([0.3, -0.9, 1.2]), TOE, covariance).unwrap()
+    };
+    assert_eq!(foot(noise), foot(mean));
+    let mut filter = InEkf::new(initial(), Matrix::identity(), GRAVITY);
+    let mut reference = filter;
+    filter.update_contact(foot(noise), Vec3::zeros(), noise).unwrap();
+    reference.update_contact(foot(mean), Vec3::zeros(), mean).unwrap();
+    assert_eq!(filter, reference);
+    let mut stance = filter.touchdown(foot(noise)).unwrap();
+    let mut stance_reference = stance;
+    stance.update_position(Vec3::unit(0), noise).unwrap();
+    stance_reference.update_position(Vec3::unit(0), mean).unwrap();
+    assert_eq!(stance, stance_reference);
+    filter.update_position(Vec3::unit(0), noise).unwrap();
+    reference.update_position(Vec3::unit(0), mean).unwrap();
+    assert_eq!(filter, reference);
+}
+
+#[test]
+fn both_predictors_use_the_symmetric_part_of_mapped_imu_noise() {
+    let g = Matrix([[0.1, 0.0], [0.3, 1.0]]);
+    let mut noise = Matrix::identity() * 0.01;
+    noise.set_block(0, 0, &(g * 0.01 * g.transpose()));
+    assert_ne!(noise, noise.transpose());
+    let expected = (noise + noise.transpose()) * 0.5;
+    let omega = Vec3::new(0.1, 0.2, 0.3);
+    let mut filter = InEkf::new(initial(), Matrix::identity() * 0.01, GRAVITY);
+    let mut stance = filter.touchdown(contact()).unwrap();
+    let mut reference = filter;
+    let mut stance_reference = stance;
+    filter.predict(FORCE, omega, 0.01, noise).unwrap();
+    reference.predict(FORCE, omega, 0.01, expected).unwrap();
+    assert_eq!(filter, reference);
+    stance.predict(FORCE, omega, 0.01, noise).unwrap();
+    stance_reference.predict(FORCE, omega, 0.01, expected).unwrap();
+    assert_eq!(stance, stance_reference);
+}

@@ -59,6 +59,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- `estimation::try_covariance` and the filters accept roundoff in transformed priors and noise matrices. Regressions retain rejection of inconsistent or indefinite inputs.
 - `SevenSrs` uses a regular reference near the south pole and selects the chart from the same target for forward and inverse queries. Recompute stored swivel angles across the chart boundary.
 - Undamped semidefinite QPs avoid repeated releases at zero step length. Regressions cover single and alternating blockers and a weak positive pivot.
 - The fixed-size QP solver now handles redundant active bounds at a vertex. Regressions cover a three-dimensional corner, coupled arm velocities and a nearly dependent bound on a free coordinate.

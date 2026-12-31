@@ -1,8 +1,8 @@
 //! Forward kinematics observations for surveyed anchors and uncharted footholds.
 
 use super::{
-    FilterError, InEkf, check_imu, condition, covariance_rank, observation, propagate, symmetrize,
-    transition,
+    FilterError, InEkf, condition, imu_noise, observation, propagate, symmetrize, transition,
+    try_covariance,
 };
 use crate::kinematics::{Chain, task};
 use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se3, Se23, So3, Vec3, Vector};
@@ -56,7 +56,7 @@ impl<S: Scalar> FootContact<S> {
         local_point: Vec3<S>,
         encoder_noise: Matrix<S, N, N>,
     ) -> Result<Self, FilterError> {
-        covariance_rank(encoder_noise)?;
+        let encoder_noise = try_covariance(encoder_noise)?;
         let foot = leg.kinematics(q);
         let position = foot.pose * local_point;
         let j = task::point_jacobian(&foot.pose, local_point) * foot.body_jacobian;
@@ -105,7 +105,7 @@ impl<S: Scalar> InEkf<S> {
         anchor: Vec3<S>,
         anchor_noise: Mat3<S>,
     ) -> Result<(), FilterError> {
-        covariance_rank(anchor_noise)?;
+        let anchor_noise = try_covariance(anchor_noise)?;
         let (lever, noise) = foot.in_world(self.state.rotation());
         self.correct(
             observation(anchor),
@@ -202,7 +202,7 @@ impl<S: Scalar> Stance<S> {
         dt: S,
         noise: Matrix<S, 6, 6>,
     ) -> Result<(), FilterError> {
-        check_imu(dt, noise)?;
+        let noise = imu_noise(dt, noise)?;
         let step = propagate(self.state, self.gravity, specific_force, angular_velocity, dt);
         let lever = self.lever - step.displacement;
         // δd stays constant for equal IMU inputs, so δu changes by −Δδp.
@@ -240,7 +240,7 @@ impl<S: Scalar> Stance<S> {
     /// An invalid covariance, singular innovation or non-finite value returns a
     /// [`FilterError`] and leaves the estimate unchanged.
     pub fn update_position(&mut self, z: Vec3<S>, noise: Mat3<S>) -> Result<(), FilterError> {
-        covariance_rank(noise)?;
+        let noise = try_covariance(noise)?;
         let p = self.state.position();
         let mut h = Matrix::zeros();
         h.set_block(0, 0, &observation(p));

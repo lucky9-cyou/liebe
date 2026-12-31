@@ -339,3 +339,45 @@ fn perfectly_correlated_position_axes_give_a_singular_innovation() {
     assert_eq!(filter.update_position(FORCE, noise), Err(FilterError::SingularInnovation));
     assert_eq!(filter, before);
 }
+
+#[test]
+fn adjoint_transport_of_a_body_prior_keeps_its_symmetric_part() {
+    let mut body = Matrix::identity() * 0.01;
+    body[0][1] = 0.003;
+    body[1][0] = 0.003;
+    body[4][8] = 0.001;
+    body[8][4] = 0.001;
+    let ad = initial().adjoint();
+    let world = ad * body * ad.transpose();
+    let filter = InEkf::try_new(initial(), world, GRAVITY).unwrap();
+    assert_eq!(filter.covariance(), (world + world.transpose()) * 0.5);
+}
+
+#[test]
+fn unrelated_large_variances_cannot_mask_an_asymmetric_measurement() {
+    let mut noise = Mat3::identity();
+    noise[2][2] = f64::MAX;
+    noise[0][1] = 1.;
+    let mut filter = InEkf::new(initial(), Matrix::identity(), GRAVITY);
+    let before = filter;
+    assert_eq!(filter.update_position(Vec3::zeros(), noise), Err(FilterError::InvalidCovariance));
+    assert_eq!(filter, before);
+}
+
+#[test]
+fn averaging_near_maximum_cross_covariances_does_not_overflow() {
+    let a = f64::MAX * 0.75;
+    let b = a.next_down();
+    let p = try_covariance(Matrix([[f64::MAX, a], [b, f64::MAX]])).unwrap();
+    assert_eq!(p[0][1], a * 0.5 + b * 0.5);
+    assert_eq!(p, p.transpose());
+}
+
+#[test]
+fn skew_is_bounded_in_correlation_units_at_both_f32_scale_extremes() {
+    // σ₁σ₂ = 1, although the covariances span 240 binary exponents.
+    let limit = 64. * f32::EPSILON;
+    let prior = |skew| Matrix([[2_f32.powi(120), skew], [0., 2_f32.powi(-120)]]);
+    assert_eq!(try_covariance(prior(limit)).unwrap()[0][1], limit * 0.5);
+    assert_eq!(try_covariance(prior(limit.next_up())), Err(FilterError::InvalidCovariance));
+}
