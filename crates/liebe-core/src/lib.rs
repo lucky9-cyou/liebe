@@ -22,7 +22,7 @@ pub mod so3;
 
 pub use lie::{LieGroup, LieJacobian};
 pub use linalg::{Mat3, Matrix, Vec3, Vector};
-pub use pga::{Line, Motor, Plane, Point};
+pub use pga::{Bivector, Line, Motor, Plane, Point, Reflect};
 pub use scalar::Scalar;
 pub use se3::Se3;
 pub use sim3::Sim3;

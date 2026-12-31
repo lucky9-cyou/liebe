@@ -51,9 +51,7 @@ pub fn any_vector<const N: usize>(r: f64) -> impl Strategy<Value = Vector<f64, N
 
 /// A unit 3-vector, uniform on the sphere.
 pub fn unit_axis() -> impl Strategy<Value = Vector<f64, 3>> {
-    any_vector::<3>(1.0)
-        .prop_filter("nonzero", |v| v.norm() > 1e-3)
-        .prop_map(|v| v.normalized())
+    any_vector::<3>(1.0).prop_filter("nonzero", |v| v.norm() > 1e-3).prop_map(|v| v.normalized())
 }
 
 /// A rotation vector `θ·axis` with `θ` drawn from `angles`.

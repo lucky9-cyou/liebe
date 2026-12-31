@@ -1,0 +1,561 @@
+//! PGA `R(3,0,1)`: every expanded formula against a generic 16-component multivector,
+//! plus incidence, outermorphism, Study and exp/log properties.
+
+mod common;
+
+use std::f64::consts::FRAC_PI_2;
+
+use common::{Distance, any_vector, assert_close, unit_axis};
+use liebe_core::series::sin_minus_cos_over_cube;
+use liebe_core::{Bivector, Line, Motor, Plane, Point, Reflect, Scalar, Vec3, Vector};
+use proptest::prelude::*;
+
+// ---- Reference algebra ----------------------------------------------------------------------
+
+/// A multivector indexed by blade bitmask (`bit i` = `e_i`), canonical ascending order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Mv([f64; 16]);
+
+/// Reordering sign of `e_A e_B`: one swap per pair (`i ∈ A`, `j ∈ B`, `i > j`).
+fn reorder_sign(a: usize, b: usize) -> f64 {
+    let swaps: u32 = (0..4).filter(|j| b >> j & 1 == 1).map(|j| (a >> (j + 1)).count_ones()).sum();
+    if swaps % 2 == 0 { 1.0 } else { -1.0 }
+}
+
+fn grade(blade: usize) -> u32 {
+    blade.count_ones()
+}
+
+impl Mv {
+    fn zero() -> Self {
+        Self([0.0; 16])
+    }
+
+    fn product(self, rhs: Self, keep: impl Fn(usize, usize) -> bool) -> Self {
+        let mut out = Self::zero();
+        for a in 0..16 {
+            for b in 0..16 {
+                // e0² = 0 kills any shared e0; e1..e3 square to +1.
+                if keep(a, b) && a & b & 1 == 0 {
+                    out.0[a ^ b] += reorder_sign(a, b) * self.0[a] * rhs.0[b];
+                }
+            }
+        }
+        out
+    }
+
+    fn gp(self, rhs: Self) -> Self {
+        self.product(rhs, |_, _| true)
+    }
+
+    fn outer(self, rhs: Self) -> Self {
+        self.product(rhs, |a, b| a & b == 0)
+    }
+
+    fn map_grades(self, sign: impl Fn(u32) -> f64) -> Self {
+        Self(core::array::from_fn(|blade| sign(grade(blade)) * self.0[blade]))
+    }
+
+    fn reverse(self) -> Self {
+        self.map_grades(|k| if (k * k.saturating_sub(1) / 2) % 2 == 0 { 1.0 } else { -1.0 })
+    }
+
+    fn involute(self) -> Self {
+        self.map_grades(|k| if k % 2 == 0 { 1.0 } else { -1.0 })
+    }
+
+    /// Right complement: `e_A ↦ σ e_{Aᶜ}` with `e_A ∧ σ e_{Aᶜ} = e0123`.
+    fn complement(self) -> Self {
+        let mut out = Self::zero();
+        for a in 0..16 {
+            out.0[15 ^ a] += reorder_sign(a, 15 ^ a) * self.0[a];
+        }
+        out
+    }
+
+    /// `x^{−⋆} = (−1)^{k(4−k)} x^⋆`.
+    fn inverse_complement(self) -> Self {
+        self.involute().complement()
+    }
+
+    fn regressive(self, rhs: Self) -> Self {
+        self.inverse_complement().outer(rhs.inverse_complement()).complement()
+    }
+
+    fn scale(self, k: f64) -> Self {
+        Self(self.0.map(|x| k * x))
+    }
+
+    fn plus(self, rhs: Self) -> Self {
+        Self(core::array::from_fn(|i| self.0[i] + rhs.0[i]))
+    }
+
+    fn scalar(k: f64) -> Self {
+        let mut out = Self::zero();
+        out.0[0] = k;
+        out
+    }
+
+    fn pseudoscalar(k: f64) -> Self {
+        let mut out = Self::zero();
+        out.0[15] = k;
+        out
+    }
+}
+
+impl Distance for Mv {
+    fn distance(&self, other: &Self) -> f64 {
+        (0..16).map(|i| (self.0[i] - other.0[i]).abs()).fold(0.0, f64::max)
+    }
+}
+
+/// liebe's named basis as `(bitmask, sign)`, e.g. `e31 = −e1e3`.
+const PLANE_BASIS: [(usize, f64); 4] = [(0b0001, 1.0), (0b0010, 1.0), (0b0100, 1.0), (0b1000, 1.0)];
+const EUCLIDEAN_BASIS: [(usize, f64); 3] = [(0b1100, 1.0), (0b1010, -1.0), (0b0110, 1.0)];
+const IDEAL_BASIS: [(usize, f64); 3] = [(0b0011, 1.0), (0b0101, 1.0), (0b1001, 1.0)];
+const POINT_BASIS: [(usize, f64); 4] =
+    [(0b1101, -1.0), (0b1011, 1.0), (0b0111, -1.0), (0b1110, 1.0)];
+const ROTOR_BASIS: [(usize, f64); 4] =
+    [(0b0000, 1.0), (0b1100, 1.0), (0b1010, -1.0), (0b0110, 1.0)];
+const DUAL_BASIS: [(usize, f64); 4] = [(0b1111, 1.0), (0b0011, 1.0), (0b0101, 1.0), (0b1001, 1.0)];
+
+fn embed(out: &mut Mv, values: &[f64], basis: &[(usize, f64)]) {
+    for (&x, &(blade, sign)) in values.iter().zip(basis) {
+        out.0[blade] += sign * x;
+    }
+}
+
+trait Embed {
+    fn mv(&self) -> Mv;
+}
+
+impl Embed for Plane<f64> {
+    fn mv(&self) -> Mv {
+        let mut out = Mv::zero();
+        embed(&mut out, &self.0, &PLANE_BASIS);
+        out
+    }
+}
+
+impl Embed for Bivector<f64> {
+    fn mv(&self) -> Mv {
+        let mut out = Mv::zero();
+        embed(&mut out, &self.euclidean.0, &EUCLIDEAN_BASIS);
+        embed(&mut out, &self.ideal.0, &IDEAL_BASIS);
+        out
+    }
+}
+
+impl Embed for Line<f64> {
+    fn mv(&self) -> Mv {
+        self.bivector().mv()
+    }
+}
+
+impl Embed for Point<f64> {
+    fn mv(&self) -> Mv {
+        let mut out = Mv::zero();
+        embed(&mut out, &self.0, &POINT_BASIS);
+        out
+    }
+}
+
+impl Embed for Motor<f64> {
+    fn mv(&self) -> Mv {
+        let mut out = Mv::zero();
+        embed(&mut out, &self.p1, &ROTOR_BASIS);
+        embed(&mut out, &self.p2, &DUAL_BASIS);
+        out
+    }
+}
+
+/// The reference sandwich `M X M̃`.
+fn sandwich(motor: &Motor<f64>, x: Mv) -> Mv {
+    motor.mv().gp(x).gp(motor.mv().reverse())
+}
+
+/// The reference reflection `P X̂ P⁻¹`.
+fn reflection(plane: &Plane<f64>, x: Mv) -> Mv {
+    let p = plane.mv();
+    let inv = p.scale(1.0 / p.gp(p).0[0]);
+    p.gp(x.involute()).gp(inv)
+}
+
+// ---- Strategies -----------------------------------------------------------------------------
+
+fn vec3(r: f64) -> impl Strategy<Value = Vec3<f64>> {
+    any_vector::<3>(r)
+}
+
+fn any_plane() -> impl Strategy<Value = Plane<f64>> {
+    proptest::array::uniform4(-2.0..2.0)
+        .prop_map(Plane)
+        .prop_filter("proper plane", |p| p.parts().0.norm() > 0.1)
+}
+
+fn unit_plane() -> impl Strategy<Value = Plane<f64>> {
+    (unit_axis(), -2.0..2.0).prop_map(|(n, d)| Plane::from_parts(n, d))
+}
+
+fn any_point() -> impl Strategy<Value = Point<f64>> {
+    proptest::array::uniform4(-2.0..2.0).prop_map(Point)
+}
+
+/// A unit quaternion `[w, x, y, z]`.
+fn unit_quaternion() -> impl Strategy<Value = [f64; 4]> {
+    any_vector::<4>(1.0).prop_filter("nonzero", |q| q.norm() > 1e-3).prop_map(|q| q.normalized().0)
+}
+
+fn euclidean_point() -> impl Strategy<Value = Point<f64>> {
+    vec3(2.0).prop_map(|p| Point::from_parts(p, 1.0))
+}
+
+fn any_bivector() -> impl Strategy<Value = Bivector<f64>> {
+    (vec3(2.0), vec3(2.0)).prop_map(|(l, k)| Bivector::new(l, k))
+}
+
+fn any_line() -> impl Strategy<Value = Line<f64>> {
+    (vec3(2.0), unit_axis()).prop_map(|(p, d)| Line::through(p, d))
+}
+
+/// An arbitrary even element: not a rigid motion, so formulas are tested as algebra.
+fn any_even() -> impl Strategy<Value = Motor<f64>> {
+    (proptest::array::uniform4(-2.0..2.0), proptest::array::uniform4(-2.0..2.0))
+        .prop_map(|(p1, p2)| Motor { p1, p2 })
+}
+
+/// A twist with rotation angle `2‖d‖ < π`, so `log ∘ exp` is the identity on it.
+fn principal_bivector() -> impl Strategy<Value = Bivector<f64>> {
+    (unit_axis(), 0.0..FRAC_PI_2 - 1e-6, vec3(3.0))
+        .prop_map(|(axis, u, m)| Bivector::new(axis * u, m))
+}
+
+fn rigid_motion() -> impl Strategy<Value = Motor<f64>> {
+    (unit_axis(), 0.0..FRAC_PI_2, vec3(3.0))
+        .prop_map(|(axis, u, m)| Motor::exp(Bivector::new(axis * u, m)))
+}
+
+// ---- Products match the reference algebra ---------------------------------------------------
+
+proptest! {
+    #[test]
+    fn motor_product_is_the_geometric_product(a in any_even(), b in any_even()) {
+        assert_close!((a * b).mv(), a.mv().gp(b.mv()), 1e-12);
+    }
+
+    #[test]
+    fn plane_product_is_the_geometric_product(p in any_plane(), q in any_plane()) {
+        assert_close!((p * q).mv(), p.mv().gp(q.mv()), 1e-12);
+    }
+
+    #[test]
+    fn reverse_is_the_reference_reverse(m in any_even()) {
+        assert_close!(m.reverse().mv(), m.mv().reverse(), 0.0);
+    }
+
+    #[test]
+    fn sandwich_on_points_is_m_x_m_reverse(m in any_even(), x in any_point()) {
+        assert_close!((m * x).mv(), sandwich(&m, x.mv()), 1e-11);
+    }
+
+    #[test]
+    fn sandwich_on_planes_is_m_x_m_reverse(m in any_even(), p in any_plane()) {
+        assert_close!((m * p).mv(), sandwich(&m, p.mv()), 1e-11);
+    }
+
+    #[test]
+    fn sandwich_on_bivectors_is_m_x_m_reverse(m in any_even(), b in any_bivector()) {
+        assert_close!((m * b).mv(), sandwich(&m, b.mv()), 1e-11);
+    }
+
+    #[test]
+    fn meets_are_outer_products(p in any_plane(), q in any_plane(), l in any_line(), x in any_point()) {
+        assert_close!((p ^ q).mv(), p.mv().outer(q.mv()), 1e-12);
+        assert_close!((p ^ l).mv(), p.mv().outer(l.mv()), 1e-12);
+        assert_close!((l ^ p).mv(), l.mv().outer(p.mv()), 1e-12);
+        assert_close!(Mv::pseudoscalar(p ^ x), p.mv().outer(x.mv()), 1e-12);
+        assert_close!(Mv::pseudoscalar(x ^ p), x.mv().outer(p.mv()), 1e-12);
+    }
+
+    #[test]
+    fn line_meet_line_is_the_outer_product(a in any_line(), b in any_line()) {
+        assert_close!(Mv::pseudoscalar(a ^ b), a.mv().outer(b.mv()), 1e-12);
+    }
+
+    #[test]
+    fn joins_are_regressive_products(x in any_point(), y in any_point(), l in any_line()) {
+        assert_close!((x & y).mv(), x.mv().regressive(y.mv()), 1e-12);
+        assert_close!((x & l).mv(), x.mv().regressive(l.mv()), 1e-12);
+        assert_close!((l & x).mv(), l.mv().regressive(x.mv()), 1e-12);
+    }
+
+    #[test]
+    fn dual_is_the_right_complement(p in any_plane(), x in any_point(), b in any_bivector()) {
+        assert_close!((!p).mv(), p.mv().complement(), 0.0);
+        assert_close!((!x).mv(), x.mv().complement(), 0.0);
+        assert_close!((!b).mv(), b.mv().complement(), 0.0);
+        assert_close!(p.mv().outer((!p).mv()), Mv::pseudoscalar(p.0.iter().map(|c| c * c).sum()), 1e-12);
+    }
+
+    #[test]
+    fn reflections_are_graded_sandwiches(p in any_plane(), q in any_plane(), l in any_line(), x in any_point()) {
+        assert_close!(p.reflect(q).mv(), reflection(&p, q.mv()), 1e-11);
+        assert_close!(p.reflect(l).mv(), reflection(&p, l.mv()), 1e-11);
+        assert_close!(p.reflect(x).mv(), reflection(&p, x.mv()), 1e-11);
+    }
+}
+
+// ---- Geometry -------------------------------------------------------------------------------
+
+proptest! {
+    #[test]
+    fn motors_are_outermorphisms(m in rigid_motion(), p in any_plane(), q in any_plane(), l in any_line()) {
+        assert_close!((m * (p ^ q)).mv(), ((m * p) ^ (m * q)).mv(), 1e-11);
+        assert_close!((m * (p ^ l)).mv(), ((m * p) ^ (m * l)).mv(), 1e-11);
+    }
+
+    #[test]
+    fn motors_preserve_joins(m in rigid_motion(), x in any_point(), y in any_point()) {
+        assert_close!((m * (x & y)).mv(), ((m * x) & (m * y)).mv(), 1e-11);
+    }
+
+    #[test]
+    fn reflections_preserve_meets(r in any_plane(), p in any_plane(), q in any_plane(), l in any_line()) {
+        assert_close!(r.reflect(p ^ q).mv(), (r.reflect(p) ^ r.reflect(q)).mv(), 1e-10);
+        assert_close!(r.reflect(p ^ l).mv(), (r.reflect(p) ^ r.reflect(l)).mv(), 1e-10);
+    }
+
+    #[test]
+    fn reflections_negate_joins(r in any_plane(), x in any_point(), y in any_point()) {
+        assert_close!(r.reflect(x & y).mv(), (-(r.reflect(x) & r.reflect(y))).mv(), 1e-10);
+    }
+
+    #[test]
+    fn reflected_points_have_negated_weight_and_mirror_coordinates(r in unit_plane(), x in euclidean_point()) {
+        let (n, d) = r.parts();
+        let p = x.xyz();
+        let mirrored = r.reflect(x);
+        assert_close!(mirrored.0[3], -1.0, 0.0);
+        assert_close!(mirrored.xyz(), p - n * (2.0 * (n.dot(&p) + d)), 1e-12);
+    }
+
+    #[test]
+    fn two_reflections_are_the_plane_product_motor(p in unit_plane(), q in unit_plane(), x in any_point()) {
+        assert_close!(p.reflect(q.reflect(x)).mv(), ((p * q) * x).mv(), 1e-10);
+    }
+
+    #[test]
+    fn joined_line_contains_both_points(x in any_point(), y in any_point()) {
+        let line = x & y;
+        assert_close!((x & line).mv(), Mv::zero(), 1e-12);
+        assert_close!((y & line).mv(), Mv::zero(), 1e-12);
+    }
+
+    #[test]
+    fn plane_through_three_points_contains_them(x in any_point(), y in any_point(), z in any_point()) {
+        let plane = (x & y) & z;
+        for point in [x, y, z] {
+            assert_close!(plane ^ point, 0.0, 1e-10);
+        }
+    }
+
+    #[test]
+    fn meet_of_planes_lies_in_both(p in any_plane(), q in any_plane()) {
+        let line = p ^ q;
+        assert_close!((p ^ line).mv(), Mv::zero(), 1e-12);
+        assert_close!((q ^ line).mv(), Mv::zero(), 1e-12);
+    }
+
+    #[test]
+    fn meet_of_plane_and_line_lies_on_both(p in any_plane(), l in any_line()) {
+        let x = p ^ l;
+        assert_close!(p ^ x, 0.0, 1e-12);
+        assert_close!((x & l).mv(), Mv::zero(), 1e-12);
+    }
+
+    #[test]
+    fn rigid_motion_acts_as_rotation_then_translation(q in unit_quaternion(), t in vec3(3.0), x in vec3(3.0)) {
+        let m = Motor::from_rotation_translation(q, t);
+        assert_close!((m * Point::from_parts(x, 1.0)).xyz(), hamilton_rotate(q, x) + t, 1e-12);
+        assert_close!(Vector(m.rotation()), Vector(q), 0.0);
+        assert_close!(m.translation(), t, 1e-12);
+        assert_close!(Vector(m.study_residuals()), Vector([0.0; 2]), 1e-14);
+    }
+
+    #[test]
+    fn motor_acts_on_planes_like_on_points(m in rigid_motion(), p in any_plane(), x in any_point()) {
+        assert_close!((m * p) ^ (m * x), p ^ x, 1e-11);
+    }
+}
+
+#[test]
+fn parallel_planes_meet_in_an_ideal_line() {
+    let line = Plane::new(0.0, 0.0, 1.0, -1.0) ^ Plane::new(0.0, 0.0, 2.0, 3.0);
+    assert_close!(line.direction(), Vec3::zeros(), 0.0);
+    assert!(line.moment().norm() > 1.0);
+}
+
+#[test]
+fn point_join_runs_from_first_to_second() {
+    let line = Point::new(1.0, 2.0, 3.0) & Point::new(2.0, 2.0, 3.0);
+    assert_close!(line.direction(), Vec3::new(1.0, 0.0, 0.0), 0.0);
+}
+
+#[test]
+fn plucker_constructor_rejects_screws() {
+    let (d, m) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    assert!(Line::from_plucker(d, m, 1e-12).is_some());
+    assert!(Line::from_plucker(d, m + d * 1e-3, 1e-12).is_none());
+}
+
+// ---- Study condition ------------------------------------------------------------------------
+
+proptest! {
+    #[test]
+    fn inverse_is_the_two_sided_inverse(m in any_even()) {
+        prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
+        assert_close!((m * m.inverse()).mv(), Motor::identity().mv(), 1e-10);
+        assert_close!((m.inverse() * m).mv(), Motor::identity().mv(), 1e-10);
+    }
+
+    #[test]
+    fn motor_times_reverse_is_n_squared_plus_two_beta_e0123(m in any_even()) {
+        let [defect, beta] = m.study_residuals();
+        let expected = Mv::scalar(defect + 1.0).plus(Mv::pseudoscalar(2.0 * beta));
+        assert_close!(m.mv().gp(m.reverse().mv()), expected, 1e-12);
+    }
+
+    #[test]
+    fn normalization_projects_onto_rigid_motions(m in any_even()) {
+        prop_assume!(m.p1.iter().map(|x| x * x).sum::<f64>() > 1e-2);
+        let n = m.normalized();
+        assert_close!(Vector(n.study_residuals()), Vector([0.0; 2]), 1e-14);
+        assert_close!(n.normalized().mv(), n.mv(), 1e-15);
+    }
+
+    #[test]
+    fn hemisphere_alignment_keeps_the_motion(m in rigid_motion(), r in rigid_motion(), x in any_point()) {
+        let aligned = (-m).align_hemisphere(&r);
+        assert!((0..4).map(|i| aligned.p1[i] * r.p1[i]).sum::<f64>() >= 0.0);
+        assert_close!((aligned * x).mv(), (m * x).mv(), 1e-12);
+    }
+}
+
+#[test]
+fn study_residual_stays_tiny_after_ten_thousand_compositions() {
+    let step = Motor::exp(Bivector::new(Vec3::new(0.3, -0.2, 0.5), Vec3::new(0.7, 0.1, -0.4)));
+    let mut m = Motor::identity();
+    for _ in 0..10_000 {
+        m = m * step;
+    }
+    let drift = m.study_residuals().map(f64::abs);
+    assert!(drift.iter().all(|&r| r < 1e-9), "drift {drift:?}");
+    let renormalized = m.normalized().study_residuals().map(f64::abs);
+    assert!(renormalized.iter().all(|&r| r < f64::STUDY_TOL), "residual {renormalized:?}");
+}
+
+// ---- Exponential and logarithm --------------------------------------------------------------
+
+proptest! {
+    #[test]
+    fn exp_is_a_rigid_motion(b in any_bivector()) {
+        assert_close!(Vector(Motor::exp(b).study_residuals()), Vector([0.0; 2]), 1e-13);
+    }
+
+    #[test]
+    fn log_inverts_exp(b in principal_bivector()) {
+        let back = Motor::exp(b).log();
+        assert_close!(back.euclidean, b.euclidean, 1e-9);
+        assert_close!(back.ideal, b.ideal, 1e-9);
+    }
+
+    #[test]
+    fn exp_inverts_log(m in rigid_motion()) {
+        assert_close!(Motor::exp(m.log()).mv(), m.canonical().mv(), 1e-12);
+    }
+
+    #[test]
+    fn log_ignores_the_double_cover(m in rigid_motion()) {
+        assert_close!((-m).log().mv(), m.log().mv(), 1e-12);
+    }
+
+    #[test]
+    fn exp_is_a_one_parameter_subgroup(b in any_bivector(), s in -1.0..1.0, t in -1.0..1.0) {
+        assert_close!((Motor::exp(b * s) * Motor::exp(b * t)).mv(), Motor::exp(b * (s + t)).mv(), 1e-11);
+    }
+
+    #[test]
+    fn twist_exp_matches_the_se3_matrix_exponential(v in vec3(3.0), omega in vec3(3.0), x in vec3(2.0)) {
+        let xi = [v[0], v[1], v[2], omega[0], omega[1], omega[2]];
+        let m = Motor::exp(Bivector::from_twist(xi));
+        let (rotation, translation) = se3_exp(v, omega);
+        assert_close!((m * Point::from_parts(x, 1.0)).xyz(), rotation(x) + translation, 1e-11);
+        assert_close!(Vector(Bivector::from_twist(xi).twist()), Vector(xi), 1e-15);
+    }
+}
+
+#[test]
+fn log_is_exact_near_the_branch_points() {
+    let axis = Vec3::new(2.0, -1.0, 2.0).normalized();
+    let m = Vec3::new(0.3, 0.5, -0.7);
+    for u in [0.0, 1e-12, 1e-7, 1e-4, 0.1, FRAC_PI_2 - 1e-7, FRAC_PI_2 - 1e-12] {
+        let b = Bivector::new(axis * u, m);
+        let back = Motor::exp(b).log();
+        assert_close!(back.euclidean, b.euclidean, 1e-12);
+        assert_close!(back.ideal, b.ideal, 1e-9);
+    }
+}
+
+#[test]
+fn pure_translation_roundtrips_through_exp_and_log() {
+    let t = Vec3::new(2.0, -3.0, 4.0);
+    let m = Motor::exp(Bivector::from_twist([t[0], t[1], t[2], 0.0, 0.0, 0.0]));
+    assert_close!(m.translation(), t, 1e-15);
+    assert_close!(Vector(Bivector::from_twist([0.0; 6]).twist()), Vector([0.0; 6]), 0.0);
+    assert_close!(Vector(m.log().twist()), Vector([t[0], t[1], t[2], 0.0, 0.0, 0.0]), 1e-15);
+}
+
+#[test]
+fn half_turn_log_uses_the_canonical_axis() {
+    // A rotation by π about z has w = 0; both ±M must log to ω = +π ẑ.
+    let m = Motor::from_rotation_translation([0.0, 0.0, 0.0, 1.0], Vec3::zeros());
+    for m in [m, -m] {
+        let [.., wx, wy, wz] = m.log().twist();
+        assert_close!(Vec3::new(wx, wy, wz), Vec3::new(0.0, 0.0, core::f64::consts::PI), 1e-15);
+    }
+}
+
+#[test]
+fn screw_coupling_series_meets_the_closed_form() {
+    let closed = |u: f64| (u.sin() - u * u.cos()) / u.powi(3);
+    let switch = f64::SMALL_EPS_HIGH;
+    assert_close!(
+        sin_minus_cos_over_cube(switch * (1.0 - 1e-12)),
+        closed(switch * (1.0 + 1e-12)),
+        1e-14
+    );
+    assert_close!(sin_minus_cos_over_cube(0.0), 1.0 / 3.0, 0.0);
+    assert_close!(sin_minus_cos_over_cube(1.3), closed(1.3), 1e-16);
+}
+
+// ---- Reference rotations --------------------------------------------------------------------
+
+fn hamilton_rotate(q: [f64; 4], v: Vec3<f64>) -> Vec3<f64> {
+    let [w, x, y, z] = q;
+    let u = Vec3::new(x, y, z);
+    let t = u.cross(&v) * 2.0;
+    v + t * w + u.cross(&t)
+}
+
+/// `exp([ξ]^)` as `(R, t)` with Rodrigues `R` and `t = V(ω) v`.
+fn se3_exp(v: Vec3<f64>, omega: Vec3<f64>) -> (impl Fn(Vec3<f64>) -> Vec3<f64>, Vec3<f64>) {
+    let theta = omega.norm();
+    let (a, b, c) = (
+        theta.sin() / theta,
+        (1.0 - theta.cos()) / theta.powi(2),
+        (theta - theta.sin()) / theta.powi(3),
+    );
+    let k = omega.skew();
+    let rotation = move |x: Vec3<f64>| x + k * x * a + k * (k * x) * b;
+    (rotation, v + k * v * b + k * (k * v) * c)
+}

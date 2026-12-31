@@ -1,0 +1,222 @@
+//! Motors: product, inverse, Study normalization, sandwich action, exp/log (§3.2).
+//!
+//! Every formula is written over the parts `M = s + b·e_jk + c e0123 + m·e0i`.
+//! The sandwich `R v R̃` of the rotor lane `(s, b)` on a Euclidean vector is
+//! `n² v + 2 h(v × b)` with `n² = s² + ‖b‖²` and `h(v) = s v + v × b`.
+
+use core::ops::{Mul, Neg};
+
+use super::{Bivector, Line, Motor, Plane, Point};
+use crate::Scalar;
+use crate::linalg::Vec3;
+use crate::series::{sin_minus_cos_over_cube, sinc};
+
+impl<S: Scalar> Motor<S> {
+    /// The rigid motion `p ↦ R(q) p + t`, for a unit quaternion `q = [w, x, y, z]`.
+    #[inline]
+    pub fn from_rotation_translation(q: [S; 4], t: Vec3<S>) -> Self {
+        let [w, x, y, z] = q;
+        let (s, b) = (w, -Vec3::new(x, y, z));
+        // The translator `1 − ½ t·e0i` times the rotor `(s, b)`.
+        let m = t * -S::HALF;
+        Self::from_parts(s, b, m.dot(&b), m * s - m.cross(&b))
+    }
+
+    /// The rotation quaternion `[w, x, y, z] = [s, −e23, −e31, −e12]`.
+    #[inline(always)]
+    pub fn rotation(&self) -> [S; 4] {
+        let [s, b1, b2, b3] = self.p1;
+        [s, -b1, -b2, -b3]
+    }
+
+    /// The translation `t` of a unit motor, `p ↦ R p + t`: `t = −2 ⟨M R̃⟩_{e0i} = −2 (h(m) + c b)`.
+    #[inline]
+    pub fn translation(&self) -> Vec3<S> {
+        let (s, b, c, m) = self.parts();
+        (m * s + m.cross(&b) + b * c) * -S::TWO
+    }
+
+    /// The reverse `M̃ = s − b·e_jk + c e0123 − m·e0i`; the inverse of a unit motor.
+    #[inline(always)]
+    pub fn reverse(&self) -> Self {
+        let (s, b, c, m) = self.parts();
+        Self::from_parts(s, -b, c, -m)
+    }
+
+    /// `M⁻¹ = M̃ (M M̃)⁻¹`, with `M M̃ = n² + 2β e0123` and `(n² + 2β e0123)⁻¹ = (1 − 2β/n² e0123)/n²`.
+    #[inline]
+    pub fn inverse(&self) -> Self {
+        let (s, b, c, m) = self.parts();
+        let (n2, beta) = (s.squared() + b.norm_squared(), s * c - b.dot(&m));
+        let (inv_n2, alpha) = (S::ONE / n2, S::TWO * beta / n2);
+        // `M̃ e0123 = s e0123 + b·e0i`.
+        Self::from_parts(
+            s * inv_n2,
+            -b * inv_n2,
+            (c - alpha * s) * inv_n2,
+            -(m + b * alpha) * inv_n2,
+        )
+    }
+
+    /// The Study residuals `[n² − 1, β]` with `n² = s² + ‖b‖²` and `β = s c − b·m`.
+    ///
+    /// A rigid motion has both zero: `M M̃ = n² + 2β e0123 = 1`.
+    #[inline]
+    pub fn study_residuals(&self) -> [S; 2] {
+        let (s, b, c, m) = self.parts();
+        [s.squared() + b.norm_squared() - S::ONE, s * c - b.dot(&m)]
+    }
+
+    /// The nearest rigid motion, `M (M M̃)^{−1/2}`, in closed form (§3.2).
+    ///
+    /// Since `e0123² = 0`, `(n² + 2β e0123)^{−1/2} = (1 − β/n² e0123)/n` exactly.
+    #[inline]
+    pub fn normalized(&self) -> Self {
+        let (s, b, c, m) = self.parts();
+        let n2 = s.squared() + b.norm_squared();
+        let r = S::ONE / n2.sqrt();
+        let alpha = (s * c - b.dot(&m)) / n2;
+        // `M e0123 = s e0123 − b·e0i`.
+        Self::from_parts(s * r, b * r, (c - alpha * s) * r, (m + b * alpha) * r)
+    }
+
+    /// `M` or `−M` (the same rigid motion), whichever has `⟨p1, reference.p1⟩ ≥ 0`.
+    ///
+    /// Keeps interpolated or filtered sequences on the shortest path.
+    #[inline]
+    pub fn align_hemisphere(self, reference: &Self) -> Self {
+        let dot = (0..4).fold(S::ZERO, |acc, i| self.p1[i].mul_add(reference.p1[i], acc));
+        if dot < S::ZERO { -self } else { self }
+    }
+
+    /// The canonical representative of `±M` used by [`Motor::log`] (`docs/decisions.md`).
+    ///
+    /// Flip when `w < 0`; at exactly `w = 0`, make the first nonzero of `(x, y, z) = −b` positive.
+    #[inline]
+    pub fn canonical(self) -> Self {
+        let [s, b1, b2, b3] = self.p1;
+        let key = [s, -b1, -b2, -b3].into_iter().find(|&k| k != S::ZERO).unwrap_or(S::ONE);
+        if key < S::ZERO { -self } else { self }
+    }
+
+    /// `exp(B)` of a bivector `B = d·e_jk + m·e0i`, with `u = ‖d‖` and `w = d·m`:
+    ///
+    /// `exp(B) = cos u + sinc u (d + m) + w sinc u e0123 − w k(u) d·e0i`,
+    /// `k(u) = (sin u − u cos u)/u³`. Pure translations (`u = 0`) give `1 + m·e0i`.
+    #[inline]
+    pub fn exp(bivector: Bivector<S>) -> Self {
+        let Bivector { euclidean: d, ideal: m } = bivector;
+        let u = d.norm();
+        let w = d.dot(&m);
+        let sinc_u = sinc(u);
+        Self::from_parts(
+            u.cos(),
+            d * sinc_u,
+            w * sinc_u,
+            m * sinc_u - d * (w * sin_minus_cos_over_cube(u)),
+        )
+    }
+
+    /// The bivector `B` with `exp(B) = M`, for a unit motor, on the canonical branch
+    /// (rotation angle `2u ∈ [0, π]`). Inverse of [`Motor::exp`].
+    #[inline]
+    pub fn log(&self) -> Bivector<S> {
+        let (s, b, c, m) = self.canonical().parts();
+        let u = b.norm().atan2(s);
+        let inv_sinc = S::ONE / sinc(u);
+        let d = b * inv_sinc;
+        let w = c * inv_sinc;
+        Bivector::new(d, (m + d * (w * sin_minus_cos_over_cube(u))) * inv_sinc)
+    }
+
+    /// `R v R̃` on a Euclidean vector: `n² v + 2 h(v × b)`.
+    #[inline(always)]
+    fn rotate(&self, v: Vec3<S>) -> Vec3<S> {
+        let (s, b, ..) = self.parts();
+        v * (s.squared() + b.norm_squared()) + self.h(v.cross(&b)) * S::TWO
+    }
+
+    /// `h(v) = s v + v × b`.
+    #[inline(always)]
+    fn h(&self, v: Vec3<S>) -> Vec3<S> {
+        let (s, b, ..) = self.parts();
+        v * s + v.cross(&b)
+    }
+}
+
+impl<S: Scalar> Mul for Motor<S> {
+    type Output = Self;
+
+    /// The geometric product: `(M₁ M₂) x = M₁ (M₂ x)`.
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        let (s, b, c, m) = self.parts();
+        let (t, d, f, n) = rhs.parts();
+        Self::from_parts(
+            s * t - b.dot(&d),
+            d * s + b * t - b.cross(&d),
+            s * f + c * t + b.dot(&n) + m.dot(&d),
+            n * s + m * t - b * f - d * c - b.cross(&n) - m.cross(&d),
+        )
+    }
+}
+
+impl<S: Scalar> Neg for Motor<S> {
+    type Output = Self;
+
+    #[inline(always)]
+    fn neg(self) -> Self {
+        let (s, b, c, m) = self.parts();
+        Self::from_parts(-s, -b, -c, -m)
+    }
+}
+
+impl<S: Scalar> Mul<Point<S>> for Motor<S> {
+    type Output = Point<S>;
+
+    /// `M X M̃`: `x ↦ R x + w t` with `t = −2 (h(m) + c b)`, `w ↦ n² w`.
+    #[inline]
+    fn mul(self, point: Point<S>) -> Point<S> {
+        let (s, b, c, m) = self.parts();
+        let (x, w) = point.parts();
+        let t = (self.h(m) + b * c) * -S::TWO;
+        Point::from_parts(self.rotate(x) + t * w, (s.squared() + b.norm_squared()) * w)
+    }
+}
+
+impl<S: Scalar> Mul<Plane<S>> for Motor<S> {
+    type Output = Plane<S>;
+
+    /// `M P M̃`: `N ↦ R N`, `d ↦ n² d + 2 N·(s m + c b + b × m)`.
+    #[inline]
+    fn mul(self, plane: Plane<S>) -> Plane<S> {
+        let (s, b, c, m) = self.parts();
+        let (normal, offset) = plane.parts();
+        let shift = normal.dot(&(m * s + b * c + b.cross(&m))) * S::TWO;
+        Plane::from_parts(self.rotate(normal), (s.squared() + b.norm_squared()) * offset + shift)
+    }
+}
+
+impl<S: Scalar> Mul<Bivector<S>> for Motor<S> {
+    type Output = Bivector<S>;
+
+    /// `M B M̃`: `d ↦ R d`, `k ↦ R k + 2 (h(d × m) + (d·m) b − c h(d))`.
+    #[inline]
+    fn mul(self, bivector: Bivector<S>) -> Bivector<S> {
+        let (_, b, c, m) = self.parts();
+        let Bivector { euclidean: d, ideal: k } = bivector;
+        let coupling = self.h(d.cross(&m)) + b * d.dot(&m) - self.h(d) * c;
+        Bivector::new(self.rotate(d), self.rotate(k) + coupling * S::TWO)
+    }
+}
+
+impl<S: Scalar> Mul<Line<S>> for Motor<S> {
+    type Output = Line<S>;
+
+    /// `M L M̃`; sandwiching preserves simplicity.
+    #[inline(always)]
+    fn mul(self, line: Line<S>) -> Line<S> {
+        let Bivector { euclidean, ideal } = self * line.bivector();
+        Line::new_unchecked(euclidean, ideal)
+    }
+}
