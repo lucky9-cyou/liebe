@@ -1,0 +1,212 @@
+//! Differential IK from right perturbations to integrated joint trajectories.
+
+#[path = "../../robots.rs"]
+pub mod robots;
+
+use liebe::kinematics::differential::qp::QpError;
+use liebe::kinematics::differential::{DifferentialError, DifferentialIk, Linearization, Task};
+use liebe::kinematics::{Chain, Kinematics, Screw, task};
+use liebe::numeric::central_difference;
+use liebe::{LieGroup, Line, Matrix, Plane, Se3, Vec3, Vector};
+use proptest::prelude::*;
+use robots::{arm7, ur5};
+
+const DT: f64 = 0.002;
+
+fn slider() -> Chain<f64, 1> {
+    Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY)
+        .with_limits(Vector([-1.0]), Vector([1.0]))
+}
+
+fn check<const D: usize>(
+    q: Vector<f64, 7>,
+    task: impl Fn(&DifferentialIk<f64, 7>) -> Linearization<f64, 7, D>,
+) {
+    let arm = arm7();
+    let at = |q| task(&DifferentialIk::new(&arm, &q, DT));
+    let numeric = central_difference(|delta| at(q + delta).residual(), 1e-5);
+    // O(h² + ε/h) with unit link lengths, away from the logarithm's branch cut.
+    assert!((*at(q).jacobian() - numeric).max_abs() < 1e-9);
+}
+
+struct CoupledJoints;
+
+impl Task<f64, 7, 1> for CoupledJoints {
+    fn linearize(
+        &self,
+        q: &Vector<f64, 7>,
+        _: &Kinematics<f64, 7>,
+    ) -> (Vector<f64, 1>, Matrix<f64, 1, 7>) {
+        (Vector([q[0] + q[3]]), Matrix([[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]))
+    }
+}
+
+#[test]
+fn joint_jacobians_match_central_differences() {
+    let q = Vector([0.2, 0.5, -0.3, 1.0, 0.4, -0.2, 0.3]);
+    let pose = arm7().forward(&Vector([0.4, 0.1, -0.5, 1.2, 0.7, -0.3, 0.2]));
+    let point = Vec3::new(1.0, 1.5, -0.3);
+    let axis = Vec3::unit(2);
+    check(q, |step| step.linearize(&pose));
+    check(q, |step| step.linearize(&pose.rotation()));
+    check(q, |step| step.linearize(&CoupledJoints));
+    check(q, |step| step.at_tip(|t| task::axis(t, point, axis)));
+    check(q, |step| step.at_tip(|t| task::look_at(t, axis, point)));
+    check(q, |step| step.at_tip(|t| task::on_line(t, axis, Line::through(point, axis))));
+    check(q, |step| step.at_tip(|t| task::on_plane(t, point, Plane::new(1.0, 0.0, 1.0, 0.5))));
+}
+
+proptest! {
+    #[test]
+    fn slider_matches_the_weighted_scalar_minimizer(
+        q in -1.0..1.0_f64,
+        target in -2.0..2.0_f64,
+        weight in 0.0..3.0_f64,
+        gain in 0.0..10.0_f64,
+        damping in 0.0..1.0_f64,
+    ) {
+        let step = DifferentialIk::new(&slider(), &Vector([q]), DT)
+            .velocity_limits(Vector([-0.4]), Vector([0.6]))
+            .damping(damping);
+        let position = step.linearize(&Vector([target]));
+        let rest = step.linearize(&Vector::zeros());
+        let (v, report) = step.solve(&[
+            position.objective().weight(weight).gain(gain),
+            rest.objective().weight(0.25),
+        ]).unwrap();
+
+        let free = (weight * gain * (target - q) - 0.25 * q) / (weight + 0.25 + damping);
+        let expected = free.clamp(-0.4, 0.6).clamp((-1.0 - q) / DT, (1.0 - q) / DT);
+        prop_assert!((v[0] - expected).abs() <= 16.0 * f64::EPSILON);
+        prop_assert!(v[0] >= -0.4 && v[0] <= 0.6);
+        prop_assert_eq!(report.task_errors(), Vector([(q - target).abs(), q.abs()]));
+        prop_assert!(report.iterations() > 0);
+    }
+}
+
+#[test]
+fn seven_axis_arm_tracks_a_smooth_pose_path_without_jumps() {
+    let arm = arm7().with_limits(Vector([-2.0; 7]), Vector([2.0; 7]));
+    let rest = Vector([0.2, 0.5, -0.3, 1.0, 0.4, -0.2, 0.3]);
+    let mut q = rest;
+    let mut previous = Vector::zeros();
+    for i in 1..=3000 {
+        let t = f64::from(i) * DT;
+        let phases = Vector([0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]);
+        let phase = phases.map(|phi: f64| (t + phi).sin() - phi.sin());
+        let target = arm.forward(&(rest + phase * 0.1));
+        let step = DifferentialIk::new(&arm, &q, DT)
+            .velocity_limits(Vector([-0.4; 7]), Vector([0.4; 7]))
+            .acceleration_limits(previous, Vector([-5.0; 7]), Vector([5.0; 7]));
+        let pose = step.linearize(&target);
+        let (v, report) = step.solve(&[pose.objective().gain(40.0)]).unwrap();
+
+        // A 40 s⁻¹ servo following a path at < 0.4 units/s lags by < 0.01.
+        assert!(report.task_errors()[0] < 0.01, "{i}: {report:?}");
+        assert!(v.iter().all(|x| x.abs() <= 0.4));
+        assert!((v - previous).iter().all(|x| x.abs() <= 5.0 * DT + f64::EPSILON));
+        let next = q + v * DT;
+        assert!((next - q).iter().all(|x| x.abs() <= 0.4 * DT + f64::EPSILON));
+        assert_eq!(next, arm.clamp(next));
+        q = next;
+        previous = v;
+    }
+}
+
+#[test]
+fn wrist_crosses_a_singularity_at_bounded_speed() {
+    let arm = ur5();
+    let center = Vector([0.3, -1.1, 0.8, 0.4, 0.0, -0.6]);
+    assert!(arm.kinematics(&center).manipulability() < 1e-12);
+    let mut q = center - Vector::unit(4) * 0.1;
+    for i in -499..=500 {
+        let target = arm.forward(&(center + Vector::unit(4) * (0.1 * f64::from(i) * DT)));
+        let step =
+            DifferentialIk::new(&arm, &q, DT).velocity_limits(Vector([-0.2; 6]), Vector([0.2; 6]));
+        let (v, _) = step.solve(&[step.linearize(&target).objective().gain(50.0)]).unwrap();
+        assert!(v.iter().all(|x| x.abs() <= 0.2));
+        q += v * DT;
+        assert!((target.inverse() * arm.forward(&q)).log().norm() < 0.003);
+    }
+    assert!(q[4] > 0.09, "the wrist did not pass through zero: {q:?}");
+}
+
+#[test]
+fn barrier_slows_at_both_joint_limits() {
+    for sign in [-1.0, 1.0] {
+        let mut q = Vector([sign * 0.98]);
+        let mut previous_speed = f64::INFINITY;
+        for _ in 0..30 {
+            let step = DifferentialIk::new(&slider(), &q, DT).barrier_gain(0.25);
+            let task = step.linearize(&Vector([sign * 2.0]));
+            let (v, report) = step.solve(&[task.objective().gain(10.0)]).unwrap();
+            assert_eq!(report.active_count(), 1);
+            assert!(sign * v[0] > 0.0 && v[0].abs() < previous_speed);
+            previous_speed = v[0].abs();
+            q += v * DT;
+            assert!(q[0].abs() <= 1.0);
+        }
+        assert!(previous_speed < 0.001);
+    }
+}
+
+#[test]
+fn f32_servo_combines_acceleration_and_velocity_bounds() {
+    let arm = Chain::new([Screw::prismatic(Vec3::unit(0))], Se3::IDENTITY);
+    let q = Vector([0.0_f32]);
+    let mut previous = Vector::zeros();
+    for i in 1_u8..=8 {
+        let step = DifferentialIk::new(&arm, &q, 0.125)
+            .velocity_limits(Vector([-1.0]), Vector([1.0]))
+            .acceleration_limits(previous, Vector([-2.0]), Vector([2.0]));
+        let task = step.linearize(&Vector([2.0]));
+        let (v, _) = step.solve(&[task.objective()]).unwrap();
+        assert_eq!(v[0], if i < 4 { 0.25 * f32::from(i) } else { 1.0 });
+        previous = v;
+    }
+}
+
+#[test]
+fn invalid_or_conflicting_commands_do_not_produce_a_velocity() {
+    let step = DifferentialIk::new(&slider(), &Vector([1.0]), DT);
+    let rest = step.linearize(&Vector::zeros());
+    let tasks = [rest.objective()];
+    let non_finite = Err(DifferentialError::QuadraticProgram(QpError::NonFinite));
+    let infeasible = Err(DifferentialError::QuadraticProgram(QpError::Infeasible));
+    assert_eq!(step.solve(&[rest.objective().weight(-1.0)]), Err(DifferentialError::Coefficient));
+    assert_eq!(step.barrier_gain(f64::NAN).solve(&tasks), Err(DifferentialError::BarrierGain));
+    assert_eq!(step.damping(-1.0).solve(&tasks), Err(DifferentialError::Coefficient));
+    assert_eq!(
+        DifferentialIk::new(&slider(), &Vector([0.0]), 0.0).solve(&tasks),
+        Err(DifferentialError::TimeStep)
+    );
+    assert_eq!(step.velocity_limits(Vector([f64::NAN]), Vector([2.0])).solve(&tasks), non_finite);
+    assert_eq!(
+        step.acceleration_limits(Vector([1.0]), Vector([-1.0]), Vector([1.0])).solve(&tasks),
+        infeasible
+    );
+    let invalid = step.at_tip(|pose| task::look_at(pose, Vec3::unit(0), pose.translation()));
+    assert_eq!(step.solve(&[invalid.objective()]), non_finite);
+}
+
+#[test]
+fn integrating_a_saturated_velocity_cannot_round_through_the_stop() {
+    for sign in [-1.0, 1.0] {
+        let q = Vector([-0.926 * sign]);
+        let step = DifferentialIk::new(&slider(), &q, DT);
+        let target = step.linearize(&Vector([2.0 * sign]));
+        let (v, _) = step.solve(&[target.objective().gain(1000.0)]).unwrap();
+        let next = q + v * DT;
+        assert!(next[0].abs() <= 1.0, "{next:?}");
+        assert!((1.0 - next[0].abs()) <= 12.0 * f64::EPSILON);
+    }
+}
+
+#[test]
+fn unrepresentably_large_stop_velocity_does_not_lock_the_joint() {
+    let step =
+        DifferentialIk::new(&slider(), &Vector::zeros(), f64::MIN_POSITIVE / 16.0).damping(0.0);
+    let target = step.linearize(&Vector([0.5]));
+    let (v, _) = step.solve(&[target.objective()]).unwrap();
+    assert_eq!(v, Vector([0.5]));
+}

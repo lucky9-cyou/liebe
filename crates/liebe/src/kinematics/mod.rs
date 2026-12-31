@@ -7,6 +7,7 @@
 //! - [`FramedChain`]: the same operations checked against base and tool frame tags.
 //! - [`Tree`]: branching chains (hands, skeletons) with every link pose in one pass.
 //! - [`task`]: geometric task residuals and their right-perturbation Jacobians.
+//! - [`differential`]: bounded joint velocities from geometric tasks and a fixed-size convex QP.
 //! - [`proximity`]: signed distances between posed shapes, with gradients, through the
 //!   [`DistanceQuery`](proximity::DistanceQuery) hook that external collision libraries
 //!   can implement.
@@ -41,6 +42,7 @@
 pub mod analytic;
 mod chain;
 mod dense;
+pub mod differential;
 mod framed;
 mod ik;
 pub mod proximity;

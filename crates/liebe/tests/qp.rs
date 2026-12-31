@@ -1,0 +1,497 @@
+//! Independent KKT enumeration and degeneracies of the velocity QP.
+
+use liebe::kinematics::differential::qp::{Equalities, QpError, solve, solve_from};
+use liebe::{Mat3, Matrix, Vec3, Vector};
+use proptest::prelude::*;
+
+type Row = (Vec3<f64>, f64);
+
+/// Solve the full saddle system for one candidate face, by pivoted Gaussian elimination.
+/// No projection, PSD factorization or multiplier sign test is shared with the solver.
+fn stationary(h: Mat3<f64>, g: Vec3<f64>, active: &[Row]) -> Option<Vec3<f64>> {
+    let n = 3 + active.len();
+    let mut system = [[0.0; 7]; 6];
+    for i in 0..3 {
+        system[i][..3].copy_from_slice(&h[i]);
+        system[i][n] = -g[i];
+    }
+    for (k, &(a, b)) in active.iter().enumerate() {
+        for i in 0..3 {
+            system[i][3 + k] = a[i];
+            system[3 + k][i] = a[i];
+        }
+        system[3 + k][n] = b;
+    }
+    for j in 0..n {
+        let pivot =
+            (j..n).fold(j, |p, i| if system[i][j].abs() > system[p][j].abs() { i } else { p });
+        system.swap(j, pivot);
+        if system[j][j].abs() <= 32.0 * f64::EPSILON {
+            return None;
+        }
+        let diagonal = system[j][j];
+        for k in j..=n {
+            system[j][k] /= diagonal;
+        }
+        for i in 0..n {
+            if i != j {
+                let factor = system[i][j];
+                for k in j..=n {
+                    system[i][k] -= factor * system[j][k];
+                }
+            }
+        }
+    }
+    Some(Vector::from_fn(|i| system[i][n]))
+}
+
+fn vector() -> impl Strategy<Value = Vec3<f64>> {
+    proptest::array::uniform3(-1.0..=1.0).prop_map(Vector)
+}
+
+proptest! {
+    #[test]
+    fn active_set_matches_every_face_of_a_bounded_polytope(
+        rows in proptest::array::uniform3(vector()),
+        rank in 0..=3usize,
+        g in vector(),
+        center in vector(),
+        normals in proptest::array::uniform3(vector()),
+        margins in proptest::array::uniform3(0.01..=1.0f64),
+        with_equality in any::<bool>(),
+    ) {
+        let h = rows[..rank].iter().fold(Mat3::zeros(), |h, r| h + r.outer(r));
+        let lower = center - Vector([0.5; 3]);
+        let upper = center + Vector([0.75; 3]);
+        let mut halfspaces = Vec::new();
+        for (a, margin) in normals.into_iter().zip(margins) {
+            halfspaces.push((a, a.dot(&center) + margin));
+        }
+        let normal = Vector([0.25, -1.0, 0.5]);
+        let plane = [(normal, normal.dot(&center))];
+        let equations = if with_equality { &plane[..] } else { &[] };
+        let answer = solve(&h, &g, &lower, &upper, &halfspaces, equations)?;
+        for i in 0..3 {
+            halfspaces.push((Vector::unit(i), upper[i]));
+            halfspaces.push((-Vector::unit(i), -lower[i]));
+        }
+        // O(ε) elimination error, with headroom for the condition number of a
+        // nearly parallel face. Rank-deficient costs can have many minimizers.
+        let feasible = |x: Vec3<f64>| {
+            halfspaces.iter().all(|(a,b)| a.dot(&x) <= *b + 1e-11)
+                && equations.iter().all(|(a,b)| (a.dot(&x) - *b).abs() <= 1e-11)
+        };
+        let cost = |x: Vec3<f64>| 0.5 * x.dot(&(h * x)) + g.dot(&x);
+        prop_assert!(feasible(answer.x()));
+        prop_assert!((0..3).all(|i| lower[i] <= answer.x()[i] && answer.x()[i] <= upper[i]));
+        let mut best = f64::INFINITY;
+        for mask in 0..1_usize << halfspaces.len() {
+            if mask.count_ones() as usize + equations.len() > 3 {
+                continue;
+            }
+            let mut active = equations.to_vec();
+            for (i, &row) in halfspaces.iter().enumerate() {
+                if (mask >> i) & 1 != 0 {
+                    active.push(row);
+                }
+            }
+            if let Some(x) = stationary(h, g, &active)
+                && feasible(x) && cost(x) < best {
+                    best = cost(x);
+                }
+        }
+        prop_assert!((cost(answer.x()) - best).abs() <= 1e-10 * (1.0 + best.abs()),
+            "obtained {:?} at {:?}, exhaustive optimum {best}", cost(answer.x()), answer.x());
+    }
+}
+
+#[test]
+fn stronger_parallel_rows_replace_previous_active_rows() {
+    let rows = [
+        (Vector([-1.0, 0.0]), -1.0),
+        (Vector([0.0, -1.0]), -2.0),
+        (Vector([-3.0, 0.0]), -12.0),
+        (Vector([-1.0, 0.0]), -4.0),
+        (Vector([0.0, 0.0]), 0.0),
+    ];
+    let solution = solve(
+        &Matrix::identity(),
+        &Vector::zeros(),
+        &Vector([f64::NEG_INFINITY; 2]),
+        &Vector([f64::INFINITY; 2]),
+        &rows,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(solution.x(), Vector([4.0, 2.0]));
+    assert_eq!(solution.active_count(), 4);
+}
+
+#[test]
+fn hierarchical_equalities_compress_repeated_and_dependent_rows() {
+    let mut fixed = Equalities::<f64, 3>::new();
+    for scale in [1e-200, -1.0, 1e200] {
+        fixed.insert(Vector([scale, scale, 0.0]), 3.0 * scale).unwrap();
+        fixed.insert(Vector([0.0, scale, scale]), 5.0 * scale).unwrap();
+        fixed.insert(Vector([scale, 2.0 * scale, scale]), 8.0 * scale).unwrap();
+    }
+    assert_eq!(fixed.as_slice().len(), 2);
+    assert_eq!(fixed.insert(Vector([1.0, 0.0, -1.0]), 0.0), Err(QpError::Infeasible));
+    let solution = solve(
+        &Matrix::zeros(),
+        &Vector([0.0, 0.0, -1.0]),
+        &Vector::zeros(),
+        &Vector([5.0, 5.0, 3.0]),
+        &[],
+        fixed.as_slice(),
+    )
+    .unwrap();
+    assert!((solution.x() - Vector([1.0, 2.0, 3.0])).norm() <= 64.0 * f64::EPSILON);
+}
+
+#[test]
+fn flat_cost_with_linear_descent_needs_a_blocking_constraint() {
+    let h = Matrix([[1.0, 1.0], [1.0, 1.0]]);
+    let g = Vector([0.0, -1.0]);
+    let lo = Vector([f64::NEG_INFINITY; 2]);
+    let hi = Vector([f64::INFINITY; 2]);
+    assert_eq!(solve(&h, &g, &lo, &hi, &[], &[]), Err(QpError::Unbounded));
+    let answer = solve(&h, &g, &lo, &hi, &[(Vector([-1.0, 1.0]), 2.0)], &[]).unwrap();
+    assert!((answer.x() - Vector([-0.75, 1.25])).norm() < 16.0 * f64::EPSILON);
+}
+
+#[test]
+fn conflicting_rows_have_no_solution_even_with_redundancy() {
+    let lo = Vector([-2.0; 2]);
+    let hi = Vector([2.0; 2]);
+    let rows =
+        [(Vector([-1.0, 0.0]), -1.0), (Vector([0.0, -1.0]), -1.0), (Vector([1.0, 1.0]), 1.0)];
+    for k in 0..=rows.len() {
+        let (inequalities, equalities) = rows.split_at(k);
+        assert_eq!(
+            solve(
+                &Matrix::<f64, 2, 2>::identity(),
+                &Vector::zeros(),
+                &lo,
+                &hi,
+                inequalities,
+                equalities
+            ),
+            Err(QpError::Infeasible)
+        );
+    }
+    assert_eq!(
+        solve(&Matrix::identity(), &Vector::zeros(), &hi, &lo, &[], &[]),
+        Err(QpError::Infeasible)
+    );
+}
+
+#[test]
+fn fixed_bounds_do_not_leave_the_active_set() {
+    let h = Matrix::<f32, 3, 3>::identity();
+    let g = Vector([2.0, -1.0, 3.0]);
+    let lo = Vector([1.0, -2.0, -1.0]);
+    let hi = Vector([1.0, 2.0, 1.0]);
+    let answer = solve(&h, &g, &lo, &hi, &[], &[]).unwrap();
+    assert_eq!(answer.x(), Vector([1.0, 1.0, -1.0]));
+    assert_eq!(answer.active_count(), 2);
+}
+
+#[test]
+fn forty_independent_coordinates_have_their_scalar_minima() {
+    let h = Matrix::<f64, 40, 40>::identity();
+    let g = Vector::from_fn(|i| i as f64 - 20.0);
+    let answer = solve(&h, &g, &Vector([-0.5; 40]), &Vector([0.5; 40]), &[], &[]).unwrap();
+    assert_eq!(answer.active_count(), 39);
+    assert_eq!(
+        answer.x(),
+        Vector::from_fn(|i| if i < 20 {
+            0.5
+        } else if i == 20 {
+            0.0
+        } else {
+            -0.5
+        })
+    );
+}
+
+#[test]
+fn diagonal_scaling_preserves_small_positive_curvature() {
+    let h = Matrix::diagonal(&Vector([1.0, 1e-200]));
+    let answer =
+        solve(&h, &Vector([0.0, -1e-200]), &Vector([-2.0; 2]), &Vector([2.0; 2]), &[], &[])
+            .unwrap();
+    assert_eq!(answer.x(), Vector([0.0, 1.0]));
+}
+
+#[test]
+fn nonfinite_and_indefinite_inputs_are_reported() {
+    let h = Matrix::identity();
+    let g = Vector::zeros();
+    let lo = Vector([-1.0; 2]);
+    let hi = Vector([1.0; 2]);
+    let invalid = Vector([0.0, f64::NAN]);
+    for result in [
+        solve(&h, &invalid, &lo, &hi, &[], &[]),
+        solve(&h, &g, &invalid, &hi, &[], &[]),
+        solve(&h, &g, &lo, &invalid, &[], &[]),
+        solve(&h, &g, &lo, &hi, &[(invalid, 1.0)], &[]),
+        solve(&h, &g, &lo, &hi, &[], &[(Vector::unit(0), f64::NAN)]),
+    ] {
+        assert_eq!(result, Err(QpError::NonFinite));
+    }
+    for invalid in [
+        Matrix([[0.0, 1.0], [1.0, 0.0]]),
+        Matrix([[0.0, 1e-200], [1e-200, 0.0]]),
+        Matrix([[1.0, 0.0], [0.0, -1.0]]),
+        Matrix([[1.0, 0.1], [0.0, 1.0]]),
+    ] {
+        assert_eq!(solve(&invalid, &g, &lo, &lo, &[], &[]), Err(QpError::NonConvex));
+    }
+}
+
+#[test]
+fn even_roundoff_size_bound_violations_are_removed() {
+    let lo = Vector([f64::EPSILON, -1.0]);
+    let hi = Vector([1.0, -f64::EPSILON]);
+    let solution = solve(&Matrix::identity(), &Vector::zeros(), &lo, &hi, &[], &[]).unwrap();
+    assert_eq!(solution.x(), Vector([lo[0], hi[1]]));
+}
+
+#[test]
+fn redundant_bound_on_an_implicitly_fixed_coordinate() {
+    let equalities = [(Vector([1.0, 2.0, 3.0]), 0.0), (Vector([2.0, -2.0, -3.0]), 0.0)];
+    for sign in [-1.0_f64, 1.0] {
+        let solution = solve(
+            &Matrix::identity(),
+            &(Vector([0.0, -3.0, 2.0]) * sign),
+            &Vector([-1.0, -5.0, -5.0]),
+            &Vector([0.0, 5.0, 5.0]),
+            &[],
+            &equalities,
+        )
+        .unwrap();
+        assert!((solution.x() - Vector([0.0, 3.0, -2.0]) * sign).norm() < 64.0 * f64::EPSILON);
+    }
+}
+
+#[test]
+fn diagonal_step_on_a_rank_one_face_respects_exact_box_endpoints() {
+    let row = Vector([-0.08948979562849739, -0.14413356892794074, 0.49238476836607087]);
+    let g = Vector([0.7167892588651175, -0.6426382394384871, 0.17484722848634004]);
+    let center = Vector([-0.24437006958569776, -0.21525100242496406, 0.0]);
+    let lo = center - Vector([0.5; 3]);
+    let hi = center + Vector([0.75; 3]);
+    let answer = solve(&row.outer(&row), &g, &lo, &hi, &[], &[]).unwrap();
+    assert!((0..3).all(|i| lo[i] <= answer.x()[i] && answer.x()[i] <= hi[i]));
+}
+
+fn joint_vector() -> impl Strategy<Value = Vector<f64, 7>> {
+    proptest::array::uniform7(-1.0..=1.0).prop_map(Vector)
+}
+
+proptest! {
+    #[test]
+    fn seven_joint_program_attains_a_known_kkt_minimum(
+        optimum in joint_vector(),
+        rows in proptest::array::uniform7(joint_vector()),
+        rank in 0..=7usize,
+        contacts in proptest::array::uniform3(joint_vector()),
+        plane in joint_vector(),
+    ) {
+        let h = rows[..rank].iter().fold(Matrix::zeros(), |h, r| h + r.outer(r));
+        let lower = optimum - Vector([1.0; 7]);
+        let mut upper = optimum + Vector([1.0; 7]);
+        upper[0] = optimum[0];
+        // Build the linear term backwards from stationarity with positive
+        // contact and upper-bound multipliers and an unrestricted equality.
+        let contact_force = contacts.into_iter().fold(Vector::zeros(), |x, y| x + y);
+        let g = -(h * optimum) + plane - contact_force - Vector::unit(0);
+        let equalities = [(plane, plane.dot(&optimum))];
+        let constraints = contacts.map(|a| (a, a.dot(&optimum)));
+        let x = solve(&h, &g, &lower, &upper, &constraints, &equalities)?.x();
+        prop_assert!((0..7).all(|i| lower[i] <= x[i] && x[i] <= upper[i]));
+        prop_assert!(constraints.iter().all(|(a, b)| a.dot(&x) <= b + 1e-12));
+        prop_assert!(plane.dot(&(x - optimum)).abs() <= 1e-12);
+        let gap = (x - optimum).dot(&((h * (x + optimum)) * 0.5 + g));
+        prop_assert!(gap.abs() <= 1e-11, "KKT objective gap {gap}");
+    }
+}
+
+#[test]
+fn active_f32_bound_is_returned_exactly() {
+    let h = Matrix([[1.0 + f32::EPSILON.sqrt()]]);
+    let lower = Vector([-0.25]);
+    let upper = Vector([0.25]);
+    for sign in [-1.0, 1.0] {
+        let answer = solve(&h, &Vector([-2.0 * sign]), &lower, &upper, &[], &[]).unwrap();
+        assert_eq!(answer.active_count(), 1);
+        assert_eq!(answer.x(), Vector([0.25 * sign]));
+    }
+}
+
+#[test]
+fn equality_combination_removes_a_linear_null_direction() {
+    let lower = Vector([f64::NEG_INFINITY; 3]);
+    let upper = Vector([f64::INFINITY; 3]);
+    for (b, c) in [(2.0, 3.0), (0.25, 0.125), (1.1, -3.2), (0.12, 0.52)] {
+        let equalities = [(Vector([1.0, b, c]), 0.0), (Vector([2.0, -b, -c]), 0.0)];
+        let solution =
+            solve(&Matrix::zeros(), &Vector::unit(0), &lower, &upper, &[], &equalities).unwrap();
+        assert_eq!(solution.x()[0], 0.0);
+    }
+}
+
+#[test]
+fn exact_corner_from_six_active_velocity_limits_is_feasible() {
+    let h = Matrix::<f64, 7, 7>::identity() * (1.0 + f64::EPSILON.sqrt());
+    let g = Vector([0.2, 0.5, -0.3, 1.0, 0.4, -0.2, 0.3]);
+    let lo = Vector([-0.3; 7]);
+    let hi = Vector([0.3; 7]);
+    let equalities = [
+        (
+            Vector([
+                0.677282842540132,
+                -0.12528454890489527,
+                0.4750181075342141,
+                -0.27928798618022793,
+                -0.02262247616595134,
+                -0.02185365241930405,
+                -0.47006211583632174,
+            ]),
+            0.09840955735717659,
+        ),
+        (
+            Vector([
+                -0.18584346381843705,
+                -0.6285403808540766,
+                -0.26608952699968197,
+                -0.5458608692963793,
+                -0.12191684277456566,
+                -0.43175385047423565,
+                -0.018877701989845043,
+            ]),
+            -0.6585221377647037,
+        ),
+        (
+            Vector([
+                0.0058026222764601424,
+                -0.5428898978384196,
+                0.09009849343733235,
+                -0.08127784611151248,
+                0.20057981756635668,
+                0.7676227755004874,
+                0.2470547974225124,
+            ]),
+            0.19114318767724106,
+        ),
+    ];
+    let previous = Vector([0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.2394707524211753]);
+    let warm = solve_from(&h, &g, &lo, &hi, &[], &equalities, &previous).unwrap();
+    let cold = solve(&h, &g, &lo, &hi, &[], &equalities).unwrap();
+    assert!((cold.x() - warm.x()).norm() < 1e-11);
+}
+
+proptest! {
+    #[test]
+    fn feasible_corner_remains_feasible_with_independent_equalities(
+        normals in proptest::array::uniform3(joint_vector()),
+        g in joint_vector(),
+    ) {
+        let h = Matrix::identity();
+        let lo = Vector([-0.3; 7]);
+        let hi = Vector([0.3; 7]);
+        let previous = Vector([0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.239]);
+        let equalities = normals.map(|a| (a, a.dot(&previous)));
+        let warm = solve_from(&h, &g, &lo, &hi, &[], &equalities, &previous)?;
+        let cold = solve(&h, &g, &lo, &hi, &[], &equalities)?;
+        prop_assert!((cold.x() - warm.x()).norm() < 1e-10);
+    }
+}
+
+#[test]
+fn a_sharp_box_corner_completes_the_projection() {
+    let h = Matrix::<f64, 7, 7>::identity();
+    let lo = Vector([-0.3; 7]);
+    let hi = Vector([0.3; 7]);
+    let previous = Vector([0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.239]);
+    let normals = [
+        Vector([
+            0.32811682402577763,
+            0.708504677429466,
+            0.5164953987625517,
+            0.0,
+            -0.8886468061635375,
+            0.9304914877899865,
+            0.6010357919760116,
+        ]),
+        Vector([
+            -0.8475229890253758,
+            0.4083146038820644,
+            -0.6843796845322007,
+            -0.7333334958831127,
+            -0.20060130696748601,
+            -0.9567622512305012,
+            0.44772396125564307,
+        ]),
+        Vector([0.0, 0.637615122895327, 0.0, 0.0, 0.0, 0.0, 0.7868693391203198]),
+    ];
+    let eq = normals.map(|a| (a, a.dot(&previous)));
+    let warm = solve_from(&h, &Vector::zeros(), &lo, &hi, &[], &eq, &previous).unwrap();
+    let cold = solve(&h, &Vector::zeros(), &lo, &hi, &[], &eq).unwrap();
+    assert!((cold.x() - warm.x()).norm() < 1e-10);
+}
+
+#[test]
+fn warm_start_must_already_be_feasible() {
+    let h = Matrix::identity();
+    let g = Vector([-1.0_f64, -1.0]);
+    let lower = Vector::zeros();
+    let upper = Vector([2.0; 2]);
+    let constraints = [(Vector([1.0, 1.0]), 1.0)];
+    let solve_at = |x| solve_from(&h, &g, &lower, &upper, &constraints, &[], &x);
+    assert_eq!(solve_at(Vector([-1.0, 0.0])), Err(QpError::Infeasible));
+    assert_eq!(solve_at(Vector([1.0, 1.0])), Err(QpError::Infeasible));
+    assert_eq!(solve_at(Vector([f64::NAN, 0.0])), Err(QpError::NonFinite));
+    let answer = solve_at(Vector([0.0, 1.0])).unwrap();
+    assert!((answer.x() - Vector([0.5, 0.5])).norm() < 16.0 * f64::EPSILON);
+}
+
+#[test]
+fn near_dependent_rows_through_a_known_solution_keep_it_feasible() {
+    let point = Vector([-1.0_f64, -1.0]);
+    let mut fixed = Equalities::new();
+    for row in [Vector([1.0, 0.0]), Vector([1.0, 1e-4])] {
+        fixed.insert_through(row, &point).unwrap();
+    }
+    let answer = solve_from(
+        &Matrix::identity(),
+        &Vector::zeros(),
+        &Vector([-2.0; 2]),
+        &Vector([2.0; 2]),
+        &[],
+        fixed.as_slice(),
+        &point,
+    )
+    .unwrap();
+    assert_eq!(answer.x(), point);
+    assert_eq!(fixed.insert_through(Vector::unit(0), &Vector::zeros()), Err(QpError::Infeasible));
+}
+
+#[test]
+fn an_independent_large_cost_does_not_pin_a_weak_coordinate_to_a_bound() {
+    let h = Matrix::diagonal(&Vector([1.0, 1e-200]));
+    let g = Vector([0.0, -1e-200]);
+    let lo = Vector([1.0, 0.5]);
+    let hi = Vector([1.0, 2.0]);
+    let solution = solve(&h, &g, &lo, &hi, &[], &[]).unwrap();
+    assert_eq!(solution.x(), Vector([1.0, 1.0]));
+}
+
+#[test]
+fn the_largest_finite_upper_bound_still_blocks_an_unbounded_ray() {
+    let answer =
+        solve(&Matrix::zeros(), &Vector([-1.0]), &Vector::zeros(), &Vector([f64::MAX]), &[], &[])
+            .unwrap();
+    assert_eq!(answer.x(), Vector([f64::MAX]));
+}
