@@ -33,7 +33,7 @@ fn time_per_iteration<L: LinearSolver<f64>>(
     let mut lm = LevenbergMarquardt::with_solver(options, solver);
     let start = Instant::now();
     let summary = lm.solve(&mut problem);
-    (1e3 * start.elapsed().as_secs_f64() / summary.iterations as f64, lm)
+    (1e3 * start.elapsed().as_secs_f64() / summary.iterations() as f64, lm)
 }
 
 #[test]

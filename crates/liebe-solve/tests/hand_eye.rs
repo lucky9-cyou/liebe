@@ -129,10 +129,10 @@ fn refinement_decreases_the_measured_cost_with_noise_on_both_instruments() {
             let report = estimate.refine(&LmOptions::default());
             let final_cost = cost(pairs, estimate.x(), estimate.y().unwrap_or(estimate.x()));
             assert!(report.converged(), "seed {seed}, {report:?}");
-            assert!(report.successful_steps > 0);
+            assert!(report.successful_steps() > 0);
             assert!(final_cost < initial);
-            assert_eq!(report.initial_cost, initial);
-            assert_eq!(report.final_cost, final_cost);
+            assert_eq!(report.initial_cost(), initial);
+            assert_eq!(report.final_cost(), final_cost);
             // Two independent sensors, 100 samples and a unit-scale lever arm.
             let tolerance = 6.0 * 2.0_f64.sqrt() * sigma / 100.0_f64.sqrt();
             check_pose(estimate.x(), x, tolerance);
@@ -161,8 +161,8 @@ fn single_precision_refinement_takes_steps_on_noisy_measurements() {
     for mut estimate in [relative, absolute] {
         let report = estimate.refine(&LmOptions::default());
         assert!(report.converged(), "{report:?}");
-        assert!(report.successful_steps > 0);
-        assert!(report.final_cost < report.initial_cost);
+        assert!(report.successful_steps() > 0);
+        assert!(report.final_cost() < report.initial_cost());
         // Six standard errors for two independent sensors and 100 observations.
         let tolerance = 6.0 * 2.0_f32.sqrt() * f32::lit(sigma) / 100.0_f32.sqrt();
         check_pose(estimate.x(), in_precision(x), tolerance);
@@ -180,7 +180,7 @@ fn zero_iteration_budget_keeps_the_closed_form_estimate() {
     let initial = estimate;
     let options = LmOptions { max_iterations: 0, ..LmOptions::default() };
     let report = estimate.refine(&options);
-    assert_eq!(report.termination, LmTermination::MaxIterations);
+    assert_eq!(report.termination(), LmTermination::MaxIterations);
     assert_eq!(estimate, initial);
 }
 
@@ -297,8 +297,8 @@ fn a_shared_variable_preserves_small_residuals_under_large_common_translations()
         assert_eq!(factor.residual(problem.values()), Vector::unit(0) * (shift + shift));
         problem.add_factor(factor);
         let report = LevenbergMarquardt::default().solve(&mut problem);
-        assert!(report.successful_steps > 0, "{report:?}");
-        assert!(report.final_cost < report.initial_cost);
+        assert!(report.successful_steps() > 0, "{report:?}");
+        assert!(report.final_cost() < report.initial_cost());
     }
     check(1e16_f64, 1.0);
     check(1e6_f32, 0.01);

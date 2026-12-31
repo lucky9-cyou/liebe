@@ -347,18 +347,18 @@ fn outer_options(options: OuterOptions) -> PyResult<AlmOptions<f64>> {
 type OuterSummary = (f64, f64, f64, usize, lm::Summary, &'static str);
 
 fn outer_summary(summary: AlmSummary<f64>) -> OuterSummary {
-    let termination = match summary.termination {
+    let termination = match summary.termination() {
         AlmTermination::Converged => "converged",
         AlmTermination::MaxIterations => "max_iterations",
         AlmTermination::InnerFailure => "inner_failure",
         AlmTermination::NonFinite => "non_finite",
     };
     (
-        summary.initial_cost,
-        summary.final_cost,
-        summary.violation,
-        summary.iterations,
-        lm::summary(summary.inner),
+        summary.initial_cost(),
+        summary.final_cost(),
+        summary.violation(),
+        summary.iterations(),
+        lm::summary(summary.inner()),
         termination,
     )
 }

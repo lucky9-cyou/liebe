@@ -64,7 +64,10 @@ impl Trial<6> {
             .iter()
             .map(|q| self.problem.solve(q, &options()))
             .min_by(|a, b| {
-                a.summary().final_cost.partial_cmp(&b.summary().final_cost).expect("numeric cost")
+                a.summary()
+                    .final_cost()
+                    .partial_cmp(&b.summary().final_cost())
+                    .expect("numeric cost")
             })
             .expect("at least one start")
     }

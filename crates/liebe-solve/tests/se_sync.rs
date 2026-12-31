@@ -97,10 +97,10 @@ fn noisy_optimum_matches_an_independent_full_pose_lm_fit() {
         let check = solver.certify(&graph, result.poses()).unwrap();
         assert!(result.certified() && check.certified(), "{:?}", result.levels());
         assert!(check.lower_bound() > 0.0);
-        assert!(check.lower_bound() <= 2.0 * report.final_cost);
+        assert!(check.lower_bound() <= 2.0 * report.final_cost());
         assert!(result.cost() < graph.cost(&truth));
         // LM reports half the squared norm. Account for its 1e-12 relative stopping rule.
-        assert!((result.cost() - 2.0 * report.final_cost).abs() < 1e-12);
+        assert!((result.cost() - 2.0 * report.final_cost()).abs() < 1e-12);
         assert!(check.gap() <= check.tolerance() + f64::EPSILON * check.cost());
     }
 }

@@ -139,6 +139,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 
 - `Sample`、`SplitSample` 的位姿和导数对应同一时刻。线性化结果将求值点与雅可比块、首个控制点编号 `first()` 配对。`Weights` 的位置权重之和为 1，速度和加速度权重之和都为 0。
 - `Centroidal` 的动量和惯量共用 `center_of_mass()` 给出的原点。`Step` 的 `state()`、`iterations()` 和 `converged()` 共同描述一次积分。
+- `LmSummary` 和 `AlmSummary` 的 `initial_cost()`、`final_cost()`、`iterations()` 和 `termination()` 来自同一次求解。LM 的 `successful_steps()` 不超过尝试的步数。ALM 的 `iterations()` 统计内层求解次数，`inner()` 返回最后一次 LM 报告的副本。Python 保留同名只读属性。
 - 各分量可独立指定的普通数据，如向量、刚体初始状态 `State` 和外载荷 `ExternalLoad`，可以直接公开字段。
 
 ### 线性求解
@@ -265,7 +266,7 @@ CGA 的 [Rust 内核](../crates/liebe-core/src/cga/kernel.rs)与 Lean 乘法表�
 - CI 分别以全功能和 `cargo test -p liebe-solve --no-default-features` 运行[多起点测试](../crates/liebe-solve/tests/ik.rs)。两个正交移动关节在阻尼 `λ = 1` 时一步走完一半误差，越界则反射。串行与 Rayon 求解共用手算的 `f32`、`f64` 位模式，核对同代价选解、关节值、初末代价与位置误差，避免依赖各平台三角函数的末位舍入。
 - [UR5 多起点基准](benchmarks.md#multistart-inverse-kinematics)和正确性测试共用目标与初值。位置误差低于 1 µm 且转角误差低于 1 µrad 才算到达目标。Criterion 分别测量 16 和 64 个起点的求解耗时，以及随机、解析、混合初值的耗时。
 - `Goal` 的权重乘在残差上，代价按权重平方缩放。`Problem::add_constraint` 登记必须为零的 `Constraint`。IK 用 `constraint` 配合 `solve_constrained`，例如以双手相对位姿为硬约束，箱子位姿为软目标。约束权重须正且有限，影响可行性判定的尺度，不能使用鲁棒核。普通 `LevenbergMarquardt::solve` 对含硬约束的问题会 panic。
-- `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。报告的 `final_cost` 为原始目标，`violation` 为约束违反量。
+- `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。外层报告的 `final_cost()` 为原始目标，`violation()` 为约束违反量。`inner().final_cost()` 包含移位后的二次罚项。
 - 初始罚因子用自由列的曲率迹比。累加两组雅可比的加权平方和、相除和乘上 `initial_penalty` 时分离二进制指数，避免中间量溢出或下溢。约束曲率为零或最终罚因子超出标量范围时沿用 `initial_penalty`。非有限的雅可比或权重仍会导致 `NonFinite`。
 - 若只有硬约束，首轮 `λ = 0` 时内层残差正是 `c`，达到可行性阈值即可按 `CostTolerance` 停止。未达到之前，小步长或小而非零的梯度不能作为判停依据。四连杆死点附近法向位移对角误差呈二次关系，梯度则是三次量，按梯度提前退出会导致乘子更新反复越过装配点。零梯度、代价停滞或迭代耗尽仍按原有方式报告，带软目标及后续含乘子偏移的内层求解不变。
 - LM 只有接受的步才能触发步长判停。遇到舍入导致的拒绝时，须已有接受步、`ν = 2` 且预测下降量的绝对值小于等于相对代价容差乘当前代价，才能按代价收敛。后续拒绝会增大阻尼，步长变小不足以证明收敛。ALM 跨乘子更新保留已有接受步的记录。

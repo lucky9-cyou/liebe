@@ -97,7 +97,7 @@ fn inverse_kinematics_recovers_the_parallelogram_from_the_coupler_position() {
         .position(coupler, target, 1.0)
         .solve_constrained(&q.0, &mut AugmentedLagrangian::default());
     assert!(result.summary().converged(), "{:?}", result.summary());
-    assert_close!(result.summary().violation, 0.0, ASSEMBLY_TOLERANCE);
+    assert_close!(result.summary().violation(), 0.0, ASSEMBLY_TOLERANCE);
     assert_close!((result.joints::<3>() - DRIVE * 0.25).norm(), 0.0, IK_TOLERANCE);
 }
 
@@ -320,7 +320,7 @@ fn a_small_gradient_does_not_hide_a_dead_centre_gap_in_constrained_ik() {
     let solution =
         linkage.ik().limit(crank, t, t).solve_constrained(&[t, -t + 0.05, t + 0.05], &mut solver);
     assert!(solution.summary().converged(), "{:?}", solution.summary());
-    assert_close!(solution.summary().violation, 0.0, solver.options.constraint_tolerance);
+    assert_close!(solution.summary().violation(), 0.0, solver.options.constraint_tolerance);
 }
 
 #[test]

@@ -354,7 +354,7 @@ impl<S: Scalar> IkProblem<S> {
             .enumerate()
             .map(|(i, q0)| (i, self.solve(q0.as_ref(), options)))
             .min_by(|(i, a), (j, b)| {
-                compare_cost(a.summary().final_cost, b.summary().final_cost).then(i.cmp(j))
+                compare_cost(a.summary().final_cost(), b.summary().final_cost()).then(i.cmp(j))
             })
             .expect("at least one start")
             .1

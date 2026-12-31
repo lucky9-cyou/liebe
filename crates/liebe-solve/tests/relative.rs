@@ -85,7 +85,7 @@ fn multistart_matches_serial_for_mixed_geometric_goals() {
     let expected = starts
         .iter()
         .map(|start| problem.solve(start, &options))
-        .min_by(|a, b| a.summary().final_cost.total_cmp(&b.summary().final_cost))
+        .min_by(|a, b| a.summary().final_cost().total_cmp(&b.summary().final_cost()))
         .unwrap();
     let actual = problem.solve_multistart(starts, &options);
     assert!(actual.summary().converged());

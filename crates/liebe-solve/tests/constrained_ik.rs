@@ -34,7 +34,7 @@ fn a_fixed_joint_cannot_falsely_satisfy_an_impossible_goal() {
         .constraint(Goal::position(tip, AXIS * 0.5))
         .solve_constrained(&[0.0], &mut solver);
     assert!(!solution.summary().converged());
-    assert_eq!(solution.summary().violation, 0.5);
+    assert_eq!(solution.summary().violation(), 0.5);
     assert_eq!(solution.q(), [0.0]);
 }
 

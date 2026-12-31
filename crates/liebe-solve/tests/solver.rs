@@ -287,7 +287,7 @@ fn fixed_variables_do_not_move() {
     problem.fix(rotation);
     problem.add_factor(Prior { rotation, measured: So3::IDENTITY });
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, LmTermination::GradientTolerance);
+    assert_eq!(summary.termination(), LmTermination::GradientTolerance);
     assert_eq!(problem[rotation], start);
 }
 

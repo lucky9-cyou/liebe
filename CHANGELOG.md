@@ -62,6 +62,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `LmSummary` and `AlmSummary` fields → same-named read-only methods. Python attributes are unchanged.
 - Core geometry and series tests track their numerical budgets. Separate extended-pose inverse, identity, velocity and position properties.
 - Motion, model and spline tests give scale and truncation budgets for dynamics, finite differences and interpolation.
 - Analytic IK tests derive separate angle and pose error budgets and check precise structure errors on seven-axis chains.

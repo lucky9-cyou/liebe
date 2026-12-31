@@ -52,7 +52,7 @@ fn jacobian_check_propagates_nan() {
 fn nan_gradient_is_not_reported_as_converged() {
     let (mut problem, x) = offset_problem(5.0, f64::NAN);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, LmTermination::NonFinite, "{summary:?}");
+    assert_eq!(summary.termination(), LmTermination::NonFinite, "{summary:?}");
     assert!(!summary.converged());
     assert_eq!(problem[x][0], 5.0);
 }
@@ -64,8 +64,8 @@ fn nan_gradient_is_not_reported_as_converged() {
 fn rejected_steps_are_not_reported_as_converged() {
     let (mut problem, x) = offset_problem(5.0, -1.0);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.successful_steps, 0, "{summary:?}");
-    assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
+    assert_eq!(summary.successful_steps(), 0, "{summary:?}");
+    assert_eq!(summary.termination(), LmTermination::NoProgress, "{summary:?}");
     assert!(!summary.converged());
     assert_eq!(problem[x][0], 5.0);
 }
@@ -74,7 +74,7 @@ fn rejected_steps_are_not_reported_as_converged() {
 fn nan_residual_is_not_reported_as_converged() {
     let (mut problem, _) = offset_problem(f64::NAN, 1.0);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, LmTermination::NonFinite, "{summary:?}");
+    assert_eq!(summary.termination(), LmTermination::NonFinite, "{summary:?}");
     assert!(!summary.converged());
 }
 
@@ -178,8 +178,8 @@ fn f32_solve_converges_with_default_options() {
 fn f32_rejected_steps_end_with_no_progress_before_the_damping_overflows() {
     let (mut problem, x) = offset_problem(5.0_f32, -1.0);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
-    assert!(summary.iterations < 50, "{summary:?}");
+    assert_eq!(summary.termination(), LmTermination::NoProgress, "{summary:?}");
+    assert!(summary.iterations() < 50, "{summary:?}");
     assert_eq!(problem[x][0], 5.0);
 }
 
@@ -194,7 +194,7 @@ fn zero_initial_damping_recovers_after_a_rejected_step() {
     let options = liebe_solve::LmOptions { initial_lambda: 0.0, ..Default::default() };
     let summary = LevenbergMarquardt::new(options).solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(summary.successful_steps > 0, "{summary:?}");
+    assert!(summary.successful_steps() > 0, "{summary:?}");
     assert!((problem[x][0] - core::f64::consts::SQRT_2).abs() < 1e-6, "{}", problem[x][0]);
 }
 
@@ -384,8 +384,8 @@ fn a_large_fixed_cost_cannot_turn_the_first_rejection_into_convergence() {
     problem.fix(fixed);
     problem.add_factor(Offset { x: fixed, target: 0.0, jacobian: 1.0 });
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.successful_steps, 0);
-    assert_eq!(summary.termination, LmTermination::NoProgress, "{summary:?}");
+    assert_eq!(summary.successful_steps(), 0);
+    assert_eq!(summary.termination(), LmTermination::NoProgress, "{summary:?}");
     assert_eq!(problem[x][0], 5.0);
 }
 
@@ -394,7 +394,7 @@ fn an_overflowed_normal_diagonal_cannot_certify_stationarity() {
     // At zero residual Jᵀr is exactly zero even though squaring J overflows.
     let (mut problem, _) = offset_problem(1.0, f64::MAX);
     let summary = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(summary.termination, LmTermination::NonFinite);
+    assert_eq!(summary.termination(), LmTermination::NonFinite);
 }
 
 #[test]
@@ -403,7 +403,7 @@ fn nan_damping_cannot_recover_as_a_positive_number() {
     let mut solver = LevenbergMarquardt::default();
     solver.options.initial_lambda = f64::NAN;
     let summary = solver.solve(&mut problem);
-    assert_eq!(summary.termination, LmTermination::NonFinite);
+    assert_eq!(summary.termination(), LmTermination::NonFinite);
     assert_eq!(problem[x], Vector([5.0]));
 }
 

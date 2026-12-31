@@ -170,8 +170,8 @@ fn an_overflowing_jacobian_cannot_report_convergence_at_a_finite_pixel() {
     let measured = problem[camera].principal_point();
     problem.add_factor(Reprojection::try_new(camera, pose, point, measured).unwrap());
     let report = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(report.initial_cost, 0.0);
-    assert_eq!(report.termination, LmTermination::NonFinite);
+    assert_eq!(report.initial_cost(), 0.0);
+    assert_eq!(report.termination(), LmTermination::NonFinite);
 }
 
 #[test]
@@ -185,8 +185,8 @@ fn a_landmark_behind_the_camera_cannot_satisfy_a_robust_observation() {
     assert_eq!(factor.try_residual(problem.values()), Err(CameraError::NonPositiveDepth));
     problem.add_robust_factor(factor, Loss::Cauchy(1.0));
     let report = LevenbergMarquardt::default().solve(&mut problem);
-    assert_eq!(report.termination, LmTermination::NonFinite);
-    assert!(report.final_cost.is_nan());
+    assert_eq!(report.termination(), LmTermination::NonFinite);
+    assert!(report.final_cost().is_nan());
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn stereo_triangulation_rejects_steps_behind_the_cameras() {
         problem.add_factor(Reprojection::try_new(camera, pose, point, measured).unwrap());
     }
     let report = LevenbergMarquardt::default().solve(&mut problem);
-    assert!(report.converged() && report.successful_steps < report.iterations, "{report:?}");
+    assert!(report.converged() && report.successful_steps() < report.iterations(), "{report:?}");
     assert!((problem[point] - Vec3::unit(2)).norm() < 1e-12);
 }
 
@@ -244,7 +244,7 @@ fn tilted_board_views_recover_shared_intrinsics_each_pose_and_a_free_landmark() 
     assert!(report.converged(), "{report:?}");
     // 144 exact observations. RMS pixel error < 1e−10, allowing a larger
     // uncertainty in recovered parameters from conditioning of the joint fit.
-    assert!(report.final_cost < 72.0 * 1e-20, "{report:?}");
+    assert!(report.final_cost() < 72.0 * 1e-20, "{report:?}");
     assert!((problem[point] - landmark).norm() < 1e-10);
     assert!(problem[intrinsics].boxminus(&camera()).norm() < 1e-8);
     for (id, target) in poses {
@@ -350,7 +350,7 @@ fn a_subpixel_offset_remains_visible_in_the_residual_and_gradient() {
     assert_eq!(factor.try_residual(problem.values()).unwrap(), Vector([2.0_f32.powi(-13), 0.0]));
     problem.add_factor(factor);
     let report = LevenbergMarquardt::default().solve(&mut problem);
-    assert!(report.converged() && report.successful_steps > 0, "{report:?}");
+    assert!(report.converged() && report.successful_steps() > 0, "{report:?}");
 }
 
 #[test]

@@ -89,7 +89,7 @@ fn inverse_kinematics_recovers_the_slides_from_the_foot_orientation() {
         .orientation(foot, pose, 1.0)
         .solve_constrained(&[0.0; 4], &mut AugmentedLagrangian::default());
     assert!(result.summary().converged(), "{:?}", result.summary());
-    assert_close!(result.summary().violation, 0.0, ASSEMBLY_TOLERANCE);
+    assert_close!(result.summary().violation(), 0.0, ASSEMBLY_TOLERANCE);
     assert_close!((result.joints::<4>() - coordinates(ANGLES)).norm(), 0.0, IK_TOLERANCE);
 }
 

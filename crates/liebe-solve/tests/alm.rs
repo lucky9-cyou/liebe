@@ -61,15 +61,16 @@ fn closest_point_on_the_unit_sphere_matches_radial_projection() {
     );
     let summary = AugmentedLagrangian::default().solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(summary.inner.converged());
-    assert!(summary.iterations > 1);
-    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
-    assert_eq!(summary.violation, sphere.residual(problem.values())[0].abs());
-    assert_eq!(summary.initial_cost, cost);
-    assert_eq!(summary.final_cost, problem.cost());
+    assert!(summary.inner().converged());
+    assert!(summary.iterations() > 1);
+    assert!(summary.violation() <= AlmOptions::default().constraint_tolerance);
+    assert_eq!(summary.violation(), sphere.residual(problem.values())[0].abs());
+    assert_eq!(summary.initial_cost(), cost);
+    assert_eq!(summary.final_cost(), problem.cost());
     // The optimal multiplier is 2. Allow twice its first-order effect on cost.
     assert!(
-        (summary.final_cost - 2.0).abs() < 4.0 * AlmOptions::<f64>::default().constraint_tolerance
+        (summary.final_cost() - 2.0).abs()
+            < 4.0 * AlmOptions::<f64>::default().constraint_tolerance
     );
     // The squared objective loses sensitivity to tangential errors below √ε.
     let error = (problem[x] - target.normalized()).norm();
@@ -92,10 +93,10 @@ fn projecting_a_point_near_the_center_requires_tangential_accuracy() {
     solver.inner.options.cost_tolerance = 4.0 * f64::EPSILON;
     let summary = solver.solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
+    assert!(summary.violation() <= AlmOptions::default().constraint_tolerance);
     let expected = 0.5 * (1.0 - target.norm()).powi(2);
     // |λ*| = 1 − ‖target‖. Allow a second feasibility budget for tangential error.
-    assert!((summary.final_cost - expected).abs() < 2.0 * solver.options.constraint_tolerance);
+    assert!((summary.final_cost() - expected).abs() < 2.0 * solver.options.constraint_tolerance);
     let error = (problem[x] - target.normalized()).norm();
     // The gradient along the sphere changes by ‖target‖ per radian.
     // Amplify the inner solver's √(4ε) cost resolution by this inverse curvature.
@@ -171,7 +172,7 @@ fn interleaved_constraints_couple_sparse_blocks_and_respect_fixed_variables() {
     };
     let summary = solver.solve(&mut problem);
     assert!(summary.converged(), "{summary:?}");
-    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
+    assert!(summary.violation() <= AlmOptions::default().constraint_tolerance);
     assert_eq!(problem[fixed][0], 1.0);
     for p in [x, y] {
         // The common ordinate is stationary in the free tangent direction.
@@ -201,9 +202,9 @@ fn a_feasible_point_still_requires_inner_convergence() {
     let mut solver = AugmentedLagrangian::default();
     solver.inner.options.max_iterations = 0;
     let summary = solver.solve(&mut problem);
-    assert_eq!(summary.violation, 0.0);
-    assert_eq!(summary.termination, AlmTermination::InnerFailure);
-    assert_eq!(summary.inner.termination, LmTermination::MaxIterations);
+    assert_eq!(summary.violation(), 0.0);
+    assert_eq!(summary.termination(), AlmTermination::InnerFailure);
+    assert_eq!(summary.inner().termination(), LmTermination::MaxIterations);
     assert!(!summary.converged());
 }
 
@@ -217,10 +218,10 @@ fn infeasibility_exhausts_the_outer_budget() {
     solver.options.max_iterations = 3;
     let summary = solver.solve(&mut problem);
     assert!(!summary.converged());
-    assert!(summary.inner.converged());
-    assert_eq!(summary.iterations, 3);
-    assert_eq!(summary.violation, 1.0);
-    assert_eq!(summary.termination, AlmTermination::MaxIterations);
+    assert!(summary.inner().converged());
+    assert_eq!(summary.iterations(), 3);
+    assert_eq!(summary.violation(), 1.0);
+    assert_eq!(summary.termination(), AlmTermination::MaxIterations);
 }
 
 #[test]
@@ -232,8 +233,8 @@ fn penalty_overflow_stops_before_an_invalid_inner_solve() {
     let mut solver = AugmentedLagrangian::default();
     solver.options.initial_penalty = f64::MAX;
     let summary = solver.solve(&mut problem);
-    assert_eq!(summary.iterations, 1);
-    assert_eq!(summary.termination, AlmTermination::NonFinite);
+    assert_eq!(summary.iterations(), 1);
+    assert_eq!(summary.termination(), AlmTermination::NonFinite);
 }
 
 #[test]
@@ -242,8 +243,8 @@ fn non_finite_constraint_is_visible_in_the_outer_report() {
     let x = problem.add_variable(Vector([1.0f64, 0.0, 0.0]));
     problem.add_constraint(Pin(x, Vector([0.0, f64::NAN, 2.0])));
     let summary = AugmentedLagrangian::default().solve(&mut problem);
-    assert_eq!(summary.termination, AlmTermination::NonFinite);
-    assert!(summary.violation.is_nan());
+    assert_eq!(summary.termination(), AlmTermination::NonFinite);
+    assert!(summary.violation().is_nan());
     assert!(!summary.converged());
 }
 
@@ -266,8 +267,8 @@ fn a_solve_without_constraints_matches_plain_lm() {
     problem[x] = Vector([0.0]);
     let summary = AugmentedLagrangian::default().solve(&mut problem);
     assert!(summary.converged());
-    assert_eq!(summary.iterations, 1);
-    assert_eq!(summary.inner, lm);
+    assert_eq!(summary.iterations(), 1);
+    assert_eq!(summary.inner(), lm);
     assert_eq!(problem[x], expected);
 }
 
@@ -342,7 +343,7 @@ fn changing_residual_units_does_not_consume_the_outer_budget() {
         solver.options.max_iterations /= 2;
         let summary = solver.solve(&mut problem);
         assert!(summary.converged(), "{objective}/{constraint}: {summary:?}");
-        assert!(summary.violation <= solver.options.constraint_tolerance);
+        assert!(summary.violation() <= solver.options.constraint_tolerance);
     }
 }
 
@@ -362,7 +363,7 @@ fn starting_penalty_uses_robust_weights_and_excludes_fixed_columns() {
     let summary = solver.solve(&mut problem);
     // Huber weight 1/4 gives JᵀWJ = 4 and CᵀC = 1. The initial violation is one.
     let mu = 4.0 * solver.options.initial_penalty;
-    assert_eq!(summary.inner.initial_cost, 3.5 + 0.5 * mu);
+    assert_eq!(summary.inner().initial_cost(), 3.5 + 0.5 * mu);
 }
 
 #[test]
@@ -377,7 +378,7 @@ fn a_finite_penalty_survives_overflow_of_the_objective_trace() {
         }
         let summary = AugmentedLagrangian::default().solve(&mut problem);
         assert!(summary.converged(), "{summary:?}");
-        assert_eq!(summary.inner.initial_cost, S::ZERO);
+        assert_eq!(summary.inner().initial_cost(), S::ZERO);
     }
 
     check(2.0_f32.powi(62));
@@ -397,7 +398,7 @@ fn starting_penalty(count: usize, objective: f64, constraint: f64, floor: f64) -
     solver.options.initial_penalty = floor;
     solver.options.max_iterations = 1;
     solver.inner.options.max_iterations = 0;
-    2.0 * solver.solve(&mut problem).inner.initial_cost
+    2.0 * solver.solve(&mut problem).inner().initial_cost()
 }
 
 #[test]
@@ -473,8 +474,8 @@ fn a_rejected_step_after_progress_cannot_hide_an_unresolved_tangent() {
     let mut solver = AugmentedLagrangian::default();
     solver.inner.options.step_tolerance = 0.0;
     let summary = solver.solve(&mut problem);
-    assert_eq!(summary.termination, AlmTermination::InnerFailure, "{summary:?}");
-    assert!(summary.inner.successful_steps > 0);
+    assert_eq!(summary.termination(), AlmTermination::InnerFailure, "{summary:?}");
+    assert!(summary.inner().successful_steps() > 0);
 }
 
 #[test]
@@ -489,7 +490,7 @@ fn nonzero_residuals_can_be_optimal_with_a_free_translation() {
         assert!(summary.converged(), "{summary:?}");
         // At a(y − z) = 1, the two unit residuals contribute ½ each.
         // Allow rounding the difference, both squares and their sum.
-        assert!((summary.final_cost - S::ONE).abs() <= S::lit(4.0) * S::EPSILON);
+        assert!((summary.final_cost() - S::ONE).abs() <= S::lit(4.0) * S::EPSILON);
     }
 
     check(8192.0_f32);
@@ -508,7 +509,7 @@ fn stalled_feasibility_raises_the_penalty_after_updating_the_multiplier() {
     solver.options.penalty_growth = 4.0;
     let summary = solver.solve(&mut problem);
     // c = −1 gives λ = −2 and μ = 8 at the start of the second solve.
-    assert_eq!(summary.inner.initial_cost, 4.0 * (1.0_f64 + 2.0 / 8.0).powi(2));
+    assert_eq!(summary.inner().initial_cost(), 4.0 * (1.0_f64 + 2.0 / 8.0).powi(2));
 }
 
 #[test]
@@ -528,8 +529,8 @@ fn a_scalar_pin_converges_within_five_multiplier_iterations() {
     let summary = AugmentedLagrangian::default().solve(&mut problem);
     // With μ = 10 the exact residual contracts by 1/(1 + 10 · 64²)
     // per step. Three suffice in exact arithmetic, with two for LM rounding.
-    assert!(summary.converged() && summary.iterations <= 5, "{summary:?}");
-    assert!(summary.violation <= AlmOptions::default().constraint_tolerance);
+    assert!(summary.converged() && summary.iterations() <= 5, "{summary:?}");
+    assert!(summary.violation() <= AlmOptions::default().constraint_tolerance);
 }
 
 #[test]
@@ -546,8 +547,8 @@ fn a_scalar_pin_uses_the_signed_analytic_multiplier() {
         solver.options.max_iterations = 4;
         solver.inner.options.initial_lambda = 0.0;
         let summary = solver.solve(&mut problem);
-        assert_eq!(summary.termination, AlmTermination::MaxIterations);
-        assert!(summary.inner.converged());
+        assert_eq!(summary.termination(), AlmTermination::MaxIterations);
+        assert!(summary.inner().converged());
         // The fourth inner optimum satisfies (1 + μ)x₄ = target − λ₃.
         // Compare the multiplier actually used with the geometric sum.
         let multiplier = target - 4.0 * problem[x][0];
@@ -555,6 +556,6 @@ fn a_scalar_pin_uses_the_signed_analytic_multiplier() {
         assert_eq!(multiplier, expected);
         // Independently check the same shift in the augmented objective.
         let shifted = problem[x][0] + expected / 3.0;
-        assert_eq!(summary.inner.final_cost, summary.final_cost + 1.5 * shifted.squared());
+        assert_eq!(summary.inner().final_cost(), summary.final_cost() + 1.5 * shifted.squared());
     }
 }

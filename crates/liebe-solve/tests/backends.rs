@@ -46,8 +46,8 @@ fn summaries(fix_gauge: bool, lambda: f64) -> Vec<LmSummary<f64>> {
 fn assert_same_outcome(all: &[LmSummary<f64>]) {
     for s in all {
         assert!(s.converged(), "{all:#?}");
-        assert_eq!(s.termination, all[0].termination, "{all:#?}");
-        assert!(s.final_cost < 1e-20, "{all:#?}");
+        assert_eq!(s.termination(), all[0].termination(), "{all:#?}");
+        assert!(s.final_cost() < 1e-20, "{all:#?}");
     }
 }
 

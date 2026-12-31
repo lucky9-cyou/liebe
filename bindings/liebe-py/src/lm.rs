@@ -38,7 +38,7 @@ pub(crate) fn options<S: Scalar>(settings: Options) -> InputResult<LmOptions<S>>
 
 /// Preserve the exact termination reason, including unsuccessful stops.
 pub(crate) fn summary<S: Scalar>(report: LmSummary<S>) -> Summary {
-    let termination = match report.termination {
+    let termination = match report.termination() {
         LmTermination::GradientTolerance => "gradient_tolerance",
         LmTermination::StepTolerance => "step_tolerance",
         LmTermination::CostTolerance => "cost_tolerance",
@@ -47,10 +47,10 @@ pub(crate) fn summary<S: Scalar>(report: LmSummary<S>) -> Summary {
         LmTermination::NonFinite => "non_finite",
     };
     (
-        report.initial_cost.to_f64(),
-        report.final_cost.to_f64(),
-        report.iterations,
-        report.successful_steps,
+        report.initial_cost().to_f64(),
+        report.final_cost().to_f64(),
+        report.iterations(),
+        report.successful_steps(),
         termination,
     )
 }

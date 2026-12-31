@@ -40,7 +40,7 @@ fn rigid_grasp_survives_a_conflicting_relative_measurement() {
 
     let solution = tasks.constraint(closure).solve_constrained(&q, &mut solver);
     assert!(solution.summary().converged(), "{solution:?}");
-    assert!(solution.summary().violation < 1e-10);
+    assert!(solution.summary().violation() < 1e-10);
     let poses = tree.forward(solution.q());
     let relative = poses[left.index()].inverse() * poses[right.index()];
     assert!((left_from_right.inverse() * relative).log().norm() < 1e-10);

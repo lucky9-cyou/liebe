@@ -239,14 +239,14 @@ fn rotation_pose_graph_is_identical_dense_and_sparse() {
     let sparse_summary = solver.solve(&mut sparse);
 
     assert!(dense_summary.converged(), "{dense_summary:?}");
-    assert_eq!(dense_summary.iterations, sparse_summary.iterations);
-    assert!((dense_summary.final_cost - sparse_summary.final_cost).abs() < 1e-12);
+    assert_eq!(dense_summary.iterations(), sparse_summary.iterations());
+    assert!((dense_summary.final_cost() - sparse_summary.final_cost()).abs() < 1e-12);
     for (&d, &s) in dense_ids.iter().zip(&sparse_ids) {
         assert!(angle_between(dense[d], sparse[s]) < 1e-10);
     }
     let count = solver.linear_solver().factorizations();
     assert_eq!(count.symbolic, 1);
-    assert!(count.numeric >= sparse_summary.successful_steps);
+    assert!(count.numeric >= sparse_summary.successful_steps());
 }
 
 #[test]
@@ -272,8 +272,8 @@ fn assert_grid_converges<L: LinearSolver<f64>>(solver: L) {
     // 2rc − r − c edges contributes E‖r‖² = 3σ_v² + 3σ_ω² with σ_v = 0.002, σ_ω = 0.001.
     let edges = (2 * rows * cols - rows - cols) as f64;
     let expected = 0.5 * edges * (3.0 * 0.002f64.powi(2) + 3.0 * 0.001f64.powi(2));
-    assert!(summary.final_cost < 1.5 * expected, "{summary:?}, expected ≈ {expected}");
-    assert!(summary.initial_cost > 100.0 * expected, "the initial guess should be far off");
+    assert!(summary.final_cost() < 1.5 * expected, "{summary:?}, expected ≈ {expected}");
+    assert!(summary.initial_cost() > 100.0 * expected, "the initial guess should be far off");
     // Far from the fixed pose the estimate drifts like a random walk, so only bound it loosely.
     let worst = liebe::linalg::max_abs(
         ids.iter().zip(&truth).map(|(&id, &t)| (t.inverse() * problem[id]).log().norm()),
@@ -282,7 +282,7 @@ fn assert_grid_converges<L: LinearSolver<f64>>(solver: L) {
 
     let count = lm.linear_solver().factorizations();
     assert_eq!(count.symbolic, 1, "the symbolic analysis must be reused");
-    assert!(count.numeric >= summary.successful_steps);
+    assert!(count.numeric >= summary.successful_steps());
 }
 
 #[test]

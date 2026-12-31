@@ -96,7 +96,7 @@ impl<S: Scalar> AlmOptions<S> {
         violation: S,
         iterations: usize,
     ) -> Option<AlmTermination> {
-        if !violation.is_finite() || inner.termination == LmTermination::NonFinite {
+        if !violation.is_finite() || inner.termination() == LmTermination::NonFinite {
             Some(AlmTermination::NonFinite)
         } else if !inner.converged() {
             Some(AlmTermination::InnerFailure)
@@ -131,25 +131,69 @@ impl<S: Scalar> Penalty<S> {
     }
 }
 
-/// The objective and feasibility of the returned point.
+/// The original objective, feasibility and last inner solve at the returned point.
+///
+/// Convergence requires both feasibility and a converged inner solve.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::{AlmSummary, AlmTermination};
+///
+/// fn force_convergence(summary: &mut AlmSummary<f64>) {
+///     summary.termination = AlmTermination::Converged;
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::{AlmSummary, LmSummary};
+///
+/// fn replace_inner(summary: &mut AlmSummary<f64>, other: LmSummary<f64>) {
+///     summary.inner = other;
+/// }
+/// ```
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlmSummary<S> {
+    initial_cost: S,
+    final_cost: S,
+    violation: S,
+    iterations: usize,
+    inner: LmSummary<S>,
+    termination: AlmTermination,
+}
+
+impl<S: Copy> AlmSummary<S> {
     /// Original objective before the first inner solve.
-    pub initial_cost: S,
+    pub const fn initial_cost(&self) -> S {
+        self.initial_cost
+    }
+
     /// Original objective at the returned values, excluding the penalty.
-    pub final_cost: S,
-    /// Largest absolute constraint component `‖c(x)‖∞`.
-    pub violation: S,
-    /// Number of inner solves.
-    pub iterations: usize,
+    pub const fn final_cost(&self) -> S {
+        self.final_cost
+    }
+
+    /// Largest absolute constraint component `‖c(x)‖∞` at the returned values.
+    pub const fn violation(&self) -> S {
+        self.violation
+    }
+
     /// Last inner solve. Its costs include the shifted quadratic penalty.
-    pub inner: LmSummary<S>,
-    /// Outer stopping reason.
-    pub termination: AlmTermination,
+    pub const fn inner(&self) -> LmSummary<S> {
+        self.inner
+    }
 }
 
 impl<S> AlmSummary<S> {
+    /// Number of inner solves.
+    pub const fn iterations(&self) -> usize {
+        self.iterations
+    }
+
+    /// Why the outer iteration stopped.
+    pub const fn termination(&self) -> AlmTermination {
+        self.termination
+    }
+
     /// Whether both feasibility and inner convergence hold.
     pub const fn converged(&self) -> bool {
         matches!(self.termination, AlmTermination::Converged)
@@ -250,7 +294,7 @@ impl<S: Scalar, L: LinearSolver<S>> AugmentedLagrangian<S, L> {
             if !penalty.update(&c, growth) {
                 break (inner, violation, AlmTermination::NonFinite);
             }
-            penalty.prior_steps += inner.successful_steps;
+            penalty.prior_steps += inner.successful_steps();
             previous = violation;
         };
         AlmSummary {

@@ -27,7 +27,7 @@ fn weighted_pose_and_partial_goals_distinguish_log_translation_from_world_displa
         (Goal::orientation(tip, target.rotation()), 4.5 * PI * PI),
     ] {
         let problem = IkProblem::from(&arm).goal(goal.weights(2.0, 3.0));
-        let cost = problem.solve(&[0.0], &options).summary().initial_cost;
+        let cost = problem.solve(&[0.0], &options).summary().initial_cost();
         // A few ulps for the logarithm, weighting and squared norm.
         assert!((cost - expected).abs() <= 8.0 * f64::EPSILON * expected);
     }
@@ -163,7 +163,7 @@ fn reversed_directions_cost_a_half_turn_and_can_turn_around() {
     let z = Vec3::unit(2);
     for goal in [Goal::axis(tip, Vec3::zeros(), -z), Goal::look_at(tip, z, -z)] {
         let solution = IkProblem::from(&arm).goal(goal).solve(&[0.0], &LmOptions::default());
-        assert_eq!(solution.summary().initial_cost, 0.5 * PI * PI);
+        assert_eq!(solution.summary().initial_cost(), 0.5 * PI * PI);
         assert!(solution.summary().converged());
         assert!((solution.q()[0].abs() - PI).abs() < TOLERANCE);
     }
@@ -182,7 +182,7 @@ fn undefined_geometric_targets_do_not_report_success() {
     ];
     for goal in goals {
         let solution = IkProblem::from(&arm).goal(goal).solve(&[0.0], &LmOptions::default());
-        assert_eq!(solution.summary().termination, LmTermination::NonFinite);
+        assert_eq!(solution.summary().termination(), LmTermination::NonFinite);
         let (t, r) = solution.worst_residual();
         assert!(t.is_nan() || r.is_nan());
     }

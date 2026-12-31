@@ -36,7 +36,7 @@ fn assert_multistart_reaches_nearly_everything<const N: usize>(chain: &Chain<f64
         let best = problem.solve_multistart(&starts, &options());
         assert!(inside(first.q()), "single-start IK left the joint limits");
         assert!(inside(best.q()), "multistart IK left the joint limits");
-        assert!(best.summary().final_cost <= first.summary().final_cost);
+        assert!(best.summary().final_cost() <= first.summary().final_cost());
         single += usize::from(reached(first.worst_residual()));
         multistart += usize::from(reached(best.worst_residual()));
 
@@ -234,7 +234,7 @@ fn adding_four_random_starts_preserves_every_reachable_analytic_solution() {
         let analytic = trial.problem.solve_multistart(seeds.starts(&trial.target), &options());
         let mixed = trial.mixed(&seeds);
         assert!(reached(analytic.worst_residual()), "missed analytic target {:?}", trial.target);
-        assert!(mixed.summary().final_cost <= analytic.summary().final_cost);
+        assert!(mixed.summary().final_cost() <= analytic.summary().final_cost());
         assert!(reached(mixed.worst_residual()), "missed target {:?}", trial.target);
     }
 }
@@ -253,7 +253,7 @@ fn ik_diagnostics_describe_the_joint_values_transferred_to_the_caller() {
         .solve(&[0.0], &options());
     let distance = arm.forward(&solution.joints()).translation().norm();
     assert_eq!(solution.residuals()[0].translation, Some(distance));
-    assert_eq!(solution.summary().final_cost, 0.5 * distance * distance);
+    assert_eq!(solution.summary().final_cost(), 0.5 * distance * distance);
     let buffer = solution.q().as_ptr();
     let q = solution.into_q();
     assert_eq!(q.as_ptr(), buffer);
@@ -294,7 +294,7 @@ fn multistart_keeps_the_first_start_if_all_costs_are_nan() {
     let arm = pendulum();
     let problem = IkProblem::from(&arm).position(arm.end_effector(), Vec3::new(0.0, 1.0, 0.0), 1.0);
     let solution = problem.solve_multistart([[f64::NAN], [-f64::NAN]], &options());
-    assert!(solution.summary().final_cost.is_nan());
+    assert!(solution.summary().final_cost().is_nan());
     assert_eq!(solution.q()[0].to_bits(), f64::NAN.to_bits());
 }
 
@@ -315,12 +315,12 @@ fn multistart_replays_the_winning_step_bit_for_bit() {
         let solution = problem.solve_multistart(starts, &options);
         let [x, y] = solution.joints::<2>().0;
         let summary = solution.summary();
-        assert_eq!(summary.termination, LmTermination::MaxIterations);
-        assert_eq!((summary.iterations, summary.successful_steps), (1, 1));
+        assert_eq!(summary.termination(), LmTermination::MaxIterations);
+        assert_eq!((summary.iterations(), summary.successful_steps()), (1, 1));
         let [error] = solution.residuals() else { panic!("one position goal") };
         assert_eq!(error.rotation, None);
         assert_eq!(error.distance, None);
-        [x, y, summary.initial_cost, summary.final_cost, error.translation.unwrap()]
+        [x, y, summary.initial_cost(), summary.final_cost(), error.translation.unwrap()]
     }
 
     // The winning residual goes from (−4, 3) to (−2, 3/2). All five numbers
@@ -353,8 +353,8 @@ fn multistart_matches_serial_ur5_solutions_bit_for_bit() {
         let goal = solution.residuals()[0];
         (
             solution.joints::<6>().0.map(f64::to_bits),
-            solution.summary().initial_cost.to_bits(),
-            solution.summary().final_cost.to_bits(),
+            solution.summary().initial_cost().to_bits(),
+            solution.summary().final_cost().to_bits(),
             goal.translation.map(f64::to_bits),
             goal.rotation.map(f64::to_bits),
         )
@@ -428,7 +428,7 @@ fn ik_can_run_on_a_sparse_linear_solver() {
     let dense = problem.solve(&[0.0; 22], &options);
     let mut lm = LevenbergMarquardt::with_solver(options, SparseLdlt::new());
     let sparse = problem.solve_with(&[0.0; 22], &mut lm);
-    assert_eq!(dense.summary().termination, sparse.summary().termination);
+    assert_eq!(dense.summary().termination(), sparse.summary().termination());
     for (d, s) in dense.q().iter().zip(sparse.q()) {
         assert!((d - s).abs() < 1e-8, "{d} vs {s}");
     }

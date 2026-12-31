@@ -74,23 +74,55 @@ pub enum LmTermination {
     NonFinite,
 }
 
-/// Outcome of a solve.
+/// Costs, step counts and stopping reason from one Levenberg–Marquardt solve.
+///
+/// Each accepted step counts as one iteration.
+///
+/// ```compile_fail,E0616
+/// use liebe_solve::LmSummary;
+///
+/// fn add_unattempted_step(summary: &mut LmSummary<f64>) {
+///     summary.successful_steps += 1;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct LmSummary<S> {
+    initial_cost: S,
+    final_cost: S,
+    iterations: usize,
+    successful_steps: usize,
+    termination: LmTermination,
+}
+
+impl<S: Copy> LmSummary<S> {
     /// Cost before the first step.
-    pub initial_cost: S,
+    pub const fn initial_cost(&self) -> S {
+        self.initial_cost
+    }
+
     /// Cost at the returned values.
-    pub final_cost: S,
-    /// Iterations taken.
-    pub iterations: usize,
-    /// Accepted steps.
-    pub successful_steps: usize,
-    /// Why the solver stopped.
-    pub termination: LmTermination,
+    pub const fn final_cost(&self) -> S {
+        self.final_cost
+    }
 }
 
 impl<S> LmSummary<S> {
+    /// Number of steps attempted, including rejected steps and failed linear solves.
+    pub const fn iterations(&self) -> usize {
+        self.iterations
+    }
+
+    /// Number of accepted steps among the [attempts](Self::iterations).
+    pub const fn successful_steps(&self) -> usize {
+        self.successful_steps
+    }
+
+    /// Why the solver stopped.
+    pub const fn termination(&self) -> LmTermination {
+        self.termination
+    }
+
     /// Whether one of the tolerances was met.
     pub const fn converged(&self) -> bool {
         !matches!(

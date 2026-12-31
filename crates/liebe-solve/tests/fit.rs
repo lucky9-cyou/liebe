@@ -252,11 +252,11 @@ fn long_spline_solver_timing() {
         let sparse_start = Instant::now();
         let (_, summary) = build()
             .solve(&mut LevenbergMarquardt::with_solver(LmOptions::default(), SparseLdlt::new()));
-        let sparse = sparse_start.elapsed().as_secs_f64() / summary.iterations as f64;
+        let sparse = sparse_start.elapsed().as_secs_f64() / summary.iterations() as f64;
         let dense = (duration <= 30.0).then(|| {
             let start = Instant::now();
             let (_, summary) = build().solve(&mut LevenbergMarquardt::default());
-            start.elapsed().as_secs_f64() / summary.iterations as f64
+            start.elapsed().as_secs_f64() / summary.iterations() as f64
         });
         let unknowns = 6 * Knots::covering(0.0, duration, 0.1).point_count();
         println!(
