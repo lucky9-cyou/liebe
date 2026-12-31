@@ -20,6 +20,7 @@
 | `So3` | 四元数 `[w,x,y,z]`（Hamilton，主动） | `R(q)v = q v q*` |
 | `Se3` | 归一化 `Motor` | |
 | `Sim3` | `(So3, t: [S;3], s: S)`，`s>0` | 作用 `p ↦ sRp + t` |
+| Python `sim3` | `[..., 8] = [w, x, y, z, tx, ty, tz, s]` | NumPy/PyTorch 批量布局 |
 | 矩阵 | 行主序 `[[S; C]; R]`，`m[row][col]` | |
 | `Rot6D` | `[a1; a2]`，`R` 的前两列 | Gram–Schmidt |
 | `Rot9D` | 行主序 3×3 | SVD 投影到 SO(3) |
