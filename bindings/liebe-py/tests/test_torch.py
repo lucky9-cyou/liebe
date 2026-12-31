@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
+# CI sets LIEBE_REQUIRE_TORCH so a missing torch fails instead of silently skipping gradcheck.
+if os.environ.get("LIEBE_REQUIRE_TORCH"):
+    import torch
+else:
+    torch = pytest.importorskip("torch")
 
 from liebe import so3  # noqa: E402
 from liebe import torch as lt  # noqa: E402

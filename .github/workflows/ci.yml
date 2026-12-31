@@ -46,9 +46,12 @@ jobs:
           cache: pip
           cache-dependency-path: bindings/liebe-py/pyproject.toml
       - run: pip install maturin numpy scipy pytest
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: maturin build --release -m bindings/liebe-py/Cargo.toml -o dist
       - run: pip install dist/*.whl
       - run: pytest bindings/liebe-py/tests
+        env:
+          LIEBE_REQUIRE_TORCH: "1"
 
   proofs:
     runs-on: ubuntu-latest
