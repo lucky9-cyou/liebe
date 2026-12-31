@@ -306,13 +306,24 @@ impl<S: Scalar> Vec3<S> {
     ///
     /// The Duff et al. (2017) construction is valid at both poles. Choose a fixed normal
     /// for differentiation since the basis changes charts across `z = 0`.
+    ///
+    /// # Panics
+    ///
+    /// Debug builds panic unless [`Self::is_unit`] holds. Release builds skip the check.
     #[inline]
     pub fn tangent_basis(&self) -> Matrix<S, 3, 2> {
+        debug_assert!(self.is_unit(), "tangent_basis requires a unit normal");
         let [x, y, z] = self.0;
         let sign = S::ONE.copysign(z);
         let a = -S::ONE / (sign + z);
         let b = x * y * a;
         Matrix([[S::ONE + sign * x * x * a, b], [sign * b, sign + y * y * a], [-sign * x, -y]])
+    }
+
+    /// Whether `|n·n − 1| ≤ 32ε`, allowing for normalization, rotation and the dot product.
+    #[inline]
+    pub fn is_unit(&self) -> bool {
+        (self.norm_squared() - S::ONE).abs() <= S::lit(32.0) * S::EPSILON
     }
 
     /// The skew-symmetric matrix `[self]×`, with `[a]× b = a × b`.

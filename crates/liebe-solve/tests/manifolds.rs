@@ -118,4 +118,54 @@ fn invalid_values_are_rejected() {
     assert!(PositiveScalar::try_new(0.0).is_none());
     assert!(PositiveScalar::try_new(f64::INFINITY).is_none());
     assert!(S2::try_new(Vec3::new(0.0, 0.0, 0.0)).is_none());
+    for x in [0.0, f64::NAN, f64::INFINITY, f64::from_bits(1)] {
+        assert!(InverseDepth::try_from_point(Vec3::new(x, 0.0, 0.0)).is_none());
+    }
+}
+
+#[test]
+fn a_finite_direction_stays_unit_when_its_square_is_subnormal_or_overflows() {
+    for x in [2e-162, f64::from_bits(1), f64::MAX] {
+        let bearing = S2::new(Vec3::new(x, 0.0, 0.0));
+        assert_eq!(bearing.direction(), Vec3::unit(0));
+        let basis = bearing.basis();
+        assert_eq!(basis.column(0).cross(&basis.column(1)), Vec3::unit(0));
+    }
+    for x in [4e-23, f32::from_bits(1), f32::MAX] {
+        assert_eq!(S2::new(Vec3::new(x, 0.0, 0.0)).direction(), Vec3::unit(0));
+    }
+}
+
+#[test]
+fn a_nonfinite_sphere_trial_keeps_its_basis_and_residual_nonfinite() {
+    let start = S2::new(Vec3::unit(2));
+    let trial = start.boxplus(Vector([f64::NAN, 0.0]));
+    assert!(trial.basis().max_abs().is_nan());
+    assert!(!start.boxminus(&trial).is_finite());
+}
+
+#[test]
+fn inverse_depth_roundtrips_distances_whose_squares_are_out_of_range() {
+    for exponent in [-600, 600] {
+        let point = Vec3::unit(0) * 2.0_f64.powi(exponent);
+        let landmark = InverseDepth::from_point(point);
+        assert_eq!(landmark.point(), point);
+        assert_eq!(landmark.bearing().direction(), Vec3::unit(0));
+        assert_eq!(landmark.rho().value(), 2.0_f64.powi(-exponent));
+    }
+}
+
+#[test]
+fn inverse_depth_preserves_finite_coordinates_even_when_distance_overflows() {
+    let bearing = S2::new(Vector([1.0; 3]));
+    let rho = PositiveScalar::new(f64::MIN_POSITIVE / 4.0);
+    let point = InverseDepth::new(bearing, rho).point();
+    assert_eq!(point * rho.value(), bearing.direction());
+}
+
+#[test]
+fn inverse_depth_rejects_a_rounded_reciprocal_that_would_reconstruct_infinity() {
+    // 1/MAX rounds to 2⁻¹⁰²⁴, whose reciprocal is already outside f64.
+    let point = Vec3::new(f64::MAX, 0.0, 0.0);
+    assert!(InverseDepth::try_from_point(point).is_none());
 }

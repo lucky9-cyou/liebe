@@ -185,15 +185,15 @@ kernels! {
     fn sim3_to_matrix(g): (SIM3, MAT4) => |g| flat4(sim3(g)?.to_matrix());
 
     /// Gram–Schmidt `[..., 6]` → `[..., 3, 3]` rotation matrices.
-    fn rot6d_to_matrix(a): (VEC6, MAT3) => |a| flat(Rot6D(Vector(a)).to_matrix());
+    fn rot6d_to_matrix(a): (VEC6, MAT3) => |a| flat(Rot6D::from_vector(Vector(a)).to_matrix());
     /// Backward pass of `rot6d_to_matrix`: `(a, ∂L/∂R)` → `∂L/∂a`.
-    fn rot6d_vjp(a, grad): (VEC6, MAT3, VEC6) => |a, g| Rot6D(Vector(a)).vjp(&mat3(g)).0;
+    fn rot6d_vjp(a, grad): (VEC6, MAT3, VEC6) => |a, g| Rot6D::from_vector(Vector(a)).vjp(&mat3(g)).0;
     /// The first two columns of `[..., 3, 3]` rotation matrices, `[..., 6]`.
-    fn rot6d_from_matrix(r): (MAT3, VEC6) => |r| Rot6D::from_matrix(&mat3(r)).0.0;
+    fn rot6d_from_matrix(r): (MAT3, VEC6) => |r| Rot6D::from_matrix(&mat3(r)).input().0;
     /// SVD projection of `[..., 3, 3]` matrices onto `SO(3)`.
-    fn rot9d_to_matrix(m): (MAT3, MAT3) => |m| flat(Rot9D(mat3(m)).to_matrix());
+    fn rot9d_to_matrix(m): (MAT3, MAT3) => |m| flat(Rot9D::from_matrix(&mat3(m)).to_matrix());
     /// Backward pass of `rot9d_to_matrix`: `(M, ∂L/∂R)` → `∂L/∂M`.
-    fn rot9d_vjp(m, grad): (MAT3, MAT3, MAT3) => |m, g| flat(Rot9D(mat3(m)).vjp(&mat3(g)));
+    fn rot9d_vjp(m, grad): (MAT3, MAT3, MAT3) => |m, g| flat(Rot9D::from_matrix(&mat3(m)).vjp(&mat3(g)));
 
     /// Geometric product `a b` of `[..., 8]` motors (apply `b` first).
     fn pga_compose(a, b): (MOTOR, MOTOR, MOTOR) => |a, b| {

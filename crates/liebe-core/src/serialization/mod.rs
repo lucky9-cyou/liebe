@@ -49,8 +49,8 @@ pub(crate) fn nonzero<S: Scalar>(coordinates: &[S]) -> bool {
 
 coefficients! {
     // Projection belongs to the forward map, so preserve the unnormalized input.
-    Rot6D as Vector<S, 6> => |rotation| rotation.0, |columns| Some(Self(columns));
-    Rot9D as Mat3<S> => |rotation| rotation.0, |matrix| Some(Self(matrix));
+    Rot6D as Vector<S, 6> => |rotation| rotation.input(), |columns| Some(Self::from_vector(columns));
+    Rot9D as Mat3<S> => |rotation| rotation.input(), |matrix| Some(Self::from_matrix(&matrix));
 
     Se3 as Motor<S> => |pose| pose.motor(), |motor| Self::try_from_motor(motor);
     Sim3 as (So3<S>, Vec3<S>, S) =>

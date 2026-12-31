@@ -93,8 +93,8 @@ impl Factor<f64, 3> for Landmark {
     /// `∂p/∂δ = [B(b)/ρ, −b/ρ]` for `p = b/ρ`.
     fn jacobians(&self, x: &Values<f64>, j: &mut Jacobians<f64, 3>) {
         let landmark = x[self.x];
-        let inv_rho = 1.0 / landmark.rho.value();
-        let (basis, b) = (landmark.bearing.basis(), landmark.bearing.direction());
+        let inv_rho = 1.0 / landmark.rho().value();
+        let (basis, b) = (landmark.bearing().basis(), landmark.bearing().direction());
         j.set(self.x, Matrix::from_fn(|i, k| if k < 2 { basis[i][k] } else { -b[i] } * inv_rho));
     }
 }

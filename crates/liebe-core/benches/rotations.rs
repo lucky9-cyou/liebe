@@ -144,15 +144,17 @@ macro_rules! rotation_benches {
             group.throughput(Throughput::Elements(BATCH as u64));
             let grads: Vec<Mat3<$s>> = matrices.iter().rev().map(|&m| Mat3::from(m)).collect();
 
-            let six: Vec<Rot6D<$s>> = sixes.iter().map(|&a| Rot6D(Vector(a))).collect();
+            let six: Vec<Rot6D<$s>> =
+                sixes.iter().map(|&a| Rot6D::from_vector(Vector(a))).collect();
             bench(&mut group, "rot6d/liebe", &six, |a| a.to_matrix());
             bench(&mut group, "rot6d_vjp/liebe", &zip(&six, &grads), |(a, g)| a.vjp(&g));
 
-            let nine: Vec<Rot9D<$s>> = matrices.iter().map(|&m| Rot9D(Mat3::from(m))).collect();
+            let nine: Vec<Rot9D<$s>> =
+                matrices.iter().map(|&m| Rot9D::from_matrix(&Mat3::from(m))).collect();
             let na_mats: Vec<nalgebra::Matrix3<$s>> =
                 matrices.iter().map(|m| nalgebra::Matrix3::from_fn(|i, j| m[i][j])).collect();
 
-            bench(&mut group, "svd/liebe", &nine, |m| m.0.svd());
+            bench(&mut group, "svd/liebe", &nine, |m| m.input().svd());
             bench(&mut group, "svd/nalgebra", &na_mats, |m| m.svd(true, true));
 
             bench(&mut group, "rot9d/liebe", &nine, |m| m.to_matrix());

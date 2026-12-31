@@ -33,7 +33,7 @@ use crate::linalg::{Mat3, Vec3, Vector};
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 #[repr(transparent)]
-pub struct Rot6D<S: Scalar>(pub Vector<S, 6>);
+pub struct Rot6D<S: Scalar>(Vector<S, 6>);
 
 /// The 9D representation projects an arbitrary 3 × 3 matrix onto `SO(3)`.
 ///
@@ -41,7 +41,7 @@ pub struct Rot6D<S: Scalar>(pub Vector<S, 6>);
 /// use liebe_core::{Mat3, Rot9D, Vec3};
 ///
 /// let scaled = Mat3::diagonal(&Vec3::new(3.0, 2.0, -1.0));
-/// let projection = Rot9D(scaled).project();
+/// let projection = Rot9D::from_matrix(&scaled).project();
 /// assert_eq!(projection.rotation(), Mat3::identity());
 ///
 /// // Reuse the same SVD to differentiate the projected trace.
@@ -50,7 +50,7 @@ pub struct Rot6D<S: Scalar>(pub Vector<S, 6>);
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 #[repr(transparent)]
-pub struct Rot9D<S: Scalar>(pub Mat3<S>);
+pub struct Rot9D<S: Scalar>(Mat3<S>);
 
 /// The result of [`Rot9D::project`], kept so the backward pass reuses the forward SVD.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +80,18 @@ impl<S: Scalar> Rot6D<S> {
         Self(Vector::concat(a1, a2))
     }
 
+    /// Stores the two columns stacked as `[a₁; a₂]` without normalization.
+    #[inline]
+    pub const fn from_vector(columns: Vector<S, 6>) -> Self {
+        Self(columns)
+    }
+
+    /// The original `[a₁; a₂]` before Gram–Schmidt orthonormalization.
+    #[inline]
+    pub const fn input(&self) -> Vector<S, 6> {
+        self.0
+    }
+
     /// The first two columns of the rotation `r`.
     #[inline]
     pub fn from_matrix(r: &Mat3<S>) -> Self {
@@ -107,7 +119,7 @@ impl<S: Scalar> Rot6D<S> {
         let g_b1 = g1 + b2.cross(&g3) - a2 * along - g_u2 * b1.dot(&a2);
         let g_a1 = normalize_vjp(&b1, inv_n1, &g_b1);
 
-        Self::new(g_a1, g_a2).0
+        Self::new(g_a1, g_a2).input()
     }
 
     /// Gram–Schmidt with the degeneracy guards: `b₁ = e₁` when `a₁ = 0`, and `b₂` from the
@@ -164,10 +176,16 @@ fn normalize_vjp<S: Scalar>(b: &Vec3<S>, inv_norm: S, g: &Vec3<S>) -> Vec3<S> {
 }
 
 impl<S: Scalar> Rot9D<S> {
-    /// The rotation itself, as a 9D representation.
+    /// Stores an arbitrary `3 × 3` matrix `M` without projection.
     #[inline]
-    pub const fn from_matrix(r: &Mat3<S>) -> Self {
-        Self(*r)
+    pub const fn from_matrix(m: &Mat3<S>) -> Self {
+        Self(*m)
+    }
+
+    /// The original matrix `M` before projection onto `SO(3)`.
+    #[inline]
+    pub const fn input(&self) -> Mat3<S> {
+        self.0
     }
 
     /// The closest rotation `R = U diag(1, 1, d) Vᵀ`, `d = sgn det(U Vᵀ)`.

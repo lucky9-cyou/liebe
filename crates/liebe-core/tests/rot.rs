@@ -63,8 +63,9 @@ fn numeric_gradient<const N: usize>(
 }
 
 fn rot9d_gradient_error(m: Mat3<f64>, grad: Mat3<f64>, h: f64) -> f64 {
-    let analytic = flatten(&Rot9D(m).vjp(&grad));
-    let loss = |x: Vector<f64, 9>| frobenius(&grad, &Rot9D(unflatten(&x)).to_matrix());
+    let analytic = flatten(&Rot9D::from_matrix(&m).vjp(&grad));
+    let loss =
+        |x: Vector<f64, 9>| frobenius(&grad, &Rot9D::from_matrix(&unflatten(&x)).to_matrix());
     let numeric = numeric_gradient(loss, flatten(&m), h);
     analytic.distance(&numeric) / max_abs([1.0, analytic.norm()])
 }
@@ -77,12 +78,22 @@ fn any_rotation() -> impl Strategy<Value = Mat3<f64>> {
     rotation_vector(0.0..core::f64::consts::PI).prop_map(rotation)
 }
 
+#[test]
+fn continuous_encodings_keep_their_unprojected_inputs() {
+    let m = Matrix([[1.0, 4.0, 7.0], [2.0, 5.0, 8.0], [3.0, 6.0, 9.0]]);
+    let columns = Vector([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    let six = Rot6D::from_vector(columns);
+    assert_eq!(six, Rot6D::from_matrix(&m));
+    assert_eq!(six.input(), columns);
+    assert_eq!(Rot9D::from_matrix(&m).input(), m);
+}
+
 // ---- Rot6D --------------------------------------------------------------------------
 
 proptest! {
     #[test]
     fn rot6d_is_special_orthogonal(a in any_vector::<6>(10.0)) {
-        assert_special_orthogonal(&Rot6D(a).to_matrix(), 1e-12);
+        assert_special_orthogonal(&Rot6D::from_vector(a).to_matrix(), 1e-12);
     }
 
     #[test]
@@ -108,8 +119,8 @@ proptest! {
         }),
         g in any_matrix(1.0),
     ) {
-        let loss = |x: Vector<f64, 6>| frobenius(&g, &Rot6D(x).to_matrix());
-        assert_close!(Rot6D(a).vjp(&g), numeric_gradient(loss, a, 1e-6), 1e-7);
+        let loss = |x: Vector<f64, 6>| frobenius(&g, &Rot6D::from_vector(x).to_matrix());
+        assert_close!(Rot6D::from_vector(a).vjp(&g), numeric_gradient(loss, a, 1e-6), 1e-7);
     }
 }
 
@@ -147,7 +158,7 @@ proptest! {
         g in any_matrix(1.0),
     ) {
         let k = 10f64.powi(exponent);
-        let (unit, scaled) = (Rot6D(a), Rot6D(a * k));
+        let (unit, scaled) = (Rot6D::from_vector(a), Rot6D::from_vector(a * k));
         assert_close!(scaled.to_matrix(), unit.to_matrix(), 1e-14);
         let (vjp, scaled_vjp) = (unit.vjp(&g), scaled.vjp(&g) * k);
         assert_close!(scaled_vjp, vjp, 1e-13 * max_abs([1.0, vjp.norm()]));
@@ -266,13 +277,13 @@ fn svd_handles_repeated_and_degenerate_spectra() {
 proptest! {
     #[test]
     fn rot9d_is_special_orthogonal(m in any_matrix(10.0)) {
-        assert_special_orthogonal(&Rot9D(m).to_matrix(), 1e-12);
+        assert_special_orthogonal(&Rot9D::from_matrix(&m).to_matrix(), 1e-12);
     }
 
     #[test]
     fn rot9d_is_the_polar_factor(m in any_matrix(10.0)) {
         // M = R P with P symmetric, so RᵀM is symmetric.
-        let p = Rot9D(m).to_matrix().transpose() * m;
+        let p = Rot9D::from_matrix(&m).to_matrix().transpose() * m;
         assert_close!(p, p.transpose(), 1e-12 * max_abs([1.0, m.max_abs()]));
     }
 
@@ -284,7 +295,7 @@ proptest! {
     #[test]
     fn rot9d_vjp_matches_central_differences(
         m in any_matrix(3.0).prop_filter("away from the cut locus", |m| {
-            let p = Rot9D(*m).project();
+            let p = Rot9D::from_matrix(m).project();
             let sigma = m.svd().sigma;
             let d = p.rotation().determinant() * m.determinant().signum();
             sigma[1] + d * sigma[2] > 0.3 && sigma[2] > 0.05
@@ -321,7 +332,7 @@ fn rot9d_vjp_matches_central_differences_at_edge_cases() {
 #[test]
 fn rot9d_cut_locus_gradients_stay_finite() {
     for m in [-Mat3::identity(), Mat3::zeros(), Mat3::diagonal(&Vector([1.0, 1.0, 0.0]))] {
-        let rot = Rot9D(m);
+        let rot = Rot9D::from_matrix(&m);
         assert_special_orthogonal(&rot.to_matrix(), 1e-15);
         let g = rot.vjp(&Matrix([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]));
         assert!(g.iter().flatten().all(|x| x.is_finite()), "{g:?}");
@@ -334,7 +345,7 @@ fn rot9d_cut_locus_gradients_stay_finite() {
 fn f32_representations_are_special_orthogonal() {
     let a = Vector([0.3f32, -1.2, 0.8, 0.5, 0.4, -2.0]);
     let m = Matrix([[0.9f32, -0.3, 0.2], [0.1, 1.4, -0.6], [-0.5, 0.2, -0.7]]);
-    for r in [Rot6D(a).to_matrix(), Rot9D(m).to_matrix()] {
+    for r in [Rot6D::from_vector(a).to_matrix(), Rot9D::from_matrix(&m).to_matrix()] {
         let err = (r.transpose() * r - Mat3::identity()).max_abs();
         assert!(err < 1e-6, "‖RᵀR − I‖ = {err:e}");
         assert!((r.determinant() - 1.0).abs() < 1e-6);

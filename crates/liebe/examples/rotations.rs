@@ -52,8 +52,9 @@ fn learning_representations() {
     println!("\nRot6D / Rot9D");
     let target = So3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0), 2.5).to_matrix();
 
-    let noisy = Rot6D::from_matrix(&target).0 + Vector([0.05, -0.02, 0.01, 0.03, 0.04, -0.06]);
-    let r6 = Rot6D(noisy).to_matrix();
+    let noisy =
+        Rot6D::from_matrix(&target).input() + Vector([0.05, -0.02, 0.01, 0.03, 0.04, -0.06]);
+    let r6 = Rot6D::from_vector(noisy).to_matrix();
     println!(
         "  Rot6D: ‖RᵀR − I‖ = {:.1e}, det R = {:.12}, distance to target = {:.4} rad",
         orthogonality(&r6),
@@ -62,7 +63,7 @@ fn learning_representations() {
     );
 
     let noise = Mat3::from_fn(|i, j| 0.05 * ((3 * i + j) as f64 - 4.0) / 4.0);
-    let projection = Rot9D(target + noise).project();
+    let projection = Rot9D::from_matrix(&(target + noise)).project();
     let r9 = projection.rotation();
     let grad = projection.vjp(&(r9 - target));
     println!(

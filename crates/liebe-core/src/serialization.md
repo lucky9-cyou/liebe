@@ -9,7 +9,7 @@ scalar type determines the precision. Use a codec that round-trips that type exa
 | Type | Representation |
 | --- | --- |
 | [`Vector`], [`Matrix`] | A tuple of components, or a tuple of row tuples. Dimensions come from the type. |
-| [`Rot6D`], [`Rot9D`] | The two unnormalized columns in one six-vector, or the original matrix in row order. |
+| [`Rot6D`], [`Rot9D`] | [`Rot6D::input`] stores two unnormalized columns in one six-vector. [`Rot9D::input`] gives the original matrix in row order. |
 | [`So3`] | Hamilton quaternion `[w, x, y, z]`, preserving the hemisphere. |
 | [`Se3`] | Eight coefficients in [`Motor::to_array`] order, including the sign of the rotor. |
 | [`Sim3`], [`Se23`] | `(So3, translation, scale)` or `(So3, velocity, position)`. Each vector uses `[x, y, z]`. |

@@ -186,3 +186,23 @@ fn nearly_coincident_nonaxial_directions_keep_an_isometric_angular_jacobian() {
     let gram = angular * angular.transpose();
     assert!((gram - liebe::Matrix::identity()).max_abs() < 32.0 * f64::EPSILON, "{gram:?}");
 }
+
+#[test]
+fn undefined_directions_propagate_to_residuals_and_jacobians() {
+    let pose = Se3::<f64>::IDENTITY;
+    let origin = Vec3::zeros();
+    for x in [0.0, f64::INFINITY, f64::NAN] {
+        let axis = Vec3::new(x, 0.0, 0.0);
+        let (residual, jacobian) = task::axis(&pose, origin, axis);
+        assert!(!residual.segment::<2>(3).is_finite());
+        assert!(jacobian.block::<2, 3>(3, 3).max_abs().is_nan());
+        for (residual, jacobian) in [
+            task::look_at(&pose, axis, Vec3::unit(2)),
+            task::look_at(&pose, Vec3::unit(2), axis),
+            task::on_line(&pose, origin, Line::through(origin, axis)),
+        ] {
+            assert!(!residual.is_finite());
+            assert!(jacobian.max_abs().is_nan());
+        }
+    }
+}

@@ -283,3 +283,39 @@ fn tiny_numerators_do_not_erase_a_representable_solution() {
     check::<f32>();
     check::<f64>();
 }
+
+#[test]
+fn tangent_basis_is_right_handed_at_both_poles_and_the_seam() {
+    let x = Vector::<f64, 3>::unit(0);
+    let z = Vector::unit(2);
+    for normal in [z, -z, x, -x, Vector([1.0, -2.0, 3.0]).normalized()] {
+        let basis = normal.tangent_basis();
+        // Allow for the two products in each entry and the final dot or cross product.
+        assert!((basis.transpose() * basis - Matrix::identity()).max_abs() <= 8.0 * f64::EPSILON);
+        assert!((basis.column(0).cross(&basis.column(1)) - normal).max_abs() <= 8.0 * f64::EPSILON);
+    }
+}
+
+#[test]
+fn tangent_basis_checks_the_unit_normal_in_debug_builds() {
+    for z in [0.0, 2.0, f64::INFINITY, f64::NAN] {
+        let normal = Vector([0.0, 0.0, z]);
+        let result = std::panic::catch_unwind(|| normal.tangent_basis());
+        assert_eq!(result.is_err(), cfg!(debug_assertions), "normal = {normal:?}");
+    }
+}
+
+#[test]
+fn unit_norm_allows_only_roundoff_in_the_squared_length() {
+    fn check<S: Scalar>() {
+        let z = Vector::<S, 3>::unit(2);
+        for sign in [-S::ONE, S::ONE] {
+            assert!((z * (S::ONE + sign * S::lit(16.0) * S::EPSILON)).is_unit());
+            assert!(!(z * (S::ONE + sign * S::lit(17.0) * S::EPSILON)).is_unit());
+        }
+        assert!(!(z * S::lit(f64::NAN)).is_unit());
+        assert!(!(z * S::MAX).is_unit());
+    }
+    check::<f32>();
+    check::<f64>();
+}

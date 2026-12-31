@@ -235,7 +235,7 @@ fn rot9d_matches_the_oracle() {
         assert!(Vector([s1, s2, s3]).is_finite());
         let gap = (s1 + s2).min(s1 + s3).min(s2 + s3);
         let kappa = s1 / gap;
-        let projection = Rot9D(mat3(c.input("matrix"))).project();
+        let projection = Rot9D::from_matrix(&mat3(c.input("matrix"))).project();
         c.check("rotation", mat3_array(&projection.rotation()), 16.0 * kappa);
         let gradient = projection.vjp(&mat3(c.input("grad")));
         c.check("gradient", mat3_array(&gradient), 32.0 * kappa * kappa);

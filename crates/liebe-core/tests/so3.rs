@@ -177,6 +177,14 @@ fn exp_of_zero_is_identity() {
 }
 
 #[test]
+fn a_zero_axis_produces_nan_even_at_zero_angle() {
+    for angle in [0.0, PI] {
+        let rotation = So3::from_axis_angle(Vec3::zeros(), angle);
+        assert!(rotation.quaternion().iter().any(|x| x.is_nan()));
+    }
+}
+
+#[test]
 fn from_axis_angle_rotates_x_into_y() {
     let r = So3::from_axis_angle(Vec3::new(0.0, 0.0, 2.0), PI / 2.0);
     assert_close!(r * Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 1e-15);

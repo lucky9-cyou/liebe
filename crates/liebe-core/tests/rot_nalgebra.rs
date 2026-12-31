@@ -59,7 +59,7 @@ proptest! {
     /// rounding by `σ₁/(σ₂ + dσ₃) ≤ 10`, so each side may be off by ~10× its SVD's ulps.
     #[test]
     fn rot9d_matches_closest_rotation(m in projectable()) {
-        let ours = Rot9D(m).to_matrix();
+        let ours = Rot9D::from_matrix(&m).to_matrix();
         assert_close!(ours, mat(&closest_rotation(&na_mat(&m))), ulps(256.0));
     }
 

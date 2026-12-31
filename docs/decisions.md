@@ -39,8 +39,8 @@
 | `Se3` | 满足 Study 条件的 `Motor` | `p ↦ Rp + t` |
 | `Sim3` | `(So3, t, s)` | `p ↦ sRp + t`，`s > 0` |
 | `Se23` | `(So3, v, p)` | `5 × 5` 齐次矩阵的前 3 行是 `[R, v, p]`，两列共用旋转 |
-| `Rot6D` | `[a₁; a₂]` | 编码取旋转矩阵的前两列，解码用 Gram–Schmidt |
-| `Rot9D` | 行主序 `3 × 3` | SVD 投影到 `SO(3)` |
+| `Rot6D` | `[a₁; a₂]` | `new(a₁, a₂)` 或 `from_vector` 输入两列，`from_matrix` 读取前两列。`input()` 返回原始六维向量，`to_matrix()` 用 Gram–Schmidt 正交化 |
+| `Rot9D` | 行主序 `3 × 3` | `from_matrix` 接受任意矩阵。`input()` 返回原矩阵，`to_matrix()` 用 SVD 投影到 `SO(3)` |
 
 PGA `R(3,0,1)` 以平面为基。`^` 求交，`&` 求连接，`!` 取右补，`M * x` 表示夹乘 `M x M̃`。`Bivector::from_twist` 与 `twist()` 在 `Vector<S, 6>` 和 `B = −½(v·e0i + ω·e_jk)` 之间转换，使 `M = exp(B)` 与 `Se3::exp([v; ω])` 执行相同的运动。
 
@@ -113,6 +113,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - 参数按 `translation_tolerance`、`rotation_damping` 的顺序命名。收敛报告用 `converged()`，残差用 `GoalResidual` 等 `Residual` 后缀，错误类型如 `StructureError` 实现 `Display` 与 `core::error::Error`。
 - 声明式规格如 `Goal`、`IkProblem` 用按值的链式构造，图和树用可变引用添加节点。`JointId` 与 `FrameId` 用 `index()` 取下标。`Tree::add` 返回 `Result<JointId, TreeError>`，`Chain::to_tree` 保留关节限位。`Screw::new(v, omega)` 按 `[v; ω]` 构造螺旋轴，`Screw::twist` 读出旋量，`g * screw` 变换螺旋轴。`Screw::axis` 返回包含螺旋副在内的有限轴线。`Screw::revolute_axis` 是解析臂与同伦 IK 的共同入口，要求以弧度计量的转动副，返回单位轴向和距原点最近的轴上点。
 - `liebe_solve` 根部导出 `LmOptions`、`LmSummary`、`LmTermination` 与相应的 `Alm*` 类型，拟合器和 IK 分别从 `fit`、`ik` 导入。`Problem::pattern` 给出块结构，`LinearSolver::factorizations` 统计数值分解。`PositiveScalar::value` 和 `S2::direction` 给出各自的物理量。
+- `InverseDepth::new` 接受单位方向 `S2` 和正的距离倒数 `PositiveScalar`，通过 `bearing()`、`rho()` 读取。由点构造时，`try_from_point` 与 `S2::try_new` 先除以最大绝对分量再归一化，避免直接平方溢出或下溢。还原点时逐分量除以 `ρ`，保留总距离溢出时仍可表示的坐标。若 `ρ` 或还原的坐标非有限，`try_from_point` 返回 `None`。
 
 ### 定长坐标与标量
 
@@ -378,6 +379,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 | CGA 球半径平方、点幂 | 归一化后的内积或结果溢出，或内积绝对值不大于最小正规数 `m` 时，按二进制幂缩放齐次坐标 | 以 `4√m` 乘欧氏分量、权重和 `√abs(w i)` 的最大绝对值确定缩放量，给三个平方之和及点幂的系数 2 留出空间，并保证缩放后的无穷远分量有限 |
 | Serde 读写 CGA 圆、点对 | 二向量 `B` 或点对的对偶二向量非零，`‖⟨B²⟩₄‖∞ ≤ √ε ‖B‖∞²` | 简单性等价于 `B ∧ B = 0`，先缩放再用乘法表取四阶分量 |
 | Serde 读写 CGA 变换 | 刚体要求无 `e0` 项并通过 PGA 的 Study 检查。相似变换要求 `e01, e02, e03, e0123` 全零，`‖V Ṽ − 1‖∞ ≤ STUDY_TOL`，正有限尺度且平移有限 | 排除改变无穷远点方向的分量。旋转与膨胀先取和差再乘，避免大数平方相减把非单位范数舍入为 1。平移对应的 `e123i` 项用八项补偿内积，保留小系数乘大平移的贡献 |
+| `Vec3::is_unit` | `abs(n·n − 1) ≤ 32ε` | 容纳归一化、换系及三项点积的舍入误差。`tangent_basis` 只在调试构建中检查这个前提。无效方向的几何任务和非有限的球面试探步在取基前传出 NaN |
 | 外部旋转矩阵 | `det R > 0` 且 `maxᵢⱼ abs((RᵀR − I)ᵢⱼ) ≤ 32ε` | 容纳四元数归一化、转矩阵、提取统一尺度及三项点积的舍入误差 |
 | `Sim3` 齐次矩阵与伴随的 `sR` 块 | `MAX/2 < s ≤ MAX` 且 `R` 通过上行旋转检查时，将溢出的乘积还原为同号的 `±s` | 精确旋转元素的绝对值至多为 1，舍入后仍小于 2。只修正因越过 `±1` 而溢出的分量，保留有限乘积 |
 | PGA `Line` | `abs(d·m) ≤ tol ‖d‖ ‖m‖`，输入有限，`tol ≥ 0` | 分别按二进制幂缩放方向与矩，避免极端尺度下的溢出或下溢。Python 在提升精度前取 `√ε`，Rust 绑定复检用 `2√ε_f32` 以容纳提升前的舍入 |

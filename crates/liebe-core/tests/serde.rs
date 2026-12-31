@@ -124,7 +124,7 @@ fn continuous_representations_preserve_inputs_before_projection() {
     let columns = Rot6D::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
     layout(columns, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let rows = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
-    layout(Rot9D(Matrix(rows)), rows);
+    layout(Rot9D::from_matrix(&Matrix(rows)), rows);
 }
 
 frames!(World, Tool);

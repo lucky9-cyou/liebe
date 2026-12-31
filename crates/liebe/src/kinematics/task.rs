@@ -6,8 +6,8 @@
 //! At a relative rotation of exactly `π`, [`pose`] and [`orientation`] use the canonical
 //! logarithm and the Jacobian of that branch. The principal logarithm jumps across the cut.
 //! Points, axes and PGA objects are given in world coordinates unless named `local_*`.
-//! Zero directions, ideal targets and coincident look-at points have undefined residuals
-//! and return non-finite entries.
+//! Zero or non-finite directions, ideal targets and coincident look-at points have
+//! undefined residuals and return non-finite entries.
 //!
 //! ```
 //! use liebe::{Se3, Vec3, kinematics::task};
@@ -115,6 +115,9 @@ pub fn on_line<S: Scalar>(
 ) -> (Vector<S, 2>, Matrix<S, 2, 6>) {
     let direction = Direction::new(line.direction());
     let d = direction.unit;
+    if !d.is_finite() {
+        return undefined_direction();
+    }
     let closest = d.cross(&line.moment().map(|m| direction.per_length(m)));
     let projection = d.tangent_basis().transpose();
     (projection * (*pose * local_point - closest), projection * point_jacobian(pose, local_point))
@@ -192,9 +195,19 @@ impl<S: Scalar, const D: usize> Direction<S, D> {
     }
 }
 
+/// Preserve undefined residuals and derivatives so the solver can reject the trial.
+#[inline]
+fn undefined_direction<S: Scalar, const N: usize>() -> (Vector<S, 2>, Matrix<S, 2, N>) {
+    let nan = S::lit(f64::NAN);
+    (Vector([nan; 2]), Matrix([[nan; N]; 2]))
+}
+
 /// `θ u` and its derivative along the unit sphere, with `u ∝ Bᵀ(moving × fixed)`.
 #[inline]
 fn alignment<S: Scalar>(fixed: Vec3<S>, moving: Vec3<S>) -> (Vector<S, 2>, Matrix<S, 2, 3>) {
+    if !fixed.is_finite() || !moving.is_finite() {
+        return undefined_direction();
+    }
     let projection = fixed.tangent_basis().transpose();
     // A nearly cancelled cross product can have a large relative component along
     // the normal. Project it first so u stays unit even a single ulp from alignment.

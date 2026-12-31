@@ -325,7 +325,7 @@ fn rotation_representations_match_the_oracle_in_f32() {
         let [s1, s2, s3] = c.input::<3>("signed_singular_values");
         assert!(Vector([s1, s2, s3]).is_finite());
         let kappa = s1 / (s1 + s2).min(s1 + s3).min(s2 + s3);
-        let projection = Rot9D(mat3(c.input_f32("matrix"))).project();
+        let projection = Rot9D::from_matrix(&mat3(c.input_f32("matrix"))).project();
         c.check_f32::<9>("rotation", flatten(&projection.rotation()), 16.0 * kappa);
         c.check_f32::<9>(
             "gradient",
