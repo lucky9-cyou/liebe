@@ -58,10 +58,17 @@ pub fn theta_minus_sin_over_cube<S: Scalar>(theta: S) -> S {
 /// `(sin u − u cos u) / u³`, the screw coupling of the PGA bivector exponential.
 #[inline(always)]
 pub fn sin_minus_cos_over_cube<S: Scalar>(u: S) -> S {
+    let (sin, cos) = u.sin_cos();
+    sin_minus_cos_over_cube_of(u, sin, cos)
+}
+
+/// [`sin_minus_cos_over_cube`] when `sin u` and `cos u` are already known, e.g. read off a unit
+/// motor as `‖b‖` and `s`, so no further trigonometry is evaluated.
+#[inline(always)]
+pub fn sin_minus_cos_over_cube_of<S: Scalar>(u: S, sin: S, cos: S) -> S {
     if u.abs() < S::SMALL_EPS_HIGH {
         horner(u.squared(), [1.0 / 3.0, -1.0 / 30.0, 1.0 / 840.0, -1.0 / 45_360.0])
     } else {
-        let (sin, cos) = u.sin_cos();
         (sin - u * cos) / (u * u.squared())
     }
 }

@@ -9,7 +9,7 @@ use core::ops::{Mul, Neg};
 use super::{Bivector, Line, Motor, Plane, Point};
 use crate::Scalar;
 use crate::linalg::Vec3;
-use crate::series::{sin_minus_cos_over_cube, sinc, sinc_cos};
+use crate::series::{atan2_over_y, sin_minus_cos_over_cube, sin_minus_cos_over_cube_of, sinc_cos};
 
 impl<S: Scalar> Motor<S> {
     /// The rigid motion `p ↦ R(q) p + t`, for a unit quaternion `q = [w, x, y, z]`.
@@ -119,14 +119,18 @@ impl<S: Scalar> Motor<S> {
 
     /// The bivector `B` with `exp(B) = M`, for a unit motor, on the canonical branch
     /// (rotation angle `2u ∈ [0, π]`). Inverse of [`Motor::exp`].
+    ///
+    /// A unit motor already carries `sin u = ‖b‖` and `cos u = s`, so the only transcendental
+    /// is `u = atan2(‖b‖, s)`; `u / sin u` is [`atan2_over_y`].
     #[inline]
     pub fn log(&self) -> Bivector<S> {
         let (s, b, c, m) = self.canonical().parts();
-        let u = b.norm().atan2(s);
-        let inv_sinc = S::ONE / sinc(u);
+        let sin = b.norm();
+        let inv_sinc = atan2_over_y(sin, s);
+        let u = sin * inv_sinc;
         let d = b * inv_sinc;
         let w = c * inv_sinc;
-        Bivector::new(d, (m + d * (w * sin_minus_cos_over_cube(u))) * inv_sinc)
+        Bivector::new(d, (m + d * (w * sin_minus_cos_over_cube_of(u, sin, s))) * inv_sinc)
     }
 
     /// `R v R̃` on a Euclidean vector: `n² v + 2 h(v × b)`.
