@@ -148,7 +148,18 @@ class _Se3Log(torch.autograd.Function):
     def backward(ctx: FunctionCtx, grad: torch.Tensor) -> torch.Tensor:
         t, xi = ctx.saved_tensors
         jr_inv = _native(se3.right_jacobian_inv, xi)
-        return torch.linalg.inv(t).mT @ _twist_covector(_matvec(jr_inv.mT, grad))
+        return _rigid_inverse(t).mT @ _twist_covector(_matvec(jr_inv.mT, grad))
+
+
+def _rigid_inverse(t: torch.Tensor) -> torch.Tensor:
+    """``[[R, p], [0, 1]]⁻¹ = [[Rᵀ, −Rᵀp], [0, 1]]``: exact for a rigid motion, unlike a general
+    4 × 4 inverse, which also costs an LU factorization per matrix."""
+    r_t = t[..., :3, :3].mT
+    inv = torch.zeros_like(t)
+    inv[..., :3, :3] = r_t
+    inv[..., :3, 3] = -_matvec(r_t, t[..., :3, 3])
+    inv[..., 3, 3] = 1.0
+    return inv
 
 
 def _native(kernel: Callable[..., np.ndarray], *tensors: torch.Tensor) -> torch.Tensor:
