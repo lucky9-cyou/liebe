@@ -94,7 +94,7 @@ fn known_anchor_conditions_on_rotated_correlated_encoder_noise() {
     // The rotated 3×3 system and its inverse introduce a few dozen ulps.
     assert!((filter.state() * expected.inverse()).log().norm() < 64. * f64::EPSILON);
     assert!(
-        (filter.covariance() - reset * p * reset.transpose()).max_abs()
+        (filter.covariance() - reset * p.to_matrix() * reset.transpose()).max_abs()
             < 64. * f64::EPSILON * prior.max_abs()
     );
 }
@@ -199,7 +199,7 @@ fn stance_correction_transports_all_cross_covariances() {
     let exact = perturb(x, u, delta);
     let reset: Matrix<_, 12, 12> =
         central_difference(|e| difference(perturb(x, u, delta + e), exact), 1e-5);
-    let expected = reset * posterior * reset.transpose();
+    let expected = reset * posterior.to_matrix() * reset.transpose();
     stance.update_contact(foot).unwrap();
     let corrected = (stance.state(), stance.anchor() - stance.state().position());
     // Subtracting the two world positions costs a few ulps, amplified by the gain.

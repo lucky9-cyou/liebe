@@ -63,6 +63,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- Subnormal covariance tests cover indefinite priors, rank-two innovations and equal-noise updates whose exact gain is one half.
 - Position and foot-contact updates reject rank lost to roundoff, including cancellation after frame transport. Regressions verify unchanged state on rejection.
 - SRS swivel intervals retain isolated points under locked shoulder, elbow or wrist limits. The fixed cut capacity increases from 114 to 170.
 - `So3::from_axis_angle` and SRS swivel queries avoid angle-squared overflow. Tests include extreme axes and large finite joint angles.

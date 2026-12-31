@@ -9,6 +9,7 @@ use super::*;
 use crate::numeric::central_difference;
 
 mod contact;
+mod subnormal;
 
 const GRAVITY: Vec3<f64> = Vec3::new(0., 0., -9.81);
 const FORCE: Vec3<f64> = Vec3::new(1.1, -0.2, 9.7);
@@ -109,7 +110,7 @@ fn position_injection_transports_the_covariance_to_the_new_origin() {
         1e-5,
     );
     // Two products with the numerical reset amplify the O(h²) derivative error.
-    let expected = reset * posterior * reset.transpose();
+    let expected = reset * posterior.to_matrix() * reset.transpose();
     assert!((filter.covariance() - expected).max_abs() < 2e-9);
 }
 
@@ -198,7 +199,7 @@ impl Ordinary {
         );
         let mut reset = Matrix::<_, 9, 9>::identity();
         reset.set_block(6, 6, &So3::left_jacobian(angle));
-        self.p = reset * posterior * reset.transpose();
+        self.p = reset * posterior.to_matrix() * reset.transpose();
     }
 
     fn error(&self, truth: Se23<f64>) -> Vector<f64, 9> {

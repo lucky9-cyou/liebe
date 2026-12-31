@@ -1,8 +1,8 @@
 //! Forward kinematics observations for surveyed anchors and uncharted footholds.
 
 use super::{
-    FilterError, InEkf, condition, imu_noise, observation, propagate, symmetrize, transition,
-    try_covariance,
+    FilterError, InEkf, ScaledCovariance, condition, covariance, imu_noise, observation, propagate,
+    symmetrize, transition, try_covariance,
 };
 use crate::kinematics::{Chain, task};
 use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se3, Se23, So3, Vec3, Vector};
@@ -60,7 +60,7 @@ impl<S: Scalar> FootContact<S> {
         let foot = leg.kinematics(q);
         let position = foot.pose * local_point;
         let j = task::point_jacobian(&foot.pose, local_point) * foot.body_jacobian;
-        let covariance = j * encoder_noise * j.transpose();
+        let covariance = covariance::transport(j, encoder_noise);
         if !position.is_finite() || !covariance.max_abs().is_finite() {
             return Err(FilterError::NonFinite);
         }
@@ -80,7 +80,7 @@ impl<S: Scalar> FootContact<S> {
     /// Rotate both the lever arm and its uncertainty into world axes.
     fn in_world(self, attitude: So3<S>) -> (Vec3<S>, Mat3<S>) {
         let r = attitude.to_matrix();
-        (attitude * self.position, symmetrize(r * self.covariance * r.transpose()))
+        (attitude * self.position, symmetrize(covariance::transport(r, self.covariance)))
     }
 }
 
@@ -215,7 +215,7 @@ impl<S: Scalar> Stance<S> {
         let mut gain = Matrix::<_, 12, 6>::zeros();
         gain.set_block(0, 0, &step.b);
         gain.set_block(9, 0, &lever_gain);
-        let p = flow * self.covariance * flow.transpose() + gain * noise * gain.transpose();
+        let p = ScaledCovariance::sum(flow, self.covariance, gain, noise).to_matrix();
         *self = Self::try_new(step.next.normalized(), self.gravity, lever, p)?;
         Ok(())
     }
@@ -266,7 +266,7 @@ impl<S: Scalar> Stance<S> {
         reset.set_block(9, 9, &j.block::<3, 3>(0, 0));
         let state = (Se23::exp(navigation) * self.state).normalized();
         let lever = Se3::exp(foot) * self.lever;
-        *self = Self::try_new(state, self.gravity, lever, reset * posterior * reset.transpose())?;
+        *self = Self::try_new(state, self.gravity, lever, posterior.reset(reset))?;
         Ok(())
     }
 }

@@ -20,6 +20,9 @@
 //! between triangles before checking for positive semidefiniteness.
 //! Position and foot observations require a numerically positive-definite
 //! innovation covariance. Unresolved directions yield [`FilterError::SingularInnovation`].
+//! For very small variances, products and factorizations use rescaled coordinates.
+//! Entrywise rounding near zero can still change rank or definiteness when storing
+//! a covariance. Use units that keep the variances in the normal range if possible.
 //!
 //! ```
 //! use liebe::{Mat3, Matrix, Se23, Vec3};
@@ -42,10 +45,12 @@ use crate::series::{one_minus_cos_over_sq, se3_q, se3_q_derivatives};
 use crate::{LieGroup, LieJacobian, Mat3, Matrix, Scalar, Se23, So3, Vec3, Vector};
 
 mod contact;
+mod covariance;
 #[cfg(test)]
 mod tests;
 
 pub use contact::{FootContact, Stance};
+use covariance::ScaledCovariance;
 
 /// A failed initialization, IMU prediction or measurement update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,19 +113,17 @@ pub fn try_covariance<S: Scalar, const N: usize>(
     }
     if p != p.transpose() {
         let sigma = Vector::<S, N>::from_fn(|i| p[i][i].sqrt());
-        // Budget both short matrix products in correlation units. Applying ε
-        // before multiplying the standard deviations avoids overflow.
-        let tolerance = S::lit(64.) * S::EPSILON;
         for i in 0..N {
             for j in 0..i {
-                if (p[i][j] - p[j][i]).abs() > tolerance * sigma[i] * sigma[j] {
+                let skew = (p[i][j] - p[j][i]).abs();
+                if covariance::excessive_skew(skew, sigma[i], sigma[j]) {
                     return Err(FilterError::InvalidCovariance);
                 }
             }
         }
         p = symmetrize(p);
     }
-    covariance_rank(p, S::ZERO)?;
+    covariance_rank(covariance::equilibrate(p), S::ZERO)?;
     Ok(p)
 }
 
@@ -192,7 +195,7 @@ impl<S: Scalar> InEkf<S> {
         let phi = transition(self.gravity, dt);
         let ImuStep { next, b, .. } =
             propagate(self.state, self.gravity, specific_force, angular_velocity, dt);
-        let covariance = phi * self.covariance * phi.transpose() + b * noise * b.transpose();
+        let covariance = ScaledCovariance::sum(phi, self.covariance, b, noise).to_matrix();
         self.replace(next, covariance)
     }
 
@@ -217,7 +220,7 @@ impl<S: Scalar> InEkf<S> {
         let (delta, posterior) = condition(self.covariance, h, residual, noise)?;
         // log(exp(δ + e) exp(−δ)) = J_l(δ) e + O(‖e‖²) at the corrected mean.
         let reset = Se23::left_jacobian(delta);
-        self.replace(Se23::exp(delta) * self.state, reset * posterior * reset.transpose())
+        self.replace(Se23::exp(delta) * self.state, posterior.reset(reset))
     }
 
     fn replace(&mut self, state: Se23<S>, covariance: Matrix<S, 9, 9>) -> Result<(), FilterError> {
@@ -261,27 +264,42 @@ fn condition<S: Scalar, const D: usize>(
     h: Matrix<S, 3, D>,
     residual: Vec3<S>,
     noise: Mat3<S>,
-) -> Result<(Vector<S, D>, Matrix<S, D, D>), FilterError> {
-    let cross = p * h.transpose();
+) -> Result<(Vector<S, D>, ScaledCovariance<S, D>), FilterError> {
+    if !residual.is_finite() {
+        return Err(FilterError::NonFinite);
+    }
+    let k = gain(&p, h, noise)?;
+    let a = Matrix::identity() - k * h;
+    Ok((k * residual, ScaledCovariance::sum(a, p, k, noise)))
+}
+
+/// Solve `(H P Hᵀ + N) Kᵀ = H P` in observation units.
+fn gain<S: Scalar, const D: usize>(
+    p: &Matrix<S, D, D>,
+    h: Matrix<S, 3, D>,
+    noise: Mat3<S>,
+) -> Result<Matrix<S, D, 3>, FilterError> {
+    let (h, noise, scale) = covariance::observation_units(p, h, noise);
+    let cross = *p * h.transpose();
     let innovation = h * cross + noise;
     // An infinite diagonal can yield a finite zero gain after triangular solves.
-    if !innovation.max_abs().is_finite() || !residual.is_finite() {
+    if !innovation.max_abs().is_finite() {
         return Err(FilterError::NonFinite);
     }
     // A change of error frame can cancel the entire H P Hᵀ. Scale the rank
     // check by the contributions before cancellation as well as the result.
     let innovation = symmetrize(innovation);
-    let floor = innovation_floor(&p, &h, &noise, &innovation);
+    let floor = innovation_floor(p, &h, &noise, &innovation);
     if covariance_rank(innovation, floor) != Ok(3) {
         return Err(FilterError::SingularInnovation);
     }
     let innovation = Cholesky::new(innovation);
-    let k = Matrix(cross.0.map(|row| innovation.solve(Vector(row)).0));
+    // K(cH, c²N) = K(H, N) / c.
+    let k = Matrix(cross.0.map(|row| innovation.solve(Vector(row)).0)) * scale;
     if !k.max_abs().is_finite() {
         return Err(FilterError::SingularInnovation);
     }
-    let a = Matrix::identity() - k * h;
-    Ok((k * residual, a * p * a.transpose() + k * noise * k.transpose()))
+    Ok(k)
 }
 
 /// `Γⱼ(φ) = Σ [φ]×ⁿ/(n+j)!` integrates body vectors once (j = 1) or twice (j = 2).
