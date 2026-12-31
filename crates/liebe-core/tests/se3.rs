@@ -190,7 +190,7 @@ proptest! {
     fn left_jacobian_linearizes_exp(xi in twist(stress_angle())) {
         // exp(ξ + δ) ≈ exp(J_l(ξ) δ) · exp(ξ).
         let g = Se3::exp(xi);
-        prop_assume!(xi.segment::<3>(3).norm() < PI - 1e-3);
+        // The relative motion stays near identity even when the base rotation crosses π.
         let numeric = central_difference(|delta| (Se3::exp(xi + delta) * g.inverse()).log(), 1e-6);
         assert_close!(Se3::left_jacobian(xi), numeric, 1e-7);
     }

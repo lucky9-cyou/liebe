@@ -8,6 +8,10 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- The SE(3) Jacobian property now includes half turns and runs at 10,000 cases without exhausting the default rejection budget.
+
 ## [0.1.0] - 2026-12-31
 
 First release. The workspace has three crates and a Python package. Each crate
