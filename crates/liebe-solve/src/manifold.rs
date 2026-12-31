@@ -1,6 +1,6 @@
 //! Manifolds for directions, positive scalars and inverse-depth landmarks.
 
-use liebe::series::{atan2_over_y, sinc};
+use liebe::series::sinc;
 use liebe::{Manifold, Matrix, Scalar, Vec3, Vector};
 
 /// A strictly positive scalar with the multiplicative chart `ρ ⊞ δ = ρ eᵟ`.
@@ -133,19 +133,25 @@ impl<S: Scalar> Manifold for S2<S> {
         Self(w * (S::ONE / w.norm()))
     }
 
-    /// `B(y)ᵀ log_y(x)` with `log_y(x) = θ u/‖u‖`, `u = x − (y·x) y`, `θ = atan2(‖u‖, y·x)`.
+    /// `B(y)ᵀ log_y(x) = θ u/‖u‖`, where `u = B(y)ᵀ x` and `θ = atan2(‖u‖, y·x)`.
+    /// At the antipode the first basis vector selects a shortest geodesic.
     #[inline]
     fn boxminus(&self, other: &Self) -> Vector<S, 2> {
         let (x, y) = (self.0, other.0);
         let cos = y.dot(&x);
-        let u = x - y * cos;
-        let sin = u.norm();
-        if sin == S::ZERO && cos < S::ZERO {
-            // Exactly antipodal, the cut locus: every direction is a shortest geodesic,
-            // so take the first basis vector. Any `sin > 0` has a well-defined direction.
-            return Vector([S::PI, S::ZERO]);
+        // Bᵀy = 0. Project the shorter chord so x = ±y cancels exactly even when
+        // rounding the unit vectors has moved their squared norms away from one.
+        let chord = x - y * S::ONE.copysign(cos);
+        let u = other.basis().transpose() * chord;
+        if u == Vector::zeros() {
+            return if cos < S::ZERO { Vector([S::PI, S::ZERO]) } else { Vector::zeros() };
         }
-        other.basis().transpose() * (u * atan2_over_y(sin, cos))
+        // Scale before squaring. Near the cut θ/‖u‖ can overflow even for a finite log.
+        let scale = u.max_abs();
+        let scaled = u.map(|v| v / scale);
+        let length = scaled.norm();
+        let theta = (length * scale).atan2(cos);
+        scaled * (theta / length)
     }
 }
 

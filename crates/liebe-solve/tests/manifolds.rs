@@ -1,7 +1,7 @@
 //! `⊞`/`⊟` laws for every manifold, with the sphere's hard cases: `−e₃`, the
 //! basis seam at `z = 0`, and near-antipodal pairs.
 
-use liebe::{Manifold, So3, Vec3, Vector};
+use liebe::{Manifold, Scalar, So3, Vec3, Vector};
 use liebe_solve::{InverseDepth, PositiveScalar, S2};
 use proptest::prelude::*;
 
@@ -87,6 +87,30 @@ fn sphere_boxminus_of_antipodes_has_length_pi() {
     let delta = x.boxminus(&y);
     assert!((delta.norm() - core::f64::consts::PI).abs() < 1e-15);
     assert_close(y.boxplus(delta).direction(), x.direction(), 1e-15);
+}
+
+/// An oblique unit vector can have a rounded squared norm on either side of one.
+#[test]
+fn sphere_log_selects_the_first_meridian_at_oblique_antipodes() {
+    fn check<S: Scalar>() {
+        let v = Vec3::new(S::ONE, S::ONE, S::ONE);
+        assert_eq!(S2::new(-v).boxminus(&S2::new(v)), Vector([S::PI, S::ZERO]));
+    }
+    check::<f64>();
+    check::<f32>();
+}
+
+/// Squaring a subnormal tangent loses its direction and π divided by its length overflows.
+#[test]
+fn sphere_log_keeps_a_subnormal_offset_from_the_antipode() {
+    fn check<S: Scalar>() {
+        let north = S2::new(Vec3::unit(2));
+        let offset = S::MIN_POSITIVE * S::EPSILON;
+        let target = S2::new(Vec3::new(S::ZERO, -offset, -S::ONE));
+        assert_eq!(target.boxminus(&north), Vector([S::ZERO, -S::PI]));
+    }
+    check::<f64>();
+    check::<f32>();
 }
 
 #[test]
