@@ -5,7 +5,9 @@
 
 use liebe_core::Scalar;
 
-/// A robust kernel.
+/// A robust kernel. The scale `k` must be positive and finite: `Cauchy(0)` is
+/// `0/0` at `s = 0` and `Huber(k < 0)` has a negative cost.
+/// [`Problem::add_robust_factor`](crate::Problem::add_robust_factor) checks it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Loss<S> {
     /// `ρ(s) = s`.
@@ -18,6 +20,15 @@ pub enum Loss<S> {
 }
 
 impl<S: Scalar> Loss<S> {
+    /// Whether the scale `k` (if any) is positive and finite.
+    #[inline]
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Squared => true,
+            Self::Huber(k) | Self::Cauchy(k) => k > S::ZERO && k.is_finite(),
+        }
+    }
+
     /// `ρ(s)`.
     #[inline]
     pub fn rho(self, s: S) -> S {

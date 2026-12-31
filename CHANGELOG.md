@@ -29,6 +29,9 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe-solve`: the default LM tolerances and damping bounds depend on the scalar
   type. With `f32`, the old `f64` values could never be met, and `λ·D` could
   overflow. The `f64` defaults are unchanged.
+- `liebe-solve`: `Problem::add_robust_factor` panics on a Huber or Cauchy scale
+  that is not positive and finite (new `Loss::is_valid`). Previously `Cauchy(0)`
+  turned into NaN and `Huber(k < 0)` into a negative cost mid-solve.
 
 ## [0.1.0] - TBD
 

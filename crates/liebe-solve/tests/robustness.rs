@@ -3,7 +3,7 @@
 
 use liebe_core::{Matrix, Scalar, Vec3, Vector};
 use liebe_solve::{
-    Factor, Jacobians, Keys, LevenbergMarquardt, Manifold, PositiveScalar, Problem, S2,
+    Factor, Jacobians, Keys, LevenbergMarquardt, Loss, Manifold, PositiveScalar, Problem, S2,
     Termination, Values, VarId,
 };
 
@@ -151,6 +151,32 @@ fn f32_rejected_steps_end_with_no_progress_before_the_damping_overflows() {
     assert_eq!(summary.termination, Termination::NoProgress, "{summary:?}");
     assert!(summary.iterations < 50, "{summary:?}");
     assert_eq!(problem[x][0], 5.0);
+}
+
+/// `Cauchy(0)` used to evaluate `0/0 = NaN` at `s = 0` deep inside the solve.
+#[test]
+#[should_panic(expected = "robust loss scale must be positive and finite")]
+fn zero_cauchy_scale_is_rejected_when_the_factor_is_added() {
+    let mut problem = Problem::<f64>::new();
+    let x = problem.add_variable(Vector([0.0]));
+    problem.add_robust_factor(Offset { x, target: 1.0, jacobian: 1.0 }, Loss::Cauchy(0.0));
+}
+
+#[test]
+#[should_panic(expected = "robust loss scale must be positive and finite")]
+fn negative_huber_scale_is_rejected_when_the_factor_is_added() {
+    let mut problem = Problem::<f64>::new();
+    let x = problem.add_variable(Vector([0.0]));
+    problem.add_robust_factor(Offset { x, target: 1.0, jacobian: 1.0 }, Loss::Huber(-1.0));
+}
+
+#[test]
+fn loss_validity() {
+    assert!(Loss::<f64>::Squared.is_valid());
+    assert!(Loss::Huber(0.5).is_valid() && Loss::Cauchy(2.0).is_valid());
+    for k in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(!Loss::Huber(k).is_valid() && !Loss::Cauchy(k).is_valid());
+    }
 }
 
 #[test]
