@@ -283,6 +283,34 @@ fn initial_state_and_parameters_are_checked() {
 }
 
 #[test]
+fn a_free_slider_does_not_add_to_its_parents_inertia_along_the_rail() {
+    let mut tree = Tree::<f32>::new();
+    let rail = Screw::prismatic(Vec3::unit(0));
+    let parent = tree.add(None, rail, Se3::IDENTITY).unwrap();
+    let _slider = tree.add(Some(parent), rail, Se3::IDENTITY).unwrap();
+    // The parent inertia is 16 ε times the slider's, above the 12 ε rank threshold.
+    // 41 also distinguishes division from multiplication by a rounded reciprocal.
+    for mass in [1.0, 2.0, 4.0, 41.0, 2.0_f32.powi(-80), 2.0_f32.powi(80)] {
+        let parent_mass = 16.0 * f32::EPSILON * mass;
+        let links = [parent_mass, mass].map(|m| SpatialInertia::point(m, Vec3::zeros()));
+        let model = Multibody::new(&tree, &links, Vec3::zeros());
+        let rest = [0.0; 2];
+        let acceleration = model.forward_dynamics(&rest, &rest, &[parent_mass, 0.0]);
+        assert_eq!(acceleration, [1.0, -1.0], "mass = {mass}");
+        let mut solve = GeneralizedAlpha::try_new(&model, 0.0, &rest, &rest, 1.0, 1.0).unwrap();
+        let report = solve
+            .step(|_, tau, _| {
+                tau[0] = parent_mass;
+                Wrench::ZERO
+            })
+            .unwrap();
+        assert!(report.converged());
+        // Constant acceleration for one second. The slider remains at rest in space.
+        assert_eq!(solve.state().joint_velocities(), &[1.0, -1.0], "mass = {mass}");
+    }
+}
+
+#[test]
 fn f32_average_acceleration_integrates_a_force_ramp() {
     let model = slider(2.0_f32);
     let mut solve = GeneralizedAlpha::try_new(&model, 1.0, &[0.0], &[0.0], 0.125, 1.0).unwrap();

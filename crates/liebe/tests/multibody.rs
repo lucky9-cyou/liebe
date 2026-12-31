@@ -428,6 +428,43 @@ fn inverse_dynamics_matches_lagranges_equations() {
     }
 }
 
+/// A free x hinge removes both x couplings even when `I_xy/I_xx` underflows.
+#[test]
+fn eliminating_a_free_hinge_preserves_the_transverse_inertia() {
+    let mut tree = Tree::<f32>::new();
+    let hinge = |axis| Screw::revolute(axis, Vec3::zeros());
+    let parent = tree.add(None, hinge(Vector([0.6, 0.8, 0.0])), Se3::IDENTITY).unwrap();
+    let _free = tree.add(Some(parent), hinge(Vec3::unit(0)), Se3::IDENTITY).unwrap();
+    let large = 2.0_f32.powi(100);
+    let small = 2.0_f32.powi(-60);
+    let inertia = Matrix([[large, small, 0.0], [small, small, 0.0], [0.0, 0.0, large]]);
+    let link = SpatialInertia::new(1.0, Vec3::zeros(), inertia);
+    let model = Multibody::new(&tree, &[SpatialInertia::ZERO, link], Vec3::zeros());
+    // I_yy − I_xy²/I_xx rounds to I_yy. Only the parent's y component costs torque.
+    let [_, y, _] = model.axis(parent).angular().0;
+    let torque = y * (small * y);
+    let qdd = model.forward_dynamics(&[0.0; 2], &[0.0; 2], &[torque, 0.0]);
+    assert_eq!(qdd[0], 1.0);
+}
+
+/// The subnormal pivot gives `I_xy / I_xx = 2¹³⁶`, but `I_xy² / I_xx = 2¹²³`.
+#[test]
+fn a_subnormal_hinge_inertia_can_have_a_finite_schur_complement() {
+    let mut tree = Tree::<f32>::new();
+    let hinge = |axis| Screw::revolute(Vec3::unit(axis), Vec3::zeros());
+    let parent = tree.add(None, hinge(1), Se3::IDENTITY).unwrap();
+    let _free = tree.add(Some(parent), hinge(0), Se3::IDENTITY).unwrap();
+    let small = f32::from_bits(1);
+    let cross = 2.0_f32.powi(-13);
+    let large = 2.0_f32.powi(124);
+    let inertia = Matrix([[small, cross, 0.0], [cross, large, 0.0], [0.0, 0.0, large]]);
+    let link = SpatialInertia::new(1.0, Vec3::zeros(), inertia);
+    let model = Multibody::new(&tree, &[SpatialInertia::ZERO, link], Vec3::zeros());
+    // With a torque of 2¹⁰⁷ both resulting angular accelerations are powers of two.
+    let qdd = model.forward_dynamics(&[0.0; 2], &[0.0; 2], &[2.0_f32.powi(107), 0.0]);
+    assert_eq!(qdd, [2.0_f32.powi(-16), -2.0_f32.powi(120)]);
+}
+
 /// A planar 2-link arm in the x–y plane with gravity along −y, against the textbook
 /// closed forms (e.g. Spong, *Robot Modeling and Control*, §7.4).
 #[test]

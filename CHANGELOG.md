@@ -60,6 +60,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Fixed
 
+- ABA and generalized-alpha retain accelerations under common mass and load scaling. Tests reproduce the artificial residual inertia of coaxial sliders.
 - Fixed and floating trees project each link onto gravity separately. Large transverse coordinates no longer erase a small potential or turn a finite energy into NaN.
 - `Sim3` matrix and adjoint conversion avoid overflow from a one-ulp rotation overshoot. Half-turn tests cover maximum finite scales, including glam round trips.
 - Motor inversion and normalization share the compensated Study check. Cancellation and quaternion boundary regressions cover both precisions and serialization.

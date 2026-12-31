@@ -13,7 +13,7 @@ pub use floating::FloatingBase;
 use super::{CenterOfMass, Link, SpatialInertia};
 use crate::frames::{Frame, Twist, Wrench, frames, power};
 use crate::kinematics::{JointId, Tree};
-use crate::{LieGroup, Mat3, Matrix, Scalar, Se3, Vec3};
+use crate::{LieGroup, Mat3, Matrix, Scalar, Se3, Vec3, Vector};
 
 frames!(
     /// The inertial frame in which gravity and the base pose are specified.
@@ -467,7 +467,7 @@ impl<S: Scalar> Multibody<S> {
             let parent = body.parent.map_or(base_compliance, |p| ws.articulated[p]);
             let x = ws.placements[i].twist_to_child_matrix();
             let p = x * parent * x.transpose();
-            let u = ws.projected[i].into_inner() * (S::ONE / d);
+            let u = ws.projected[i].get().map(|entry| entry / d);
             let compliance = S::ONE / d + u.dot(&(p * u));
             if !resolved_pivot(compliance, scale) {
                 return false;
@@ -692,15 +692,26 @@ impl<S: Scalar> Workspace<S> {
     /// `Iᵃ = Iᴬ − U Uᵀ/D` and `pᵃ = pᴬ + Iᵃ c + U u/D`, both moved to the parent.
     fn transmitted(&self, i: usize) -> (Matrix<S, 6, 6>, Wrench<Link, S>) {
         let projected = self.projected[i];
-        // Form (U / √D)(U / √D)ᵀ so the intermediate stays on the inertia scale.
-        let normalized = projected.into_inner() * (S::ONE / self.pivot[i].sqrt());
-        let condensed = self.articulated[i] - normalized.outer(&normalized);
+        let condensed =
+            self.articulated[i] - projected_inertia(projected.into_inner(), self.pivot[i]);
         let bias = self.bias[i]
             + Wrench::new(condensed * self.acceleration[i].into_inner())
             + projected * (self.residual[i] / self.pivot[i]);
         let x = self.placements[i].twist_to_child_matrix();
         (x.transpose() * condensed * x, self.placements[i].wrench_to_parent(&bias))
     }
+}
+
+/// `U Uᵀ/D` without squaring the inertia scale or rounding `D/D` away from one.
+fn projected_inertia<S: Scalar>(mut u: Vector<S, 6>, mut d: S) -> Matrix<S, 6, 6> {
+    if d < S::MIN_POSITIVE {
+        // A subnormal pivot can overflow U/D. Both rescalings are exact powers of two.
+        u *= S::ONE / S::MIN_POSITIVE.sqrt();
+        d /= S::MIN_POSITIVE;
+    }
+    let ratio = u.map(|entry| entry / d);
+    // Divide the larger entry to keep symmetry and avoid underflow in the smaller ratio.
+    Matrix::from_fn(|i, j| if u[i].abs() >= u[j].abs() { ratio[i] * u[j] } else { ratio[j] * u[i] })
 }
 
 /// `m (g·p)` avoids forming moments perpendicular to gravity.

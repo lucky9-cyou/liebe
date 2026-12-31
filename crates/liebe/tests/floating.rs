@@ -495,6 +495,27 @@ fn f32_slider_recoil_balances_the_internal_force() {
 }
 
 #[test]
+fn a_heavy_slider_does_not_change_the_recoil_of_a_light_base() {
+    let mut tree = Tree::<f32>::new();
+    let x = Vec3::unit(0);
+    let _slide = tree.add(None, Screw::prismatic(x), Se3::IDENTITY).expect("root");
+    let slider = SpatialInertia::point(2.0, Vec3::zeros());
+    let mass = 16.0 * f32::EPSILON * slider.mass();
+    let platform = SpatialInertia::new(mass, Vec3::zeros(), Mat3::identity());
+    let robot = FloatingBase::new(Multibody::new(&tree, &[slider], Vec3::zeros()), platform);
+    let (a, qdd) = robot
+        .forward_dynamics(
+            (Transform::new(Se3::IDENTITY), &[0.0]),
+            (Twist::ZERO, &[0.0]),
+            (Wrench::ZERO, &[mass]),
+        )
+        .expect("the base mass exceeds the rank threshold");
+    // Both masses and the Cholesky pivot for x are powers of two.
+    assert_eq!(a.linear(), -x);
+    assert_eq!(qdd[0], 1.0 + mass / slider.mass());
+}
+
+#[test]
 fn an_offset_point_mass_still_has_singular_base_rotation() {
     let point = SpatialInertia::point(2.0_f64, Vector([1.0, 1.0, 1.0]));
     let robot = FloatingBase::new(Multibody::new(&Tree::new(), &[], Vec3::zeros()), point);
