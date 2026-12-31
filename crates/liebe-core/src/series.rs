@@ -24,6 +24,21 @@ pub fn sinc<S: Scalar>(theta: S) -> S {
     }
 }
 
+// ---- Fused trigonometric pairs ----------------------------------------------------------
+//
+// Exponentials need `sinc θ` and `cos θ` together. Calling `sinc` and `cos` separately puts
+// `sin` inside `sinc`'s branch, where LLVM cannot pair it with `cos`; evaluating both
+// unconditionally and only *selecting* the series lets them fuse into one `sincos` call.
+
+/// `(sinc θ, cos θ)` from one `sin_cos`, bit-identical to [`sinc`] and `cos`.
+#[inline(always)]
+pub fn sinc_cos<S: Scalar>(theta: S) -> (S, S) {
+    let (sin, cos) = theta.sin_cos();
+    let series = horner(theta.squared(), [1.0, -1.0 / 6.0, 1.0 / 120.0]);
+    let closed = sin / theta;
+    (if theta.abs() < S::SMALL_EPS_LOW { series } else { closed }, cos)
+}
+
 /// `(1 − cos θ) / θ²`, computed as `½ sinc²(θ/2)` so it never cancels.
 #[inline(always)]
 pub fn one_minus_cos_over_sq<S: Scalar>(theta: S) -> S {

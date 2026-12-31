@@ -9,7 +9,7 @@ use core::ops::{Mul, Neg};
 use super::{Bivector, Line, Motor, Plane, Point};
 use crate::Scalar;
 use crate::linalg::Vec3;
-use crate::series::{sin_minus_cos_over_cube, sinc};
+use crate::series::{sin_minus_cos_over_cube, sinc, sinc_cos};
 
 impl<S: Scalar> Motor<S> {
     /// The rigid motion `p ↦ R(q) p + t`, for a unit quaternion `q = [w, x, y, z]`.
@@ -108,9 +108,9 @@ impl<S: Scalar> Motor<S> {
         let Bivector { euclidean: d, ideal: m } = bivector;
         let u = d.norm();
         let w = d.dot(&m);
-        let sinc_u = sinc(u);
+        let (sinc_u, cos_u) = sinc_cos(u);
         Self::from_parts(
-            u.cos(),
+            cos_u,
             d * sinc_u,
             w * sinc_u,
             m * sinc_u - d * (w * sin_minus_cos_over_cube(u)),
