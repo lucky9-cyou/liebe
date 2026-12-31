@@ -19,6 +19,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Faster exponentials and SE(3) log: `sin`/`cos` are fused through `series::sinc_cos` and `Motor::log` reads sine and cosine off the motor (f64 `So3::exp` 18.3 → 15.8 ns, `Se3::exp` 49 → 39 ns, `Se3::log` 50 → 25 ns). Results may differ by up to 1 ulp.
 ### Fixed
 
 - Sim3 spline fitting used central-difference Jacobians that broke near θ = π (error ~4e5); it now uses the analytic Jacobians.

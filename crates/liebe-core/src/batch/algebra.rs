@@ -115,12 +115,14 @@ fn horner<V: Lanes, const N: usize>(x: V, coefficients: [f64; N]) -> V {
         .fold(V::splat(Scalar::ZERO), |acc, &c| acc.mul_add(x, V::splat(Scalar::lit(c))))
 }
 
-/// `sin θ / θ`, lane-wise [`series::sinc`](crate::series::sinc).
+/// `(sinc θ, cos θ)`, lane-wise [`series::sinc_cos`](crate::series::sinc_cos): `sin` and
+/// `cos` side by side so they fuse into one `sincos` exactly as in the scalar path.
 #[inline(always)]
-pub(crate) fn sinc<V: Lanes>(theta: V) -> V {
+pub(crate) fn sinc_cos<V: Lanes>(theta: V) -> (V, V) {
+    let (sin, cos) = (theta.map(Scalar::sin), theta.map(Scalar::cos));
     let series = horner(theta.squared(), [1.0, -1.0 / 6.0, 1.0 / 120.0]);
-    let closed = theta.map(Scalar::sin) / theta;
-    V::select(theta.abs().lt(V::splat(Scalar::SMALL_EPS_LOW)), series, closed)
+    let closed = sin / theta;
+    (V::select(theta.abs().lt(V::splat(Scalar::SMALL_EPS_LOW)), series, closed), cos)
 }
 
 /// `atan2(y, x) / y`, lane-wise [`series::atan2_over_y`](crate::series::atan2_over_y).

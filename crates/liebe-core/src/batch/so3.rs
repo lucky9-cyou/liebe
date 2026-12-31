@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::ops::{Mul, MulAssign};
 
-use super::algebra::{Affine, Quat, V3, atan2_over_y, sinc};
+use super::algebra::{Affine, Quat, V3, atan2_over_y, sinc_cos};
 use super::{BatchScalar, Columns, Kernel, Lanes, Vec3Batch, run};
 use crate::linalg::Mat3;
 use crate::{Scalar, So3};
@@ -148,9 +148,8 @@ impl<S: BatchScalar> Kernel<S, 4, 3> for Exp {
     #[inline(always)]
     fn eval<V: Lanes<Scalar = S>>(&self, _: [V; 4], omega: [V; 3]) -> [V; 4] {
         let omega = V3(omega);
-        let half_theta = V::splat(S::HALF) * omega.norm();
-        let u = omega * (V::splat(S::HALF) * sinc(half_theta));
-        Quat { w: half_theta.map(S::cos), u }.into_array()
+        let (sinc_half, cos_half) = sinc_cos(V::splat(S::HALF) * omega.norm());
+        Quat { w: cos_half, u: omega * (V::splat(S::HALF) * sinc_half) }.into_array()
     }
 }
 

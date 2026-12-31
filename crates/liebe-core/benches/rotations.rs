@@ -9,7 +9,7 @@ use core::hint::black_box;
 
 use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
 use liebe_core::rot::{Rot6D, Rot9D};
-use liebe_core::{LieGroup, LieJacobian, Mat3, So3, Vec3, Vector};
+use liebe_core::{LieGroup, LieJacobian, Mat3, Se3, So3, Vec3, Vector};
 
 /// Number of operations per measured iteration.
 const BATCH: usize = 1024;
@@ -107,6 +107,14 @@ macro_rules! rotation_benches {
             bench(&mut group, "matrix/liebe", &liebe, |q| q.matrix());
             bench(&mut group, "matrix/nalgebra", &na, |q| q.to_rotation_matrix());
             bench(&mut group, "matrix/glam", &gl, |q| <$gmat>::from_quat(q));
+
+            let twists: Vec<Vector<$s, 6>> = zip(&vectors, &omegas)
+                .iter()
+                .map(|&([a, b, c], [d, e, f])| Vector([a, b, c, d, e, f]))
+                .collect();
+            let poses: Vec<Se3<$s>> = twists.iter().map(|&xi| Se3::exp(xi)).collect();
+            bench(&mut group, "se3_exp/liebe", &twists, |xi| Se3::exp(xi));
+            bench(&mut group, "se3_log/liebe", &poses, |g| g.log());
 
             bench(&mut group, "left_jacobian/liebe", &omegas, |w| So3::left_jacobian(Vector(w)));
             bench(&mut group, "left_jacobian_inv/liebe", &omegas, |w| {

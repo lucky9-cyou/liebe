@@ -9,7 +9,7 @@ use crate::Scalar;
 use crate::lie::{LieAlgebra, LieGroup, LieJacobian};
 use crate::linalg::{Mat3, Matrix, Vec3, Vector};
 use crate::series::{
-    atan2_over_y, jl_inv_gamma, one_minus_cos_over_sq, sinc, theta_minus_sin_over_cube,
+    atan2_over_y, jl_inv_gamma, one_minus_cos_over_sq, sinc_cos, theta_minus_sin_over_cube,
 };
 
 /// A rotation, stored as a unit quaternion `[w, x, y, z]`.
@@ -138,9 +138,9 @@ impl<S: Scalar> LieGroup<3> for So3<S> {
     /// `exp(ω) = (cos(θ/2), sin(θ/2)/θ · ω)` with `sin(θ/2)/θ = ½ sinc(θ/2)`.
     #[inline]
     fn exp(omega: Vec3<S>) -> Self {
-        let half_theta = S::HALF * omega.norm();
-        let [x, y, z] = (omega * (S::HALF * sinc(half_theta))).0;
-        Self { q: [half_theta.cos(), x, y, z] }
+        let (sinc_half, cos_half) = sinc_cos(S::HALF * omega.norm());
+        let [x, y, z] = (omega * (S::HALF * sinc_half)).0;
+        Self { q: [cos_half, x, y, z] }
     }
 
     /// `log(q) = 2 atan2(‖u‖, w)/‖u‖ · u` on the canonical hemisphere, so `θ ∈ [0, π]`.
