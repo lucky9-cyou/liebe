@@ -7,6 +7,10 @@
 //! Because each scalar column of a block repeats the same row structure, a
 //! block's position inside a column is a per-block offset computed once.
 
+mod ordering;
+#[cfg(test)]
+mod tests;
+
 use liebe::Scalar;
 
 use crate::linear::{
@@ -145,17 +149,36 @@ impl<S: Scalar> NormalMatrix<S> for SparseSymmetric<S> {
     }
 }
 
-/// Sparse up-looking `L D Lᵀ` (Davis' LDL) in the natural variable order.
+/// Sparse up-looking `P (H + diag(d)) Pᵀ = L D Lᵀ` (Davis' LDL).
 ///
-/// The elimination tree and the column counts of `L` are computed once, in
-/// [`allocate`](LinearSolver::allocate). Use [`ReusableLinearSolver::factorize`]
-/// to reuse the numeric factors too. The variable order determines the fill.
-/// Chains and grids added row by row stay banded. For general graphs, enable
-/// the `faer` feature and use `FaerCholesky` for approximate minimum degree
-/// ordering.
+/// By default, eliminate a block of minimum scalar degree at each step to
+/// reduce fill. Ties favour earlier blocks. [`allocate`](LinearSolver::allocate)
+/// computes this permutation, the elimination tree and column counts once.
+/// Use [`ReusableLinearSolver::factorize`] to reuse the numeric factors.
+/// Matrix assembly, damping, right-hand sides and solutions all keep the
+/// original variable order. Use [`natural_order`](Self::natural_order) to
+/// skip the ordering step when a good elimination order is already known.
+///
+/// ```
+/// use liebe_solve::{LinearSolver, Pattern, SparseLdlt};
+///
+/// // A star with the centre first. Eliminating it first links every pair of leaves.
+/// let star = Pattern::new([1; 5], (1..5).map(|i| (0, i)));
+/// let mut solver = SparseLdlt::<f64>::new();
+/// solver.allocate(&star);
+/// assert_eq!(solver.factor_nnz(), 4);
+/// let mut natural = SparseLdlt::<f64>::natural_order();
+/// natural.allocate(&star);
+/// assert_eq!(natural.factor_nnz(), 10);
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct SparseLdlt<S> {
     pattern: Option<Pattern>,
+    natural_order: bool,
+    /// Original scalar index of each factor column.
+    order: Vec<usize>,
+    /// Strictly upper entries of `P H Pᵀ` as (row, original value index).
+    columns: Vec<Vec<(usize, usize)>>,
     /// Elimination-tree parent of each column, `None` at a root.
     parent: Vec<Option<usize>>,
     /// Column pointers of `L` (strictly lower part).
@@ -173,10 +196,13 @@ pub struct SparseLdlt<S> {
 }
 
 impl<S: Scalar> SparseLdlt<S> {
-    /// A solver with empty workspace.
+    /// A solver with deterministic minimum-degree ordering.
     pub const fn new() -> Self {
         Self {
             pattern: None,
+            natural_order: false,
+            order: Vec::new(),
+            columns: Vec::new(),
             parent: Vec::new(),
             l_ptr: Vec::new(),
             l_idx: Vec::new(),
@@ -190,6 +216,13 @@ impl<S: Scalar> SparseLdlt<S> {
         }
     }
 
+    /// A solver that eliminates variables in their original block order.
+    pub const fn natural_order() -> Self {
+        let mut solver = Self::new();
+        solver.natural_order = true;
+        solver
+    }
+
     /// Nonzeros of `L` (strictly lower part).
     pub const fn factor_nnz(&self) -> usize {
         self.l_idx.len()
@@ -197,15 +230,21 @@ impl<S: Scalar> SparseLdlt<S> {
 
     /// Builds the elimination tree and the column counts of `L` from the
     /// structure of the upper triangle: row `k` of `L` is the set of tree
-    /// paths from each `i < k` with `Aᵢₖ ≠ 0` up to `k`.
+    /// paths from each `i < k` with `(P H Pᵀ)ᵢₖ ≠ 0` up to `k`.
     fn analyze(&mut self, a: &SparseSymmetric<S>) {
         let n = a.dim();
+        self.order = if self.natural_order {
+            (0..n).collect()
+        } else {
+            ordering::minimum_degree(a.pattern())
+        };
+        self.columns = ordering::columns(a, &self.order);
         self.parent = vec![None; n];
         self.mark = vec![usize::MAX; n];
         let mut counts = vec![0; n];
         for k in 0..n {
             self.mark[k] = k;
-            for &row in &a.row_idx[a.col_ptr[k]..a.col_ptr[k + 1]] {
+            for &(row, _) in &self.columns[k] {
                 let mut i = row;
                 while i < k && self.mark[i] != k {
                     if self.parent[i].is_none() {
@@ -237,6 +276,7 @@ impl<S: Scalar> SparseLdlt<S> {
 impl<S: Scalar> ReusableLinearSolver<S> for SparseLdlt<S> {
     type Factor<'a> = SparseFactors<'a, S>;
 
+    /// Factorizes `P (H + diag(d)) Pᵀ = L D Lᵀ`, one row of `L` at a time.
     fn factorize<'a>(
         &'a mut self,
         a: &SparseSymmetric<S>,
@@ -246,6 +286,7 @@ impl<S: Scalar> ReusableLinearSolver<S> for SparseLdlt<S> {
         assert_eq!(d.len(), n);
         assert_eq!(self.pattern.as_ref(), Some(a.pattern()), "matrix pattern mismatch");
         self.count.numeric += 1;
+        self.y.fill(S::ZERO);
         self.filled.fill(0);
         self.mark.fill(usize::MAX);
 
@@ -255,9 +296,8 @@ impl<S: Scalar> ReusableLinearSolver<S> for SparseLdlt<S> {
             // topological order (stacked from the top of `reach`).
             let mut top = n;
             self.mark[k] = k;
-            for p in a.col_ptr[k]..a.col_ptr[k + 1] {
-                let mut i = a.row_idx[p];
-                self.y[i] += a.values[p];
+            for &(mut i, p) in &self.columns[k] {
+                self.y[i] = a.values[p];
                 let mut len = 0;
                 while self.mark[i] != k {
                     self.reach[len] = i;
@@ -272,29 +312,55 @@ impl<S: Scalar> ReusableLinearSolver<S> for SparseLdlt<S> {
                 }
             }
 
-            let diagonal = self.y[k] + d[k];
+            let original = self.order[k];
+            let diagonal = a.diagonal(original) + d[original];
             let mut pivot = diagonal;
-            self.y[k] = S::ZERO;
             for &i in &self.reach[top..n] {
                 let yi = self.y[i];
                 self.y[i] = S::ZERO;
                 let (start, end) = (self.l_ptr[i], self.l_ptr[i] + self.filled[i]);
                 for p in start..end {
-                    self.y[self.l_idx[p]] -= self.l_val[p] * yi;
+                    let row = self.l_idx[p];
+                    self.y[row] = (-yi).mul_add(self.l_val[p], self.y[row]);
                 }
                 let l_ki = yi / self.pivots[i];
-                pivot -= l_ki * yi;
+                pivot = (-yi).mul_add(l_ki, pivot);
                 self.l_idx[end] = k;
                 self.l_val[end] = l_ki;
                 self.filled[i] += 1;
             }
-            if let Err(e) = check_pivot(pivot, diagonal, n) {
-                self.y.fill(S::ZERO);
-                return Err(e);
-            }
+            check_pivot(pivot, diagonal, n)?;
             self.pivots[k] = pivot;
         }
         Ok(SparseFactors(self))
+    }
+}
+
+impl<S: Scalar> SparseLdlt<S> {
+    /// `x ← Pᵀ L⁻ᵀ D⁻¹ L⁻¹ P x`, using the factorization workspace for `P x`.
+    fn solve_column(&mut self, x: &mut [S]) {
+        let y = &mut self.y;
+        for (yj, &original) in y.iter_mut().zip(&self.order) {
+            *yj = x[original];
+        }
+        for j in 0..y.len() {
+            let yj = y[j];
+            for p in self.l_ptr[j]..self.l_ptr[j + 1] {
+                let row = self.l_idx[p];
+                y[row] = (-yj).mul_add(self.l_val[p], y[row]);
+            }
+        }
+        for (yj, &pivot) in y.iter_mut().zip(&self.pivots) {
+            *yj /= pivot;
+        }
+        for j in (0..y.len()).rev() {
+            let mut yj = y[j];
+            for p in self.l_ptr[j]..self.l_ptr[j + 1] {
+                yj = (-self.l_val[p]).mul_add(y[self.l_idx[p]], yj);
+            }
+            y[j] = yj;
+            x[self.order[j]] = yj;
+        }
     }
 }
 
@@ -325,7 +391,7 @@ impl<S: Scalar> LinearSolver<S> for SparseLdlt<S> {
 
 /// The `L D Lᵀ` factors of a sparse matrix.
 #[must_use]
-pub struct SparseFactors<'a, S>(&'a SparseLdlt<S>);
+pub struct SparseFactors<'a, S>(&'a mut SparseLdlt<S>);
 
 impl<S: Scalar> Factorization<S> for SparseFactors<'_, S> {
     fn dim(&self) -> usize {
@@ -335,28 +401,6 @@ impl<S: Scalar> Factorization<S> for SparseFactors<'_, S> {
     fn solve_in_place(&mut self, x: &mut [S]) {
         for column in rhs_columns(x, self.dim()) {
             self.0.solve_column(column);
-        }
-    }
-}
-
-impl<S: Scalar> SparseLdlt<S> {
-    fn solve_column(&self, x: &mut [S]) {
-        // L y = b, D z = y, Lᵀ x = z, with L stored by columns.
-        for j in 0..x.len() {
-            let xj = x[j];
-            for p in self.l_ptr[j]..self.l_ptr[j + 1] {
-                x[self.l_idx[p]] -= self.l_val[p] * xj;
-            }
-        }
-        for (xj, &pivot) in x.iter_mut().zip(&self.pivots) {
-            *xj /= pivot;
-        }
-        for j in (0..x.len()).rev() {
-            let mut xj = x[j];
-            for p in self.l_ptr[j]..self.l_ptr[j + 1] {
-                xj -= self.l_val[p] * x[self.l_idx[p]];
-            }
-            x[j] = xj;
         }
     }
 }

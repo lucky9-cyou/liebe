@@ -142,7 +142,11 @@ Each pose has six tangent coordinates. Fixing the first pose leaves
 
 The solve uses up to 10 iterations per case, with a cap of 2 for the
 1,000-pose dense solve. At 5,000 poses the dense matrix alone would use
-7.2 GB, so the test omits that case. `SparseLdlt` uses insertion order.
+7.2 GB, so the test omits that case. The historical `SparseLdlt` column
+uses insertion order, now available with `SparseLdlt::natural_order()`.
+The default uses block minimum degree. On the 5,000-pose graph this cuts
+the strict lower triangle from 17,711,385 to 2,868,513 entries. The updated
+scaling test runs both orders on the same graph.
 `FaerCholesky` applies approximate minimum-degree ordering to limit fill.
 Both reuse the symbolic analysis within a solve.
 

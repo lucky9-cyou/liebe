@@ -30,6 +30,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- `SparseLdlt` now orders blocks by minimum scalar degree. `SparseLdlt::natural_order()` keeps insertion order. Assembly, damping and solutions stay in the original coordinates.
 - CI now checks freshly generated fixtures against the complete directory and reports missing Rust comparisons by precision, category, case and output field.
 - The SIMD build lets the compiler choose vector width for `Vec3Batch::transform_each`. This improves native throughput on Zen 5 while keeping scalar rounding.
 - `IkProblem` now supports parallel multistart through the default `rayon` feature. Disabling default features retains serial execution. Start elements must be `Send` and distance queries must be `Send + Sync`.

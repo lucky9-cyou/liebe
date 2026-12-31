@@ -159,3 +159,32 @@ fn sparse_ldlt_rejects_a_stale_pattern() {
 fn faer_cholesky_rejects_a_stale_pattern() {
     factorize_after_pattern_change(FaerCholesky::new());
 }
+
+#[test]
+fn permuted_columns_do_not_leak_into_the_next_factorization() {
+    // Each leaf is eliminated before the centre. Assemble and solve in the
+    // original order even when the second factorization reuses pivot storage.
+    let mut solver = SparseLdlt::<f64>::new();
+    let mut h = solver.allocate(&Pattern::new([1; 4], [(0, 1), (0, 2), (0, 3)]));
+    for col in 1..4 {
+        h.add(Block { row: 0, col, cols: 1, values: &[1.0] });
+    }
+    assert_eq!(solver.factor_nnz(), 3);
+    for d in [4.0, 5.0, 4.0] {
+        let mut rhs = [
+            d + 9.0,
+            2.0 * d + 1.0,
+            3.0 * d + 1.0,
+            4.0 * d + 1.0,
+            d + 1.0,
+            1.0,
+            1.0 - d,
+            2.0 * d + 1.0,
+        ];
+        solver.factorize(&h, &[d; 4]).expect("strict diagonal dominance").solve_in_place(&mut rhs);
+        for (actual, expected) in rhs.into_iter().zip([1.0, 2.0, 3.0, 4.0, 1.0, 0.0, -1.0, 2.0]) {
+            assert!((actual - expected).abs() <= 8.0 * f64::EPSILON);
+        }
+    }
+    assert_eq!(solver.factorizations(), Factorizations { symbolic: 1, numeric: 3 });
+}

@@ -92,6 +92,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 `LinearSolver::solve` 每次分解 `H + diag(d)` 并求解一个右端项。`ReusableLinearSolver::factorize` 成功时返回借用求解器工作区的 `Factorization`，允许用同一组因子反复求解。改变原矩阵或阻尼不会改变这组因子。再次分解前必须结束借用，因此分解失败后无法继续使用旧因子。
 
 - `Factorization::solve` 和 `solve_in_place` 把每个长度为 `n` 的连续片段视为一个右端向量，即按列排列的 `n × k` 矩阵。空切片无需求解。组装 `H` 的 `Block` 仍按行排列。
+- `SparseLdlt` 默认在商图上按最小度消元。块的标量度数为自身和当前相邻块的宽度之和减一，同度时先消原编号较小的块。已有消元顺序时可用 `SparseLdlt::natural_order()`。`allocate` 缓存置换和符号分解，矩阵装配、阻尼、右端项与解始终使用原变量顺序。
 - 稀疏后端按最近一次 `allocate` 的块结构复用符号分析。数值分解计数包括失败的尝试，换右端项只做代入，计数不变。
 
 ### frames 与其余模块打通

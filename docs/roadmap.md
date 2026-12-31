@@ -38,11 +38,12 @@
 | `ReusableLinearSolver` 和 `Factorization` | 稠密、稀疏 LDLᵀ 和 `faer` Cholesky 支持一次分解、多次求解或整批列主序右端项。 |
 | Lean 雅可比证明 | 两类有限级数的累加和、SE₂(3) 双投影及 SE(3)、Sim(3)、SE₂(3) 分块逆恒等式。逆的结论以对角块相应侧可逆为前提。 |
 | Lean 旋转反传 | 验证非退化 `Rot6D` 的归一化、方向导数和 VJP 伴随等式。24 组样本各用六个方向生成参考梯度。 |
+| `SparseLdlt` | 默认按块的标量最小度排序，`natural_order` 保留输入顺序。5,000 位姿算例中严格下三角存储减少 83.8%。 |
 
 ## 尚待解决
 
 - **批处理与数值性能**。评估 `exp`、`log` 使用向量化超越函数的收益，保留逐位一致性。跟踪 `target-cpu=native` 对双精度雅可比的影响。数据见[旋转基准](benchmarks.md)和[批处理基准](benchmarks-batch.md)。
-- **大规模求解**。`SparseLdlt` 尚无降填充排序，大图可选用带 AMD 排序的 `FaerCholesky`。Shonan 的截断共轭梯度法还缺预条件子。
+- **大规模求解**。Shonan 的截断共轭梯度法还缺预条件子。
 - **解析 IK**。基于 SP5 和 SP6 的整臂求解器、以第七关节为参数的 Franka 等偏置腕解析解仍待实现。
 - **多体动力学**。浮动基座、李群 generalized-α 积分及与 Pinocchio 的对拍仍待完成。
 
