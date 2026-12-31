@@ -622,3 +622,81 @@ fn a_versor_with_a_nonfinite_coefficient_cannot_be_a_motor() {
         }
     }
 }
+
+#[test]
+fn finite_sphere_geometry_survives_overflow_of_the_squared_center() {
+    fn check<S: liebe_core::Scalar>() {
+        // With w = 2^-127 or 2^-1023, (x/w)² = 2/w overflows but 1/w is finite.
+        let w = S::MIN_POSITIVE * S::HALF;
+        let x = S::MIN_POSITIVE.sqrt();
+        let point = cga::Point::try_from_array([x, S::ZERO, S::ZERO, w, S::ONE]).unwrap();
+        for sign in [S::ONE, -S::ONE] {
+            for (i, radius_squared) in [(S::HALF, S::ONE / w), (S::ONE, S::ZERO)] {
+                let sphere =
+                    cga::Sphere::try_from_array([x, S::ZERO, S::ZERO, w, i].map(|v| v * sign))
+                        .unwrap();
+                assert_eq!(
+                    (sphere.radius_squared(), sphere.power(&point)),
+                    (radius_squared, -radius_squared)
+                );
+            }
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
+fn extreme_null_vectors_have_zero_radius_power_and_self_distance() {
+    fn check<S: liebe_core::Scalar>(x: S, w: S, i: S) {
+        let null = [x, S::ZERO, S::ZERO, w, i];
+        let sphere = cga::Sphere::try_from_array(null).unwrap();
+        let point = cga::Point::try_from_array(null).unwrap();
+        assert_eq!(
+            (sphere.radius_squared(), sphere.power(&point), point.distance_squared(&point)),
+            (S::ZERO, S::ZERO, S::ZERO)
+        );
+        let shifted = cga::Point::try_from_array([x, w, S::ZERO, w, i]).unwrap();
+        assert_eq!(point.distance_squared(&shifted), S::ONE);
+    }
+    check(2_f64.powi(-25), f64::from_bits(1), 2_f64.powi(1023));
+    check(2_f32.powi(-11), f32::from_bits(1), 2_f32.powi(126));
+}
+
+#[test]
+fn sphere_geometry_keeps_subnormal_radial_terms() {
+    fn check<S: liebe_core::Scalar>(tiny: S) {
+        let origin = cga::Point::new(Vec3::zeros());
+        // Each radial term is half the least subnormal after division by w.
+        let sphere =
+            cga::Sphere::try_from_array([S::ZERO, S::ZERO, S::ZERO, S::TWO, -tiny]).unwrap();
+        assert_eq!((sphere.radius_squared(), sphere.power(&origin)), (tiny, -tiny));
+        let null = [S::TWO * tiny.sqrt(), S::ZERO, S::ZERO, S::TWO, tiny];
+        let point = cga::Point::try_from_array(null).unwrap();
+        let sphere = cga::Sphere::try_from_array(null).unwrap();
+        assert_eq!((sphere.radius_squared(), sphere.power(&point)), (S::ZERO, S::ZERO));
+        let at_origin =
+            cga::Sphere::try_from_array([S::ZERO, S::ZERO, S::ZERO, tiny, S::ZERO]).unwrap();
+        assert_eq!(at_origin.power(&point), tiny);
+    }
+    check(f32::from_bits(1));
+    check(f64::from_bits(1));
+}
+
+#[test]
+fn sphere_radius_retains_a_unit_offset_after_large_terms_cancel() {
+    fn check<S: liebe_core::Scalar>(x: S, w: S, i: S) {
+        // x² = 2wi. The second coordinate contributes exactly w².
+        let sphere = cga::Sphere::try_from_array([x, w, S::ZERO, w, i]).unwrap();
+        assert_eq!(sphere.radius_squared(), S::ONE);
+    }
+    check(2_f32.powi(16), 2_f32.powi(-64), 2_f32.powi(95));
+    check(2_f64.powi(200), 2_f64.powi(-500), 2_f64.powi(899));
+}
+
+#[test]
+fn opposite_radial_terms_cancel_at_the_surface() {
+    let point = cga::Point::new(Vec3::new(96.0_f64, 128.0, 0.0));
+    let sphere = cga::Sphere::new(Vec3::zeros(), 160.0);
+    assert_eq!(sphere.power(&point), 0.0);
+}

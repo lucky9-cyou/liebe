@@ -91,7 +91,8 @@ pub use local::Local;
 pub use round::PointError;
 
 use crate::Scalar;
-use crate::linalg::{Vec3, Vector};
+use crate::linalg::{Vec3, Vector, compensated_dot};
+use crate::scalar::power_of_two_near;
 
 /// A point `w (x + ½‖x‖² ei + e0)`, stored as `[e1, e2, e3, e0, ei]`; `w` is its weight.
 #[must_use]
@@ -186,6 +187,42 @@ fn inner<S: Scalar>(a: &[S; 5], b: &[S; 5]) -> S {
     euclidean(a).dot(&euclidean(b)) - a[3] * b[4] - a[4] * b[3]
 }
 
+/// `factor (a · b) / (wₐ wᵦ)` for two finite-weight grade-1 elements.
+#[inline]
+fn weighted_inner<S: Scalar>(a: &[S; 5], b: &[S; 5], factor: S) -> S {
+    let unit = |v: &[S; 5]| v.map(|x| x / v[3]);
+    let product = inner(&unit(a), &unit(b));
+    if (product.abs() > S::MIN_POSITIVE && (factor * product).is_finite())
+        || !a.iter().chain(b).all(|x| x.is_finite())
+    {
+        return factor * product;
+    }
+
+    // Keep room for three squares and the factor of two, without scaling
+    // tiny offsets out of a sum whose large terms can cancel exactly.
+    let margin = S::lit(4.0) * S::MIN_POSITIVE.sqrt();
+    let scaled = |v: &[S; 5]| {
+        let [x, y, z, w, i] = *v;
+        // The last component can be much larger than the Euclidean ones.
+        // Its exponent sets the smallest divisor that keeps i / scale finite.
+        let radial = power_of_two_near(i.abs()) * S::MIN_POSITIVE * S::HALF;
+        // Opposite radial products can cancel. Their geometric mean is
+        // √|wₐ iₐ| √|wᵦ iᵦ|, so bound each factor separately.
+        let geometric = w.abs().sqrt() * (i.abs().sqrt() * margin);
+        let largest = Vector([x, y, z, w]).max_abs() * margin;
+        let scale =
+            power_of_two_near(Vector([largest, S::MIN_POSITIVE, radial, geometric]).max_abs());
+        v.map(|c| c / scale)
+    };
+    let a = scaled(a);
+    let [x, y, z, w, i] = scaled(b);
+    let numerator = factor * compensated_dot(Vector(a), Vector([x, y, z, -i, -w]));
+    // Dividing by a large weight first can lose a tiny numerator. A product
+    // of two tiny weights can itself underflow, so divide separately there.
+    let weights = a[3] * w;
+    if weights.abs() >= S::MIN_POSITIVE { numerator / weights } else { numerator / a[3] / w }
+}
+
 impl<S: Scalar> Point<S> {
     /// The point `x + ½‖x‖² ei + e0` of weight 1.
     #[inline]
@@ -251,7 +288,18 @@ impl<S: Scalar> Point<S> {
     #[inline]
     pub fn distance_squared(&self, other: &Self) -> S {
         // Subtract positions first so tiny weights and nearby points retain their distance.
-        (self.position() - other.position()).norm_squared()
+        let delta = self.position() - other.position();
+        if !delta.iter().any(|x| x.is_nan()) {
+            return delta.norm_squared();
+        }
+        // A finite null vector can have an unrepresentable Cartesian coordinate
+        // only at subnormal weights. Rescale them to integers so the minors
+        // retain even a one-subnormal difference in another coordinate.
+        let least = S::MIN_POSITIVE * S::EPSILON;
+        let (u, v) = (self.weight() / least, other.weight() / least);
+        let difference =
+            |x, y| compensated_dot(Vector([x, y]), Vector([v, -u])) / (u * other.weight());
+        euclidean(&self.0).zip_map(euclidean(&other.0), difference).norm_squared()
     }
 }
 
@@ -295,16 +343,14 @@ impl<S: Scalar> Sphere<S> {
     /// `r² = σ · σ / w²`; negative for an imaginary sphere.
     #[inline]
     pub fn radius_squared(&self) -> S {
-        let unit = self.0.map(|x| x / self.weight());
-        inner(&unit, &unit)
+        weighted_inner(&self.0, &self.0, S::ONE)
     }
 
     /// The power of `point` with respect to the sphere, `‖x − c‖² − r² = −2 X · σ / (w_X w_σ)`:
     /// negative inside, zero on the sphere, positive outside.
     #[inline]
     pub fn power(&self, point: &Point<S>) -> S {
-        let unit = self.0.map(|x| x / self.weight());
-        -S::TWO * inner(&point.normalized().0, &unit)
+        weighted_inner(&point.0, &self.0, -S::TWO)
     }
 
     /// The sphere through four points, `!(p₁ ∧ p₂ ∧ p₃ ∧ p₄)`, or `None` if they are coplanar
