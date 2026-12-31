@@ -5,8 +5,8 @@
 //! world-frame witnesses, and
 //! [`Contact::gradient`](liebe::kinematics::proximity::Contact::gradient) differentiates them.
 //!
-//! Poses cross over by hand ([`to_parry`]): parry 0.31 uses glam, whose quaternions are stored
-//! `[x, y, z, w]`, while liebe's are `[w, x, y, z]`.
+//! [`parry_pose`] and [`se3_from_parry`] reorder the quaternion components between
+//! liebe's `[w, x, y, z]` and glam's `[x, y, z, w]`. [`vec3_from_parry`] preserves vector order.
 //!
 //! ```
 //! use liebe::kinematics::{Chain, Screw};
@@ -62,13 +62,20 @@ impl ParryPair {
 }
 
 impl DistanceQuery<f64> for ParryPair {
+    /// Contact within `max_distance` with world-frame witnesses, or `None` beyond it.
+    /// Non-finite poses produce a contact with NaN components.
+    ///
+    /// # Panics
+    ///
+    /// Panics if parry reports an unsupported shape pair after accepting the same
+    /// pair in [`ParryPair::try_new`].
     fn query(
         &self,
         pose_a: &Se3<f64>,
         pose_b: &Se3<f64>,
         max_distance: f64,
     ) -> Option<Contact<f64>> {
-        let [a, b] = [*pose_a * self.offsets[0], *pose_b * self.offsets[1]].map(|g| to_parry(&g));
+        let [a, b] = [*pose_a * self.offsets[0], *pose_b * self.offsets[1]].map(|g| parry_pose(&g));
         if !a.is_finite() || !b.is_finite() {
             // Don't hand NaN to parry, and don't let it pass for "far apart" either.
             let nan = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
@@ -79,29 +86,33 @@ impl DistanceQuery<f64> for ParryPair {
             .expect("the shape pair was checked when the ParryPair was built")?;
         Some(Contact {
             distance: contact.dist,
-            point_a: from_parry(contact.point1),
-            point_b: from_parry(contact.point2),
-            normal: from_parry(contact.normal1),
+            point_a: vec3_from_parry(contact.point1),
+            point_b: vec3_from_parry(contact.point2),
+            normal: vec3_from_parry(contact.normal1),
         })
     }
 }
 
-/// liebe's `Se3` as parry's pose; the quaternion goes from `[w, x, y, z]` to glam's
-/// `[x, y, z, w]`.
-pub fn to_parry(g: &Se3<f64>) -> Pose {
+/// Convert a liebe pose to a parry pose, storing the quaternion as `[x, y, z, w]`.
+pub fn parry_pose(g: &Se3<f64>) -> Pose {
     let [w, x, y, z] = g.rotation().quaternion();
     let [tx, ty, tz] = g.translation().0;
     Pose::from_parts(Vector::new(tx, ty, tz), Rotation::from_xyzw(x, y, z, w))
 }
 
-/// parry's vector as liebe's.
-pub const fn from_parry(p: Vector) -> Vec3<f64> {
+/// Convert a parry vector to a liebe vector in the same frame.
+pub const fn vec3_from_parry(p: Vector) -> Vec3<f64> {
     Vec3::new(p.x, p.y, p.z)
 }
 
-/// parry's pose as liebe's `Se3`.
-pub fn pose_from_parry(pose: &Pose) -> Se3<f64> {
+/// Convert a parry pose to [`Se3`], normalizing the quaternion in `[w, x, y, z]` order.
+///
+/// # Panics
+///
+/// Debug builds panic if the squared quaternion norm is zero or NaN.
+/// Release builds skip this check. See [`So3::from_quaternion`].
+pub fn se3_from_parry(pose: &Pose) -> Se3<f64> {
     let q = pose.rotation;
     let rotation = So3::from_quaternion([q.w, q.x, q.y, q.z]);
-    Se3::new(rotation, from_parry(pose.translation))
+    Se3::new(rotation, vec3_from_parry(pose.translation))
 }

@@ -149,7 +149,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `world_from_camera: Transform<World, Camera, G>` 先写目标系、后写源系，`G` 默认为 `Se3<f64>`。`world_from_rig * rig_from_camera` 的中间坐标系必须相同。按时间顺序可写 `rig_from_camera.then(world_from_rig)`。动态树的边保存 `parent_from_child`，查询 `FrameTree::transform(dst, src)` 及错误 `FrameError::Disconnected { dst, src }` 也按目标系、源系排列。
 - `DynTransform::try_mul` 统一处理变换复合和几何作用。`world_from_camera.try_mul(camera_from_hand)` 和 `world_from_camera.try_mul(point)` 都先检查右操作数的坐标系是否为相机系，不符时返回 `FrameError::Mismatch`。
 - `In<F, X>` 标注量的坐标系。`Transform<Dst, Src, G>` 实现 `Manifold`，切向量是 `In<Src, G::Tangent>`。`transport` 将源系向量按 `Ad` 变到目标系，带坐标系的变换可以直接作优化变量。
-- `Twist<F, S>` 存储 `[v; ω]`，`Wrench<F, S>` 存储 `[f; τ]`，标量默认为 `f64`。刚体变换对前者作用 `Ad`，对后者作用 `Ad⁻ᵀ`，保证 `power(twist, wrench) = v·f + ω·τ` 与坐标系无关。带坐标系的雅可比满足 `J q̇ = twist`、`Jᵀ wrench = τ_joint`。单刚体积分器的 `ExternalLoad` 采用机体系力矩和世界系力，不能把它直接当作同系力旋量。
+- `Twist<F, S>` 存储 `[v; ω]`，`Wrench<F, S>` 存储 `[f; τ]`，标量默认为 `f64`。刚体变换对前者作用 `Ad`，对后者作用 `Ad⁻ᵀ`，保证 `power(twist, wrench) = v·f + ω·τ` 与坐标系无关。带坐标系的雅可比满足 `J q̇ = twist`、`Jᵀ wrench = τ_joint`。单刚体积分器通过 `Loads::load` 取得 `ExternalLoad`，其中力矩在机体系，力在世界系，换到同一坐标系后才能组成 `Wrench`。
 - `Chain::in_frames::<Base, Tip>()` 生成 `FramedChain`。正运动学和 `IkProblem::for_pose` 都使用 `Transform<Base, Tip, Se3<S>>`。体雅可比在 `Tip` 系，空间雅可比在 `Base` 系。动态树通过 `Tree::kinematics(link, q)` 共享位姿和雅可比。
 
 ### 机器人模型
@@ -207,7 +207,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 | `Goal::position` | 3 | `task::position` 取世界系位移 `r = p − p*`，`J = [R, 0]` |
 | `Goal::orientation` | 3 | `task::orientation` 取 `r = log(R*⁻¹ R)`，`J = [0, Jᵣ⁻¹(r)]` |
 | `Goal::axis` | 5 | 连杆原点的位置残差 `p − p*`，加局部 `+z` 对准世界方向的角误差。`axis_with` 可指定其他局部轴，绕该轴的转动自由 |
-| `Goal::look_at` | 2 | 机体系局部轴对准 `Rᵀ(target − p)` 的方向 |
+| `Goal::look_at` | 2 | 令 `target` 为世界系目标点，机体系局部轴 `axis` 对准 `Rᵀ(target − p)` 的方向 |
 | `Goal::on_line` | 2 | 单位方向 `d` 和同比缩放的矩 `m` 确定最近点 `d × m`，把点差投影到 `d⊥` |
 | `Goal::on_plane` | 1 | 点 `Tx` 到平面的有符号距离 `(n·Tx + d)/‖n‖` |
 | `Goal::relative` | 6 | 令 `C = T_a⁻¹ T_b`，则 `r = log((a_from_b)⁻¹ C)`，`J_b = J_r⁻¹(r)`，`J_a = −J_b Ad_{C⁻¹}`，共同祖先的运动抵消 |
@@ -230,6 +230,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 - `IkProblem` 在关节区间内原样使用坐标。超出限位一个区间宽度以内时按越界距离反射，跨多个周期时分别对坐标和下界取模后相减，避免大坐标吞掉小偏移。仅周期计算用双精度，防止单精度中间量溢出。双精度周期溢出时先按二分之一缩放。关节值和雅可比斜率取同一反射分支。
 - `IkProblem::solve_multistart` 用 `Arc` 共享只读模型。启用 `rayon` 时并行求解，关闭时顺序求解。非 NaN 代价优先，再按代价从小到大、输入序号从小到大选解，全为 NaN 时保留第一个结果。起点元素须满足 `Send`，距离查询须满足 `Send + Sync`。
 - Rust 和 Python 的 `IkSolution.residuals` 按添加顺序报告各目标和硬约束的无权残差。位姿目标分别报告欧氏位移和旋转角，分离目标报告有符号距离。`worst_residual()` 分别取平移、旋转两项的最大值，各自独立传播 NaN，未指定的项取零。
+- 可选的 `liebe_solve::parry` 适配器用 `parry_pose` 导出位姿，用 `se3_from_parry` 和 `vec3_from_parry` 导入位姿和向量。转换时在 `[w, x, y, z]` 和 `[x, y, z, w]` 之间重排四元数分量。
 - `Goal` 的权重乘在残差上，代价按权重平方缩放。`Problem::add_constraint` 登记必须为零的 `Constraint`。IK 用 `constraint` 配合 `solve_constrained`，例如以双手相对位姿为硬约束，箱子位姿为软目标。约束权重须正且有限，影响可行性判定的尺度，不能使用鲁棒核。普通 `LevenbergMarquardt::solve` 对含硬约束的问题会 panic。
 - `AugmentedLagrangian` 让内层 LM 最小化 `F + μ‖c + λ/μ‖²/2`，与增广目标只差常量。外层更新 `λ ← λ + μc`，违反量 `‖c‖∞` 下降不足时提高罚因子。内层收敛且满足可行性容差才算成功。报告的 `final_cost` 为原始目标，`violation` 为约束违反量。
 - 若只有硬约束，首轮 `λ = 0` 时内层残差正是 `c`，达到可行性阈值即可按 `CostTolerance` 停止。未达到之前，小步长或小而非零的梯度不能作为判停依据。四连杆死点附近法向位移对角误差呈二次关系，梯度则是三次量，按梯度提前退出会导致乘子更新反复越过装配点。零梯度、代价停滞或迭代耗尽仍按原有方式报告，带软目标及后续含乘子偏移的内层求解不变。
@@ -257,7 +258,7 @@ CGA `R(4,1)` 的零基为 `{e1, e2, e3, e0, ei}`，其中 `ei = e∞`，`e0 · e
 
 ### 微分 IK 与分层 QP
 
-- `DifferentialIk` 每个控制周期共享一次正运动学，令 `v = q̇`，最小化 `Σ wᵢ‖Jᵢv + kᵢrᵢ(q)‖² + λ‖v‖²`。这里 `wᵢ` 直接乘平方项。`solve` 返回速度和报告，`task_residuals()` 按输入顺序给出积分前的无权残差范数。
+- `DifferentialIk` 每个控制周期共享一次正运动学。`linearize` 和 `at_tip` 返回 `TaskLinearization`，保存任务残差和关节雅可比。令 `v = q̇`，最小化 `Σ wᵢ‖Jᵢv + kᵢrᵢ(q)‖² + λ‖v‖²`。这里 `wᵢ` 直接乘平方项。`solve` 返回速度和报告，`task_residuals()` 按输入顺序给出积分前的无权残差范数。
 - 零阻尼时，任务梯度 `g = Σ wᵢkᵢJᵢᵀrᵢ` 应与 `ker H` 正交。相消后按最终的 `|g|` 估计舍入误差可能误报无界。每个任务行贡献 `u`，令 `s` 为加完该行后的部分和，逐分量累加 `ε|u| + ε|s|` 计入乘法和加法误差。先乘 `ε` 可避免相反的大数相加时误差尺度溢出。仅在判定零空间下降方向时投影这项误差，释放边界仍用实际梯度。直接调用 `qp::solve` 和 `qp::solve_from` 的线性项没有这项装配误差。
 - 按 `q ← q + v dt` 积分后重建控制步。设 `u` 是朝某一侧限位的速度，`d` 是该侧的剩余距离。限位内要求 `u ≤ βd/dt`，再与显式速度界、`v_prev + dt·[a_min, a_max]` 和线性不等式取交集。越界时只允许静止或向内运动，给出向内目标即可分多步回退。若加速度界迫使关节在限位处继续向外运动，仍返回 `QpError::Infeasible`。
 - 有加速度界时必须为刹停预留距离。朝上限运动可用的制动加速度为 `a = −a_min`，朝下限则取 `a = a_max`。若 `a ≤ 0`，禁止向该侧有限边界移动。若 `0 ≤ u ≤ a dt`，下一步可以停住。更高速度需满足 `F(u) = u T + u²/(2a) ≤ d`，其中 `T ≥ dt/β`。因为 `F(u) − F(u − a dt) = u dt + a dt (T − dt/2)`，完整积分一步后仍留有下步制动及舍入空间。这个条件只考虑单轴制动。额外的耦合约束、变化的周期或不含零的速度区间仍可能导致不可行。若 `a dt` 小到无法改变上一拍的浮点速度，单步制动余量也可能无法满足。

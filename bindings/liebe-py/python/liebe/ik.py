@@ -173,14 +173,14 @@ class Goal:
         ))
 
     @staticmethod
-    def look_at(link: int, axis: ArrayLike, target_point: ArrayLike) -> Goal:
-        """Aim a link-local axis from the origin at a world point.
+    def look_at(link: int, axis: ArrayLike, target: ArrayLike) -> Goal:
+        """Aim the link-local ``axis`` from its origin at the world point ``target``.
 
         The bearing is undefined at coincidence. An initial coincidence
         produces a non-finite solve report.
         """
         return Goal(_ik.Goal.look_at(
-            _link(link), _vector(axis, 3, "axis"), _vector(target_point, 3, "target_point"),
+            _link(link), _vector(axis, 3, "axis"), _vector(target, 3, "target"),
         ))
 
     @staticmethod

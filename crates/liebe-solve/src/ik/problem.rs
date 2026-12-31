@@ -151,7 +151,7 @@ impl<S: Scalar> IkProblem<S> {
         self.goal(Goal::axis(link, point, axis).weight(weight))
     }
 
-    /// Aim the local `axis` from the link origin at a world point.
+    /// Aim the local `axis` from the link origin at the world point `target`.
     ///
     /// # Panics
     /// If `link` is outside this tree.

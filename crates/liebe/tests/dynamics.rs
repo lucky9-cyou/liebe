@@ -43,7 +43,7 @@ impl HeavyTop {
 
 impl Loads<f64> for HeavyTop {
     /// `τ = m g (Rᵀ e₃) × ρ`: gravity acting at the centre of mass, in the body frame.
-    fn wrench(&self, attitude: &So3<f64>, _: &Vec3<f64>) -> ExternalLoad<f64> {
+    fn load(&self, attitude: &So3<f64>, _: &Vec3<f64>) -> ExternalLoad<f64> {
         let up = attitude.inverse() * Vec3::new(0.0, 0.0, 1.0);
         ExternalLoad::torque(up.cross(&self.lever) * self.weight)
     }

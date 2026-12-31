@@ -3,7 +3,7 @@
 #[path = "../../robots.rs"]
 pub mod robots;
 
-use liebe::kinematics::differential::{DifferentialIk, Level, Linearization};
+use liebe::kinematics::differential::{DifferentialIk, Level, TaskLinearization};
 use liebe::kinematics::{Chain, Screw, task};
 use liebe::{Matrix, Se3, Vec3, Vector};
 use proptest::prelude::*;
@@ -25,7 +25,7 @@ fn dual_arms_keep_grasp_then_transport_then_adjust_posture() {
         .inequalities(&safety)
         .damping(0.0);
     let grasp = step.linearize(&Se3::IDENTITY);
-    let transport = Linearization::new(Vector([center.dot(&q) - 1.4]), Matrix([center.0]));
+    let transport = TaskLinearization::new(Vector([center.dot(&q) - 1.4]), Matrix([center.0]));
     let comfort = step.linearize(&Vector::zeros());
     let levels: [Level<f64, 4>; 3] =
         [&[grasp.objective()], &[transport.objective()], &[comfort.objective()]];
@@ -50,9 +50,9 @@ fn contradictory_tasks_lock_the_achieved_velocity_even_under_saturation() {
     let step = DifferentialIk::new(&arm, &Vector::zeros(), 0.002_f64)
         .velocity_limits(Vector([-0.2; 2]), Vector([0.2; 2]))
         .damping(0.0);
-    let reach = Linearization::new(Vector([-1.0]), Matrix([[1.0, 0.0]]));
-    let opposite = Linearization::new(Vector([1.0]), Matrix([[1.0, 0.0]]));
-    let disabled = Linearization::new(Vector([-1.0]), Matrix([[0.0, 1.0]]));
+    let reach = TaskLinearization::new(Vector([-1.0]), Matrix([[1.0, 0.0]]));
+    let opposite = TaskLinearization::new(Vector([1.0]), Matrix([[1.0, 0.0]]));
+    let disabled = TaskLinearization::new(Vector([-1.0]), Matrix([[0.0, 1.0]]));
     let posture = step.linearize(&Vector([-1.0, -0.1]));
     let high =
         [reach.objective().weight(3.0), opposite.objective(), disabled.objective().weight(0.0)];
@@ -128,8 +128,8 @@ fn near_parallel_tasks_remain_feasible_at_lower_priorities() {
     let joint = Screw::prismatic(Vec3::unit(0));
     let arm = Chain::new([joint, joint], Se3::IDENTITY);
     let step = DifferentialIk::new(&arm, &Vector::zeros(), 0.002_f64);
-    let first = Linearization::new(Vector([-1.0]), Matrix([[1.0, 0.0]]));
-    let second = Linearization::new(Vector([-1.0001]), Matrix([[1.0, 0.0001]]));
+    let first = TaskLinearization::new(Vector([-1.0]), Matrix([[1.0, 0.0]]));
+    let second = TaskLinearization::new(Vector([-1.0001]), Matrix([[1.0, 0.0001]]));
     let rest = step.linearize(&Vector::zeros());
     let high = [first.objective(), second.objective()];
     let (alone, _) = step.solve(&high).unwrap();

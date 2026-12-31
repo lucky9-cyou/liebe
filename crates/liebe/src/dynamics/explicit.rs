@@ -33,12 +33,12 @@ struct Rate<S: Scalar> {
 /// Evaluates the equations of motion at `(R, x, Π, p)`.
 fn rate<S: Scalar>(body: &RigidBody<S>, loads: &impl Loads<S>, state: &State<S>) -> Rate<S> {
     let omega = body.angular_velocity(state);
-    let wrench = loads.wrench(&state.attitude, &state.position);
+    let load = loads.load(&state.attitude, &state.position);
     Rate {
         omega,
         velocity: state.linear_momentum * (S::ONE / body.mass()),
-        torque_rate: state.angular_momentum.cross(&omega) + wrench.torque,
-        force: wrench.force,
+        torque_rate: state.angular_momentum.cross(&omega) + load.torque,
+        force: load.force,
     }
 }
 

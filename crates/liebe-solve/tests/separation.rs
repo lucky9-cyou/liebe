@@ -77,7 +77,7 @@ fn seven_dof_arm_keeps_its_forearm_clear_of_a_capsule() {
 #[cfg(feature = "parry")]
 mod parry {
     use liebe::{LieGroup, Manifold};
-    use liebe_solve::parry::{ParryPair, from_parry, pose_from_parry, to_parry};
+    use liebe_solve::parry::{ParryPair, parry_pose, se3_from_parry, vec3_from_parry};
     use parry3d_f64::math::Vector as Point;
     use parry3d_f64::shape::SharedShape;
 
@@ -105,13 +105,13 @@ mod parry {
     #[test]
     fn poses_round_trip_and_act_alike() {
         let g = Se3::exp(Vector([0.3, -0.2, 0.5, 0.9, -1.4, 0.6]));
-        let p = to_parry(&g);
+        let p = parry_pose(&g);
         let [w, x, y, z] = g.rotation().quaternion();
         assert_eq!([p.rotation.x, p.rotation.y, p.rotation.z, p.rotation.w], [x, y, z, w]);
-        assert!(pose_from_parry(&p).boxminus(&g).norm() < 1e-15);
+        assert!(se3_from_parry(&p).boxminus(&g).norm() < 1e-15);
 
         let q = v3(0.4, -1.0, 2.5);
-        assert!((from_parry(p.transform_point(point(q))) - g * q).norm() < 1e-14);
+        assert!((vec3_from_parry(p.transform_point(point(q))) - g * q).norm() < 1e-14);
     }
 
     #[test]

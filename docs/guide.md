@@ -345,7 +345,8 @@ For a pose or orientation target, `step.linearize(&target)` uses
 `kinematics::task::pose` or `kinematics::task::orientation`. To control
 only the link origin, use `step.at_tip(|t| task::position(t, point))`
 with a world point `point`. A vector passed to `step.linearize` specifies
-a joint posture.
+a joint posture. Both `linearize` and `at_tip` return a `TaskLinearization`
+with the task residual and its joint Jacobian.
 
 Call `acceleration_limits(previous, lower, upper)` with the last commanded
 velocity. The solver uses the acceleration opposing motion to leave room to

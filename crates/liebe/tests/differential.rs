@@ -4,7 +4,7 @@
 pub mod robots;
 
 use liebe::kinematics::differential::qp::QpError;
-use liebe::kinematics::differential::{DifferentialError, DifferentialIk, Linearization, Task};
+use liebe::kinematics::differential::{DifferentialError, DifferentialIk, Task, TaskLinearization};
 use liebe::kinematics::{Chain, Kinematics, Screw, task};
 use liebe::numeric::central_difference;
 use liebe::{LieGroup, Line, Matrix, Plane, Se3, Vec3, Vector};
@@ -20,7 +20,7 @@ fn slider() -> Chain<f64, 1> {
 
 fn check<const D: usize>(
     q: Vector<f64, 7>,
-    task: impl Fn(&DifferentialIk<f64, 7>) -> Linearization<f64, 7, D>,
+    task: impl Fn(&DifferentialIk<f64, 7>) -> TaskLinearization<f64, 7, D>,
 ) {
     let arm = arm7();
     let at = |q| task(&DifferentialIk::new(&arm, &q, DT));
@@ -391,7 +391,7 @@ fn cancelling_task_rows_do_not_create_a_descent_ray() {
     let joint = Screw::prismatic(Vec3::unit(0));
     let arm = Chain::new([joint; 2], Se3::IDENTITY);
     let step = DifferentialIk::new(&arm, &Vector::zeros(), DT).damping(0.0);
-    let task = Linearization::new(Vector([0.1, 0.2, -0.3]), Matrix([[1.0, 3.0]; 3]));
+    let task = TaskLinearization::new(Vector([0.1, 0.2, -0.3]), Matrix([[1.0, 3.0]; 3]));
     let (v, _) = step.solve(&[task.objective()]).unwrap();
     // The mean target vanishes to rounding in the three-term sum.
     assert!((v[0] + 3.0 * v[1]).abs() < 4.0 * f64::EPSILON);
@@ -402,7 +402,7 @@ fn a_resolved_task_after_cancellation_releases_the_bound() {
     let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT)
         .damping(0.0)
         .velocity_limits(Vector([1.0]), Vector([4.0]));
-    let task = Linearization::new(Vector([1e16, -1e16, -6.0]), Matrix([[1.0]; 3]));
+    let task = TaskLinearization::new(Vector([1e16, -1e16, -6.0]), Matrix([[1.0]; 3]));
     let (v, _) = step.solve(&[task.objective()]).unwrap();
     // The large terms cancel exactly, leaving 3 v − 6 = 0.
     // Four roundings at speed 2 cover scaling, division and the final step.
@@ -412,7 +412,7 @@ fn a_resolved_task_after_cancellation_releases_the_bound() {
 #[test]
 fn opposite_large_gains_cancel_before_solving() {
     let step = DifferentialIk::new(&slider(), &Vector::zeros(), DT).damping(0.0);
-    let task = Linearization::new(Vector([1.0, -1.0]), Matrix([[1.0]; 2]));
+    let task = TaskLinearization::new(Vector([1.0, -1.0]), Matrix([[1.0]; 2]));
     let (v, _) = step.solve(&[task.objective().gain(f64::MAX)]).unwrap();
     assert_eq!(v[0], 0.0);
 }
@@ -428,7 +428,7 @@ fn repeated_half_ulp_additions_cannot_create_a_descent_ray() {
         let mut residual = Vector([S::HALF * S::EPSILON; 34]);
         residual[0] = S::ONE;
         residual[33] = -S::ONE;
-        let task = Linearization::new(residual, Matrix([[S::ONE, S::lit(3.)]; 34]));
+        let task = TaskLinearization::new(residual, Matrix([[S::ONE, S::lit(3.)]; 34]));
         let (v, _) = step.solve(&[task.objective()]).unwrap();
         let mean = S::lit(16. / 34.) * S::EPSILON;
         // Average at most one ulp per term and allow a two-term dot product.

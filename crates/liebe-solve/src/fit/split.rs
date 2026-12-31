@@ -14,8 +14,8 @@ use crate::problem::Problem;
 use crate::values::VarId;
 
 type Attitude<S, P> = <P as SplitControlPoint<S>>::Attitude;
-type Body<S, P> = <Attitude<S, P> as Manifold>::Tangent;
-type World<S, P> = <Attitude<S, P> as SplitAttitude<S>>::Position;
+type BodyVector<S, P> = <Attitude<S, P> as Manifold>::Tangent;
+type WorldVector<S, P> = <Attitude<S, P> as SplitAttitude<S>>::Position;
 
 /// Fits a [`SplitSe3Spline`] to poses, gyroscope and accelerometer readings.
 ///
@@ -115,7 +115,7 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
     pub fn add_gyroscope(
         &mut self,
         t: S,
-        measured: Body<S, P>,
+        measured: BodyVector<S, P>,
         sqrt_information: Matrix<S, 3, 3>,
         loss: Loss<S>,
     ) {
@@ -135,8 +135,8 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
     pub fn add_accelerometer(
         &mut self,
         t: S,
-        measured: Body<S, P>,
-        gravity: World<S, P>,
+        measured: BodyVector<S, P>,
+        gravity: WorldVector<S, P>,
         sqrt_information: Matrix<S, 3, 3>,
         loss: Loss<S>,
     ) {
@@ -191,7 +191,7 @@ impl<S: Scalar, P: SplitControlPoint<S>> SplitSe3Fitter<S, P> {
         let positions = self
             .positions
             .iter()
-            .map(|&id| World::<S, P>::from_coordinates(self.problem[id]))
+            .map(|&id| WorldVector::<S, P>::from_coordinates(self.problem[id]))
             .collect();
         (SplitSe3Spline::new(self.knots, rotations, positions), summary)
     }

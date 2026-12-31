@@ -53,15 +53,15 @@ impl<S: Scalar, const N: usize> Task<S, N, N> for Vector<S, N> {
     }
 }
 
-/// A single task evaluated at the current configuration.
+/// The residual `r(q)` and joint Jacobian `J(q)` of one task at the current configuration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
-pub struct Linearization<S, const N: usize, const D: usize> {
+pub struct TaskLinearization<S, const N: usize, const D: usize> {
     residual: Vector<S, D>,
     jacobian: Matrix<S, D, N>,
 }
 
-impl<S: Scalar, const N: usize, const D: usize> Linearization<S, N, D> {
+impl<S: Scalar, const N: usize, const D: usize> TaskLinearization<S, N, D> {
     /// A precomputed `r` and `J = ∂r/∂q`, for example from two independent chains.
     pub const fn new(residual: Vector<S, D>, jacobian: Matrix<S, D, N>) -> Self {
         Self { residual, jacobian }
@@ -113,9 +113,12 @@ impl<S: Scalar, const N: usize> Objective<'_, S, N> {
 impl<S: Scalar, const N: usize> DifferentialIk<'_, S, N> {
     /// Evaluate a pose (`Se3`), orientation (`So3`), posture (`Vector`) or user-defined task.
     #[inline]
-    pub fn linearize<const D: usize>(&self, task: &impl Task<S, N, D>) -> Linearization<S, N, D> {
+    pub fn linearize<const D: usize>(
+        &self,
+        task: &impl Task<S, N, D>,
+    ) -> TaskLinearization<S, N, D> {
         let (r, j) = task.linearize(&self.q, &self.tip);
-        Linearization::new(r, j)
+        TaskLinearization::new(r, j)
     }
 
     /// Lift a body-frame [geometric residual](crate::kinematics::task) to joint coordinates
@@ -124,8 +127,8 @@ impl<S: Scalar, const N: usize> DifferentialIk<'_, S, N> {
     pub fn at_tip<const D: usize>(
         &self,
         task: impl FnOnce(&Se3<S>) -> (Vector<S, D>, Matrix<S, D, 6>),
-    ) -> Linearization<S, N, D> {
+    ) -> TaskLinearization<S, N, D> {
         let (r, j) = task(&self.tip.pose);
-        Linearization::new(r, j * self.tip.body_jacobian)
+        TaskLinearization::new(r, j * self.tip.body_jacobian)
     }
 }

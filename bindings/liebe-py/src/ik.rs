@@ -82,7 +82,7 @@ impl Target {
             Self::Position(i, p) => Goal::position(joint(i)?, p),
             Self::Orientation(i, r) => Goal::orientation(joint(i)?, r),
             Self::Axis(i, local, p, axis) => Goal::axis_with(joint(i)?, local, p, axis),
-            Self::LookAt(i, axis, p) => Goal::look_at(joint(i)?, axis, p),
+            Self::LookAt(i, axis, target) => Goal::look_at(joint(i)?, axis, target),
             Self::OnLine(i, local, line) => Goal::on_line(joint(i)?, local, line),
             Self::OnPlane(i, local, plane) => Goal::on_plane(joint(i)?, local, plane),
             Self::Relative(a, b, a_from_b) => Goal::relative(joint(a)?, joint(b)?, a_from_b),

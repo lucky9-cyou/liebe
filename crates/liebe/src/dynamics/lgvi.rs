@@ -51,7 +51,7 @@ impl<S: Scalar> Default for Lgvi<S> {
 impl<S: Scalar> Integrator<S> for Lgvi<S> {
     fn step(&self, body: &RigidBody<S>, loads: &impl Loads<S>, state: &State<S>, h: S) -> Step<S> {
         let half_h = S::HALF * h;
-        let now = loads.wrench(&state.attitude, &state.position);
+        let now = loads.load(&state.attitude, &state.position);
 
         // G is homogeneous in (J, Π, τ). Protect h Π for subnormal moments
         // and 2J for moments near the largest finite value.
@@ -77,7 +77,7 @@ impl<S: Scalar> Integrator<S> for Lgvi<S> {
         let attitude = state.attitude * f;
         let position =
             state.position + (state.linear_momentum + now.force * half_h) * (h / body.mass());
-        let next = loads.wrench(&attitude, &position);
+        let next = loads.load(&attitude, &position);
 
         let f_inverse = f.inverse();
         let angular_momentum =

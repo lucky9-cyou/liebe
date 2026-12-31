@@ -9,8 +9,8 @@
 //! Ṙ = R Ω̂,  Π̇ = Π × Ω + τ,  ẋ = p / m,  ṗ = f
 //! ```
 //!
-//! where `τ` (body torque) and `f` (world force) come from [`Loads`], which may depend on the
-//! configuration `(R, x)` only. A pure attitude problem, such as a top about a fixed pivot,
+//! where `τ` (body torque) and `f` (world force) come from [`Loads::load`], which depends
+//! only on the configuration `(R, x)`. A pure attitude problem, such as a top about a fixed pivot,
 //! leaves `x` and `p` at zero and applies no force.
 //!
 //! The integrators share one interface, [`Integrator::step`]:
@@ -172,12 +172,12 @@ impl<S: Scalar> ExternalLoad<S> {
 /// position.
 pub trait Loads<S: Scalar> {
     /// Body torque and world force acting at configuration `(R, x)`.
-    fn wrench(&self, attitude: &So3<S>, position: &Vec3<S>) -> ExternalLoad<S>;
+    fn load(&self, attitude: &So3<S>, position: &Vec3<S>) -> ExternalLoad<S>;
 }
 
 impl<S: Scalar, F: Fn(&So3<S>, &Vec3<S>) -> ExternalLoad<S>> Loads<S> for F {
     #[inline]
-    fn wrench(&self, attitude: &So3<S>, position: &Vec3<S>) -> ExternalLoad<S> {
+    fn load(&self, attitude: &So3<S>, position: &Vec3<S>) -> ExternalLoad<S> {
         self(attitude, position)
     }
 }
@@ -188,7 +188,7 @@ pub struct Free;
 
 impl<S: Scalar> Loads<S> for Free {
     #[inline]
-    fn wrench(&self, _: &So3<S>, _: &Vec3<S>) -> ExternalLoad<S> {
+    fn load(&self, _: &So3<S>, _: &Vec3<S>) -> ExternalLoad<S> {
         ExternalLoad::ZERO
     }
 }

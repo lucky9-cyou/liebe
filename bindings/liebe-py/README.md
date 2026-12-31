@@ -304,7 +304,8 @@ tries rows in sequence, preferring the earliest among equal minimum costs.
 `AnalyticSeeds.starts` and `General6R.solve` supply starts for six-axis arms.
 
 `Goal` covers poses, positions, orientations, relative transforms, axis
-alignment, look-at targets and local points on PGA lines or planes.
+alignment and local points on PGA lines or planes.
+`Goal.look_at(link, axis, target)` aims a link-local axis at a world point.
 `Goal.separation` penalizes insufficient clearance between spheres or
 capsules. Use `None` for the world anchor. A soft goal accepts
 `.weights(translation, rotation)` and `.loss(("huber", scale))` or

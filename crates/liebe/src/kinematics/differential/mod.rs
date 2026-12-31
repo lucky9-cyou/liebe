@@ -40,7 +40,7 @@ pub mod qp;
 mod task;
 
 pub use hierarchy::Level;
-pub use task::{Linearization, Objective, Task};
+pub use task::{Objective, Task, TaskLinearization};
 
 /// Invalid controller inputs or a velocity problem without a reliable solution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

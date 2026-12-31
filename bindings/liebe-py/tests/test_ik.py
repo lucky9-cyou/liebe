@@ -203,7 +203,7 @@ def test_quarter_turn_aligns_the_selected_axis(kind):
     elif kind == "axis_with":
         problem = problem.goal(ik.Goal.axis_with(0, 2 * X, ORIGIN, -Z))
     else:
-        problem = problem.goal(ik.Goal.look_at(0, X, -4 * Z))
+        problem = problem.goal(ik.Goal.look_at(link=0, axis=X, target=-4 * Z))
     solution = problem.solve([0])
     assert solution.summary.converged()
     np.testing.assert_allclose(solution.q, [np.pi / 2], atol=LM_TOL, rtol=0)

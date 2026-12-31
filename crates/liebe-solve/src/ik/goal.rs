@@ -108,10 +108,11 @@ impl<S: Scalar> Goal<S> {
         Self::new(Target::Axis { link, local: local_axis, point, axis })
     }
 
-    /// Aim the nonzero local `axis` from the link origin at a world point, with two
-    /// angular residuals. The bearing is undefined if the two points coincide.
-    pub const fn look_at(link: JointId, axis: Vec3<S>, target_point: Vec3<S>) -> Self {
-        Self::new(Target::LookAt { link, local: axis, target: target_point })
+    /// Aim the nonzero local `axis` from the link origin at the world point `target`.
+    ///
+    /// The two angular residuals are undefined if the origin and target coincide.
+    pub const fn look_at(link: JointId, axis: Vec3<S>, target: Vec3<S>) -> Self {
+        Self::new(Target::LookAt { link, local: axis, target })
     }
 
     /// Put `local_point` on a finite world line, leaving motion along that line free.
