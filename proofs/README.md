@@ -104,6 +104,38 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   rotation coefficients, `se3_radial_term` proves the coefficient rule for `cⱼ′(θ)/θ`
   at every order. `se3_radial_closed` checks the three closed forms through `θ²²`.
 
+## Solver formulas (`LiebeProofs/Solver.lean`)
+
+Lean checks finite sums over arbitrary dimensions. Identities involving halves
+use characteristic-zero fields. Inequalities use ordered fields.
+
+- `lm_predicted` equates the change in the undamped quadratic model to
+  `½δᵀ(b + Dδ)` for an exact solution of `(H + D)δ = b`. Here `D` includes
+  the damping coefficient. Nielsen's successful-step factor is at least
+  `⅓`. The two branches agree at `(2ϱ − 1)³ = 2/3`. For `0 ≤ x ≤ y`,
+  `nielsen_variation` proves `0 ≤ f(x) − f(y) ≤ 6(y − x)`. The factor is
+  constant at `⅓` throughout `ϱ ≥ 15/16`, including a neighborhood of 1.
+- `alm_gradient` differentiates the shifted penalty over dual numbers and
+  obtains `Jᵀ(λ + μc)` with `μ ≠ 0` and fixed multipliers. `Loss.rho_derivative`
+  and `Loss.irls_gradient` verify the three weights and `d(½ρ) = ρ′ rᵀdr`.
+  Huber uses a positive square-root witness on its outer branch. Both value
+  and derivative agree at the join. Cauchy assumes `t d(log t) = dt` for
+  positive `t`.
+- `Shonan.trace_cost` derives the chordal sum from the connection Laplacian
+  with orthogonal measurements and Rust's `Zᵢ = Rᵢᵀ` convention. Exact
+  measurements give `(L − Λ)Z = 0` and, for nonnegative weights, a positive
+  semidefinite certificate. For general measurements, `certificate_bound`
+  assumes `L − Λ + ηI` is positive semidefinite and derives the lower bound
+  `tr Λ − 3nη` for feasible competitors.
+- At any lifted rank, `stiefel_jet` checks the row constraints through second
+  order for a tangent `ξ` with normal acceleration `−ξᵢξᵢᵀZᵢ`. On this jet,
+  `second_variation` gives `⟨ξ, P_Z(2(L − Λ)ξ)⟩` in the original cost units.
+
+The solver proofs cover algebra. Rust tests check the second LM iterate and
+use finite differences for the weights and the rank-four Hessian. These
+formulas have no oracle fixtures. Numerical factorization, polar retraction
+by SVD, rounding and convergence remain outside the proofs.
+
 ## Oracle: locking Rust to the proofs
 
 Proving formulas does not stop the Rust code from drifting away from them after a refactor or

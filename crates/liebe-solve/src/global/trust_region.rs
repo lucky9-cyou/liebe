@@ -206,7 +206,8 @@ fn truncated_cg(
 
 #[cfg(test)]
 mod tests {
-    use liebe::{LieGroup, So3, Vec3};
+    use liebe::numeric::central_difference;
+    use liebe::{LieGroup, So3, Vec3, Vector};
 
     use super::*;
     use crate::global::{RotationGraph, ShonanOptions};
@@ -228,6 +229,41 @@ mod tests {
         g.add_scaled(-1.0, &expected);
         // Three short matrix products on unit-scale blocks.
         assert!(g.norm() <= 32.0 * f64::EPSILON);
+    }
+
+    #[test]
+    fn lifted_hessian_matches_the_projected_change_in_gradient() {
+        let mut graph = RotationGraph::new(2);
+        graph.add(0, 1, So3::exp(Vec3::new(0.4, -0.3, 0.2)), 5.0);
+        let laplacian = graph.laplacian();
+        let z = Lifted::from_rotations(&[So3::IDENTITY; 2]).widened();
+        let point = Point::new(&laplacian, z, graph.weight_scale());
+        // The first three columns are skew. The fourth is a free tangent
+        // component in the extra dimension of the rank-four relaxation.
+        let mut xi = Lifted::zeros(2, 4);
+        for (node, omega, extra) in [
+            (0, Vec3::new(0.0, 0.0, -0.5), Vec3::new(1.0, 0.0, -0.5)),
+            (1, Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 0.5, 0.0)),
+        ] {
+            let spin = omega.skew();
+            for (i, row) in xi.block_mut(node).as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                row[..3].copy_from_slice(&spin[i]);
+                row[3] = extra[i];
+            }
+        }
+        let hessian = point.hessian(&laplacian, &xi);
+        let h = f64::EPSILON.cbrt();
+        let gradient = |Vector([t])| {
+            let trial = point.z.retract(&xi.scaled(t));
+            let mut g = Point::new(&laplacian, trial, graph.weight_scale()).gradient;
+            g.project_onto_tangent(&point.z);
+            Vector::<_, 24>::from_fn(|i| g.data[i])
+        };
+        let numeric = central_difference(gradient, h).column(0);
+        let actual = Vector::from_fn(|i| hessian.data[i]);
+        // Central differences balance O(h²) truncation with O(ε/h)
+        // roundoff from the polar retraction and two projections.
+        assert!((actual - numeric).max_abs() <= 64.0 * h * h);
     }
 
     #[test]

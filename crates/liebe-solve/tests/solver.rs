@@ -4,6 +4,7 @@
 mod common;
 
 use common::{Between, Prior, Rng, angle_between};
+use liebe::numeric::central_difference;
 use liebe::{LieGroup, Mat3, Matrix, So3, Vec3, Vector};
 use liebe_solve::check::max_jacobian_error;
 use liebe_solve::{
@@ -177,6 +178,19 @@ fn rotation_average_recovers_the_truth_from_noisy_samples() {
     let estimate = average(&samples, So3::IDENTITY, Loss::Squared);
     // σ/√n ≈ 1.3e-3 per axis.
     assert!(angle_between(estimate, truth) < 5e-3);
+}
+
+#[test]
+fn irls_weight_differentiates_the_loss_in_the_squared_norm() {
+    let h = f64::EPSILON.cbrt();
+    for loss in [Loss::Squared, Loss::Huber(1.5), Loss::Cauchy(1.5)] {
+        for s in [0.25, 2.0, 2.5, 6.0] {
+            let derivative = central_difference(|Vector([ds])| Vector([loss.rho(s + ds)]), h);
+            // Smooth samples on both sides of the Huber join. Central differences
+            // incur O(h²) truncation and O(ε/h) roundoff at this scale.
+            assert!((loss.weight(s) - derivative[0][0]).abs() <= 8.0 * h * h, "{loss:?}, s={s}");
+        }
+    }
 }
 
 #[test]

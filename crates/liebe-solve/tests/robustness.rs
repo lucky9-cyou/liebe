@@ -35,6 +35,25 @@ fn offset_problem<S: Scalar>(start: S, jacobian: S) -> (Problem<S>, VarId<Vector
     (problem, x)
 }
 
+#[test]
+fn second_lm_step_reflects_the_gain_ratio_and_nielsen_floor() {
+    // At x = 0, λ = 1, the first step gives x = 1/(2J) and the model
+    // residual goes from −1 to −1/2. The predicted decrease is 3/8.
+    // For J = 1, 2, 4 the gain ratios are 1, 7/12, 5/16.
+    for (jacobian, next_lambda) in [(1.0, 1.0 / 3.0), (2.0, 215.0 / 216.0), (4.0, 539.0 / 512.0)] {
+        let (mut problem, x) = offset_problem(0.0_f64, jacobian);
+        let mut lm = LevenbergMarquardt::default();
+        lm.options.initial_lambda = 1.0;
+        lm.options.max_iterations = 2;
+        let summary = lm.solve(&mut problem);
+        assert_eq!(summary.successful_steps(), 2);
+        let first = 0.5 / jacobian;
+        let expected = first + (1.0 - first) / (jacobian * (1.0 + next_lambda));
+        // Two scalar solves and one cubic at unit scale.
+        assert!((problem[x][0] - expected).abs() <= 8.0 * f64::EPSILON, "J={jacobian}");
+    }
+}
+
 /// A non-finite entry on either side must fail a Jacobian check.
 #[test]
 fn jacobian_check_propagates_nan() {

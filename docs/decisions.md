@@ -540,6 +540,14 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 - PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
 - `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
 
+### 求解器公式
+
+[`Solver.lean`](../proofs/LiebeProofs/Solver.lean) 对任意有限维数验证下列代数恒等式。数值分解、浮点舍入与迭代收敛另由 Rust 测试检查。
+
+- LM 记 `D` 为包含阻尼系数的对角矩阵。在 `(H + D)δ = b` 下，`L(0) − L(δ) = ½δᵀ(b + Dδ)`。Nielsen 成功步因子 `f` 在有序域上满足 `f ≥ ⅓`，当 `0 ≤ x ≤ y` 时 `0 ≤ f(x) − f(y) ≤ 6(y − x)`。分支在 `(2ϱ − 1)³ = 2/3` 处相等，`ϱ ≥ 15/16` 时因子恒为 `⅓`。
+- 固定乘子和非零罚因子时，移位罚项的梯度为 `Jᵀ(λ + μc)`。平方损失、Huber、Cauchy 均满足 `d(½ρ) = ρ′rᵀdr`。Huber 外段需要正平方根，Cauchy 使用正数上的对数微分公式。
+- Shonan 按 `Zᵢ = Rᵢᵀ` 存储。测量正交时，`tr(ZᵀLZ)` 等于加权弦距离平方和。精确测量给出 `(L − Λ)Z = 0`，权重非负时证书半正定。一般测量下，若 `L − Λ + ηI` 半正定，则 `tr Λ − 3nη` 为可行解代价下界。任意提升阶上，取法向加速度 `−ξᵢξᵢᵀZᵢ` 的二阶 jet 保持行正交约束，目标二阶变分为 `⟨ξ, P_Z(2(L − Λ)ξ)⟩`。
+
 ## Lean oracle
 
 在 `proofs/` 运行 `lake build` 和 `lake exe oracle`，使用有理数求值生成 [fixtures](../proofs/fixtures)。CI 核对生成源码、已有 fixture 的差异和新生成的文件。修改公式、重构或优化 SIMD 后，核对 Rust 的 [f64](../crates/liebe-core/tests/oracle.rs)、[f32](../crates/liebe-core/tests/oracle_f32.rs)、PGA、CGA 与样条测试。加 `LIEBE_ORACLE_REPORT=1` 并传 `--nocapture` 可查看逐项误差。
