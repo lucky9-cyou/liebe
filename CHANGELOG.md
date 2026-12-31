@@ -10,6 +10,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Added
 
+- Checked spline queries: `CubicSpline::try_evaluate`/`try_sample`, `SplitSe3Spline::try_evaluate`/`try_sample` and `Knots::try_locate` return `None` outside the domain or for NaN in every build; the plain queries keep their debug-panic / release-clamp behaviour, now documented in one place in the `spline` module docs.
 - `IkProblem::solve_with(q0, &mut LevenbergMarquardt<_, L>)` runs IK on any linear-solver backend (e.g. `SparseLdlt`, `FaerCholesky` for large trees); `solve` keeps the dense default.
 - MIT license (`LICENSE`, `license = "MIT"` in every crate and the Python package).
 - Python `liebe.se3`: SE(3) as `[..., 7] = [w, x, y, z, tx, ty, tz]` with exp/log on `[v; ω]` twists, compose, inverse, action, 4×4 and motor conversions, adjoint and left/right Jacobians; `liebe.torch.se3_exp`/`se3_log` with gradcheck-verified backward passes.

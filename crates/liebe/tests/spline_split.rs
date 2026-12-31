@@ -151,3 +151,17 @@ fn pure_rotation_agrees_with_the_coupled_spline() {
         assert!((a.angular_velocity - b.velocity.segment::<3>(3)).norm() < 1e-12, "t = {t}");
     }
 }
+
+#[test]
+fn split_checked_queries_reject_instants_outside_the_domain() {
+    let rotations: Vec<_> = (0..5).map(|k| So3::exp(Vector([0.1 * k as f64, 0.2, -0.1]))).collect();
+    let positions: Vec<_> = (0..5).map(|k| Vec3::new(k as f64, 0.5, -0.25)).collect();
+    let spline = SplitSe3Spline::new(1.0, 0.25, rotations, positions);
+    let (start, end) = (spline.knots().start(), spline.knots().end());
+    assert_eq!(spline.try_evaluate(start), Some(spline.evaluate(start)));
+    assert!(spline.try_sample(end).is_some());
+    for t in [start - 1e-9, end + 1e-9, f64::NAN] {
+        assert_eq!(spline.try_evaluate(t), None, "t = {t}");
+        assert!(spline.try_sample(t).is_none(), "t = {t}");
+    }
+}
