@@ -53,6 +53,7 @@ Before 1.0, a minor version bump may contain breaking changes.
 
 ### Changed
 
+- Split spline linearizations share a single first-control index between their angular and translational parts.
 - Spline samples, weights, segment times and linearizations, `Centroidal` and `Step` fields → same-named accessors. `Knots::midpoints` yields local quadrature coordinates.
 - `MeanReport` and `Svd3` fields → same-named accessors to preserve iteration and factorization consistency.
 - Closure projection now distinguishes redundant directions from a singular choice of actuators. Weld validation reads the pose directly.

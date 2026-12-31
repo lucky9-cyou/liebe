@@ -112,7 +112,6 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSample<S, A> {
 #[derive(Clone, Copy, Debug)]
 pub struct SplitLinearization<S: Scalar, A: SplitAttitude<S> = So3<S>> {
     sample: SplitSample<S, A>,
-    first: usize,
     rotation_jacobians: [Matrix<S, 3, 3>; 4],
     angular: MotionLinearization<A, 3>,
     weights: Weights<S>,
@@ -128,7 +127,7 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitLinearization<S, A> {
     /// Index of the first of the four shared attitude and position controls.
     #[inline]
     pub const fn first(&self) -> usize {
-        self.first
+        self.angular.first()
     }
 
     /// `∂R/∂δₖ` of the attitude under `Rₖ ↦ Rₖ·exp(δₖ)`.
@@ -281,7 +280,7 @@ impl<S: Scalar, A: SplitAttitude<S>> SplitSegment<S, A> {
         let angular = self.attitude.linearize_motion(u, step);
         let weights = Weights::at(u, step);
         let sample = self.with_position(*angular.sample(), weights);
-        SplitLinearization { sample, first: angular.first(), rotation_jacobians, angular, weights }
+        SplitLinearization { sample, rotation_jacobians, angular, weights }
     }
 
     #[inline]

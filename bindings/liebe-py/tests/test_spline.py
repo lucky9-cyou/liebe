@@ -125,6 +125,8 @@ def test_split_angular_jacobians_are_independent_of_position(rng):
     result = path.linearize(t)
     attitude = spin.linearize(t)
     angular = spin.linearize_motion(t)
+    np.testing.assert_array_equal(result.first, angular.first)
+    np.testing.assert_array_equal(result.angular.first, result.first)
     np.testing.assert_array_equal(result.rotation_jacobians, attitude.pose_jacobians)
     np.testing.assert_array_equal(result.angular.velocity_jacobians, angular.velocity_jacobians)
     np.testing.assert_array_equal(result.angular.acceleration_jacobians, angular.acceleration_jacobians)

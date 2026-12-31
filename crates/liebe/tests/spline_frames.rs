@@ -62,6 +62,8 @@ fn split_segment_matches_cached_spline_at_knots_and_inside_segments() {
         let local = window.linearize(u, knots.step());
         assert_eq!(local.first(), 0);
         assert_eq!(linear.first(), segment);
+        assert_eq!(local.first(), local.angular().first());
+        assert_eq!(linear.first(), linear.angular().first());
         let pose: Transform<World, Imu> = window.evaluate(u);
         assert_eq!(pose, path.evaluate(t));
         assert_eq!(pose, local.sample().pose());
