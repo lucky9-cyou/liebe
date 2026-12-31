@@ -16,6 +16,8 @@ Before 1.0, a minor version bump may contain breaking changes.
 - `liebe_solve::ik::AnalyticSeeds`: multistart seeds from the closed-form solvers; on UR5 with ±3 rad limits it reaches 200/200 targets at 0.09 ms vs 199/200 at 1.17 ms with 16 random starts.
 - `Sim3` implements `LieJacobian<7>`: closed-form-structured left/right Jacobians and inverses, evaluated by scaling and squaring so they stay accurate for all `(σ, θ)`.
 - `liebe-core`: `Scalar::MIN_POSITIVE` and `Scalar::MAX`.
+- Lean: reflections are proven for arbitrary planes (`reflect_point_general`) and the join sign flip `f(P ∨ Q) = −(f P ∨ f Q)` is now a theorem (`reflect_join_points`); `Jacobian.lean` defines `ad` as the `sim(3)` bracket and `J_l = Σ ad_ζⁿ/(n + 1)!`.
+- Lean oracle: Jacobian fixtures for `So3`, `Se3` and `Sim3` (72 cases), rotations just below π and exact half turns (16 cases), and an `f32` replay of every category (`tests/oracle_f32.rs`).
 
 ### Changed
 

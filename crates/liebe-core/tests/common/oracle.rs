@@ -68,7 +68,21 @@ fn numbers(object: &Value, key: &str, case: &str) -> Vec<f64> {
         .collect()
 }
 
-fn fixed<const N: usize>(values: Vec<f64>, key: &str, case: &str) -> [f64; N] {
+/// Like [`numbers`], but rounded straight from the 40-digit decimal to `f32` (one correct
+/// rounding, not `f64` then `f32`).
+fn numbers_f32(object: &Value, key: &str, case: &str) -> Vec<f32> {
+    object[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("{case}: missing array `{key}`"))
+        .iter()
+        .map(|pair| {
+            let decimal = pair[1].as_str().expect("number is [\"p/q\", \"decimal\"]");
+            decimal.parse::<f32>().unwrap_or_else(|e| panic!("{case}: `{decimal}`: {e}"))
+        })
+        .collect()
+}
+
+fn fixed<T, const N: usize>(values: Vec<T>, key: &str, case: &str) -> [T; N] {
     let len = values.len();
     values.try_into().unwrap_or_else(|_| panic!("{case}: `{key}` has {len} entries, expected {N}"))
 }
@@ -98,6 +112,32 @@ impl Case {
     pub fn check<const N: usize>(&self, key: &str, actual: [f64; N], ulps: f64) {
         assert_ulps(&actual, &self.output::<N>(key), ulps, &format!("{} `{key}`", self.name));
     }
+
+    /// The input array `key` rounded to `f32`.
+    pub fn input_f32<const N: usize>(&self, key: &str) -> [f32; N] {
+        fixed(numbers_f32(&self.inputs, key, &self.name), key, &self.name)
+    }
+
+    /// The exact output array `key` rounded to `f32`.
+    pub fn output_f32<const N: usize>(&self, key: &str) -> [f32; N] {
+        fixed(numbers_f32(&self.outputs, key, &self.name), key, &self.name)
+    }
+
+    /// The single input number `key`, rounded to `f32`.
+    pub fn input_scalar_f32(&self, key: &str) -> f32 {
+        self.input_f32::<1>(key)[0]
+    }
+
+    /// Asserts that the `f32` `actual` matches the exact output `key` within `ulps` `f32` ulps
+    /// (see [`assert_ulps_f32`]).
+    pub fn check_f32<const N: usize>(&self, key: &str, actual: [f32; N], ulps: f64) {
+        assert_ulps_f32(
+            &actual,
+            &self.output_f32::<N>(key),
+            ulps,
+            &format!("{} `{key}` (f32)", self.name),
+        );
+    }
 }
 
 /// The spacing of `f64`s at `x`, `ulp(x)`.
@@ -126,6 +166,36 @@ pub fn assert_ulps(actual: &[f64], exact: &[f64], ulps: f64, what: &str) {
     }
     for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
         let err = (a - e).abs();
+        assert!(
+            err <= ulps * unit,
+            "{what}[{i}]: |{a:e} − {e:e}| = {err:e} = {:.1} ulp > {ulps} ulp\n  actual = {actual:?}\n  exact  = {exact:?}",
+            err / unit,
+        );
+    }
+}
+
+/// The spacing of `f32`s at `x`.
+pub fn ulp_f32(x: f32) -> f32 {
+    let x = x.abs();
+    f32::from_bits(x.to_bits() + 1) - x
+}
+
+/// [`assert_ulps`] in `f32` ulps. The exact values arrive rounded to `f32`, which costs at most
+/// half an ulp of the comparison.
+pub fn assert_ulps_f32(actual: &[f32], exact: &[f32], ulps: f64, what: &str) {
+    assert_eq!(actual.len(), exact.len(), "{what}: length");
+    let scale = exact.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    let unit = f64::from(ulp_f32(if scale > 0.0 { scale } else { 1.0 }));
+    if std::env::var_os("LIEBE_ORACLE_REPORT").is_some() {
+        let worst = actual
+            .iter()
+            .zip(exact)
+            .map(|(&a, &e)| (f64::from(a) - f64::from(e)).abs() / unit)
+            .fold(0.0, f64::max);
+        eprintln!("oracle: {what}: {worst:.2} ulp (tolerance {ulps})");
+    }
+    for (i, (&a, &e)) in actual.iter().zip(exact).enumerate() {
+        let err = (f64::from(a) - f64::from(e)).abs();
         assert!(
             err <= ulps * unit,
             "{what}[{i}]: |{a:e} − {e:e}| = {err:e} = {:.1} ulp > {ulps} ulp\n  actual = {actual:?}\n  exact  = {exact:?}",
