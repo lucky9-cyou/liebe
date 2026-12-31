@@ -84,6 +84,73 @@ fn fixed_frames_and_branch_order_match_the_world_frame_tree() {
 }
 
 #[test]
+fn a_hinge_through_the_center_of_mass_has_zero_gravity_torque_far_from_world() {
+    let xml = document(
+        r#"<body pos="100000 0 0" euler="30 10 40">
+          <joint name="pivot"/>
+          <inertial mass="1" pos="0 0 0" diaginertia=".001 .001 .001"/>
+        </body>"#,
+    );
+    let robot = RobotModel::<f32>::try_from_mjcf(&xml).unwrap();
+    let pivot = robot.joint("pivot").unwrap();
+    let dynamics = robot.multibody(Vec3::new(0.0, 0.0, -9.81));
+    assert_eq!(dynamics.gravity_torques(&[0.0]), [0.0]);
+    assert_eq!(dynamics.axis(pivot).linear(), Vec3::zeros());
+    assert_eq!(dynamics.axis(pivot).angular(), Vec3::unit(2));
+    assert_eq!(dynamics.mass_matrix(&[0.5]), [0.001]);
+}
+
+#[test]
+fn a_tilted_hinge_keeps_its_local_rotation_rate_after_many_turns() {
+    let xml = document(r#"<body euler="30 10 40"><joint name="pivot"/></body>"#);
+    let robot = RobotModel::<f32>::try_from_mjcf(&xml).unwrap();
+    let tree = robot.tree();
+    let pivot = robot.joint("pivot").unwrap();
+    let angle = 1000.0;
+    let expected = tree.home(pivot).rotation() * So3::exp(Vec3::unit(2) * angle);
+    // The unit local axis makes the angle exact. Allow a few ulps each
+    // for the quaternion product, normalization and matrix conversion.
+    for pose in [tree.forward(&[angle])[0], tree.kinematics(pivot, &[angle]).pose()] {
+        let error = (pose.rotation().to_matrix() - expected.to_matrix()).max_abs();
+        assert!(error < 16.0 * f32::EPSILON, "rotation error {error:e}");
+    }
+}
+
+#[test]
+fn a_compound_joint_keeps_its_anchor_and_reference_in_the_body_jacobian() {
+    let xml = document(
+        r#"<body pos="16777216 0 0">
+          <joint pos=".25 0 0"/>
+          <joint name="feed" type="slide" axis="1 0 0" ref=".125"/>
+        </body>"#,
+    );
+    let robot = RobotModel::<f32>::try_from_mjcf(&xml).unwrap();
+    let feed = robot.joint("feed").unwrap();
+    // At q = 0 the slide origin lies .125 to the left of the body origin
+    // and .375 to the left of the hinge. Both offsets are below one world ulp.
+    let link = robot.tree().kinematics(feed, &[0.0, 0.0]);
+    assert_eq!(link.body_jacobian()[0], Vector([0.0, -0.375, 0.0, 0.0, 0.0, 1.0]));
+}
+
+#[test]
+fn extending_an_imported_tree_keeps_the_local_geometry_of_its_ancestors() {
+    let xml = document(r#"<body pos="16777216 0 0"><joint name="pivot" pos=".25 0 0"/></body>"#);
+    let robot = RobotModel::<f32>::try_from_mjcf(&xml).unwrap();
+    let pivot = robot.joint("pivot").unwrap();
+    let mut tree = robot.tree().clone();
+    let y = Vec3::unit(1);
+    let home = tree.home(pivot) * Se3::from_translation(y);
+    let tip = tree.add(Some(pivot), Screw::prismatic(y), home).unwrap();
+    let q = [0.0, 0.5];
+    let link = tree.kinematics(tip, &q);
+    assert_eq!(tree.forward(&q)[tip.index()], link.pose());
+    assert_eq!(link.pose().translation()[1], 1.5);
+    // z × (−.25, 1.5, 0) is the velocity induced by the imported hinge.
+    assert_eq!(link.body_jacobian()[0], Vector([-1.5, -0.25, 0.0, 0.0, 0.0, 1.0]));
+    assert_eq!(link.body_jacobian()[1], Screw::prismatic(y).twist());
+}
+
+#[test]
 fn opposite_weld_and_center_offsets_preserve_joint_inertia() {
     let source = |offset, moment| {
         document(&format!(
@@ -392,6 +459,21 @@ fn invalid_frames_and_nonfinite_results_fail_without_panicking() {
 }
 
 #[test]
+fn a_finite_world_pose_cannot_hide_an_overflowing_local_offset() {
+    // The child sits at 3e38 in world coordinates but its parent-relative
+    // translation is 4e38, outside f32 even though the motor stores half of it.
+    let source = document(
+        r#"<body pos="-1e38 0 0"><joint type="slide"/>
+          <body pos="3e38 0 0">
+            <body pos="1e38 0 0"><joint type="slide"/></body>
+          </body>
+        </body>"#,
+    );
+    assert!(RobotModel::<f32>::try_from_mjcf(&source).is_err());
+    assert!(RobotModel::<f64>::try_from_mjcf(&source).is_ok());
+}
+
+#[test]
 fn full_inertia_cannot_have_zero_moment_about_an_oblique_hinge() {
     // Each tensor has principal moments (s, s, 0), with the hinge in its kernel.
     let rod = |axis, tensor| {
@@ -476,4 +558,21 @@ fn deep_fixed_hierarchy_preserves_the_final_joint_frame() {
     let poses = model.tree().forward(&[0.5]);
     let pose = model.link("tool").unwrap().pose(&poses);
     assert_eq!(pose.translation(), Vec3::new(0.0, 0.0, 256.5));
+}
+
+#[test]
+fn repeated_moving_mounts_keep_a_unit_motor_at_home() {
+    let mut bodies = "<body euler='0 0 5'><joint/>".repeat(2048);
+    bodies.push_str(&"</body>".repeat(2048));
+    let model = RobotModel::<f32>::try_from_mjcf(&document(&bodies)).unwrap();
+    let tree = model.tree();
+    let q = vec![0.0; tree.len()];
+    let tip = tree.joints().next_back().unwrap();
+    for pose in [tree.forward(&q)[tip.index()], tree.kinematics(tip, &q).pose()] {
+        assert!(
+            Se3::try_from_motor(pose.motor()).is_some(),
+            "{:?}",
+            pose.motor().study_residuals()
+        );
+    }
 }

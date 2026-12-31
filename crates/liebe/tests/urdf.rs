@@ -94,6 +94,43 @@ fn compound_fixed_tool_tracks_the_nearest_moving_link() {
 }
 
 #[test]
+fn a_fixed_mount_preserves_a_slider_lever_arm_smaller_than_one_world_ulp() {
+    fn check<S: Scalar>(origin: &str) {
+        let xml = format!(
+            r#"<robot name="slide" version="1.2">
+              <link name="base"/><link name="arm"/><link name="mount"/>
+              <link name="cart"><inertial><mass value="1"/>
+                <inertia ixx="1" iyy="1" izz="1" ixy="0" ixz="0" iyz="0"/>
+              </inertial></link>
+              <joint name="pivot" type="continuous">
+                <parent link="base"/><child link="arm"/>
+                <origin xyz="{origin} 0 0"/><axis xyz="0 0 1"/>
+              </joint>
+              <joint name="bolt" type="fixed">
+                <parent link="arm"/><child link="mount"/><origin xyz=".0625 0 0"/>
+              </joint>
+              <joint name="feed" type="prismatic">
+                <parent link="mount"/><child link="cart"/><origin xyz=".0625 0 0"/>
+                <limit lower="0" upper="1"/>
+              </joint>
+            </robot>"#
+        );
+        let robot = RobotModel::<S>::try_from_urdf(&xml).unwrap();
+        let dynamics = Multibody::new(robot.tree(), robot.inertias(), -Vec3::unit(1));
+        // Axis-aligned offsets and loads are binary fractions. With mass,
+        // axial inertia and gravity all one, M₀₀ = 1 + r² and τ₀ = r.
+        for slide in [S::ZERO, S::lit(0.25)] {
+            let q = [S::ZERO, slide];
+            let r = S::lit(0.125) + slide;
+            assert_eq!(dynamics.gravity_torques(&q), [r, S::ZERO]);
+            assert_eq!(dynamics.mass_matrix(&q), [S::ONE + r * r, S::ZERO, S::ZERO, S::ONE]);
+        }
+    }
+    check::<f32>("16777216"); // 2²⁴
+    check::<f64>("9007199254740992"); // 2⁵³
+}
+
+#[test]
 fn opposite_fixed_and_center_offsets_preserve_inertia_about_the_base() {
     let source = |offset, moment| {
         format!(

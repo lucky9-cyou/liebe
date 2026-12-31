@@ -83,7 +83,8 @@ impl<S: Scalar> LinkKinematics<S> {
 
 /// A tree of one-DoF joints. Link `i` sits at `T_i(q) = P_i(q) M_i`, where the prefix
 /// `P_i = P_parent · exp(S_i q_i)` runs over the joint's ancestors. Screws and home poses
-/// are all given in the space frame at `q = 0`.
+/// are all given in the space frame at `q = 0`. Imported trees also retain the local
+/// axes and parent-relative home poses for kinematics and dynamics far from the origin.
 ///
 /// Joints are stored parents-first, so one forward pass computes every link pose. Each joint
 /// carries limits `lower ≤ q ≤ upper` (unlimited unless set with [`Tree::set_limits`]), which
@@ -106,12 +107,15 @@ impl<S: Scalar> LinkKinematics<S> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree<S: Scalar> {
     joints: Vec<Joint<S>>,
+    // Imported joints form a prefix. A caller can append space-frame
+    // joints to a cloned tree without losing the original local geometry.
+    local_joints: Vec<(Screw<S>, Se3<S>)>,
 }
 
 impl<S: Scalar> Tree<S> {
     /// An empty tree.
     pub const fn new() -> Self {
-        Self { joints: Vec::new() }
+        Self { joints: Vec::new(), local_joints: Vec::new() }
     }
 
     /// Adds an unlimited joint under `parent` (`None` for a root) moving a link whose pose at
@@ -134,7 +138,7 @@ impl<S: Scalar> Tree<S> {
         Ok(self.push(parent, screw, home, -infinity, infinity))
     }
 
-    /// The parent was checked by `add` or just inserted by `Chain::to_tree`.
+    /// The parent was checked by `add` or inserted earlier in the same traversal.
     pub(super) fn push(
         &mut self,
         parent: Option<JointId>,
@@ -146,6 +150,37 @@ impl<S: Scalar> Tree<S> {
         let id = JointId(self.len());
         self.joints.push(Joint { parent, screw, home, lower, upper });
         id
+    }
+
+    /// Import `Mᵢ = M_λ M_{λ,i}` and `Sᵢ = Ad_{Mᵢ} Aᵢ` in parent-first order.
+    #[cfg(any(feature = "urdf", feature = "mjcf"))]
+    pub(crate) fn push_local(
+        &mut self,
+        parent: Option<JointId>,
+        axis: Screw<S>,
+        offset: Se3<S>,
+        lower: S,
+        upper: S,
+    ) -> Option<JointId> {
+        debug_assert_eq!(self.local_joints.len(), self.len());
+        let home = parent.map_or(offset, |id| (self.home(id) * offset).normalized());
+        let screw = home * axis;
+        if !home.to_matrix().max_abs().is_finite() || !screw.twist().is_finite() {
+            return None;
+        }
+        self.local_joints.push((axis, offset));
+        Some(self.push(parent, screw, home, lower, upper))
+    }
+
+    /// `(Aᵢ, M_{λ,i})` in link and parent coordinates. Only space-frame
+    /// inputs need the inverse adjoint and the difference of two home poses.
+    pub(crate) fn local_joint(&self, id: JointId) -> (Screw<S>, Se3<S>) {
+        if let Some(&local) = self.local_joints.get(id.index()) {
+            return local;
+        }
+        let Joint { parent, home, screw, .. } = self.joints[id.index()];
+        let parent_home = parent.map_or(Se3::IDENTITY, |p| self.home(p));
+        (home.inverse() * screw, parent_home.inverse() * home)
     }
 
     /// The id of the joint at `index`, if it exists.
@@ -262,7 +297,17 @@ impl<S: Scalar> Tree<S> {
         mut column: impl FnMut(JointId, Vector<S, 6>),
     ) -> Se3<S> {
         // For T = P exp(Sᵢ qᵢ) U, T⁻¹ ∂ᵢT = Ad_{U⁻¹} Sᵢ. Walking up the tree
-        // keeps just the suffix U and needs no path buffer.
+        // needs just the suffix U. For local axes T = P M_{λ,i} exp(Aᵢ qᵢ) U,
+        // so U stays in the link frame until we reach the root.
+        if !self.local_joints.is_empty() {
+            let mut suffix = Se3::IDENTITY;
+            for id in self.ancestors(link) {
+                let (axis, offset) = self.local_joint(id);
+                column(id, (suffix.inverse() * axis).twist());
+                suffix = (offset * axis.motion(q(id)) * suffix).normalized();
+            }
+            return suffix;
+        }
         let mut suffix = self.home(link);
         for id in self.ancestors(link) {
             let screw = self.screw(id);
@@ -274,14 +319,23 @@ impl<S: Scalar> Tree<S> {
 
     /// Writes every link pose `T_i(q)` into `poses` without allocating.
     ///
-    /// `poses` doubles as the prefix store. We keep `P_i` there until all children are
-    /// done, then apply the home pose in a second sweep.
+    /// Space-frame trees store the prefixes `P_i` in `poses`, then apply the home poses.
+    /// Imported trees accumulate the parent-relative transforms directly.
     ///
     /// # Panics
     /// If `q` or `poses` has a different length from the tree.
     pub fn forward_into(&self, q: &[S], poses: &mut [Se3<S>]) {
         assert_eq!(q.len(), self.len(), "one joint value per joint");
         assert_eq!(poses.len(), self.len(), "one pose per link");
+        if !self.local_joints.is_empty() {
+            for id in self.joints() {
+                let i = id.index();
+                let (axis, offset) = self.local_joint(id);
+                let step = offset * axis.motion(q[i]);
+                poses[i] = self.parent(id).map_or(step, |p| (poses[p.index()] * step).normalized());
+            }
+            return;
+        }
         for (i, joint) in self.joints.iter().enumerate() {
             let parent = joint.parent.map_or(Se3::IDENTITY, |p| poses[p.index()]);
             poses[i] = parent * joint.screw.motion(q[i]);

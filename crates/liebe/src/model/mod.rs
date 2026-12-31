@@ -6,7 +6,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -221,15 +221,12 @@ impl<S: Scalar> RobotModel<S> {
         let parent = parent.unwrap_or(LinkFrame { joint: None, offset: Se3::IDENTITY });
         // Reproject accumulated products to prevent quaternion norm drift
         // along long chains of fixed attachments, particularly in f32.
-        let offset = Se3::from_motor((parent.offset * parent_from_link).motor());
+        let offset = (parent.offset * parent_from_link).normalized();
+        // A compensating translation in the parent's home can hide local overflow.
+        if !offset.to_matrix().max_abs().is_finite() {
+            return Err(ModelError::new(format!("offset of link '{name}' overflows")));
+        }
         let frame = if let Some(joint) = joint {
-            let home = parent
-                .joint
-                .map_or(offset, |id| Se3::from_motor((self.tree.home(id) * offset).motor()));
-            let screw = home * joint.screw;
-            if !home.to_matrix().max_abs().is_finite() || !screw.twist().is_finite() {
-                return Err(ModelError::new(format!("joint '{}' overflows at home", joint.name)));
-            }
             if self.joint(&joint.name).is_some() {
                 return Err(ModelError::new(format!("duplicate joint '{}'", joint.name)));
             }
@@ -238,16 +235,14 @@ impl<S: Scalar> RobotModel<S> {
             }
             let id = self
                 .tree
-                .add(parent.joint, screw, home)
-                .map_err(|e| ModelError::new(e.to_string()))?;
-            self.tree.set_limits(id, joint.lower, joint.upper);
+                .push_local(parent.joint, joint.screw, offset, joint.lower, joint.upper)
+                .ok_or_else(|| {
+                    ModelError::new(format!("joint '{}' overflows at home", joint.name))
+                })?;
             self.joints.push((joint.name, joint.limits));
             self.inertias.push(SpatialInertia::ZERO);
             LinkFrame { joint: Some(id), offset: Se3::IDENTITY }
         } else {
-            if !offset.to_matrix().max_abs().is_finite() {
-                return Err(ModelError::new(format!("fixed link '{name}' overflows")));
-            }
             LinkFrame { joint: parent.joint, offset }
         };
         if let Some(inertia) = inertia {

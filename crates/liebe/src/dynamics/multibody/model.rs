@@ -116,6 +116,9 @@ impl<S: Scalar> Multibody<S> {
     /// The dynamics of `tree` with link inertias `inertias[i]` (link frames) under the
     /// space-frame gravity `gravity`, for example `[0, 0, −9.81]`.
     ///
+    /// Imported trees supply the local joint axes and offsets directly. For space-frame
+    /// inputs, precision in short lever arms depends on the distance to the origin.
+    ///
     /// # Panics
     ///
     /// If there is not exactly one inertia per joint.
@@ -124,13 +127,11 @@ impl<S: Scalar> Multibody<S> {
         let bodies = tree
             .joints()
             .map(|joint| {
-                let home = tree.home(joint);
-                let parent = tree.parent(joint);
-                let parent_home = parent.map_or(Se3::IDENTITY, |p| tree.home(p));
+                let (axis, offset) = tree.local_joint(joint);
                 Body {
-                    parent: parent.map(JointId::index),
-                    axis: Twist::new((home.inverse() * tree.screw(joint)).twist()),
-                    offset: parent_home.inverse() * home,
+                    parent: tree.parent(joint).map(JointId::index),
+                    axis: Twist::new(axis.twist()),
+                    offset,
                     inertia: inertias[joint.index()],
                 }
             })
