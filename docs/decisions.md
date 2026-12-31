@@ -539,6 +539,7 @@ Shonan 和 SE-Sync 都给出双精度数值证书。精确算术下，移位检�
 - [SevenSrs](../proofs/LiebeProofs/Ik/SevenSrs.lean) 核对球关节在两极附近使用的 `radius² − (d − offset)²` 等价式、肘角相位和半角公式、南北两图的单位参考向量与臂角正负号。[闭链](../proofs/LiebeProofs/Ik/Closed.lean)在关节速度恒定时用二阶 jet 证明任意长度路径的体雅可比漂移项 `J̇_b q̇ = Σ_{i<j} [Vᵢ,Vⱼ]`。有理数样本由 [Lean 内核](../proofs/LiebeProofs/Ik/Samples.lean)求值，Rust 用相同输入核对两种精度。
 - PGA 和 CGA 乘法表由 `proofs/gen/pga.py`、`proofs/gen/cga.py` 生成。Lean 以结合律、生成元关系和基底词核对表格。CGA 还验证了共形点的零范数、平移、膨胀与夹乘复合。
 - `LiebeProofs/Diff` 覆盖累积三次样条基与节点连续性、体速度与加速度递推、四个控制点的雅可比、SO(3) 雅可比逆、旋转表示及级数系数。Rot9D 的 VJP 证明对应可微分支。
+- 对满足 `θ² ≤ 12` 的有理角度，[`gamma_series_limit`](../proofs/LiebeProofs/Diff/GammaLimit.lean) 证明 γ 级数绝对收敛到 oracle 的两个级数极限之商。证明使用 `sinc(θ/2)` 非常数项的绝对值之和不超过 `2/3` 以及绝对收敛级数的柯西乘积定理。这一区间包含零和两种精度的展开切换点。
 
 ### 求解器公式
 

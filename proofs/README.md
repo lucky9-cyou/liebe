@@ -103,6 +103,13 @@ noncommutative matrix ring, so the spline results hold uniformly for `SO(3)`, `S
   exact rational power series (`γ` through its defining relation). For the integrated
   rotation coefficients, `se3_radial_term` proves the coefficient rule for `cⱼ′(θ)/θ`
   at every order. `se3_radial_closed` checks the three closed forms through `θ²²`.
+- `CauchyProduct.lean` proves that for two absolutely convergent series the
+  product of their partial sums and the partial sums of the formal product
+  have the same limit. In `GammaLimit.lean`, `gamma_series_limit` identifies
+  the limit of the formal γ series with the quotient of the two cuts used
+  by `gammaEnclosure`. It holds for rational θ with θ² ≤ 12, including zero
+  and both Taylor switches. The bound comes from the absolute sum of the
+  nonconstant terms of sinc(θ/2), which is at most 2/3 on this interval.
 
 ## Solver formulas (`LiebeProofs/Solver.lean`)
 

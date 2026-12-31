@@ -77,7 +77,7 @@ private theorem cauchy_of_tail {u : Nat → Rat}
   rw [Nat.add_sub_of_le hj] at b
   grind
 
-private theorem arch (x : Rat) : ∃ n : Nat, x < (n : Rat) := by
+theorem arch (x : Rat) : ∃ n : Nat, x < (n : Rat) := by
   refine ⟨x.floor.toNat + 1, ?_⟩
   rw [← Rat.intCast_natCast, ← Rat.floor_lt_iff]
   omega

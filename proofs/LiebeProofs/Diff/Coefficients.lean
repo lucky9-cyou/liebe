@@ -141,7 +141,7 @@ theorem theta_minus_sin_series_all :
   · rw [evenSeries_odd, show 2 * n + 1 + 3 = 2 * (n + 2) by omega, sin_even]
     grind
 
-private theorem inv_factorial_succ (n : Nat) :
+theorem inv_factorial_succ (n : Nat) :
     ((n + 1 : Nat) : Rat) * (1 / (factorial (n + 1) : Rat)) = 1 / (factorial n : Rat) := by
   have h := Rat.mul_inv_cancel _ (Rat.ne_of_gt (Rat.natCast_pos.mpr (Nat.succ_pos n)))
   simp only [factorial, Rat.natCast_mul, Rat.div_def, Rat.inv_mul_rev]
