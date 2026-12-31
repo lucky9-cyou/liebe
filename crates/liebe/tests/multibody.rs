@@ -299,6 +299,24 @@ fn inertia_round_trips_through_its_center_of_mass_form() {
 }
 
 #[test]
+fn inertia_symmetry_tolerance_scales_with_the_tensor() {
+    fn check<S: Scalar>() {
+        // At these powers of two an ulp is exactly ε times the diagonal.
+        for scale in [S::EPSILON, S::ONE, S::ONE / S::EPSILON] {
+            let accepts = |ulps| {
+                let mut tensor = Mat3::identity() * scale;
+                tensor[0][1] = S::lit(ulps) * S::EPSILON * scale;
+                SpatialInertia::try_new(S::ONE, Vec3::zeros(), tensor).is_some()
+            };
+            assert!(accepts(64.0));
+            assert!(!accepts(65.0));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}
+
+#[test]
 fn brackets_match_the_se3_adjoint_matrices() {
     let mut rng = Rng(4);
     for _ in 0..50 {

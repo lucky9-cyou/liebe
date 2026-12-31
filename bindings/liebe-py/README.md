@@ -10,6 +10,9 @@ provide first-order gradients.
 
 ## Move points
 
+NumPy uses `*` for elementwise multiplication. In `so3`, `se3` and `sim3`,
+`compose(a, b)` applies `b` first, then `a`. Use `act(g, p)` to transform `p` by `g`.
+
 ```python
 import numpy as np
 from liebe import pga, rot, se3, sim3, so3

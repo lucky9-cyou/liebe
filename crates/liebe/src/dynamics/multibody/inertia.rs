@@ -50,8 +50,11 @@ impl<S: Scalar> SpatialInertia<S> {
         }
     }
 
-    /// [`new`](Self::new) for untrusted input: `None` unless `m` is positive and finite and
-    /// `I_c` is finite and symmetric.
+    /// [`new`](Self::new) for untrusted input. Requires finite inputs, positive mass
+    /// and a symmetric inertia about the centre of mass.
+    ///
+    /// The largest entry of `I_c − I_cᵀ` in absolute value may be at most `64ε` times
+    /// that of `I_c`. The original entries are retained.
     pub fn try_new(mass: S, center_of_mass: Vec3<S>, inertia_about_com: Mat3<S>) -> Option<Self> {
         let finite = mass.is_finite()
             && center_of_mass.is_finite()
@@ -186,6 +189,8 @@ impl<S: Scalar> AddAssign for SpatialInertia<S> {
     }
 }
 
+/// The two triangles of `R I Rᵀ` accumulate different roundoff in the short dot products.
 fn is_symmetric<S: Scalar>(m: &Mat3<S>) -> bool {
-    (*m - m.transpose()).max_abs() <= S::lit(64.0) * S::EPSILON * m.max_abs()
+    let tolerance = S::lit(64.0) * S::EPSILON * m.max_abs();
+    (*m - m.transpose()).max_abs() <= tolerance
 }

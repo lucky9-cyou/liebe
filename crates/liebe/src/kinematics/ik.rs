@@ -99,13 +99,13 @@ impl<S: Scalar> IkReport<S> {
 impl<S: Scalar, const N: usize> Chain<S, N> {
     /// Moves `q` towards `T(q) = target` by damped least squares on the body twist error.
     ///
-    /// Each step solves `J_b Δq = e` with `e = log(T(q)⁻¹ T*)`. That is the exact Newton step:
-    /// `e` changes by `−J_l⁻¹(e) J_b Δq`, and `J_l(e) e = e`.
+    /// The undamped Newton equation is `J_b Δq = e` for `e = log(T(q)⁻¹ T*)` because
+    /// `e` changes by `−J_l⁻¹(e) J_b Δq` to first order and `J_l(e) e = e`.
     ///
-    /// The damping is `μΛ + ½‖e‖² I` (Sugihara 2011): far from the target the error term keeps
-    /// steps out of near-singular directions, and it vanishes at the solution, so convergence
-    /// stays quadratic. `μ` adapts like Levenberg–Marquardt: a step that does not reduce
-    /// `‖e‖` is rejected and `μ` raised tenfold, an accepted one lowers it back towards 1.
+    /// The damping is `D = μΛ + ½‖e‖² I` (Sugihara 2011). The error term suppresses motion
+    /// in near-singular directions far from the target and vanishes quadratically as `e → 0`.
+    /// Starting at `μ = 1`, a rejection multiplies `μ` by ten up to `1e12` and an accepted
+    /// step divides it by ten down to one.
     /// The seed and every step are clamped to the joint limits. With zero damping,
     /// a singular task matrix is retried with a diagonal shift at rounding scale.
     pub fn solve_ik(
@@ -117,9 +117,10 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
         self.solve_ik_with(target, q, options, |_| Vector::zeros())
     }
 
-    /// [`Chain::solve_ik`] with a secondary objective: `secondary(q)` is a desired joint
-    /// velocity, applied in the null space of the task, `(I − J⁺J) q̇₀`, with the damped
-    /// pseudo-inverse `J⁺ = Jᵀ (J Jᵀ + Λ)⁻¹`.
+    /// [`Chain::solve_ik`] with a secondary joint velocity `q̇₀ = secondary(q)`.
+    ///
+    /// The extra step `(I − J⁺J) q̇₀` uses the same damped inverse `J⁺ = Jᵀ (J Jᵀ + D)⁻¹`
+    /// as the primary task. With damping, some secondary motion can affect the pose.
     pub fn solve_ik_with(
         &self,
         target: &Se3<S>,
@@ -129,7 +130,10 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
     ) -> IkReport<S> {
         *q = self.clamp(*q);
         let damping = unit_damping(options);
-        let (ten, max_mu) = (S::lit(10.0), S::lit(1e12));
+        // Twelve rejections take the default diagonal from 1e−6 to 1e6.
+        // The same number of accepted steps can restore the original damping.
+        let damping_growth = S::lit(10.0);
+        let max_mu = S::lit(1e12);
         let mut mu = S::ONE;
         let mut current = Probe::new(self, q, target, options);
         if !damping.max_abs().is_finite() {
@@ -178,9 +182,9 @@ impl<S: Scalar, const N: usize> Chain<S, N> {
             if candidate.reached || candidate.error.scaled_norm() < reference.scaled_norm() {
                 *q = candidate_q;
                 current = candidate;
-                mu = (mu / ten).max(S::ONE);
+                mu = (mu / damping_growth).max(S::ONE);
             } else {
-                mu = (mu * ten).min(max_mu);
+                mu = (mu * damping_growth).min(max_mu);
             }
         }
     }

@@ -423,8 +423,12 @@ impl ShonanOptions {
             }
             sx.data
         };
-        let pair =
-            smallest_eigenpair(apply, &start_vector(3 * graph.len()), self.lanczos_basis, 8, 1e-8);
+        // At most nine passes, targeting roughly √ε in normalized cost units.
+        // Lanczos only needs a descent direction. The factorization decides certification.
+        const RESTARTS: usize = 8;
+        const RITZ_TOLERANCE: f64 = 1e-8;
+        let start = start_vector(3 * graph.len());
+        let pair = smallest_eigenpair(apply, &start, self.lanczos_basis, RESTARTS, RITZ_TOLERANCE);
         let theta = pair.value();
         let certificate = Certificate { certified, min_eigenvalue: theta * scale, tolerance };
         (certificate, (theta < 0.0).then_some(pair))

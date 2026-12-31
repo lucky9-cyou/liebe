@@ -282,6 +282,7 @@ impl<S: Scalar> General6R<S> {
     ) {
         // Both atan2 and the sign change in the reverse sweep can produce −π.
         let q = q.map(|angle| if angle == -S::PI { S::PI } else { angle });
+        // At a fold a √ε joint displacement can change the pose by just ε.
         let fresh = solutions.iter().all(|s| max_angle_gap(&s, &q) > S::EPSILON.sqrt());
         if fresh && solutions.len() < 16 && self.reproduces(&q, target) {
             solutions.push(q);
@@ -289,6 +290,9 @@ impl<S: Scalar> General6R<S> {
     }
 
     /// Joint angles from `θ = atan2(s̃, 1 − c̃)` with `θ₆` from subproblem 1.
+    ///
+    /// When `|H|` falls below √ε of the patch scale, dividing by it can
+    /// cost more than half the significant digits of the affine coordinates.
     fn joints(
         &self,
         end: &Endpoint<f64, UNKNOWNS>,
@@ -297,6 +301,10 @@ impl<S: Scalar> General6R<S> {
         target: &Se3<S>,
     ) -> Option<Vector<S, 6>> {
         let y = end.solution()?;
+        // Ignore imaginary noise only within the complex corrector's accuracy.
+        let near_real = |z: Complex<f64>| {
+            z.im.abs() <= self.tracker.options.corrector_tolerance * (1.0 + z.abs())
+        };
         let mut real = true;
         let mut q = Vector::zeros();
         let (coordinates, _) = y.as_chunks::<3>();
@@ -309,8 +317,6 @@ impl<S: Scalar> General6R<S> {
             if !c.is_finite() || !s.is_finite() {
                 return None;
             }
-            let near_real =
-                |z: Complex<f64>| z.im.abs() <= f64::EPSILON.sqrt() * 1e-2 * (1.0 + z.abs());
             real &= near_real(c) && near_real(s);
             *angle = S::lit(s.re.atan2(1.0 - c.re));
         }
@@ -331,9 +337,13 @@ impl<S: Scalar> General6R<S> {
         }
     }
 
+    /// `‖log(T(q)⁻¹ T*)‖ ≤ 0.1√ε (1 + ‖t*‖)` in the normalized arm units.
     fn reproduces(&self, q: &Vector<S, 6>, target: &Se3<S>) -> bool {
+        // Use the output precision and leave an extra decimal digit of
+        // margin over the correction rule for the six composed motions.
+        let tolerance = S::EPSILON.sqrt() * S::lit(0.1);
         let error = (self.chain.forward(q).inverse() * *target).log();
-        error.norm() <= S::EPSILON.sqrt() * S::lit(1e-1) * (S::ONE + target.translation().norm())
+        error.norm() <= tolerance * (S::ONE + target.translation().norm())
     }
 }
 
@@ -385,6 +395,7 @@ fn track<S: Scalar>(
     let mut selected = to;
     let mut best = tracker.track_all(&ParameterPath::new(system, from, to), starts);
     let mut worst = suspects(&best, destination);
+    // Quartering a smooth RK4 step cuts its leading local error by 4⁵.
     let careful = Tracker::new(TrackerOptions {
         max_step: tracker.options.max_step * S::lit(0.25),
         ..tracker.options
@@ -430,10 +441,12 @@ fn suspects<S: Scalar>(ends: &[Endpoint<S, UNKNOWNS>], destination: Destination)
         .count()
 }
 
-/// Two solutions that agree to `100√ε` relative: the same point, reached twice.
+/// `‖a − b‖∞ ≤ 100√ε (1 + ‖a‖∞)` in the common projective patches.
 fn same<S: Scalar>(a: &[Complex<S>; UNKNOWNS], b: &[Complex<S>; UNKNOWNS]) -> bool {
+    // Ill-conditioned complex endpoints need more latitude than the final joint angles.
     let scale = S::ONE + liebe::linalg::max_abs(a.iter().map(|z| z.abs()));
-    a.iter().zip(b).all(|(x, y)| (*x - *y).abs() <= S::EPSILON.sqrt() * S::lit(1e2) * scale)
+    let tolerance = S::EPSILON.sqrt() * S::lit(100.0) * scale;
+    a.iter().zip(b).all(|(x, y)| (*x - *y).abs() <= tolerance)
 }
 
 /// The placement system of the module docs in projective coordinates, with its fixed

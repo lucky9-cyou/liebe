@@ -138,8 +138,12 @@ impl Eigenpair {
 /// The smallest eigenpair of the symmetric operator `apply` on `ℝ^dim`, by Lanczos with
 /// full reorthogonalization and explicit restarts from the current Ritz vector.
 ///
-/// In exact arithmetic `pair.value() < 0` implies that `pair.vector()` is a direction
-/// of negative curvature, even before convergence.
+/// Each pass uses `basis` vectors at most, with `basis` clamped to `1..=dim`.
+/// The first pass and up to `restarts` further passes stop at
+/// `‖A x − θ x‖ ≤ tolerance · max(1, |θ|)`. The smallest Ritz value is retained.
+///
+/// In exact arithmetic a Ritz value is always `≥ λ_min`, so `pair.value() < 0` reveals a
+/// direction of negative curvature even before convergence.
 /// A non-finite Ritz value or residual is propagated immediately.
 ///
 /// # Panics

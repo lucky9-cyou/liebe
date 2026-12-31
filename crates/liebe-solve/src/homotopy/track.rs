@@ -21,7 +21,7 @@ pub enum Endpoint<S, const N: usize> {
         /// The winding number of the path around `t = 1`.
         winding: usize,
     },
-    /// The path diverged: the target system has no finite solution at its end.
+    /// A divergence test fired. Large finite solutions can also exceed these bounds.
     AtInfinity,
     /// The tracker gave up (step size underflow or too many steps).
     Failed,
@@ -40,35 +40,44 @@ impl<S: Scalar, const N: usize> Endpoint<S, N> {
 /// Step-size and tolerance settings of a [`Tracker`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackerOptions<S> {
-    /// Largest step in the path parameter.
+    /// Largest step in `t` on the line or `φ` on an endgame circle.
     pub max_step: S,
     /// Steps shrinking below this give up the path.
     pub min_step: S,
-    /// Newton converges when its step is below `corrector_tolerance · (1 + ‖x‖)`.
+    /// Newton accepts a contracting correction when `‖Δx‖∞ ≤ corrector_tolerance · (1 + ‖x‖∞)`.
     pub corrector_tolerance: S,
     /// Newton iterations per corrector before the step is rejected.
     pub corrector_iterations: usize,
-    /// Distance `1 − t` at which the endgame takes over.
+    /// Initial circle radius `1 − t` if direct continuation to the endpoint fails.
     pub endgame_radius: S,
-    /// `‖x‖∞` above which a path is taken to diverge.
+    /// Magnitude limit on `‖x‖∞` during tracking. The endgame mean and a path
+    /// with exhausted step size use the more conservative `√divergence`.
     pub divergence: S,
     /// Largest winding number the Cauchy endgame tries.
     pub max_winding: usize,
-    /// Predictor–corrector steps per path before giving up.
+    /// Predictor–corrector attempts per path. A failed direct approach to
+    /// `t = 1` does not consume the remaining endgame budget.
     pub max_steps: usize,
 }
 
 impl<S: Scalar> Default for TrackerOptions<S> {
     fn default() -> Self {
-        let eps = S::EPSILON;
+        let root_eps = S::EPSILON.sqrt();
         Self {
+            // At least ten steps per unit. Even at the last angle of eight
+            // turns (16π < 64), the minimum step must still advance the parameter.
             max_step: S::lit(0.1),
-            min_step: S::lit(1e-14).max(eps * S::lit(64.0)),
-            corrector_tolerance: eps.sqrt() * S::lit(1e-2),
+            min_step: S::EPSILON * S::lit(64.0),
+            // Aim two decimal digits beyond √ε. A brief correction limits path jumping.
+            corrector_tolerance: root_eps * S::lit(0.01),
             corrector_iterations: 3,
+            // Save a point half a full step from the target for the first circle.
             endgame_radius: S::lit(0.05),
-            divergence: S::ONE / eps.sqrt(),
+            // At this size even a quadratic term can lose a unit to roundoff.
+            divergence: S::ONE / root_eps,
             max_winding: 8,
+            // Six radii of eight turns take 3072 steps at four per arc,
+            // leaving room for the straight segments and step reductions.
             max_steps: 5000,
         }
     }
@@ -78,11 +87,10 @@ impl<S: Scalar> Default for TrackerOptions<S> {
 ///
 /// Away from `t = 1` it integrates `∂H/∂x · ẋ = −∂H/∂t` with a fourth-order Runge–Kutta
 /// predictor and a Newton corrector at the new `t`, halving the step on failure and doubling
-/// it after a run of successes. Near `t = 1` it first tries to arrive directly; if the
-/// endpoint is singular it switches to the Cauchy endgame: track around the circle
-/// `t = 1 − r e^{iφ}` until the path closes after `c` loops, and average the samples —
-/// the Cauchy integral of `x(t)` around `t = 1`, exact for the Puiseux series of a singular
-/// endpoint. Two radii agreeing confirm the estimate.
+/// it after three successes. If direct tracking and refinement at `t = 1` fail, the Cauchy
+/// endgame tracks around `t = 1 − r e^{iφ}` until the path closes after `c` loops. Averaging
+/// the samples estimates the constant term of the Puiseux series at a finite endpoint.
+/// Two successive radii must agree on the estimate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tracker<S> {
     /// Settings.
@@ -95,7 +103,7 @@ impl<S: Scalar> Default for Tracker<S> {
     }
 }
 
-/// Samples per loop of the Cauchy endgame.
+/// Sixteen equally spaced samples cancel the first fifteen nonconstant harmonics.
 const SAMPLES: usize = 16;
 
 /// Why a segment stopped early.
@@ -161,33 +169,35 @@ impl<S: Scalar> Tracker<S> {
         #[cfg(not(feature = "rayon"))]
         let paths = starts.iter();
 
-        // Indexed parallel collection preserves the path-to-start correspondence
-        // needed when retrying only a subset of endpoints along a bent route.
+        // Keep each endpoint paired with its start even when workers finish out of order.
         paths.map(|&x| self.track(h, x)).collect()
     }
 
-    /// Newton at `t = 1` to full precision; `Some` only if it converges quadratically on a
-    /// well-conditioned Jacobian.
+    /// Newton at `t = 1` with a pivot-ratio check for a nearly singular endpoint.
     fn polish<const N: usize>(
         &self,
         h: &impl Homotopy<S, N>,
         mut x: [Complex<S>; N],
     ) -> Option<[Complex<S>; N]> {
-        let tight = S::EPSILON * S::lit(64.0);
-        for _ in 0..6 {
+        // Allow a few dozen ulps for the small dense solve. Regular endpoints
+        // should reach this floor in a few quadratically convergent steps.
+        const POLISH_STEPS: usize = 6;
+        let roundoff = S::EPSILON * S::lit(64.0);
+        for _ in 0..POLISH_STEPS {
             let e = h.evaluate(&x, Complex::ONE);
             let (dx, ratio) = solve(&e.jacobian, &e.value.map(|v| -v))?;
+            // A loss of half the digits calls for the Cauchy estimate.
             if ratio < S::EPSILON.sqrt() {
                 return None;
             }
             for i in 0..N {
                 x[i] += dx[i];
             }
-            if max_abs(&dx) <= tight * (S::ONE + max_abs(&x)) {
+            if max_abs(&dx) <= roundoff * (S::ONE + max_abs(&x)) {
                 return Some(x);
             }
         }
-        // Converged to the tracker's tolerance if not to the last ulp: still regular.
+        // Ill-conditioning can stall Newton at the requested tracking accuracy.
         let e = h.evaluate(&x, Complex::ONE);
         let (dx, _) = solve(&e.jacobian, &e.value.map(|v| -v))?;
         (max_abs(&dx) <= self.options.corrector_tolerance * (S::ONE + max_abs(&x))).then_some(x)
@@ -206,8 +216,12 @@ impl<S: Scalar> Tracker<S> {
         mut r: S,
         steps: &mut usize,
     ) -> Endpoint<S, N> {
+        // Closing a loop only identifies a sheet. Require three more decimal
+        // digits of agreement between estimates before returning the endpoint.
+        const MAX_RADII: usize = 6;
+        let estimate_tolerance = self.closure_tolerance() * S::lit(1e-3);
         let mut previous: Option<([Complex<S>; N], S)> = None;
-        for _ in 0..6 {
+        for _ in 0..MAX_RADII {
             let (estimate, winding, spread) = match self.loops(h, x, r, steps) {
                 Ok(result) => result,
                 Err(Stop::Diverged) => return Endpoint::AtInfinity,
@@ -222,7 +236,7 @@ impl<S: Scalar> Tracker<S> {
                     return Endpoint::AtInfinity;
                 }
                 let gap = max_abs(&core::array::from_fn::<_, N, _>(|i| estimate[i] - p[i]));
-                if gap <= self.options.corrector_tolerance.sqrt() * S::lit(1e-3) * (S::ONE + size) {
+                if gap <= estimate_tolerance * (S::ONE + size) {
                     return match (winding, self.polish(h, estimate)) {
                         (1, Some(regular)) => Endpoint::Regular(regular),
                         _ => Endpoint::Singular { x: estimate, winding },
@@ -230,7 +244,7 @@ impl<S: Scalar> Tracker<S> {
                 }
             }
             previous = Some((estimate, spread));
-            // Move in to a smaller circle and estimate again.
+            // Quartering r halves the leading √r spread of a double root.
             let inner = r * S::lit(0.25);
             x = match self.segment(h, x, real_line, S::ONE - r, S::ONE - inner, steps) {
                 Ok(x) => x,
@@ -242,9 +256,13 @@ impl<S: Scalar> Tracker<S> {
         Endpoint::Failed
     }
 
-    /// Loops around `t = 1` at radius `r` until the path closes; returns the mean of the
-    /// samples — the Cauchy integral — the winding number, and the samples' spread
-    /// `max |x(φ) − mean|`.
+    /// `√τ` for corrector tolerance `τ`, guided by the square-root splitting
+    /// of a double root under perturbation.
+    fn closure_tolerance(&self) -> S {
+        self.options.corrector_tolerance.sqrt()
+    }
+
+    /// Mean, winding number and spread `max |x(φ) − mean|` on the first closed path.
     fn loops<const N: usize>(
         &self,
         h: &impl Homotopy<S, N>,
@@ -266,7 +284,7 @@ impl<S: Scalar> Tracker<S> {
                 samples.push(x);
             }
             let gap = max_abs(&core::array::from_fn::<_, N, _>(|i| x[i] - start[i]));
-            if gap <= self.options.corrector_tolerance.sqrt() * (S::ONE + max_abs(&x)) {
+            if gap <= self.closure_tolerance() * (S::ONE + max_abs(&x)) {
                 let weight = S::ONE / S::lit(samples.len() as f64);
                 let mean: [Complex<S>; N] = core::array::from_fn(|i| {
                     samples.iter().fold(Complex::ZERO, |sum, y| sum + y[i]) * weight
@@ -318,6 +336,7 @@ impl<S: Scalar> Tracker<S> {
                     if size.is_nan() || size >= o.divergence {
                         return Err(Stop::Diverged);
                     }
+                    // Waiting for three successes avoids alternating growth and rejection.
                     streak += 1;
                     if streak == 3 {
                         step = (step * S::TWO).min(o.max_step);
